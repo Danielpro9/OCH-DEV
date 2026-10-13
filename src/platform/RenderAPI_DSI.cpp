@@ -96,6 +96,57 @@ void dsiReportDmaWaitIfDue()
 	g_dsiDmaWaitFrames = 0;
 }
 
+// Real-hardware puzzle: Profiler_DSI.cpp's own renderphase line reports
+// "opaque=" (the terrain draw pass alone) averaging 50-60ms of a ~77-100ms
+// frame -- the dominant cost by far, yet drawCapturedMeshFast()'s FAST path
+// above is just one DC_FlushRange + one DMA burst, already shown cheap by
+// dmawait's own 100-800us/frame figure. The only other place that much time
+// could go is the SLOW per-vertex fallback further below this function --
+// still-float glVertex3f()/glTexCoord2f() calls, a software-float multiply
+// per vertex per axis on this FPU-less ARM9 -- taken whenever a mesh is not
+// yet through dsiRepackCapturedMeshStep() (DSI_MESH_REPACK_VERTICES_PER_STEP
+// = 256 vertices/call, DsiWorldTuning.h) or isn't eligible at all. If
+// sections rebuild/mark dirty faster than that budget ever finishes
+// repacking them, most of the visible world could be stuck replaying
+// through the expensive path every single frame, continuously, which would
+// explain a flat 50-60ms "opaque" cost that never resolves itself. Counts
+// fast-vs-slow replays and their vertex totals instead of guessing which
+// theory is right -- the next real-hardware debug.log either confirms this
+// (slow replays and their vertex count dominate) or rules it out cleanly.
+long long g_dsiFastMeshReplays = 0, g_dsiSlowMeshReplays = 0;
+long long g_dsiFastMeshVertices = 0, g_dsiSlowMeshVertices = 0;
+int g_dsiMeshReplayFrames = 0;
+
+void dsiRecordCapturedMeshReplay(bool fast, int vertexCount)
+{
+	if (fast)
+	{
+		++g_dsiFastMeshReplays;
+		g_dsiFastMeshVertices += vertexCount;
+	}
+	else
+	{
+		++g_dsiSlowMeshReplays;
+		g_dsiSlowMeshVertices += vertexCount;
+	}
+}
+
+// Called once per frame from renderSubmitFrame() below, same cadence as
+// dsiReportDmaWaitIfDue() above.
+void dsiReportCapturedMeshReplayIfDue()
+{
+	if (++g_dsiMeshReplayFrames < 20)
+		return;
+	MC_LOG_INFO("dsi.perf", "meshreplay fast=%lld/%lldv slow=%lld/%lldv n=%d\n",
+		g_dsiFastMeshReplays, g_dsiFastMeshVertices,
+		g_dsiSlowMeshReplays, g_dsiSlowMeshVertices, g_dsiMeshReplayFrames);
+	g_dsiFastMeshReplays = 0;
+	g_dsiSlowMeshReplays = 0;
+	g_dsiFastMeshVertices = 0;
+	g_dsiSlowMeshVertices = 0;
+	g_dsiMeshReplayFrames = 0;
+}
+
 // -----------------------------------------------------------------------------
 // Poly format shadow state -- VERIFIED mechanism, APPROXIMATED mapping
 // -----------------------------------------------------------------------------
@@ -2122,6 +2173,7 @@ bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
 		dsiRecordDmaWait((long long)(PlatformCompat::getMonotonicMicros() - dmaWaitStartUs));
 		glEnd();
 		glPopMatrix(1);
+		dsiRecordCapturedMeshReplay(true, mesh.vertexCount);
 		return true;
 	}
 
@@ -2246,6 +2298,7 @@ bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
 	glEnd();
 	glPopMatrix(1);
 
+	dsiRecordCapturedMeshReplay(false, mesh.vertexCount);
 	return true;
 }
 
@@ -2944,6 +2997,7 @@ void renderSubmitFrame()
 	// own 20-frame-averaged report (see this file's top-of-file comment on
 	// g_dsiDmaWaitSumUs) is flushed from here.
 	dsiReportDmaWaitIfDue();
+	dsiReportCapturedMeshReplayIfDue();
 }
 
 // ASSUMED (real-hardware report: in-world sky renders solid black instead of
