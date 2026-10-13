@@ -681,14 +681,37 @@
 // (the elapsed-time budget that would otherwise have caught it) is 0 for DSi,
 // inherited from PS2 unmodified.
 //
-// 256 is a first estimate, not a measurement, same as this file's other
-// unmeasured knobs (see its own banner): each vertex here costs a handful of
-// soft-float multiplies on this FPU-less ARM9 (floattov16()/floattot16()),
-// roughly the same order of magnitude per-unit cost as a block in the
-// per-block loop above pays, so starting at half PLATFORM_CHUNK_BUILD_BLOCKS_
-// PER_STEP errs conservative until a real per-step timing measurement can
-// size it properly. Revisit together with that budget once one exists.
-#define DSI_MESH_REPACK_VERTICES_PER_STEP         256
+// Real-hardware evidence this was too conservative: a dedicated diagnostic
+// (RenderAPI_DSI.cpp's "meshreplay" line, added once the "opaque" render-
+// phase cost itself was traced here) measured the SLOW, uncompiled replay
+// path -- taken by any mesh still mid-repack, still-float glVertex3f()/
+// glTexCoord2f() calls, the exact per-vertex soft-float cost this budget
+// exists to bound -- carrying up to ~9900 vertices in a SINGLE FRAME,
+// repeatedly, not just at world load. At 256 vertices/call and at least two
+// calls needed per mesh regardless of size (dsiRepackCapturedMeshStep()'s
+// own comment: position/texcoord and command-compile are always separate
+// calls), a section's repack could take many more frames to finish than
+// this platform's own mesh-dirty rate (lighting floods chief among the
+// causes already documented in this file) allows before the next rebuild
+// restarts it from scratch -- so most of the visible world stayed stuck on
+// the expensive path continuously instead of the "a few more frames" the
+// original comment expected.
+//
+// 256 was a first estimate, not a measurement (see this file's own banner):
+// each vertex here costs a handful of soft-float multiplies on this FPU-less
+// ARM9 (floattov16()/floattot16()), roughly the same per-unit cost as a
+// block in the per-block loop above, which already tolerates up to
+// PLATFORM_CHUNK_BUILD_BLOCKS_PER_STEP=512 per call under its own 3ms
+// PLATFORM_CHUNK_BUILD_STEP_US cap. Quadrupled to 1024 -- closer to that
+// loop's own scale instead of half of it, while this repack loop still has
+// no time-based cap of its own to fall back on if that proves too much in
+// one call; a smaller, safer step up than jumping straight to "whole mesh
+// in one call" with no real-hardware number yet to size that against.
+// Revisit (together with PLATFORM_CHUNK_BUILD_STEP_US/_BUDGET_MS above) once
+// a real-hardware log with THIS change shows whether meshreplay's slow-path
+// vertex count actually drops, or whether the remaining gap is rebuild
+// frequency (the lighting-flood fixes above) rather than repack throughput.
+#define DSI_MESH_REPACK_VERTICES_PER_STEP         1024
 
 // The repack spike above and the greedy-mesh regression DSI_GREEDY_MESH_
 // RUNTIME_ENABLED's own comment describes both trace back to the same root
