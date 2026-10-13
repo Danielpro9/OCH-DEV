@@ -74,6 +74,36 @@
 #undef  PLATFORM_MOB_SPAWN_CHUNK_RADIUS
 #define PLATFORM_MOB_SPAWN_CHUNK_RADIUS          PLATFORM_VISIBLE_CHUNK_RADIUS
 
+// World::func_48461_r()'s ambient self-heal probe (one random block near a
+// random player, checked every tick in vanilla, "so local lighting changes
+// do not wait for an unrelated block update") only marks anything dirty when
+// MetadataChunkBlock::updateLight() finds the light value actually changed
+// (World.cpp's own "if (currentLight == newLight) continue;") -- it is
+// usually a no-op. But on the rare tick it is not, this platform pays for
+// that single stray light value the same way it pays for any other lighting
+// change: a FULL WorldRenderer rebuild (every block re-walked, greedy mesh
+// redone, v16/t16 repacked from scratch) for that whole section, because
+// vertex brightness is baked in at build time, not looked up from a
+// separately-updatable lightmap the way PC's multitexture path does it.
+// Real-hardware evidence (meshreplay/memtrend diagnostics, a fully idle,
+// already-loaded 4-chunk flat world with no player edits, no chunks loading,
+// no entities beyond the player): rebuilds= still climbed roughly once every
+// 1-2 seconds, matching this probe's own rare-hit rate (not vanilla's 20/sec
+// attempt rate -- most attempts are the no-op case above) far better than
+// any other candidate this session ruled out (restarts stayed 0, chunks
+// stayed flat, no streaming was happening).
+//
+// This is vanilla's own intentional correctness mechanism, not a DSi bug, so
+// it is throttled rather than removed: still self-heals within a fraction of
+// a second (every 4th tick = 5 attempts/sec), just no longer spends a full,
+// expensive rebuild on every single stray tick's worth of (usually
+// nonexistent) drift. Purely a cadence change -- real edits (breaking a
+// block, placing a torch) go through World::scheduleLightingUpdate() from
+// setBlock() directly, never through this probe, so this cannot delay an
+// actual player-visible lighting response.
+#undef  PLATFORM_AMBIENT_RELIGHT_PROBE_INTERVAL_TICKS
+#define PLATFORM_AMBIENT_RELIGHT_PROBE_INTERVAL_TICKS 4
+
 // Same shape of gap as the two radii just above, caught the same way (grep
 // every PLATFORM_* this file does not already override, then check what it
 // actually aliases to): PlatformGameTuning.h's PLATFORM_PS2||PLATFORM_DSI

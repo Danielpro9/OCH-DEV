@@ -608,6 +608,10 @@ protected:
 
 private:
 	int_t soundCounter;
+	// Gates func_48461_r()'s ambient self-heal lighting probe to one attempt
+	// every PLATFORM_AMBIENT_RELIGHT_PROBE_INTERVAL_TICKS ticks instead of
+	// every tick -- see that macro's own comment (DsiWorldTuning.h) for why.
+	int_t ambientRelightProbeCounter = 0;
 	std::vector<Entity *> maxStackSize;
 
 public:

@@ -5066,15 +5066,24 @@ void World::func_48461_r()
 
     // Vanilla 1.2.5 probes one random block near a random player each tick so
     // local lighting changes do not wait for an unrelated block update.
-    if (!playerEntities.empty())
+    // PLATFORM_AMBIENT_RELIGHT_PROBE_INTERVAL_TICKS widens that cadence on
+    // platforms where the rare attempt that actually finds a change pays for
+    // a full WorldRenderer rebuild -- see its own comment (DsiWorldTuning.h)
+    // for why. 1 (every platform but DSi) keeps vanilla's own every-tick
+    // cadence exactly, via the `== 0` below always being true.
+    if (++ambientRelightProbeCounter >= PLATFORM_AMBIENT_RELIGHT_PROBE_INTERVAL_TICKS)
     {
-        EntityPlayer *player = playerEntities[(std::size_t)rand.nextInt((int_t)playerEntities.size())];
-        if (player != nullptr)
+        ambientRelightProbeCounter = 0;
+        if (!playerEntities.empty())
         {
-            const int_t x = JavaArithmetic::intSub(JavaArithmetic::intAdd(MathHelper::floor_double(player->posX), rand.nextInt(11)), 5);
-            const int_t y = JavaArithmetic::intSub(JavaArithmetic::intAdd(MathHelper::floor_double(player->posY), rand.nextInt(11)), 5);
-            const int_t z = JavaArithmetic::intSub(JavaArithmetic::intAdd(MathHelper::floor_double(player->posZ), rand.nextInt(11)), 5);
-            updateAllLightTypes(x, y, z);
+            EntityPlayer *player = playerEntities[(std::size_t)rand.nextInt((int_t)playerEntities.size())];
+            if (player != nullptr)
+            {
+                const int_t x = JavaArithmetic::intSub(JavaArithmetic::intAdd(MathHelper::floor_double(player->posX), rand.nextInt(11)), 5);
+                const int_t y = JavaArithmetic::intSub(JavaArithmetic::intAdd(MathHelper::floor_double(player->posY), rand.nextInt(11)), 5);
+                const int_t z = JavaArithmetic::intSub(JavaArithmetic::intAdd(MathHelper::floor_double(player->posZ), rand.nextInt(11)), 5);
+                updateAllLightTypes(x, y, z);
+            }
         }
     }
 }
