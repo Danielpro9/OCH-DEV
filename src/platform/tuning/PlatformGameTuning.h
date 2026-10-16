@@ -99,12 +99,6 @@
 #  define PLATFORM_SKIP_MOB_SPAWNING                    PS2_SKIP_MOB_SPAWNING
 #  define PLATFORM_RANDOM_TICK_CHUNK_RADIUS             PS2_RANDOM_TICK_CHUNK_RADIUS
 #  define PLATFORM_MOB_SPAWN_CHUNK_RADIUS               PS2_MOB_SPAWN_CHUNK_RADIUS
-// How many ticks between World::func_48461_r()'s ambient self-heal probe (one
-// random block near a random player, every tick in vanilla -- "so local
-// lighting changes do not wait for an unrelated block update"). 1 here keeps
-// every tick, vanilla's own cadence, unchanged on PS2. See DsiWorldTuning.h's
-// own override for why DSi widens this.
-#  define PLATFORM_AMBIENT_RELIGHT_PROBE_INTERVAL_TICKS 1
 #  define PLATFORM_RANDOM_BLOCK_TICKS_PER_CHUNK         PS2_RANDOM_BLOCK_TICKS_PER_CHUNK
 #  define PLATFORM_RANDOM_TICK_CHUNKS_PER_TICK          PS2_RANDOM_TICK_CHUNKS_PER_TICK
 #  define PLATFORM_MAX_SCHEDULED_TICK_UPDATES           PS2_MAX_SCHEDULED_TICK_UPDATES
@@ -345,8 +339,6 @@
 #  define PLATFORM_RANDOM_TICK_CHUNK_RADIUS             (PLATFORM_PC_LEGACY ? PC_LEGACY_RANDOM_TICK_CHUNK_RADIUS : 7)
 // Platforms whose streaming cache IS the simulation window keep the old coupling.
 #  define PLATFORM_MOB_SPAWN_CHUNK_RADIUS               (PLATFORM_PC_LEGACY ? PC_LEGACY_MOB_SPAWN_CHUNK_RADIUS : 8)
-// See the PS2||DSI branch's own comment on this same macro above.
-#  define PLATFORM_AMBIENT_RELIGHT_PROBE_INTERVAL_TICKS 1
 #  define PLATFORM_RANDOM_BLOCK_TICKS_PER_CHUNK         (PLATFORM_PC_LEGACY ? PC_LEGACY_RANDOM_BLOCK_TICKS_PER_CHUNK : 0)
 #  define PLATFORM_RANDOM_TICK_CHUNKS_PER_TICK          (PLATFORM_PC_LEGACY ? PC_LEGACY_RANDOM_TICK_CHUNKS_PER_TICK : 0)
 // Vanilla's own World::TickUpdates() cap, unchanged here. See
