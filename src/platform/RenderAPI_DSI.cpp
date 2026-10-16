@@ -1961,53 +1961,16 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 		return false;
 	}
 
-	// stage == 1: compile the GX FIFO command stream. A non-quad primitive
-	// is a permanent, structural limitation (this compiled format has no
-	// representation for anything else) -- give up for good, same as always.
-	if (mesh.primitive != RenderPrimitive::Quads || !mesh.positionIsV16)
+	// stage == 1: compile the GX FIFO command stream. Anything that fails
+	// this eligibility guard (non-quad primitive, texture never came
+	// resident above) has nothing left to do and falls back to the ordinary
+	// per-vertex draw path forever for this build.
+	if (mesh.primitive != RenderPrimitive::Quads || !mesh.positionIsV16 || !mesh.texCoordIsT16)
 	{
 		mesh.compiledCommands.clear();
 		stage = 2;
 		cursor = 0;
 		return true;
-	}
-
-	// A textured mesh whose texture simply was not resident yet when stage 0
-	// ran above is a DIFFERENT, transient case -- retry instead of giving up
-	// forever. Real-hardware evidence this is worth distinguishing: callers
-	// that compile a mesh once and rarely ever recompile it again (GuiIngame.cpp's
-	// hotbar/crosshair/status HUD caches, ModelRenderer.cpp's per-body-part
-	// immediateMesh) have no self-healing retry the way a terrain section
-	// does (every ordinary rebuild gives IT a fresh attempt) -- one unlucky
-	// first frame (this mesh's texture not yet uploaded) used to doom them
-	// to the slow per-vertex draw path for the rest of the session. The
-	// meshreplay diagnostic confirmed this on real hardware: a fixed, small
-	// handful of meshes replaying an IDENTICAL vertex count through the slow
-	// path, unchanged, for hundreds of consecutive frames in an otherwise
-	// completely idle world -- the signature of a mesh that reached this
-	// point once, lost the residency check, and then never got asked again.
-	//
-	// Retrying is cheap and strictly bounded: stage 0 only re-checks texture
-	// residency and skips the (already-done) position conversion when
-	// re-entered, so a mesh stuck here forever costs one trivial no-op scan
-	// of its own vertex count per call, never full per-vertex work -- for
-	// terrain, whose texCoordIsT16 wait is the one genuine case this shares
-	// with the small caches above, that texture (terrain.png) is core and
-	// resident minutes before this could matter in practice anyway.
-	if (!mesh.texCoordIsT16)
-	{
-		if (!mesh.hasTexture)
-		{
-			// No texture ever will become resident -- not the transient
-			// case above, give up exactly like a non-quad primitive does.
-			mesh.compiledCommands.clear();
-			stage = 2;
-			cursor = 0;
-			return true;
-		}
-		stage = 0;
-		cursor = 0;
-		return false;
 	}
 
 	// Entity/mob model meshes (ModelRenderer's cube-based ModelBox/TexturedQuad
