@@ -2,6 +2,7 @@
 
 #ifdef DSI_PLATFORM
 
+#include "platform/PlatformCompat.h"
 #include "platform/PlatformTuning.h"
 
 #include "net/minecraft/src/Block.h"
@@ -72,7 +73,16 @@ static unsigned char quantizeColor(float value)
 	return (unsigned char)component;
 }
 
-static FaceKey makeFaceKey(ChunkCache &cc, int_t face, int_t x, int_t y, int_t z)
+// Called once per candidate cell scanned while merging a section's greedy
+// mesh -- by far the hottest sub-function in this file (dsi_greedy_mesh_face()
+// itself only runs ~6 times per section build, once per face direction; this
+// runs once per block cell those 6 passes walk). ITCM_CODE (see
+// PLATFORM_FAST_CODE's own comment, PlatformCompat.h) only speeds up this
+// function's own instruction fetches -- the virtual getBlockTexture()/
+// colorMultiplier() calls it makes still run out of main RAM like always --
+// but that's still every branch, multiply and the early-outs above, which is
+// most of this function's body for any face that doesn't reach them.
+PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, int_t face, int_t x, int_t y, int_t z)
 {
 	FaceKey key = { 0, 0, 0, 0, 0, false };
 	const int_t id = cc.getBlockId(x, y, z);
