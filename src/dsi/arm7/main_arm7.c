@@ -27,8 +27,22 @@
 #include <nds.h>
 
 #include "arm7_chunk_compress.h"
+#include "DsiArm7WifiGate.h"
 
 volatile bool exit_loop = false;
+
+// Set once, the one time (if ever) the ARM9 side actually calls
+// Wifi_InitDefault() -- see DsiArm7WifiGate.h's own comment for why this
+// exists. Stays false for the entire run of any single-player session that
+// never touches multiplayer.
+static volatile bool wifi_requested = false;
+
+static void onWifiRequested(uint32_t value32, void *userdata)
+{
+    (void)value32;
+    (void)userdata;
+    wifi_requested = true;
+}
 
 static void power_button_callback(void)
 {
@@ -38,7 +52,8 @@ static void power_button_callback(void)
 static void vblank_handler(void)
 {
     inputGetAndSend();
-    Wifi_Update();
+    if (wifi_requested)
+        Wifi_Update();
 }
 
 int main(int argc, char *argv[])
@@ -56,6 +71,7 @@ int main(int argc, char *argv[])
     installSoundFIFO();
     installSystemFIFO();
     dsiArm7ChunkCompressInit();
+    fifoSetValue32Handler(DSI_ARM7_WIFI_REQUESTED_CHANNEL, onWifiRequested, 0);
 
     setPowerButtonCB(power_button_callback);
 

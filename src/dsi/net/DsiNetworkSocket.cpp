@@ -1,5 +1,6 @@
 #include "DsiNetworkSocket.h"
 
+#include "dsi/arm7/DsiArm7WifiGate.h"
 #include "dsi/net/DsiSrvLookup.h"
 #include "platform/Log.h"
 
@@ -39,6 +40,15 @@ bool DsiNetworkSocket::ensureWifiReady()
         return false; // already tried once this run and failed; do not retry forever
 
     g_wifiAttempted = true;
+
+    // Tells the ARM7 side (main_arm7.c) it is now actually worth spending
+    // cycles on Wifi_Update() every vblank -- see DsiArm7WifiGate.h's own
+    // comment for why. Sent before Wifi_InitDefault() itself: the ARM7 side
+    // only needs to know a real attempt is happening, not that it already
+    // succeeded, and doing this first means there is no window where
+    // Wifi_InitDefault() could already be exchanging FIFO traffic with an
+    // ARM7 that is still ignoring Wifi_Update() calls.
+    fifoSendValue32(DSI_ARM7_WIFI_REQUESTED_CHANNEL, 1);
 
     if (!Wifi_InitDefault(INIT_ONLY | WIFI_ATTEMPT_DSI_MODE))
     {
