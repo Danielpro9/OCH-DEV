@@ -1466,6 +1466,15 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 	// branch already culls aggressively there too). Checked for both passes
 	// (k==0 opaque, k==1 translucent) since an uncapped geometry cost is this
 	// platform's own established bottleneck regardless of which pass pays it.
+	//
+	// No longer gated on !Config::isFogOff(): dsiTerrainCullDistance is
+	// PLATFORM_VISIBLE_CHUNK_RADIUS*16, the loaded/view-distance edge itself,
+	// not a fog-specific margin inside it -- nothing should ever be visible
+	// past that regardless of whether fog is drawn, so this was never really
+	// a "fog" cull, just named after the comment above. Keeping it tied to
+	// the Fog On/Off setting meant toggling fog off (now that that setting
+	// actually works -- see EntityRenderer.cpp's own fix) silently undid this
+	// cull too, for no correctness reason.
 	bool dsiCullTerrainByFog = false;
 	float dsiTerrainCullDistance = 0.0f;
 	float dsiFogEyeX = 0.0f;
@@ -1473,7 +1482,7 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 	float dsiFogEyeZ = 0.0f;
 	if ((k == 0 || k == 1) && mc != nullptr && mc->renderViewEntity != nullptr &&
 		mc->theWorld != nullptr && mc->theWorld->worldProvider != nullptr &&
-		!mc->theWorld->worldProvider->isNether && !Config::isFogOff())
+		!mc->theWorld->worldProvider->isNether)
 	{
 		EntityLiving *dsiFogViewEntity = mc->renderViewEntity;
 		dsiCullTerrainByFog = true;

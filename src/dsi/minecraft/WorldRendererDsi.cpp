@@ -355,20 +355,29 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// need to be approximately right, not synced to the sub-tick
 	// interpolated eye position an actual frame's draw uses.
 	//
-	// Same gating as RenderGlobal.cpp's dsiSectionBeyondFog() call (isFogOff/
-	// isNether), and a smaller threshold than that function's own full
-	// render-edge distance: dsiSectionBeyondFog() already drops a section's
-	// ENTIRE mesh once nothing in it could possibly show; this only thins
-	// what a still-submitted section bakes, well before that point, for the
-	// specific shapes fog hides first. Solid blocks (every other render
-	// type) are never skipped by this.
+	// Same gating as RenderGlobal.cpp's dsiSectionBeyondFog() call (isNether),
+	// and a smaller threshold than that function's own full render-edge
+	// distance: dsiSectionBeyondFog() already drops a section's ENTIRE mesh
+	// once nothing in it could possibly show; this only thins what a still-
+	// submitted section bakes, well before that point, for the specific
+	// shapes fog hides first. Solid blocks (every other render type) are
+	// never skipped by this.
+	//
+	// No longer gated on !Config::isFogOff(), by explicit request: this (and
+	// the greedy-mesh-far-LOD override right below, which shares this same
+	// gate) now applies purely by distance regardless of the Fog On/Off
+	// setting -- previously both silently turned themselves off the moment
+	// fog did, since the condition lived here unconditionally. Real trade-
+	// off, accepted on purpose: with fog manually turned off, grass/flowers
+	// thinning out and terrain merging more aggressively past
+	// DSI_DECORATIVE_CULL_DISTANCE_SQ is now visible instead of hidden by
+	// haze, in exchange for keeping the performance win in that case too.
 	bool dsiCullDecorationByFog = false;
 	float dsiDecorEyeX = 0.0f, dsiDecorEyeY = 0.0f, dsiDecorEyeZ = 0.0f;
 	{
 		Minecraft *dsiMc = Minecraft::getMinecraft();
 		if (dsiMc != nullptr && dsiMc->renderViewEntity != nullptr && dsiMc->theWorld != nullptr &&
-			dsiMc->theWorld->worldProvider != nullptr && !dsiMc->theWorld->worldProvider->isNether &&
-			!Config::isFogOff())
+			dsiMc->theWorld->worldProvider != nullptr && !dsiMc->theWorld->worldProvider->isNether)
 		{
 			EntityLiving *dsiDecorViewEntity = dsiMc->renderViewEntity;
 			dsiCullDecorationByFog = true;

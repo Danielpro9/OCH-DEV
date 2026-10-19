@@ -157,9 +157,10 @@ void dsiRecordBuildRestart();
 // instead of tessellated. Surfaced on Minecraft.cpp's memtrend line as
 // decorCulled=: the only way to confirm from a log that the cull is actually
 // removing geometry rather than never firing (DSI_DECORATIVE_CULL_DISTANCE_SQ
-// gating it off, Config::isFogOff() being true, or simply no decorative
-// blocks existing in the 8.8-16 block band of whatever world was tested all
-// look identical to "working" from the frame rate alone). Staying at 0 for a
+// gating it off, or simply no decorative blocks existing in the 8.8-16 block
+// band of whatever world was tested, both look identical to "working" from
+// the frame rate alone -- no longer gated on Config::isFogOff(), by request,
+// so that stopped being a possible reason). Staying at 0 for a
 // whole session with tall grass/flowers visible on screen means the cull
 // never fired; a number that climbs as chunks build is the actual proof.
 unsigned long dsiGetTotalDecorCulled();

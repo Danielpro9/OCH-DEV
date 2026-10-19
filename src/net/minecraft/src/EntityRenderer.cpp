@@ -2677,7 +2677,14 @@ void EntityRenderer::setupFog(int fogMode, float partialTicks)
         }
 
 #if PLATFORM_CHUNK_EDGE_FOG
-        if (fogMode >= 0 && !mc->theWorld->worldProvider->isNether && !mc->theWorld->worldProvider->func_48218_b((int_t)entityliving->posX, (int_t)entityliving->posZ))
+        // Real-hardware report: the in-game Fog On/Off setting had no visible
+        // effect on this platform. Root cause: this block ran unconditionally
+        // after the isFogOff() branch just above had already pushed fogStart/
+        // fogEnd out past the far plane (vanilla's own way of making fog a
+        // no-op), clobbering those values with its own always-on, edge-hugging
+        // range regardless of the setting. Gated on !Config::isFogOff() now,
+        // matching every other fog-range branch in this function.
+        if (fogMode >= 0 && !Config::isFogOff() && !mc->theWorld->worldProvider->isNether && !mc->theWorld->worldProvider->func_48218_b((int_t)entityliving->posX, (int_t)entityliving->posZ))
         {
             const float loadedEdge = (float)(PLATFORM_VISIBLE_CHUNK_RADIUS * 16);
             const float chunkFogEnd = loadedEdge > 8.0f ? loadedEdge - 8.0f : loadedEdge;
@@ -2686,7 +2693,9 @@ void EntityRenderer::setupFog(int fogMode, float partialTicks)
             fogStart = effectiveFogEnd * Config::getFogStart();
         }
 #elif PLATFORM_CONSOLE_LOW
-        if (fogMode >= 0 && !mc->theWorld->worldProvider->isNether && !mc->theWorld->worldProvider->func_48218_b((int_t)entityliving->posX, (int_t)entityliving->posZ))
+        // Same fix as the PLATFORM_CHUNK_EDGE_FOG branch above -- see its own
+        // comment for why this needs !Config::isFogOff() too.
+        if (fogMode >= 0 && !Config::isFogOff() && !mc->theWorld->worldProvider->isNether && !mc->theWorld->worldProvider->func_48218_b((int_t)entityliving->posX, (int_t)entityliving->posZ))
         {
             const float loadedEdge = (float)(PLATFORM_VISIBLE_CHUNK_RADIUS * 16);
             fogEnd = loadedEdge < effectiveFar ? loadedEdge : effectiveFar;
