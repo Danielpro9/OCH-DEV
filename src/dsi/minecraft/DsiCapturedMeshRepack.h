@@ -57,8 +57,14 @@ struct RenderCapturedMesh;
 // still-false flags). WorldRendererDsi.cpp is safe because it never publishes
 // dsiStagingMesh into dsiLiveMesh (the only mesh drawCapturedTerrain() ever
 // reads) until this function has returned true for both passes.
+// retryCount: how many times this mesh's stage 1 has already bounced back
+// to stage 0 waiting for its texture to become resident (DSI_MESH_REPACK_
+// MAX_RETRIES caps this -- see that macro's own comment, DsiWorldTuning.h,
+// for the real-hardware bug this bound exists to prevent). Caller-owned,
+// same lifetime/reset rules as stage/cursor: 0 for a mesh that has not
+// started repacking, reset together with them on a fresh recompile.
 bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, int vertexBudget,
-	int& stage, int& cursor);
+	int& stage, int& cursor, int& retryCount);
 
 // The GL texture name RenderAPI_DSI.cpp's own renderBindTexture() most
 // recently bound (0 if none yet). Added for callers like GuiIngame.cpp's
@@ -85,6 +91,7 @@ struct DsiMeshRepackState
 	RenderStaticMesh staging;
 	int stage = 2; // 2 == nothing in progress / nothing to do
 	int cursor = 0;
+	int retryCount = 0; // see dsiRepackCapturedMeshStep()'s own parameter comment
 };
 
 // Advances `state` by at most one dsiRepackCapturedMeshStep() stage this call

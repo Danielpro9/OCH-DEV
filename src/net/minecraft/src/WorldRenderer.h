@@ -408,6 +408,10 @@ private:
 	// takes these by reference without pulling in java/Type.h.
 	int dsiRepackStage[2];
 	int dsiRepackCursor[2];
+	// How many times stage 1 has bounced this pass back to stage 0 waiting
+	// for its texture to become resident -- see dsiRepackCapturedMeshStep()'s
+	// own comment for why this is bounded rather than retried forever.
+	int dsiRepackRetryCount[2];
 
 	void dsiResetBuildState();
 	void dsiBeginBuildState();

@@ -743,6 +743,29 @@
 // frequency (the lighting-flood fixes above) rather than repack throughput.
 #define DSI_MESH_REPACK_VERTICES_PER_STEP         1024
 
+// Caps how many times dsiRepackCapturedMeshStep()'s stage 1 will bounce a
+// mesh back to stage 0 to re-check texture residency before giving up for
+// good (same terminal "draw the slow float path forever for this build"
+// outcome a non-quad primitive already gets). Real-hardware regression this
+// exists to prevent: an earlier version of this retry had NO cap at all --
+// if a mesh's texture simply never became resident (confirmed on a brand
+// new world, where several textures load in a burst right as the first
+// sections start building, occasionally evicting one that was already
+// resident a moment earlier), that mesh's dsiRepackCapturedMeshStep() call
+// never returned true, which meant WorldRendererDsi.cpp's publish step
+// (the staging-to-live mesh swap) never ran for that section -- not "slow",
+// genuinely invisible, forever, while collision/movement kept working fine
+// since those read the World's block data directly, never the mesh. Capped
+// retry keeps the self-heal this was added for (a texture that becomes
+// resident within a few frames, the common case) while guaranteeing forward
+// progress -- the mesh always reaches stage 2 one way or another within a
+// bounded number of calls, same as the original uncapped-give-up version
+// always did. 4 chosen the same way every other first-estimate knob in this
+// file is: generous enough that the ordinary "texture shows up next frame or
+// two" case never hits it, small enough that the worst case is still only a
+// handful of frames before falling back, not forever.
+#define DSI_MESH_REPACK_MAX_RETRIES                4
+
 // The repack spike above and the greedy-mesh regression DSI_GREEDY_MESH_
 // RUNTIME_ENABLED's own comment describes both trace back to the same root
 // cause: PLATFORM_CHUNK_BUILD_STEP_US, the ONE generic elapsed-time check

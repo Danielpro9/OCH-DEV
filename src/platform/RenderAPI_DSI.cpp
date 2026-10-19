@@ -1146,6 +1146,7 @@ void dsiAdvanceMeshRepack(DsiMeshRepackState &state, RenderStaticMesh &live, boo
 		state.staging.captured = live.captured;
 		state.stage = 0;
 		state.cursor = 0;
+		state.retryCount = 0;
 	}
 
 	if (state.stage >= 2)
@@ -1159,7 +1160,7 @@ void dsiAdvanceMeshRepack(DsiMeshRepackState &state, RenderStaticMesh &live, boo
 	// function's own per-call budget in the first place, so there is no
 	// spike to budget against here. Still always at least 2 frames end to
 	// end -- the function itself yields once between stages by design.
-	if (dsiRepackCapturedMeshStep(state.staging.captured, dsiGetBoundTexture(), 0, state.stage, state.cursor))
+	if (dsiRepackCapturedMeshStep(state.staging.captured, dsiGetBoundTexture(), 0, state.stage, state.cursor, state.retryCount))
 	{
 		// Fully repacked: this is now what every later frame actually draws.
 		live.captured = state.staging.captured;
@@ -1889,7 +1890,7 @@ bool renderCaptureInterleaved(const RenderInterleavedMesh& mesh, RenderCapturedM
 // identical loop (same existing precedent this file already follows for that
 // pair) -- see that copy's own comments for why each branch exists.
 bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, int vertexBudget,
-	int& stage, int& cursor)
+	int& stage, int& cursor, int& retryCount)
 {
 	if (mesh.empty())
 	{
@@ -1961,17 +1962,46 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 		return false;
 	}
 
-	// stage == 1: compile the GX FIFO command stream. Anything that fails
-	// this eligibility guard (non-quad primitive, texture never came
-	// resident above) has nothing left to do and falls back to the ordinary
-	// per-vertex draw path forever for this build.
-	if (mesh.primitive != RenderPrimitive::Quads || !mesh.positionIsV16 || !mesh.texCoordIsT16)
+	// stage == 1: compile the GX FIFO command stream. A non-quad primitive
+	// is a permanent, structural limitation (this compiled format has no
+	// representation for anything else) -- give up for good, same as always.
+	if (mesh.primitive != RenderPrimitive::Quads || !mesh.positionIsV16)
 	{
 		mesh.compiledCommands.clear();
 		stage = 2;
 		cursor = 0;
 		return true;
 	}
+
+	// A textured mesh whose texture simply was not resident yet when stage 0
+	// ran above is a DIFFERENT, transient case -- retry instead of giving up
+	// immediately, but BOUNDED this time (DSI_MESH_REPACK_MAX_RETRIES -- see
+	// its own comment, DsiWorldTuning.h, for the real-hardware regression an
+	// earlier, uncapped version of this retry caused: a mesh whose texture
+	// never became resident never finished repacking, which meant it never
+	// published at all -- not slow, invisible, forever). Retrying a bounded
+	// number of times keeps the self-heal for the common case (texture shows
+	// up within the next frame or two) while guaranteeing this always
+	// eventually reaches stage 2 one way or another, same as the simpler
+	// give-up-immediately version always did.
+	if (!mesh.texCoordIsT16)
+	{
+		if (!mesh.hasTexture || retryCount >= DSI_MESH_REPACK_MAX_RETRIES)
+		{
+			// No texture to ever become resident, or already retried as many
+			// times as this is willing to -- give up exactly like a non-quad
+			// primitive does.
+			mesh.compiledCommands.clear();
+			stage = 2;
+			cursor = 0;
+			return true;
+		}
+		++retryCount;
+		stage = 0;
+		cursor = 0;
+		return false;
+	}
+	retryCount = 0;
 
 	// Entity/mob model meshes (ModelRenderer's cube-based ModelBox/TexturedQuad
 	// geometry, cached the same "replay this many frames unchanged" way

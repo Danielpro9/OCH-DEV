@@ -246,6 +246,7 @@ void WorldRenderer::dsiResetBuildState()
 		renderStaticMeshDestroy(dsiStagingMesh[p]);
 		dsiRepackStage[p] = 0;
 		dsiRepackCursor[p] = 0;
+		dsiRepackRetryCount[p] = 0;
 	}
 }
 
@@ -844,7 +845,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		if (dsiRepackStage[p] >= 2)
 			continue;
 		if (!dsiRepackCapturedMeshStep(dsiStagingMesh[p].captured, ConnectedTextures::getTerrainTextureId(),
-				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStage[p], dsiRepackCursor[p]))
+				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStage[p], dsiRepackCursor[p], dsiRepackRetryCount[p]))
 			return false;
 	}
 
