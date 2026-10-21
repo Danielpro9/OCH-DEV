@@ -5,6 +5,7 @@
 #include "platform/PlatformCompat.h"
 #include "dsi/minecraft/DsiCapturedMeshRepack.h"
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/tuning/DsiWorldTuning.h"
 
 #include <nds.h>
 #include <algorithm>
