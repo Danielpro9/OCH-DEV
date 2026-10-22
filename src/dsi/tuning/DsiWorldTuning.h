@@ -1193,4 +1193,46 @@
 #undef  PLATFORM_GENERATION_FRAME_BUDGET_US
 #define PLATFORM_GENERATION_FRAME_BUDGET_US      1500
 
+// PLATFORM_LOAD_TERRAIN_WARMUP_MS: still PS2's unmodified 2500 (Ps2MeshTuning.h).
+// Minecraft.cpp's changeWorld() warmup loop spins on this deadline trying to
+// generate+mesh the spawn area's pendingRendererUpdateCount() sections BEFORE
+// the loading screen goes away -- and its own inline comment already
+// predicted exactly this platform's failure mode in detail (a section cannot
+// mesh before its chunk generates, nothing drove the incremental generator
+// during the loading screen before an earlier fix in this same loop, "not
+// yet confirmed on real hardware"). This debug.log is that confirmation,
+// and it is still failing even with that earlier fix applied: "warmup
+// capped: built 0/18 sections in 2500ms", immediately followed by a single
+// 6968894us (6.97 SECOND) runTick as the very next line -- every section
+// generate()+mesh() call the warmup loop was supposed to absorb landing on
+// the first real gameplay tick instead, uncapped, because by that point
+// "warmup capped" has already ended and nothing continues drip-feeding it a
+// budget the way an ordinary frame does going forward.
+//
+// 2500ms was never enough for DSi to begin with: BaseTerrain (~27ms) +
+// Decorate (~75ms) alone is already ~100ms per chunk before Caves/Structures/
+// BuildChunk/Skylight even run, for every one of the pendingRendererUpdateCount()
+// sections PLATFORM_VISIBLE_CHUNK_RADIUS=1 queues at world entry (9-18 in
+// these logs) -- and that is on top of the SAME per-frame generation/build
+// budgets this file already tightened for steady gameplay (deliberately
+// small so an ordinary frame never stalls), which this loop reuses one
+// iteration at a time instead of getting a bigger one-shot allowance of its
+// own. Raising the deadline does not make any single chunk cheaper -- it
+// gives the existing, unchanged per-iteration budgets roughly 3x more
+// iterations to actually finish the spawn area before falling through,
+// trading a longer (but already progress-bar-labelled "loading...") wait
+// for the alternative this log shows: the exact same total work, unlabelled,
+// dumped onto the first frame of actual gameplay as what looks like the game
+// hanging. PLATFORM_LOAD_TERRAIN_MIN_MS (the floor, 1200ms) is untouched --
+// only the ceiling moves.
+//
+// Untested on real hardware -- flagged for the same debug.log
+// re-confirmation as every other knob in this file; the exact signal to
+// check is whether "warmup capped" stops appearing at all (meshesReady
+// reached before the deadline) or, failing that, whether "built X/18" shows
+// X much closer to 18 and the following runTick shrinks by roughly the same
+// amount of work this freed up.
+#undef  PLATFORM_LOAD_TERRAIN_WARMUP_MS
+#define PLATFORM_LOAD_TERRAIN_WARMUP_MS          8000
+
 #endif // PLATFORM_DSI
