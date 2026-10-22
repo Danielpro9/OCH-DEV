@@ -177,4 +177,26 @@ unsigned long dsiGetTotalDecorCulled();
 void dsiRecordGreedyFarSection();
 unsigned long dsiGetTotalGreedyFarSections();
 
+// Per-section translate for the terrain draw hot path (WorldRendererDsi.cpp's
+// drawCapturedTerrain()/renderExtraTerrainMeshes(), called once per visible
+// section per pass, every frame). x/y/z are always whole block coordinates
+// (WorldRenderer::posXClip/Y/Z, already int) -- RenderAPI.h's generic
+// renderTranslate(float,float,float) would still have been correct here, but
+// only after this call site itself cast them to float, and libnds's own
+// glTranslatef() comment says to prefer glTranslatef32() instead: it takes
+// the float path only to immediately run floattof32() on each argument,
+// paying a soft-float multiply per axis on this FPU-less ARM9 that inttof32()
+// (nds/arm9/math.h, a plain `n << 12`) never needs in the first place since
+// the value was already a whole int. Same "skip the float round-trip when
+// the data was never fractional to begin with" reasoning as this file's own
+// v16/t16 vertex/texcoord conversions -- just applied to the per-section
+// matrix translate instead of per-vertex data. Declared here rather than
+// platform/RenderAPI.h (same precedent as dsiTotalTextureVramBytes() above:
+// DSi-only, so it stays out of the other five backends' renderTranslate()
+// implementations that would otherwise all need a trivial do-nothing
+// override purely to keep linking) and defined in RenderAPI_DSI.cpp, where
+// the matching glPushMatrix()/glTranslatef()/glPopMatrix() wrappers already
+// live.
+void dsiRenderTranslateInt(int x, int y, int z);
+
 #endif // DSI_PLATFORM

@@ -3202,6 +3202,15 @@ void renderPushMatrix() { glPushMatrix(); }
 // renderPopMatrix().
 void renderPopMatrix() { glPopMatrix(1); }
 void renderTranslate(float x, float y, float z) { glTranslatef(x, y, z); }
+
+// See this function's own declaration comment (dsi/DsiEarlyInit.h) for why
+// this exists instead of just calling renderTranslate() above with the
+// coordinates cast to float: inttof32() is a plain shift, floattof32() (what
+// glTranslatef() runs internally) is a real soft-float multiply.
+void dsiRenderTranslateInt(int x, int y, int z)
+{
+	glTranslatef32(inttof32(x), inttof32(y), inttof32(z));
+}
 void renderRotate(float angle, float x, float y, float z) { glRotatef(angle, x, y, z); }
 void renderScale(float x, float y, float z) { glScalef(x, y, z); }
 void renderScaleDouble(double x, double y, double z)

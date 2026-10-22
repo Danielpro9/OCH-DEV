@@ -911,7 +911,7 @@ void WorldRenderer::renderExtraTerrainMeshes(int_t pass)
 	// translate; captured CTM vertices are section-local (Tessellator's
 	// setTranslationD(-posX,-posY,-posZ) during the build), so this adds the
 	// same clip-origin translate drawCapturedTerrain() uses for the main mesh.
-	renderTranslate((float)posXClip, (float)posYClip, (float)posZClip);
+	dsiRenderTranslateInt(posXClip, posYClip, posZClip);
 	for (const TessellatorTextureMesh &group : extraTextureMeshes[pass])
 	{
 		renderBindTexture(group.textureId);
@@ -931,7 +931,7 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 		return false;
 
 	renderPushMatrix();
-	renderTranslate((float)posXClip, (float)posYClip, (float)posZClip);
+	dsiRenderTranslateInt(posXClip, posYClip, posZClip);
 	const bool drew = renderStaticMeshDraw(dsiLiveMesh[pass]);
 	renderPopMatrix();
 	return drew;
