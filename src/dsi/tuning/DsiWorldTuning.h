@@ -1074,6 +1074,34 @@
 #undef  PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP
 #define PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP 4
 
+// The structure-placement sweep's own separate per-step column count --
+// same "atomic step sets the floor, budget only interrupts between steps"
+// mechanism as PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP just above, but
+// a DIFFERENT macro (ChunkProviderGenerate::generateStructuresStep() ->
+// MapGenBase::generateRangeShared(), not the cave/ravine sweep), and never
+// looked at even after the cave/ravine one was: still PS2's unmodified 289
+// (Ps2WorldTuning.h), the full radius this engine's mineshaft/village/
+// stronghold sweep covers in one shot. Real debug.log evidence from this
+// same session: "generation step (Structures) at X,Y took 96617us" --
+// a single, un-sliced ~97ms stall per chunk, the same shape the cave fix
+// above already fixed for Caves/Ravines specifically, just for a sweep
+// that comment never mentioned.
+//
+// Most of the 289 columns reject immediately on biome/spacing checks the
+// same way most cave source columns fail their rarity roll -- this bounds
+// how many can land in one atomic step, not any single placement's own
+// cost (a village or stronghold actually placed is still exactly as
+// expensive once it happens; this only limits how many such placements,
+// or failed-but-checked candidates, can stack into one call before the
+// budget between steps gets a chance to interrupt). 16 borrows PS2's own
+// already-chosen cave/ravine granularity as the first estimate here too,
+// rather than inventing a new number from nothing -- a known-reasonable
+// per-step size in this codebase's own history, not a guess pulled from
+// thin air, pending the same kind of real-hardware re-measurement that
+// number itself got above.
+#undef  PLATFORM_STRUCTURE_SOURCE_COLUMNS_PER_STEP
+#define PLATFORM_STRUCTURE_SOURCE_COLUMNS_PER_STEP 16
+
 // Real-hardware report, still open at the time of writing: the screen
 // flashes white, most often while turning the camera or moving but also
 // (less often) while standing still. RenderGlobal.cpp's own
