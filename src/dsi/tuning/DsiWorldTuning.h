@@ -1120,4 +1120,49 @@
 // confirmed fix yet.
 #define DSI_MAX_FRUSTUM_REVEALS_PER_FRAME 2
 
+// World-generation stall budgets: still PS2's unmodified defaults
+// (PS2_GENERATION_*, Ps2WorldTuning.h). ChunkProvider::drainPendingGeneration()
+// checks its wall-clock budget (the second argument below, this macro's own
+// value in ns) only BETWEEN calls to advanceGenerationTask() -- Ps2WorldTuning.h's
+// own PS2_GENERATION_SOURCE_COLUMNS_PER_STEP comment names this exactly:
+// "a step that is internally atomic sets the floor [on stall length]... no
+// budget can bring it below that." This file's own ChunkProvider.cpp
+// diagnostic (the "generation step (%s) at %d,%d took %lldus" line real
+// logs show, MC_LOG_INFO at >=20000us) already confirms Decorate/Structures
+// are exactly that: single atomic advanceGenerationTask() calls running
+// 70-100ms+ each on real DSi hardware, not sliced the way Caves/Ravines are
+// by source column.
+//
+// Tightening the budgets below does NOT shrink any individual atomic step --
+// an un-sliceable 90ms Decorate call still costs 90ms, floor unchanged. What
+// it DOES bound is how many such atomic steps can chain back-to-back inside
+// ONE drainPendingGeneration() call before the step-count ceiling
+// (PLATFORM_GENERATION_STEPS_PER_TICK/_PER_FRAME) cuts the loop off, same as
+// the wall-clock ceiling already does between steps for the stages that ARE
+// sliceable. PS2's own 16 steps/tick, 8 steps/frame assumed its EE could
+// absorb several atomic worst cases back-to-back in one call; this ARM9 has
+// no FPU and already needed tighter per-call ceilings than PS2 everywhere
+// else in this file for the identical reason. Halved across all four
+// (matching PLATFORM_CHUNK_BUILD_BUDGET_MS's own PS2-6ms-to-DSi-3ms ratio,
+// the most directly analogous existing knob: also a wall-clock ceiling on a
+// world-streaming drain's worst-case per-call cost) -- reduces how many
+// atomic stalls can stack in one tick/frame slice without claiming to fix
+// the per-step floor itself. Actually shrinking that floor needs
+// Decorate/Structures sliced into resumable sub-steps the way Caves/Ravines
+// already are, a larger, separate change not attempted here.
+//
+// Untested on real hardware -- flagged for the same debug.log
+// re-confirmation as every other knob in this file; the generation-step
+// log line above already gives exactly the signal to check (do the longest
+// single-step stalls get less frequent back-to-back, even though their own
+// individual duration cannot change).
+#undef  PLATFORM_GENERATION_STEPS_PER_TICK
+#define PLATFORM_GENERATION_STEPS_PER_TICK       8
+#undef  PLATFORM_GENERATION_BUDGET_US
+#define PLATFORM_GENERATION_BUDGET_US            2000
+#undef  PLATFORM_GENERATION_STEPS_PER_FRAME
+#define PLATFORM_GENERATION_STEPS_PER_FRAME      4
+#undef  PLATFORM_GENERATION_FRAME_BUDGET_US
+#define PLATFORM_GENERATION_FRAME_BUDGET_US      1500
+
 #endif // PLATFORM_DSI
