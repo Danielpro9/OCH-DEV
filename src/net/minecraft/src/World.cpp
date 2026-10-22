@@ -620,7 +620,7 @@ void World::generateSpawnPoint()
     std::vector<BiomeGenBase *> &spawnBiomes = manager->getBiomesToSpawnIn();
     Random spawnRandom(getSeed());
     WorldLoadTrace::step("findBiomePosition");
-#if defined(PS2_PLATFORM)
+#if defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
     ChunkPosition *position = manager->findBiomePosition(0, 0, 64, spawnBiomes, spawnRandom);
 #else
     ChunkPosition *position = manager->findBiomePosition(0, 0, 256, spawnBiomes, spawnRandom);
@@ -644,11 +644,26 @@ void World::generateSpawnPoint()
         else if (spawnZ > 100) spawnZ = 100;
     }
 
-#if defined(PS2_PLATFORM)
+#if defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
     // Hardware PS2 cannot afford vanilla's synchronous spawn probing here.
     // Every canCoordinateBeSpawn() can force another complete chunk generation
     // before the loading screen is visible. Generate only the biome-guided
     // candidate chunk and find the best spawn column inside that same 16x16.
+    //
+    // DSi real-hardware evidence this was missing: debug.log showed several
+    // runTick spikes of 5-10 SECONDS, each immediately preceded by dozens of
+    // back-to-back "generation step (BaseTerrain/Caves/Decorate)" lines for
+    // many different chunk coordinates in a row, every time (changeWorld...)
+    // -- exactly PS2's own comment's "every canCoordinateBeSpawn() can force
+    // another complete chunk generation" scenario, just reached through
+    // PLATFORM_BOUNDED_WORLD's own 8-attempt probe loop below (DSi's weaker
+    // fallback: bounded relative to vanilla's 1000 attempts, but each attempt
+    // can still fully generate a brand new chunk) instead of vanilla's path.
+    // DSi's ARM9 is strictly weaker than the PS2 EE this fix was written for
+    // (no FPU at all), so if generating dozens of chunks synchronously was
+    // already unaffordable there, it was never affordable here either -- this
+    // was simply never extended to DSI_PLATFORM when it was written, not
+    // deliberately scoped to PS2 only.
     WorldLoadTrace::step("spawnCandidateChunk");
     const int_t spawnChunkX = JavaArithmetic::intShr(spawnX, 4);
     const int_t spawnChunkZ = JavaArithmetic::intShr(spawnZ, 4);
