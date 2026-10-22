@@ -817,6 +817,50 @@
 #undef  PLATFORM_CHUNK_BUILD_BUDGET_MS
 #define PLATFORM_CHUNK_BUILD_BUDGET_MS              3
 
+// The other knob this same scheduler leans on, also still PS2's unmodified
+// default (32): how many dirty/building WorldRenderers RenderGlobal.cpp's
+// updateRenderers() even CONSIDERS in a frame, before the budget/count caps
+// above get a say. rendererUpdateCandidates is partial_sort()ed by priority
+// (urgentRebuild, then in-progress, then frustum/distance) but only its
+// first PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME entries are ever
+// looked at again that frame -- anything past that position is skipped
+// entirely this frame, however much of PLATFORM_CHUNK_BUILD_BUDGET_MS/
+// PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME is still unspent.
+//
+// Real-hardware evidence (debug.log, active exploration): meshreplay's
+// SLOW-path replay count/vertex total (see DSI_MESH_REPACK_VERTICES_PER_STEP's
+// own comment for what that diagnostic measures) stayed pinned at 60-150
+// meshes / 70,000-200,000 vertices per 20-frame window continuously, not
+// just at world load, with "opaque" render cost tracking it almost exactly
+// (24ms when slow dipped to 60, 48-60ms when it climbed back to 100-150) --
+// yet the "build" column (actual repack/convert work) measured only
+// 8-20ms/20 frames, an order of magnitude less. With PLATFORM_VISIBLE_
+// CHUNK_RADIUS=1 (9 columns typically, observed growing to 15-16 during
+// streaming) and this engine's 16-block-tall WorldRenderer sections (up to
+// 8 per column), the realistic in-view candidate pool is in the 70-130
+// range -- comfortably past the inherited cap of 32, meaning a real chunk
+// of concurrently mid-build sections was silently excluded from the
+// scheduler's sorted window every single frame, independent of whether
+// time/count budget was actually exhausted.
+//
+// This alone was not the whole gap -- see dsiBuildRendererStep()'s own
+// repack-loop comment (WorldRendererDsi.cpp) for the other half: repack-only
+// calls never charged dsiStepDidWork, so they never tripped exhausted()
+// either, which (before that fix) meant every call that DID make it past
+// this cap was already "free" against the budget. Raising this cap is safe
+// specifically because that other fix now makes PLATFORM_CHUNK_BUILD_
+// BUDGET_MS/PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME the real, enforced
+// ceiling on total per-frame cost regardless of how many candidates this
+// macro admits to the sorted window -- this number only controls how many
+// DISTINCT sections get a chance to spend that budget, not how much total
+// work happens. Doubled rather than raised to the full ~130 worst case,
+// same incremental-step-not-the-whole-jump reasoning as every other budget
+// in this file (e.g. DSI_GREEDY_BATCHES_PER_CALL's 48->8, not 48->1); revisit
+// together with the two caps above once a real-hardware log with both fixes
+// shows whether the slow-path backlog actually drains now.
+#undef  PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME
+#define PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME 64
+
 // Real-hardware evidence (two debug.log comparisons, one from before a round
 // of GUI/render caching work and one from after -- both showing the same
 // pattern, so this isn't something that round introduced): memtrend's

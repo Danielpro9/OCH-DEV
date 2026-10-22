@@ -844,6 +844,20 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	{
 		if (dsiRepackStage[p] >= 2)
 			continue;
+		// This call always does real, budgeted conversion work (up to
+		// DSI_MESH_REPACK_VERTICES_PER_STEP vertices, or a command-compile
+		// pass) whether or not it finishes the stage -- same real CPU cost
+		// as the per-block loop above, which charges `processed` for the
+		// scheduler's benefit. Unlike that loop, nothing here ever touched
+		// `processed`/dsiStepDidWork, so RenderGlobal.cpp's MeshBudget::run()
+		// (via lastTerrainBuildStepDidWork()) saw every repack-only call as
+		// "did nothing": not charged against PLATFORM_CHUNK_BUILD_BUDGET_MS
+		// or the per-frame update-count cap, which also meant it never
+		// tripped meshBudget.exhausted() -- the exact same accounting gap
+		// DSI_GREEDY_MESH_RUNTIME_ENABLED's own comment (DsiWorldTuning.h)
+		// already found and fixed for the greedy branch above, just in the
+		// repack phase instead of the greedy one.
+		dsiStepDidWork = true;
 		if (!dsiRepackCapturedMeshStep(dsiStagingMesh[p].captured, ConnectedTextures::getTerrainTextureId(),
 				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStage[p], dsiRepackCursor[p], dsiRepackRetryCount[p]))
 			return false;
