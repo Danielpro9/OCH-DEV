@@ -1204,6 +1204,16 @@ namespace
 // step to move the cost into) apply the exact same constants.
 constexpr float kVertexScale = 256.0f;
 constexpr float kInvVertexScale = 1.0f / kVertexScale;
+// Every glScalef(kVertexScale, ...) call site below pushes this exact same
+// compile-time constant, every single mesh draw in the whole engine
+// (terrain, entities, GUI -- anything that reaches renderDrawCaptured() or
+// this file's other interleaved-mesh draw paths). glScalef() runs
+// floattof32() on it each time -- a real soft-float multiply, repeated for
+// a value that was never going to change -- where glScalef32() with this
+// already-fixed-point constant costs nothing at all. 256 is a whole power
+// of two, so inttof32()'s `n << 12` is exact: identical resulting fixed-
+// point value, computed once at compile time instead of on every draw call.
+constexpr std::int32_t kVertexScaleFixed = 256 << 12;
 
 // A Minecraft interleaved vertex is always float3 position, float2 texcoord,
 // RGBA8 colour, signed-byte3 normal, in whatever subset the mesh's hasTexture/
@@ -1328,7 +1338,7 @@ bool drawInterleavedMeshSlow(const RenderInterleavedMesh& mesh)
 	// every vertex, every draw call in the whole engine. Real cost on a menu
 	// screen's text batch alone (a few hundred vertices).
 	glPushMatrix();
-	glScalef(kVertexScale, kVertexScale, kVertexScale);
+	glScalef32(kVertexScaleFixed, kVertexScaleFixed, kVertexScaleFixed);
 
 	// Real-hardware performance regression this fixes: wiring up the lightmap
 	// (see the hasBrightness/hasColor combine below) means a real glColor3b()
@@ -1699,7 +1709,7 @@ bool drawInterleavedMeshFast(const RenderInterleavedMesh& mesh)
 	DC_FlushRange(scratch.data(), totalWords * sizeof(std::uint32_t));
 
 	glPushMatrix();
-	glScalef(kVertexScale, kVertexScale, kVertexScale);
+	glScalef32(kVertexScaleFixed, kVertexScaleFixed, kVertexScaleFixed);
 	glBegin(glPrimitive);
 	const std::uint64_t dmaWaitStartUs = PlatformCompat::getMonotonicMicros();
 	while (dmaBusy(0) || dmaBusy(1) || dmaBusy(2) || dmaBusy(3))
@@ -2158,7 +2168,7 @@ bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
 	}
 
 	glPushMatrix();
-	glScalef(kVertexScale, kVertexScale, kVertexScale);
+	glScalef32(kVertexScaleFixed, kVertexScaleFixed, kVertexScaleFixed);
 
 	if (!mesh.compiledCommands.empty())
 	{
