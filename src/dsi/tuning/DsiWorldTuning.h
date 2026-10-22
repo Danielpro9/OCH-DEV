@@ -861,6 +861,32 @@
 #undef  PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME
 #define PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME 64
 
+// Follow-up to the dsiStepDidWork fix above (WorldRendererDsi.cpp's repack-
+// loop comment): that fix was necessary -- repack-only calls now correctly
+// cost against the scheduler's budget instead of being invisible to it --
+// but it also means repack calls now COMPETE with block-walk calls for the
+// same shared counters this macro caps: PLATFORM_MAX_RENDERER_UPDATES_PER_
+// FRAME (still PS2's unmodified 10) and PLATFORM_CHUNK_BUILD_BUDGET_MS
+// (3ms, already DSi-tuned above). Real-hardware re-confirmation after both
+// fixes landed: meshreplay's slow-path vertex count improved (a measured
+// ~4 FPS gain) but still plateaus for long stretches at the same static
+// count instead of draining toward zero -- consistent with the 10-call
+// ceiling now being spent on a mix of repack AND block-walk work per
+// frame, where before this same file's accounting gap let repack calls
+// through for free. PLATFORM_CHUNK_BUILD_BUDGET_MS's wall-clock ceiling
+// (the real safety net against per-frame cost, same reasoning as the
+// candidate-cap comment above) is unaffected by raising this -- a call
+// that is cheap still only has to wait for 3ms of total cost to accrue,
+// not for a fixed call count, so this number mostly decides how many
+// cheap calls can run before that clock (not a cost budget of its own)
+// runs out. Matched to PLATFORM_URGENT_MESH_STEP_CAP (24) just above,
+// since both already share the same "how many budgeted steps fit in one
+// frame" shape and DSi already settled that number for the urgent lane.
+// Revisit together with the candidate cap once a real-hardware log with
+// THIS change shows whether the backlog drains instead of plateauing.
+#undef  PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME
+#define PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME    24
+
 // Real-hardware evidence (two debug.log comparisons, one from before a round
 // of GUI/render caching work and one from after -- both showing the same
 // pattern, so this isn't something that round introduced): memtrend's
