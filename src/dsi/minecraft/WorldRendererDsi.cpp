@@ -836,7 +836,13 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		{
 			RenderCapturedMesh &fastMesh = dsiStagingMeshFast[dsiBuildPass].captured;
 			fastMesh.clear();
-			fastMesh.raw = std::move(dsiBuildRawBufferFast[dsiBuildPass]);
+			// Not std::move: see Tessellator::captureFastPreconverted()'s own
+			// comment -- RenderCapturedMesh::raw (vector<std::int32_t>, which
+			// this toolchain makes `long`) and dsiBuildRawBufferFast
+			// (vector<int_t> = vector<int>) are different types to the
+			// compiler despite both being 32 bits, so this has to convert
+			// element-wise instead of moving.
+			fastMesh.raw.assign(dsiBuildRawBufferFast[dsiBuildPass].begin(), dsiBuildRawBufferFast[dsiBuildPass].end());
 			fastMesh.vertexCount = dsiBuildVertexCountFast[dsiBuildPass];
 			fastMesh.stride = 32;
 			fastMesh.primitive = RenderPrimitive::Quads;

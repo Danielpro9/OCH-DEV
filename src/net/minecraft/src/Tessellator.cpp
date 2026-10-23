@@ -191,7 +191,14 @@ bool Tessellator::captureFastPreconverted(RenderCapturedMesh &out)
         return false;
 
     out.clear();
-    out.raw = std::move(fastPreconvertedBuffer);
+    // Not std::move: RenderCapturedMesh::raw is std::vector<std::int32_t>,
+    // which this toolchain's std::int32_t resolves to `long` on, a
+    // different type from int_t (plain `int`) at the template level even
+    // though both are 32 bits -- vector<int> has no operator= from
+    // vector<long>. assign() converts element-wise instead, same as the
+    // .insert() calls that fill fastPreconvertedBuffer/dsiBuildRawBufferFast
+    // from this same mesh type already do.
+    out.raw.assign(fastPreconvertedBuffer.begin(), fastPreconvertedBuffer.end());
     out.vertexCount = fastPreconvertedVertexCount;
     out.stride = 32; // 8 int_t words/vertex -- writeFastTerrainVertex()'s fixed layout
     out.primitive = RenderPrimitive::Quads;
