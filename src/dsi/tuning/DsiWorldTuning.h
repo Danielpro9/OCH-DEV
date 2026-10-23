@@ -1071,8 +1071,25 @@
 // run, as it already does for every other generation stage. Does not change
 // what gets generated -- same columns, same rolls, same seed -- only how
 // finely the work is sliced.
+//
+// FOLLOW-UP: the 4x cut above was not enough. A later real-hardware
+// debug.log (the one that confirmed the structure-sweep and spawn-point
+// fixes) still showed individual "generation step (Caves)" lines at
+// 133311us, 141518us, 158633us and 217440us -- the same 130-220ms range
+// the 4x cut was meant to shrink, meaning several of the 4 columns in one
+// slice are still passing their rarity roll and stacking their carves
+// together often enough to matter. generateRangeShared() (MapGenBase.cpp)
+// makes the mechanism explicit: this budget is exactly "how many source
+// columns get checked, and carved if they hit, before the step returns" --
+// at 4, up to 4 hits can land in one atomic call. Cutting to 1 means at
+// most a single successful carve can ever land in one step; the wall-
+// clock budget between steps can then interrupt after every individual
+// carve instead of after a run of up to 4, which is the only remaining
+// lever here short of giving MapGenCaves/MapGenRavine their own internal
+// cursor (a much larger change). Still does not change what gets
+// generated -- same columns, same rolls, same seed, just one at a time.
 #undef  PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP
-#define PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP 4
+#define PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP 1
 
 // The structure-placement sweep's own separate per-step column count --
 // same "atomic step sets the floor, budget only interrupts between steps"
