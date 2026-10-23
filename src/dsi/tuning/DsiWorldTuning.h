@@ -858,8 +858,26 @@
 // in this file (e.g. DSI_GREEDY_BATCHES_PER_CALL's 48->8, not 48->1); revisit
 // together with the two caps above once a real-hardware log with both fixes
 // shows whether the slow-path backlog actually drains now.
+//
+// That revisit happened: a later real-hardware debug.log (active exploration,
+// chunks staying 9-16 the whole session) still showed meshreplay's slow-path
+// replay count oscillating 40-103 every 20-frame window for the ENTIRE log,
+// never trending toward 0 -- including several windows (slow=100, 100, 103)
+// where the active-builder count this log implies already exceeds this
+// macro's 64-candidate window outright, meaning some already-in-progress
+// repacks were not even considered for a call slot that frame, let alone
+// granted one. fast=220/4160v stayed exactly constant the whole log (the
+// steady-state resident renderer count once fully converted), confirming the
+// slow-path backlog is a genuinely separate, non-draining population, not
+// noise. Doubled to 128 -- comfortably above the peak 103 observed plus
+// margin for the rest of this platform's ~220-renderer universe to be
+// mid-transition at once during a heavier flood -- same reasoning as every
+// other doubling in this file: PLATFORM_CHUNK_BUILD_BUDGET_MS's wall-clock
+// ceiling (not this count) is the real per-frame cost safety net, so widening
+// how many candidates get CONSIDERED cannot by itself raise per-frame cost,
+// only let more of them actually compete for the call budget below.
 #undef  PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME
-#define PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME 64
+#define PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME 128
 
 // Follow-up to the dsiStepDidWork fix above (WorldRendererDsi.cpp's repack-
 // loop comment): that fix was necessary -- repack-only calls now correctly
@@ -884,8 +902,18 @@
 // frame" shape and DSi already settled that number for the urgent lane.
 // Revisit together with the candidate cap once a real-hardware log with
 // THIS change shows whether the backlog drains instead of plateauing.
+//
+// That revisit happened too -- see the candidate cap's own comment just
+// above for the log this is sized against (slow-path replay count pinned
+// at 40-103, never draining, for the whole session). Doubled to 48,
+// matching the candidate cap's own doubling: the wall-clock ceiling
+// (PLATFORM_CHUNK_BUILD_BUDGET_MS, 3ms) stays the real limit on how much a
+// frame can spend regardless of this number, same reasoning as the first
+// 10->24 raise's own comment -- this only decides how many of the now-wider
+// 128-candidate pool actually get a call before that clock (or the pool)
+// runs out, so raising it is safe by the same argument that justified 24.
 #undef  PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME
-#define PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME    24
+#define PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME    48
 
 // Real-hardware evidence (two debug.log comparisons, one from before a round
 // of GUI/render caching work and one from after -- both showing the same
