@@ -814,39 +814,8 @@
 // already needs up to 3ms for one call's own sub-budget, and a per-frame
 // ceiling below what a single call is allowed to spend would leave calls
 // unable to use their own granted time.
-// REVISITED: this is the lever the candidate-cap comment above (PLATFORM_
-// RENDERER_UPDATE_CANDIDATES_PER_FRAME) already pointed at after admission-
-// widening was tried twice and made things worse both times -- "the real
-// lever for draining this backlog ... is PLATFORM_CHUNK_BUILD_BUDGET_MS
-// itself (raising the clock), not how many candidates are allowed to queue
-// behind it." At 3ms, this ceiling equals PLATFORM_CHUNK_BUILD_STEP_US's own
-// per-call cap, so in practice only ONE budgeted call fits per frame before
-// exhausted() trips -- every other call that frame is a cheap no-op (a
-// renderer already past both repack stages) or gets skipped outright,
-// regardless of maxUpdates=24 or how many candidates are queued.
-//
-// Real-hardware evidence this plateau is still present with that call
-// accounting fixed and the per-block fast path back (this session's repack-
-// time-budget commit, paired with re-enabling RenderBlocks.cpp's fast
-// path): meshreplay's slow-path vertex count averaged ~74,500/20-frame-
-// window steady state (peak 194,712), in the same range as the best
-// previously-reverted-to config (64/24: ~67,110 avg) rather than draining
-// toward 0 -- consistent with every sample in this file's own history:
-// admission/call-count knobs only decide how many sections COMPETE for this
-// clock, never how much the clock itself grants. "opaque" (actual terrain
-// draw, same debug.log) cost 20-47ms/frame in that same log, dwarfing the
-// 3ms this gives build+repack to chip away at the backlog with -- doubling
-// this, the one knob actually gating total build+repack TIME instead of
-// how many sections queue for it, lets roughly two full-budget calls (or
-// one call plus some of a second) run before exhausted() trips instead of
-// essentially one, directly on the mechanism the data points at, not a new
-// guess. Added frame cost is bounded by this same number (worst case +3ms
-// on a frame that already spends 58-85ms), small next to what it is meant
-// to buy back by draining the backlog faster. Revisit (same real-hardware
-// debug.log comparison as always) once a log with this change shows
-// whether the average/peak slow-path vertex count actually drops.
 #undef  PLATFORM_CHUNK_BUILD_BUDGET_MS
-#define PLATFORM_CHUNK_BUILD_BUDGET_MS              6
+#define PLATFORM_CHUNK_BUILD_BUDGET_MS              3
 
 // The other knob this same scheduler leans on, also still PS2's unmodified
 // default (32): how many dirty/building WorldRenderers RenderGlobal.cpp's
