@@ -3955,25 +3955,6 @@ void RenderBlocks::renderBottomFace(Block *block, tess_coord_t d, tess_coord_t d
 	{
 		tess_coord_t temp = d3; d3 = d4; d4 = temp;
 	}
-	// Fast path for the overwhelmingly common case this function exists for:
-	// an ordinary full cube's bottom face, no texture-feature override active,
-	// nothing non-default about its UV. Same eligibility PcLegacyBlockRenderInfo's
-	// canUseLegacyDirectCubeEmitter already checks for PC_LEGACY's own direct-
-	// cube emitter (this file, above) -- here it skips straight to one call that
-	// writes all 4 vertices' raw bits at once (see DsiGreedyMesh.cpp's emitQuad()
-	// for the same substitution, verified there bit-for-bit against the manual
-	// per-vertex path this mirrors). bottomFaceRotation == 0 already guarantees
-	// the rotation branches below would not have touched d3-d6 anyway, so using
-	// them here as u0/u1/v0/v1 is exactly what the unrotated case already does.
-	if (!enableAO && overrideBlockTexture < 0 && !Config::isConnectedTextures() && !Config::isNaturalTextures() &&
-		!flipTexture && bottomFaceRotation == 0 &&
-		block->minX == 0.0 && block->maxX == 1.0 && block->minY == 0.0 && block->maxY == 1.0 &&
-		block->minZ == 0.0 && block->maxZ == 1.0 &&
-		tessellator->addAxisAlignedUnitFaceWithUVFast(0, d, d1, d2, d3, d4, d5, d6))
-	{
-		restoreNaturalTextureTransform();
-		return;
-	}
 	tess_coord_t d7 = d4;
 	tess_coord_t d8 = d3;
 	tess_coord_t d9 = d5;
@@ -4079,19 +4060,6 @@ void RenderBlocks::renderTopFace(Block *block, tess_coord_t d, tess_coord_t d1, 
 	if (flipTexture)
 	{
 		tess_coord_t temp = d3; d3 = d4; d4 = temp;
-	}
-	// Fast path for the ordinary full-cube top face -- see renderBottomFace()'s
-	// own comment just above for the eligibility reasoning and what this
-	// substitutes for (verified against this function's unrotated 4-vertex
-	// sequence the same way).
-	if (!enableAO && overrideBlockTexture < 0 && !Config::isConnectedTextures() && !Config::isNaturalTextures() &&
-		!flipTexture && topFaceRotation == 0 &&
-		block->minX == 0.0 && block->maxX == 1.0 && block->minY == 0.0 && block->maxY == 1.0 &&
-		block->minZ == 0.0 && block->maxZ == 1.0 &&
-		tessellator->addAxisAlignedUnitFaceWithUVFast(1, d, d1, d2, d3, d4, d5, d6))
-	{
-		restoreNaturalTextureTransform();
-		return;
 	}
 	tess_coord_t d7 = d4;
 	tess_coord_t d8 = d3;
@@ -4201,19 +4169,6 @@ void RenderBlocks::renderEastFace(Block *block, tess_coord_t d, tess_coord_t d1,
 		d5 = ((float)k + 0.0f) / 256.0f;
 		d6 = ((float)k + 15.99f) / 256.0f;
 	}
-	// Fast path for the ordinary full-cube east (Z-) face -- see
-	// renderBottomFace()'s own comment for the eligibility reasoning;
-	// verified against this function's unrotated 4-vertex sequence the
-	// same way.
-	if (!enableAO && overrideBlockTexture < 0 && !Config::isConnectedTextures() && !Config::isNaturalTextures() &&
-		!flipTexture && eastFaceRotation == 0 &&
-		block->minX == 0.0 && block->maxX == 1.0 && block->minY == 0.0 && block->maxY == 1.0 &&
-		block->minZ == 0.0 && block->maxZ == 1.0 &&
-		tessellator->addAxisAlignedUnitFaceWithUVFast(2, d, d1, d2, d3, d4, d5, d6))
-	{
-		restoreNaturalTextureTransform();
-		return;
-	}
 	tess_coord_t d8 = d4;
 	tess_coord_t d9 = d3;
 	tess_coord_t d10 = d5;
@@ -4321,19 +4276,6 @@ void RenderBlocks::renderWestFace(Block *block, tess_coord_t d, tess_coord_t d1,
 	{
 		d5 = ((float)k + 0.0f) / 256.0f;
 		d6 = ((float)k + 15.99f) / 256.0f;
-	}
-	// Fast path for the ordinary full-cube west (Z+) face -- see
-	// renderBottomFace()'s own comment for the eligibility reasoning;
-	// verified against this function's unrotated 4-vertex sequence the
-	// same way.
-	if (!enableAO && overrideBlockTexture < 0 && !Config::isConnectedTextures() && !Config::isNaturalTextures() &&
-		!flipTexture && westFaceRotation == 0 &&
-		block->minX == 0.0 && block->maxX == 1.0 && block->minY == 0.0 && block->maxY == 1.0 &&
-		block->minZ == 0.0 && block->maxZ == 1.0 &&
-		tessellator->addAxisAlignedUnitFaceWithUVFast(3, d, d1, d2, d3, d4, d5, d6))
-	{
-		restoreNaturalTextureTransform();
-		return;
 	}
 	tess_coord_t d8 = d4;
 	tess_coord_t d9 = d3;
@@ -4443,19 +4385,6 @@ void RenderBlocks::renderNorthFace(Block *block, tess_coord_t d, tess_coord_t d1
 		d5 = ((float)k + 0.0f) / 256.0f;
 		d6 = ((float)k + 15.99f) / 256.0f;
 	}
-	// Fast path for the ordinary full-cube north (X-) face -- see
-	// renderBottomFace()'s own comment for the eligibility reasoning;
-	// verified against this function's unrotated 4-vertex sequence the
-	// same way.
-	if (!enableAO && overrideBlockTexture < 0 && !Config::isConnectedTextures() && !Config::isNaturalTextures() &&
-		!flipTexture && northFaceRotation == 0 &&
-		block->minX == 0.0 && block->maxX == 1.0 && block->minY == 0.0 && block->maxY == 1.0 &&
-		block->minZ == 0.0 && block->maxZ == 1.0 &&
-		tessellator->addAxisAlignedUnitFaceWithUVFast(4, d, d1, d2, d3, d4, d5, d6))
-	{
-		restoreNaturalTextureTransform();
-		return;
-	}
 	tess_coord_t d8 = d4;
 	tess_coord_t d9 = d3;
 	tess_coord_t d10 = d5;
@@ -4563,19 +4492,6 @@ void RenderBlocks::renderSouthFace(Block *block, tess_coord_t d, tess_coord_t d1
 	{
 		d5 = ((float)k + 0.0f) / 256.0f;
 		d6 = ((float)k + 15.99f) / 256.0f;
-	}
-	// Fast path for the ordinary full-cube south (X+) face -- see
-	// renderBottomFace()'s own comment for the eligibility reasoning;
-	// verified against this function's unrotated 4-vertex sequence the
-	// same way.
-	if (!enableAO && overrideBlockTexture < 0 && !Config::isConnectedTextures() && !Config::isNaturalTextures() &&
-		!flipTexture && southFaceRotation == 0 &&
-		block->minX == 0.0 && block->maxX == 1.0 && block->minY == 0.0 && block->maxY == 1.0 &&
-		block->minZ == 0.0 && block->maxZ == 1.0 &&
-		tessellator->addAxisAlignedUnitFaceWithUVFast(5, d, d1, d2, d3, d4, d5, d6))
-	{
-		restoreNaturalTextureTransform();
-		return;
 	}
 	tess_coord_t d8 = d4;
 	tess_coord_t d9 = d3;
