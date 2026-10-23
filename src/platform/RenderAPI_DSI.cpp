@@ -3,6 +3,7 @@
 #include "platform/RenderAPI.h"
 #include "platform/Log.h"
 #include "platform/PlatformCompat.h"
+#include "platform/PlatformTuning.h"
 #include "dsi/minecraft/DsiCapturedMeshRepack.h"
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/tuning/DsiWorldTuning.h"
@@ -1926,6 +1927,17 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 		const float texH = texResident ? static_cast<float>(terrainTex->height) : 0.0f;
 
 		const int endVertex = std::min(mesh.vertexCount, cursor + vertexBudget);
+		// Elapsed-time early exit, same shape and granularity as the per-block
+		// build loop's own PLATFORM_CHUNK_BUILD_STEP_US check
+		// (WorldRendererDsi.cpp): vertexBudget alone bounded this call's
+		// WORK, never its WALL-CLOCK TIME, which is exactly the gap a
+		// real-hardware "build" spike as high as 172ms exposed before any
+		// budget existed here at all (see this function's own banner). A
+		// section with a lot of visible geometry can still have more
+		// vertices than vertexBudget covers in time, not just in count.
+		const std::uint64_t repackStepStartUs = PlatformCompat::getMonotonicMicros();
+		int stoppedAt = endVertex;
+		int checked = 0;
 		for (int i = cursor; i < endVertex; ++i)
 		{
 			std::uint8_t* vertex = raw + (std::size_t)i * mesh.stride;
@@ -1952,8 +1964,18 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 				};
 				std::memcpy(vertex + mesh.texCoordOffset, uvT16, sizeof(uvT16));
 			}
+
+			if (PLATFORM_CHUNK_BUILD_STEP_US > 0 && ((++checked) & 15) == 0)
+			{
+				const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+				if (nowUs > repackStepStartUs && nowUs - repackStepStartUs >= (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
+				{
+					stoppedAt = i + 1;
+					break;
+				}
+			}
 		}
-		cursor = endVertex;
+		cursor = stoppedAt;
 		if (cursor < mesh.vertexCount)
 			return false;
 
@@ -2036,6 +2058,13 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 		mesh.compiledCommands.assign((std::size_t)mesh.vertexCount * wordsPerVertex, 0u);
 	std::uint32_t* out = mesh.compiledCommands.data() + (std::size_t)cursor * wordsPerVertex;
 
+	// Same elapsed-time early exit as stage 0 above -- this per-vertex loop
+	// does more work per vertex (lightmap/color blend plus the FIFO bit-pack),
+	// so it is at least as exposed to the "vertexBudget bounds count, not
+	// time" gap that caused the original unbudgeted-repack spike.
+	const std::uint64_t repackStepStartUs = PlatformCompat::getMonotonicMicros();
+	int stoppedAt = endVertex;
+	int checked = 0;
 	for (int i = cursor; i < endVertex; ++i)
 	{
 		const std::uint8_t* vertex = raw + (std::size_t)i * mesh.stride;
@@ -2099,8 +2128,18 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 		       | (static_cast<std::uint32_t>(static_cast<std::uint16_t>(posV16[0])) & 0xFFFFu);
 		out[outIdx++] = static_cast<std::uint32_t>(static_cast<std::uint16_t>(posV16[2]));
 		out += wordsPerVertex;
+
+		if (PLATFORM_CHUNK_BUILD_STEP_US > 0 && ((++checked) & 15) == 0)
+		{
+			const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+			if (nowUs > repackStepStartUs && nowUs - repackStepStartUs >= (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
+			{
+				stoppedAt = i + 1;
+				break;
+			}
+		}
 	}
-	cursor = endVertex;
+	cursor = stoppedAt;
 	if (cursor < mesh.vertexCount)
 		return false;
 
