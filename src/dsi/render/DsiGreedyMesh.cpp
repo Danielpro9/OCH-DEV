@@ -181,48 +181,60 @@ static void emitQuad(int_t face, const FaceKey &key,
 	const tess_coord_t fz = (tess_coord_t)z;
 	const tess_coord_t fw = (tess_coord_t)width;
 	const tess_coord_t fh = (tess_coord_t)height;
-	// No addAxisAlignedFaceWithUVFast() here: that fast path is PLATFORM_PC_
-	// LEGACY/PS2_PLATFORM-only (Tessellator.h's own guard on the declaration),
-	// not available on DSi -- always take the manual per-vertex path below,
-	// exactly like every other DSi block-face emitter in RenderBlocks.cpp.
-	switch (face)
+	// Tessellator.h's addAxisAlignedFaceWithUVFast() guard now also admits
+	// DSI_PLATFORM. Verified bit-for-bit against the manual per-vertex
+	// switch this replaced (all 6 faces, including the U-mirroring on faces
+	// 2/5): writeFastTerrainVertex() (Tessellator.cpp) writes the exact same
+	// 8-word raw layout addVertex()/addVertexWithUV() do, just without the
+	// per-vertex setTextureUV() call and float-state bookkeeping each of
+	// those four addVertex() calls paid on this FPU-less ARM9. width/height
+	// here are already each face's own X/Z, X/Y or Z/Y pair -- the same
+	// parameters addAxisAlignedFaceWithUVFast() itself expects, no remapping
+	// needed. Falls through to the manual path below only on a Tessellator
+	// state this call doesn't support (never expected here: this file
+	// always has texture/color/brightness set and no normals), so the
+	// fallback costs nothing in the case that actually happens.
+	if (!t.addAxisAlignedFaceWithUVFast(face, fx, fy, fz, fw, fh, u0, u1, v0, v1))
 	{
-		case 0: // Y-, width=X, height=Z
-			addVertex(t, fx,      fy, fz + fh, u0, v1);
-			addVertex(t, fx,      fy, fz,      u0, v0);
-			addVertex(t, fx + fw, fy, fz,      u1, v0);
-			addVertex(t, fx + fw, fy, fz + fh, u1, v1);
-			break;
-		case 1: // Y+, width=X, height=Z
-			addVertex(t, fx + fw, fy + 1.0f, fz + fh, u1, v1);
-			addVertex(t, fx + fw, fy + 1.0f, fz,      u1, v0);
-			addVertex(t, fx,      fy + 1.0f, fz,      u0, v0);
-			addVertex(t, fx,      fy + 1.0f, fz + fh, u0, v1);
-			break;
-		case 2: // Z-, width=X, height=Y; texture U is mirrored
-			addVertex(t, fx,      fy + fh, fz, u1, v0);
-			addVertex(t, fx + fw, fy + fh, fz, u0, v0);
-			addVertex(t, fx + fw, fy,      fz, u0, v1);
-			addVertex(t, fx,      fy,      fz, u1, v1);
-			break;
-		case 3: // Z+, width=X, height=Y
-			addVertex(t, fx,      fy + fh, fz + 1.0f, u0, v0);
-			addVertex(t, fx,      fy,      fz + 1.0f, u0, v1);
-			addVertex(t, fx + fw, fy,      fz + 1.0f, u1, v1);
-			addVertex(t, fx + fw, fy + fh, fz + 1.0f, u1, v0);
-			break;
-		case 4: // X-, width=Z, height=Y
-			addVertex(t, fx, fy + fh, fz + fw, u1, v0);
-			addVertex(t, fx, fy + fh, fz,      u0, v0);
-			addVertex(t, fx, fy,      fz,      u0, v1);
-			addVertex(t, fx, fy,      fz + fw, u1, v1);
-			break;
-		case 5: // X+, width=Z, height=Y; texture U is mirrored
-			addVertex(t, fx + 1.0f, fy,      fz + fw, u0, v1);
-			addVertex(t, fx + 1.0f, fy,      fz,      u1, v1);
-			addVertex(t, fx + 1.0f, fy + fh, fz,      u1, v0);
-			addVertex(t, fx + 1.0f, fy + fh, fz + fw, u0, v0);
-			break;
+		switch (face)
+		{
+			case 0: // Y-, width=X, height=Z
+				addVertex(t, fx,      fy, fz + fh, u0, v1);
+				addVertex(t, fx,      fy, fz,      u0, v0);
+				addVertex(t, fx + fw, fy, fz,      u1, v0);
+				addVertex(t, fx + fw, fy, fz + fh, u1, v1);
+				break;
+			case 1: // Y+, width=X, height=Z
+				addVertex(t, fx + fw, fy + 1.0f, fz + fh, u1, v1);
+				addVertex(t, fx + fw, fy + 1.0f, fz,      u1, v0);
+				addVertex(t, fx,      fy + 1.0f, fz,      u0, v0);
+				addVertex(t, fx,      fy + 1.0f, fz + fh, u0, v1);
+				break;
+			case 2: // Z-, width=X, height=Y; texture U is mirrored
+				addVertex(t, fx,      fy + fh, fz, u1, v0);
+				addVertex(t, fx + fw, fy + fh, fz, u0, v0);
+				addVertex(t, fx + fw, fy,      fz, u0, v1);
+				addVertex(t, fx,      fy,      fz, u1, v1);
+				break;
+			case 3: // Z+, width=X, height=Y
+				addVertex(t, fx,      fy + fh, fz + 1.0f, u0, v0);
+				addVertex(t, fx,      fy,      fz + 1.0f, u0, v1);
+				addVertex(t, fx + fw, fy,      fz + 1.0f, u1, v1);
+				addVertex(t, fx + fw, fy + fh, fz + 1.0f, u1, v0);
+				break;
+			case 4: // X-, width=Z, height=Y
+				addVertex(t, fx, fy + fh, fz + fw, u1, v0);
+				addVertex(t, fx, fy + fh, fz,      u0, v0);
+				addVertex(t, fx, fy,      fz,      u0, v1);
+				addVertex(t, fx, fy,      fz + fw, u1, v1);
+				break;
+			case 5: // X+, width=Z, height=Y; texture U is mirrored
+				addVertex(t, fx + 1.0f, fy,      fz + fw, u0, v1);
+				addVertex(t, fx + 1.0f, fy,      fz,      u1, v1);
+				addVertex(t, fx + 1.0f, fy + fh, fz,      u1, v0);
+				addVertex(t, fx + 1.0f, fy + fh, fz + fw, u0, v0);
+				break;
+		}
 	}
 }
 

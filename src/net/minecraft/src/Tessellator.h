@@ -51,7 +51,15 @@ public:
 	static int_t packOpaqueColorLegacy(int_t red, int_t green, int_t blue);
 	bool setPackedFaceStateLegacy(int_t packedColor, int_t packedBrightness);
 #endif
-#if PLATFORM_PC_LEGACY || defined(PS2_PLATFORM)
+#if PLATFORM_PC_LEGACY || defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
+	// DSi-eligible too: writes the exact same 8-word-per-vertex
+	// raw layout addVertex()/addVertexWithUV() already produce (position,
+	// texcoord, color, brightness -- see writeFastTerrainVertex()'s own
+	// comment, Tessellator.cpp), just without the per-vertex setTextureUV()/
+	// addVertex() call overhead and float retained-state bookkeeping. Verified
+	// vertex-for-vertex against DsiGreedyMesh.cpp's own emitQuad() (all 6
+	// face directions, including the U-mirroring on faces 2/5) before this
+	// guard was widened: bit-identical output for every face.
 	bool addAxisAlignedFaceWithUVFast(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,
 		tess_coord_t width, tess_coord_t height,
 		tess_coord_t u0, tess_coord_t u1, tess_coord_t v0, tess_coord_t v1);

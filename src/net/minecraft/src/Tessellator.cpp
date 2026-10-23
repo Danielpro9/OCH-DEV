@@ -18,7 +18,7 @@ static int32_t floatToRawIntBits(float f)
 	return result;
 }
 
-#if PLATFORM_PC_LEGACY || defined(PS2_PLATFORM)
+#if PLATFORM_PC_LEGACY || defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
 static inline void writeFastTerrainVertex(int_t *dst, int_t xBits, int_t yBits, int_t zBits,
 	int_t uBits, int_t vBits, int_t color, int_t brightness)
 {
@@ -448,7 +448,7 @@ void Tessellator::addVertexWithUV(tess_coord_t d, tess_coord_t d1, tess_coord_t 
 	addVertex(d, d1, d2);
 }
 
-#if PLATFORM_PC_LEGACY || defined(PS2_PLATFORM)
+#if PLATFORM_PC_LEGACY || defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
 bool Tessellator::addAxisAlignedFaceWithUVFast(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,
 	tess_coord_t width, tess_coord_t height,
 	tess_coord_t u0, tess_coord_t u1, tess_coord_t v0, tess_coord_t v1)
