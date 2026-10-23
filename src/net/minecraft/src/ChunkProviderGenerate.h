@@ -11,6 +11,9 @@
 #include "java/String.h"
 #include "NoiseGeneratorOctaves.h"
 #include "platform/PlatformTuning.h"
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+#include "StructureBoundingBox.h"
+#endif
 
 #if PLATFORM_USE_HEIGHTMAP_TERRAIN
 #include "LiteTerrainShape.h"
@@ -114,9 +117,17 @@ private:
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	// Vegetation/ore decoration against the generation buffer, before the
 	// Chunk exists; see ChunkProviderGenerateDecorateLocal.cpp. metadata is a
-	// byte per block in the blocks layout and is cleared here first.
-	void decorateChunkLocal(int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t *metadata,
-	                        const byte_t biomeIds[256]);
+	// byte per block in the blocks layout and is cleared on first entry
+	// (vegetationActive == false). Resumable: advances up to stepBudget
+	// BiomeDecorator::advanceDecoration() calls and returns false if the
+	// vegetation pass is still mid-chunk (caller retries next scheduled
+	// call with the same arguments); returns true once the whole stage
+	// (vegetation + extras) is done. random/structureBounds/vegetationActive
+	// are the task's persisted state across those retries.
+	bool decorateChunkLocalStep(int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t *metadata,
+	                            const byte_t biomeIds[256], Random &random,
+	                            std::vector<StructureBoundingBox> &structureBounds,
+	                            bool &vegetationActive, int_t stepBudget);
 	void seedChunkDecoration(Random &random, int_t chunkX, int_t chunkZ) const;
 #endif
 	Chunk *buildGeneratedChunk(int_t chunkX, int_t chunkZ, const byte_t biomeIds[256],
@@ -211,6 +222,14 @@ private:
 		std::vector<byte_t> blocks;
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 		std::vector<byte_t> metadata;
+		// Decorate-stage resume state. The vegetation pass can take many
+		// advanceDecoration() calls for a single chunk (trees, grass, ores...);
+		// these let decorateChunkLocalStep() pause mid-pass and continue on
+		// the next scheduled call instead of running the whole pass in one
+		// shot. See ChunkProviderGenerateDecorateLocal.cpp.
+		bool decorateVegetationActive = false;
+		Random decorateRandom{0};
+		std::vector<StructureBoundingBox> decorateStructureBounds;
 #endif
 		byte_t biomeIds[256] = {};
 		Chunk *chunk = nullptr;

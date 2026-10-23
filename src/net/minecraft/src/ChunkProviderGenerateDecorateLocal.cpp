@@ -36,25 +36,6 @@
 #include "java/Arithmetic.h"
 #include "platform/WorldLoadTrace.h"
 
-namespace
-{
-	// World-bound scope so an exception inside a generator cannot leave the
-	// world routing block access to a buffer that is about to go away.
-	struct ChunkLocalDecorationScope
-	{
-		World *world;
-		ChunkLocalDecorationScope(World *w, int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t *metadata,
-		                          const std::vector<StructureBoundingBox> *structureBounds)
-			: world(w)
-		{
-			world->beginChunkLocalDecoration(chunkX, chunkZ, blocks, metadata, structureBounds);
-		}
-		~ChunkLocalDecorationScope() { world->endChunkLocalDecoration(); }
-		ChunkLocalDecorationScope(const ChunkLocalDecorationScope &) = delete;
-		ChunkLocalDecorationScope &operator=(const ChunkLocalDecorationScope &) = delete;
-	};
-}
-
 void ChunkProviderGenerate::seedChunkDecoration(Random &random, int_t chunkX, int_t chunkZ) const
 {
 	// Same derivation populate() uses for its per-chunk stream, so decoration
@@ -70,68 +51,134 @@ void ChunkProviderGenerate::seedChunkDecoration(Random &random, int_t chunkX, in
 	random.setSeed(JavaArithmetic::longFromBits(seedBits));
 }
 
-void ChunkProviderGenerate::decorateChunkLocal(int_t chunkX, int_t chunkZ, byte_t *blocks,
-	byte_t *metadata, const byte_t biomeIds[256])
+// Resumable form of the old decorateChunkLocal(): advances the vegetation
+// pass by at most stepBudget BiomeDecorator::advanceDecoration() calls per
+// invocation and returns false while it is still mid-chunk, so
+// advanceGenerationTask() can yield between calls instead of running a
+// whole chunk's vegetation (trees, grass, ores, ...) in one tick. random,
+// structureBounds and vegetationActive are the caller's per-task state,
+// persisted across those retries (GenerationTask::decorateRandom etc.).
+//
+// The decorator is per-biome, shared state (BiomeGenBase::biomeDecorator),
+// and beginDecoration() throws if it is already mid-decoration elsewhere --
+// see BiomeDecorator::isDecorating(). The only other caller that can be
+// using it concurrently is deferred populate's springs pass
+// (ChunkProviderGeneratePopulateIncremental.cpp), which defers instead of
+// calling beginDecoration() while this is active. There is no other
+// concurrent caller to guard against: generation tasks run one chunk at a
+// time.
+bool ChunkProviderGenerate::decorateChunkLocalStep(int_t chunkX, int_t chunkZ, byte_t *blocks,
+	byte_t *metadata, const byte_t biomeIds[256], Random &random,
+	std::vector<StructureBoundingBox> &structureBounds, bool &vegetationActive, int_t stepBudget)
 {
 	if (worldObj == nullptr)
-		return;
-	WorldLoadTrace::step("decorate");
-
-	std::memset(metadata, 0, ChunkLocalDecorationTarget::BLOCK_COUNT);
+		return true;
 
 	// The chunk's own centre column, where populate() would have read the seam
 	// biome at (blockX + 16, blockZ + 16).
 	BiomeGenBase *biome = BiomeGenBase::biomeList[biomeIds[8 * 16 + 8] & 0xff];
 	if (biome == nullptr)
-		return;
-
-	Random random(0);
-	seedChunkDecoration(random, chunkX, chunkZ);
+		return true;
 
 	const int_t originX = JavaArithmetic::intSub(JavaArithmetic::intMul(chunkX, 16), 8);
 	const int_t originZ = JavaArithmetic::intSub(JavaArithmetic::intMul(chunkZ, 16), 8);
 
-	std::vector<StructureBoundingBox> structureBounds;
-	if (mapFeaturesEnabled)
+	if (!vegetationActive)
 	{
-		const int_t minX = JavaArithmetic::intMul(chunkX, 16);
-		const int_t minZ = JavaArithmetic::intMul(chunkZ, 16);
-		const StructureBoundingBox chunkBounds(
-			minX, 0, minZ, JavaArithmetic::intAdd(minX, 15),
-			ChunkLocalDecorationTarget::BUFFER_HEIGHT - 1, JavaArithmetic::intAdd(minZ, 15));
-		MapGenStructure *generators[3];
-		const int_t count = structureGenerators(generators);
-		for (int_t index = 0; index < count; ++index)
-			generators[index]->appendIntersectingComponentBounds(chunkBounds, structureBounds, 1);
-	}
+		// First call for this chunk: set up the buffer binding and the
+		// decoration RNG/structure bounds, then open the vegetation pass.
+		WorldLoadTrace::step("decorate");
 
-	ChunkLocalDecorationScope scope(worldObj, chunkX, chunkZ, blocks, metadata, &structureBounds);
+		std::memset(metadata, 0, ChunkLocalDecorationTarget::BLOCK_COUNT);
+		seedChunkDecoration(random, chunkX, chunkZ);
 
-	if (biome->biomeDecorator != nullptr)
-	{
-		// Unsliced on purpose: BiomeDecorator is per-biome state, and the
-		// deferred populate of another chunk may run its springs pass on the
-		// same decorator between generation ticks.
+		structureBounds.clear();
+		if (mapFeaturesEnabled)
+		{
+			const int_t minX = JavaArithmetic::intMul(chunkX, 16);
+			const int_t minZ = JavaArithmetic::intMul(chunkZ, 16);
+			const StructureBoundingBox chunkBounds(
+				minX, 0, minZ, JavaArithmetic::intAdd(minX, 15),
+				ChunkLocalDecorationTarget::BUFFER_HEIGHT - 1, JavaArithmetic::intAdd(minZ, 15));
+			MapGenStructure *generators[3];
+			const int_t count = structureGenerators(generators);
+			for (int_t index = 0; index < count; ++index)
+				generators[index]->appendIntersectingComponentBounds(chunkBounds, structureBounds, 1);
+		}
+
+		worldObj->beginChunkLocalDecoration(chunkX, chunkZ, blocks, metadata, &structureBounds);
+
+		if (biome->biomeDecorator == nullptr)
+		{
+			// No vegetation pass to run, but extras still need the buffer
+			// bound (same as the normal path below); keep the binding
+			// closed even if an extras generator throws.
+			try
+			{
+				int_t extraIndex = 0;
+				while (!biome->advanceDecorationExtra(worldObj, random, originX, originZ, extraIndex))
+				{
+				}
+			}
+			catch (...)
+			{
+				worldObj->endChunkLocalDecoration();
+				throw;
+			}
+			worldObj->endChunkLocalDecoration();
+			return true;
+		}
+
 		biome->biomeDecorator->beginDecoration(worldObj, random, originX, originZ,
 			BiomeDecorator::DecorationPass::Vegetation);
-		try
-		{
-			while (!biome->biomeDecorator->advanceDecoration())
-			{
-			}
-		}
-		catch (...)
-		{
-			biome->biomeDecorator->finishDecoration();
-			throw;
-		}
-		biome->biomeDecorator->finishDecoration();
+		vegetationActive = true;
 	}
 
-	int_t extraIndex = 0;
-	while (!biome->advanceDecorationExtra(worldObj, random, originX, originZ, extraIndex))
+	// Buffer binding (beginChunkLocalDecoration) stays open across calls
+	// while vegetationActive, since finishing it mid-pass and reopening it
+	// would need to re-derive the same blocks/metadata/structureBounds
+	// pointers -- simpler and just as cheap to leave it bound.
+	bool decoratorDone = false;
+	try
 	{
+		for (int_t steps = 0; steps < stepBudget; ++steps)
+		{
+			if (biome->biomeDecorator->advanceDecoration())
+			{
+				decoratorDone = true;
+				break;
+			}
+		}
 	}
+	catch (...)
+	{
+		biome->biomeDecorator->finishDecoration();
+		vegetationActive = false;
+		worldObj->endChunkLocalDecoration();
+		throw;
+	}
+
+	if (!decoratorDone)
+		return false; // still mid-vegetation; caller retries with the same task state
+
+	biome->biomeDecorator->finishDecoration();
+	vegetationActive = false;
+
+	try
+	{
+		int_t extraIndex = 0;
+		while (!biome->advanceDecorationExtra(worldObj, random, originX, originZ, extraIndex))
+		{
+		}
+	}
+	catch (...)
+	{
+		worldObj->endChunkLocalDecoration();
+		throw;
+	}
+
+	worldObj->endChunkLocalDecoration();
+	return true;
 }
 
 #endif // PLATFORM_CHUNK_LOCAL_DECORATION

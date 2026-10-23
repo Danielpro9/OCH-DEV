@@ -774,6 +774,18 @@
 #  define PS2_STRUCTURE_SOURCE_COLUMNS_PER_STEP 289
 #endif
 
+// Per-call cap on BiomeDecorator::advanceDecoration() calls for the Decorate
+// generation stage (ChunkProviderGenerate::decorateChunkLocalStep()); same
+// "atomic step sets the floor, budget only interrupts between steps"
+// mechanism as the two constants above, only in effect where
+// PLATFORM_CHUNK_LOCAL_DECORATION is also on (PS2_FAST_WORLDGEN). 289
+// mirrors the structure sweep's own "cover it in one step" default above --
+// PS2 itself has not needed this slicing in practice; DSi overrides it down
+// to a real per-step budget (DsiWorldTuning.h).
+#ifndef PS2_DECORATE_VEGETATION_STEPS_PER_CALL
+#  define PS2_DECORATE_VEGETATION_STEPS_PER_CALL 289
+#endif
+
 // Replace the GenLayer biome chain with an all-float noise field.
 //
 // GenLayer::func_48425_a builds ~26 layers, and WorldChunkManager reads every

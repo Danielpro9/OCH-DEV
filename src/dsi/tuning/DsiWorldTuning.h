@@ -1187,6 +1187,33 @@
 #undef  PLATFORM_STRUCTURE_SOURCE_COLUMNS_PER_STEP
 #define PLATFORM_STRUCTURE_SOURCE_COLUMNS_PER_STEP 16
 
+// Per-call budget for the newly-sliced Decorate stage
+// (ChunkProviderGenerate::decorateChunkLocalStep(), called from
+// advanceGenerationTask()'s GenerationStage::Decorate case). Vegetation
+// decoration (trees, grass, flowers, ores, ...) used to run as one
+// unsliced while(!advanceDecoration()){} loop for the whole chunk --
+// exactly the same "one atomic call can eat the whole frame budget" shape
+// the cave/ravine/structure sweeps above were already cut down for, just
+// never addressed for Decorate because BiomeDecorator is shared per-biome
+// state that throws if beginDecoration() is called while already active
+// (see BiomeDecorator::isDecorating()) -- slicing it needed that hazard
+// closed off first (the populate-side springs pass now defers instead of
+// colliding; see ChunkProviderGeneratePopulateIncremental.cpp's
+// PopulateStage::BiomeDecoration case).
+//
+// advanceDecoration() steps through BiomeDecorator::DecorationStage one
+// enum value at a time (Dirt, Gravel, Coal, ..., TreeSetup, Trees, ...,
+// Cacti) and each individual stage call's own cost varies hugely -- a
+// single Trees stage call can place a whole tree's blocks, the ore/flower/
+// grass stages each place a handful of count-per-chunk features. 16
+// borrows the same first-estimate convention as
+// PLATFORM_STRUCTURE_SOURCE_COLUMNS_PER_STEP just above: a known-reasonable
+// per-step granularity already used elsewhere in this file, not a guess
+// pulled from nothing, pending real-hardware re-measurement like every
+// other knob here.
+#undef  PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL
+#define PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL 16
+
 // Real-hardware report, still open at the time of writing: the screen
 // flashes white, most often while turning the camera or moving but also
 // (less often) while standing still. RenderGlobal.cpp's own

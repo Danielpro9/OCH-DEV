@@ -32,6 +32,12 @@ public:
                          DecorationPass pass = DecorationPass::Full);
     bool advanceDecoration();
     void finishDecoration();
+    // True from beginDecoration() until finishDecoration(); lets a caller
+    // that shares this decorator across two call sites (chunk-local
+    // generation's vegetation pass and world-tick populate's springs pass)
+    // defer instead of hitting beginDecoration()'s "Already decorating!!"
+    // throw.
+    bool isDecorating() const { return currentWorld != nullptr; }
 
     bool generateLakes;
 

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
@@ -566,7 +567,17 @@ Chunk *ChunkProviderGenerate::finishAsyncChunkData(int_t chunkX, int_t chunkZ, s
 	trimStructureStarts(chunkX, chunkZ);
 
 #if PLATFORM_CHUNK_LOCAL_DECORATION
-	decorateChunkLocal(chunkX, chunkZ, blocks, metadataScratch.data(), biomeIds);
+	// Synchronous path (not the incremental generation task): run the whole
+	// decorate stage to completion in one call rather than slicing it.
+	{
+		Random decorateRandom(0);
+		std::vector<StructureBoundingBox> decorateStructureBounds;
+		bool decorateVegetationActive = false;
+		while (!decorateChunkLocalStep(chunkX, chunkZ, blocks, metadataScratch.data(), biomeIds,
+				decorateRandom, decorateStructureBounds, decorateVegetationActive, INT32_MAX))
+		{
+		}
+	}
 	Chunk *chunk = buildGeneratedChunk(chunkX, chunkZ, biomeIds, blocks, blockCount,
 		metadataScratch.data());
 #else
@@ -589,7 +600,17 @@ Chunk *ChunkProviderGenerate::provideChunk(int_t chunkX, int_t chunkZ)
 	generateStructures(chunkX, chunkZ, blocksScratch.data());
 	trimStructureStarts(chunkX, chunkZ);
 #if PLATFORM_CHUNK_LOCAL_DECORATION
-	decorateChunkLocal(chunkX, chunkZ, blocksScratch.data(), metadataScratch.data(), biomeIds);
+	// Synchronous path (not the incremental generation task): run the whole
+	// decorate stage to completion in one call rather than slicing it.
+	{
+		Random decorateRandom(0);
+		std::vector<StructureBoundingBox> decorateStructureBounds;
+		bool decorateVegetationActive = false;
+		while (!decorateChunkLocalStep(chunkX, chunkZ, blocksScratch.data(), metadataScratch.data(),
+				biomeIds, decorateRandom, decorateStructureBounds, decorateVegetationActive, INT32_MAX))
+		{
+		}
+	}
 	Chunk *chunk = buildGeneratedChunk(
 		chunkX, chunkZ, biomeIds, blocksScratch.data(), blocksScratch.size(), metadataScratch.data());
 #else
@@ -684,9 +705,16 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		break;
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	case GenerationStage::Decorate:
-		decorateChunkLocal(generationTask.chunkX, generationTask.chunkZ, blocks,
-			generationTask.metadata.data(), generationTask.biomeIds);
-		generationTask.stage = GenerationStage::BuildChunk;
+		// Sliced: vegetation (trees, grass, ores, ...) can be the single
+		// most expensive stage for a busy chunk, so it yields between
+		// batches of advanceDecoration() calls instead of running the
+		// whole chunk in one tick. See decorateChunkLocalStep()'s own
+		// comment for the cross-task concurrency guard this depends on.
+		if (decorateChunkLocalStep(generationTask.chunkX, generationTask.chunkZ, blocks,
+				generationTask.metadata.data(), generationTask.biomeIds, generationTask.decorateRandom,
+				generationTask.decorateStructureBounds, generationTask.decorateVegetationActive,
+				PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL))
+			generationTask.stage = GenerationStage::BuildChunk;
 		break;
 #endif
 	case GenerationStage::BuildChunk:
@@ -711,6 +739,23 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 
 void ChunkProviderGenerate::cancelGenerationTask()
 {
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+	// A task cancelled mid-Decorate leaves the world's chunk-local
+	// decoration buffer bound and the biome's decorator mid-pass
+	// (currentWorld != nullptr); close both out here, the same way
+	// decorateChunkLocalStep()'s own catch(...) does, so the next task
+	// doesn't inherit a stale binding or hit beginDecoration()'s
+	// "Already decorating!!" throw.
+	if (generationTask.decorateVegetationActive)
+	{
+		BiomeGenBase *biome = BiomeGenBase::biomeList[generationTask.biomeIds[8 * 16 + 8] & 0xff];
+		if (biome != nullptr && biome->biomeDecorator != nullptr)
+			biome->biomeDecorator->finishDecoration();
+		if (worldObj != nullptr)
+			worldObj->endChunkLocalDecoration();
+		generationTask.decorateVegetationActive = false;
+	}
+#endif
 	delete generationTask.chunk;
 	generationTask.chunk = nullptr;
 	generationTask.active = false;

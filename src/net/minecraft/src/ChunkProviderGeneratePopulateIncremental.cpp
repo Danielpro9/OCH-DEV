@@ -174,9 +174,18 @@ bool ChunkProviderGenerate::advancePopulateTask()
 #if PLATFORM_CHUNK_LOCAL_DECORATION
             // Vegetation and ores were written into the chunk at generation
             // (ChunkProviderGenerateDecorateLocal.cpp). Only the liquid
-            // springs remain here, and they run to completion in one step so
-            // this decorator is never left mid-run while a generation task
-            // needs it for another chunk of the same biome.
+            // springs remain here, and they run to completion in one step --
+            // but that generation-side vegetation pass is now sliced
+            // (decorateChunkLocalStep()) and can still be mid-run on this
+            // same BiomeDecorator for another chunk of the same biome when
+            // this stage is reached. beginDecoration() throws "Already
+            // decorating!!" in that case, so defer instead of calling it:
+            // return false (not didWork=false) to actually yield back to
+            // the caller, since advancePopulateTask()'s didWork=false just
+            // spins this stage again without letting the generation task
+            // run and eventually free the decorator.
+            if (task.biome->biomeDecorator->isDecorating())
+                return false;
             task.biome->biomeDecorator->beginDecoration(worldObj, random, blockX, blockZ,
                 BiomeDecorator::DecorationPass::Springs);
             try
