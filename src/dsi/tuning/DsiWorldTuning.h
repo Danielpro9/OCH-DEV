@@ -1242,8 +1242,30 @@
 // per-step granularity already used elsewhere in this file, not a guess
 // pulled from nothing, pending real-hardware re-measurement like every
 // other knob here.
+//
+// That re-measurement happened: a real-hardware debug.log (active
+// exploration, not just world load) logged 95 separate "generation step
+// (Decorate)" calls averaging 41,340us, ranging 27,080-46,344us -- every
+// single one, including chunks whose vegetation finished in fewer than 16
+// iterations (no second call needed), not just the ones that hit the cap.
+// Comparing the two-call chunks (this budget's slicing actually resuming
+// mid-vegetation) is what pins down the shape: a resumed call that still
+// needed close to a full second 16-iteration batch cost about the same
+// ~40-44us as the first; a resumed call whose REMAINING work was smaller
+// cost proportionally less (~27,000-29,000us) -- cost tracks iterations
+// actually executed, not a fixed per-call floor (setup -- memset,
+// seedChunkDecoration, the structure-bounds scan -- only runs on a chunk's
+// first call, confirmed cheap by those shorter second calls). At roughly
+// 2.5-2.75us per iteration, 16 of them is a ~40ms stall landing on
+// whichever single frame that scheduler call falls in -- squarely in
+// "visible stutter" territory, and it happens on ~every newly-explored
+// chunk's first Decorate call, not just occasionally. Halved to 8: same
+// per-iteration cost, half the worst-case single-call stall (~20-22ms
+// estimated), roughly double the calls needed per chunk to finish --
+// exactly the trade slicing exists for, pending a real-hardware log with
+// THIS change to confirm the estimate.
 #undef  PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL
-#define PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL 16
+#define PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL 8
 
 // Real-hardware report, still open at the time of writing: the screen
 // flashes white, most often while turning the camera or moving but also
