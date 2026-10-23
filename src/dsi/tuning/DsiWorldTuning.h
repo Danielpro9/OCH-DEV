@@ -1226,13 +1226,19 @@
 // hanging. PLATFORM_LOAD_TERRAIN_MIN_MS (the floor, 1200ms) is untouched --
 // only the ceiling moves.
 //
-// Untested on real hardware -- flagged for the same debug.log
-// re-confirmation as every other knob in this file; the exact signal to
-// check is whether "warmup capped" stops appearing at all (meshesReady
-// reached before the deadline) or, failing that, whether "built X/18" shows
-// X much closer to 18 and the following runTick shrinks by roughly the same
-// amount of work this freed up.
-#undef  PLATFORM_LOAD_TERRAIN_WARMUP_MS
-#define PLATFORM_LOAD_TERRAIN_WARMUP_MS          8000
+// CORRECTION: this #undef/#define here never actually took effect. This
+// file (via PlatformDsiTuning.h) is included BEFORE
+// platform/tuning/PlatformClientTuning.h in PlatformTuning.h's include
+// order, and that file's own later, unconditional
+// "#define PLATFORM_LOAD_TERRAIN_WARMUP_MS PS2_LOAD_TERRAIN_WARMUP_MS"
+// (reached for PLATFORM_PS2 || PLATFORM_DSI) silently overwrote whatever
+// was set here, with no compiler warning. Confirmed on real hardware: the
+// next debug.log after shipping this override still read "warmup capped:
+// built 0/18 sections in 2500ms" verbatim -- the value never moved off
+// PS2's default. The actual fix now lives directly in
+// PlatformClientTuning.h as a PLATFORM_DSI ternary, which does survive
+// (it IS the last definition in include order). Left this analysis here
+// rather than deleting it since the reasoning for why 8000ms is the right
+// number is still accurate -- only the mechanism for applying it was wrong.
 
 #endif // PLATFORM_DSI

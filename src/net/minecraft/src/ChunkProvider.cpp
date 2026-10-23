@@ -814,11 +814,41 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, bool &publishedChun
 		static_cast<long_t>(PLATFORM_GENERATION_BUDGET_US) * 1000LL, publishedChunk);
 }
 
+#if PLATFORM_DSI
+// Shared with unload100OldestChunks()'s own generation-drain gate below --
+// see that gate's comment for the full real-hardware evidence. This static
+// used to be local to unload100OldestChunks() (the once-per-WORLD-TICK
+// drain), but serviceFrameGeneration() is a SECOND, independent call site
+// for the exact same atomic generation step, invoked once per RENDERED
+// FRAME from EntityRenderer's camera/render setup (EntityRenderer.cpp,
+// chunkProviderMap->serviceFrameGeneration()) with no real-time throttling
+// of its own -- only its own per-call step/time ceilings, which (same as
+// the tick-side drain) a single atomic step already blows through, so they
+// bound "how many steps in this one call" (always 1 in practice), never
+// "how often this call happens". A real-hardware debug.log caught both
+// firing in the same visible frame: "generation step (BaseTerrain) ...
+// 26838us" immediately followed by "generation step (Caves) ... 141518us"
+// with no runTick line between them, then one runTick reporting ~147ms --
+// the tick-side and frame-side drains each contributing one atomic step to
+// a SINGLE rendered frame, stacking costs neither one's own budget knows
+// about. Sharing this timestamp means whichever of the two call sites runs
+// first in a given ~50ms window claims it, and the other sees its own gate
+// closed -- at most one atomic generation step lands per real tick
+// interval, from either source, instead of up to one from each.
+static long_t s_lastGenerationStepMs = 0;
+#endif
+
 void ChunkProvider::serviceFrameGeneration()
 {
 	if (PLATFORM_GENERATION_STEPS_PER_FRAME <= 0)
 		return;
 	bool publishedChunk = false;
+#if PLATFORM_DSI
+	const long_t frameGenNowMs = System::currentTimeMillis();
+	if (frameGenNowMs - s_lastGenerationStepMs < 50)
+		return;
+	s_lastGenerationStepMs = frameGenNowMs;
+#endif
 	drainPendingGeneration(PLATFORM_GENERATION_STEPS_PER_FRAME,
 		static_cast<long_t>(PLATFORM_GENERATION_FRAME_BUDGET_US) * 1000LL, publishedChunk);
 }
@@ -1858,11 +1888,15 @@ bool ChunkProvider::unload100OldestChunks()
 	// Capping to roughly one drain per real tick interval (50ms) means a
 	// catch-up burst still drains the generation queue, just no faster than a
 	// single real frame could have anyway -- same shape as drainPendingSaves().
-	static long_t s_lastGenDrainMs = 0;
+	//
+	// s_lastGenerationStepMs is shared with serviceFrameGeneration()'s own
+	// gate (see that static's own comment, just above its definition) so the
+	// two independent per-frame/per-tick call sites for this same atomic step
+	// cannot both land in one visible frame.
 	const long_t genNowMs = System::currentTimeMillis();
-	const bool allowGenerationDrainThisTick = genNowMs - s_lastGenDrainMs >= 50;
+	const bool allowGenerationDrainThisTick = genNowMs - s_lastGenerationStepMs >= 50;
 	if (allowGenerationDrainThisTick)
-		s_lastGenDrainMs = genNowMs;
+		s_lastGenerationStepMs = genNowMs;
 	const bool incrementalGenerationWorked = allowGenerationDrainThisTick &&
 		drainPendingGeneration(PLATFORM_GENERATION_STEPS_PER_TICK, incrementalPublishedChunk);
 #else
