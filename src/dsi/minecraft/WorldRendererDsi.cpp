@@ -176,8 +176,6 @@ namespace
 	unsigned long g_dsiTotalDecorCulled = 0ul;
 	// See dsiGetTotalGreedyFarSections()'s own comment (DsiEarlyInit.h).
 	unsigned long g_dsiTotalGreedyFarSections = 0ul;
-	// See dsiGetTotalLightingDirtyMarks()'s own comment (DsiEarlyInit.h).
-	unsigned long g_dsiTotalLightingDirtyMarks = 0ul;
 }
 
 unsigned int dsiGetTotalRendererRebuilds()
@@ -208,16 +206,6 @@ void dsiRecordGreedyFarSection()
 unsigned long dsiGetTotalGreedyFarSections()
 {
 	return g_dsiTotalGreedyFarSections;
-}
-
-void dsiRecordLightingDirtyMark()
-{
-	++g_dsiTotalLightingDirtyMarks;
-}
-
-unsigned long dsiGetTotalLightingDirtyMarks()
-{
-	return g_dsiTotalLightingDirtyMarks;
 }
 
 void WorldRenderer::updateRenderer()

@@ -674,7 +674,6 @@ void WorldRenderer::markDirtyFromLighting()
 	}
 #endif
 #ifdef DSI_PLATFORM
-	dsiRecordLightingDirtyMark();
 	if (dsiBuildActive)
 	{
 		dsiBuildDirtyDuringBuild = true;
