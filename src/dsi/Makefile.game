@@ -199,7 +199,31 @@ DEFINES		+= -D__NDS__ -D__BLOCKSDS__ -DARM9 -DNO_SOUND -DMC_LOG_LEVEL=1 \
 ARCH		:= -mthumb -mcpu=arm946e-s+nofp
 
 # See Makefile's own comment on this -- same reasoning, same file.
+#
+# NTR_COMPAT=1 (make command line) swaps to ds_arm9.specs, the classic
+# ~4 MB NDS-compatible memory layout, instead of dsi_arm9.specs's 16 MB
+# DSi-extended one. Needed to even BOOT on real NTR-mode hardware (a plain
+# DS, or a DSi/3DS launched in NTR/67MHz-ARM9 compatibility mode): a binary
+# linked against dsi_arm9.specs places its crt0/BSS/stack in the DSi-only
+# extended WRAM region, which simply is not mapped in NTR mode -- the very
+# first startup writes to addresses that do not exist there, which is what
+# actually causes the "console just powers off" symptom (a data abort with
+# nothing on real hardware to report it), not anything this game's own code
+# does. DsiEarlyMemory.cpp's captureInitialState() already degrades
+# gracefully to whatever libnds reports as the natural heap ceiling once
+# this is set (its own comment: "on a plain NDS-compatible build/launch
+# this is a no-op") -- no code change needed there, only this.
+# Default stays dsi_arm9.specs: the extra RAM is the entire reason this
+# port exists, and this game's asset/heap budget assumes it throughout.
+# NTR_COMPAT=1 is for deliberately testing how far an NTR-mode boot gets
+# before it runs out of the ~4 MB it actually has -- expected to run out of
+# memory partway through startup, not to be a playable mode.
+NTR_COMPAT	?= 0
+ifeq ($(NTR_COMPAT),1)
+SPECS		:= $(BLOCKSDS)/sys/crts/ds_arm9.specs
+else
 SPECS		:= $(BLOCKSDS)/sys/crts/dsi_arm9.specs
+endif
 
 WARNFLAGS	:= -Wall
 
