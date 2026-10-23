@@ -197,12 +197,15 @@ WorldRenderer::WorldRenderer(World *world, std::vector<TileEntity *> *tileEntiti
 	for (int_t p = 0; p < 2; ++p)
 	{
 		dsiBuildVertexCount[p] = 0;
+		dsiBuildVertexCountFast[p] = 0;
 		dsiBuildHasTexture[p] = false;
 		dsiBuildHasColor[p] = false;
 		dsiBuildHasBrightness[p] = false;
 		dsiBuildDrew[p] = false;
 		dsiRepackStage[p] = 0;
 		dsiRepackCursor[p] = 0;
+		dsiRepackStageFast[p] = 0;
+		dsiRepackCursorFast[p] = 0;
 	}
 	dsiBuildActive = false;
 	dsiBuildSourceAvailability = 0u;
@@ -229,6 +232,10 @@ WorldRenderer::~WorldRenderer()
 	renderStaticMeshDestroy(dsiLiveMesh[1]);
 	renderStaticMeshDestroy(dsiStagingMesh[0]);
 	renderStaticMeshDestroy(dsiStagingMesh[1]);
+	renderStaticMeshDestroy(dsiLiveMeshFast[0]);
+	renderStaticMeshDestroy(dsiLiveMeshFast[1]);
+	renderStaticMeshDestroy(dsiStagingMeshFast[0]);
+	renderStaticMeshDestroy(dsiStagingMeshFast[1]);
 #endif
 }
 
@@ -770,6 +777,8 @@ void WorldRenderer::setDontDraw()
 	// held until the next build's publish swap gets around to it.
 	renderStaticMeshDestroy(dsiLiveMesh[0]);
 	renderStaticMeshDestroy(dsiLiveMesh[1]);
+	renderStaticMeshDestroy(dsiLiveMeshFast[0]);
+	renderStaticMeshDestroy(dsiLiveMeshFast[1]);
 	dsiResetBuildState();
 #endif
 	isInFrustum = false;

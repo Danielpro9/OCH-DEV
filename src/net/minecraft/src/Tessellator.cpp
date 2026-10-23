@@ -11,6 +11,11 @@
 
 #include "platform/RenderAPI.h"
 
+#if defined(DSI_PLATFORM)
+#include "ConnectedTextures.h"
+#include "dsi/DsiEarlyInit.h"
+#endif
+
 static int32_t floatToRawIntBits(float f)
 {
 	int32_t result;
@@ -178,6 +183,38 @@ bool Tessellator::capture(RenderCapturedMesh& out, bool append)
     reset();
     return captured;
 }
+
+#if defined(DSI_PLATFORM)
+bool Tessellator::captureFastPreconverted(RenderCapturedMesh &out)
+{
+    if (fastPreconvertedVertexCount <= 0)
+        return false;
+
+    out.clear();
+    out.raw = std::move(fastPreconvertedBuffer);
+    out.vertexCount = fastPreconvertedVertexCount;
+    out.stride = 32; // 8 int_t words/vertex -- writeFastTerrainVertex()'s fixed layout
+    out.primitive = RenderPrimitive::Quads;
+    out.hasTexture = true;
+    out.texCoordOffset = 12;
+    out.hasColor = true;
+    out.colorOffset = 20;
+    out.hasBrightness = true;
+    out.brightnessOffset = 28;
+    out.hasNormals = false;
+    // The whole point: every vertex here already went through
+    // dsiPackFastTerrainVertex() successfully, so this mesh needs none of
+    // dsiRepackCapturedMeshStep()'s stage-0 conversion -- see
+    // dsiRepackStageFast's own comment (WorldRenderer.h) for how the caller
+    // uses this to start that mesh's repack state at stage 1 instead of 0.
+    out.positionIsV16 = true;
+    out.texCoordIsT16 = true;
+
+    std::vector<int_t>().swap(fastPreconvertedBuffer);
+    fastPreconvertedVertexCount = 0;
+    return true;
+}
+#endif
 
 #if PLATFORM_PERSISTENT_RENDER_MESH || PLATFORM_MODEL_PERSISTENT_MESH
 bool Tessellator::finishPersistentMesh(int handle)
@@ -448,6 +485,81 @@ void Tessellator::addVertexWithUV(tess_coord_t d, tess_coord_t d1, tess_coord_t 
 	addVertex(d, d1, d2);
 }
 
+#if defined(DSI_PLATFORM)
+bool Tessellator::tryAddAxisAlignedFaceFastPreconverted(int_t side,
+	float x0, float x1, float y0, float y1, float z0, float z1,
+	float u0, float u1, float v0, float v1)
+{
+	// Same eligibility and the same six-case vertex layout as
+	// addAxisAlignedUnitFaceWithPackedUVFast()'s switch below -- this
+	// function exists purely to let that layout's output land in v16/t16
+	// form instead of float bits, so any divergence between the two would
+	// show up as a texture seam or flipped face only on whichever faces
+	// happen to take this path. convertQuadsToTriangles is always false on
+	// every DSi build (PLATFORM_TESSELLATOR_CONVERT_QUADS, PlatformGameTuning.h)
+	// -- bailing instead of handling that split here is simpler than
+	// carrying dead code for a case this platform cannot reach.
+	if (!isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
+		side < 0 || side > 5 || convertQuadsToTriangles)
+		return false;
+
+	struct FastVertexF { float x, y, z, u, v; };
+	FastVertexF verts[4];
+	switch (side)
+	{
+	case 0:
+		verts[0] = {x0, y0, z1, u0, v1}; verts[1] = {x0, y0, z0, u0, v0};
+		verts[2] = {x1, y0, z0, u1, v0}; verts[3] = {x1, y0, z1, u1, v1};
+		break;
+	case 1:
+		verts[0] = {x1, y1, z1, u1, v1}; verts[1] = {x1, y1, z0, u1, v0};
+		verts[2] = {x0, y1, z0, u0, v0}; verts[3] = {x0, y1, z1, u0, v1};
+		break;
+	case 2:
+		verts[0] = {x0, y1, z0, u1, v0}; verts[1] = {x1, y1, z0, u0, v0};
+		verts[2] = {x1, y0, z0, u0, v1}; verts[3] = {x0, y0, z0, u1, v1};
+		break;
+	case 3:
+		verts[0] = {x0, y1, z1, u0, v0}; verts[1] = {x0, y0, z1, u0, v1};
+		verts[2] = {x1, y0, z1, u1, v1}; verts[3] = {x1, y1, z1, u1, v0};
+		break;
+	case 4:
+		verts[0] = {x0, y1, z1, u1, v0}; verts[1] = {x0, y1, z0, u0, v0};
+		verts[2] = {x0, y0, z0, u0, v1}; verts[3] = {x0, y0, z1, u1, v1};
+		break;
+	case 5:
+		verts[0] = {x1, y0, z1, u0, v1}; verts[1] = {x1, y0, z0, u1, v1};
+		verts[2] = {x1, y1, z0, u1, v0}; verts[3] = {x1, y1, z1, u0, v0};
+		break;
+	default:
+		return false;
+	}
+
+	const int terrainTextureId = ConnectedTextures::getTerrainTextureId();
+	std::int32_t posV16[4][3];
+	std::int32_t uvT16[4][2];
+	for (int i = 0; i < 4; ++i)
+	{
+		if (!dsiPackFastTerrainVertex(terrainTextureId, verts[i].x, verts[i].y, verts[i].z,
+				verts[i].u, verts[i].v, posV16[i], uvT16[i]))
+			return false; // terrain texture not resident yet -- caller falls back to float
+	}
+
+	const std::size_t base = fastPreconvertedBuffer.size();
+	fastPreconvertedBuffer.resize(base + 32);
+	int_t *dst = fastPreconvertedBuffer.data() + base;
+	for (int i = 0; i < 4; ++i)
+	{
+		writeFastTerrainVertex(dst, posV16[i][0], posV16[i][1], posV16[i][2],
+			uvT16[i][0], uvT16[i][1], color, brightness);
+		dst += 8;
+	}
+	addedVertices += 4;
+	fastPreconvertedVertexCount += 4;
+	return true;
+}
+#endif
+
 #if PLATFORM_PC_LEGACY || defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
 bool Tessellator::addAxisAlignedFaceWithUVFast(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,
 	tess_coord_t width, tess_coord_t height,
@@ -457,10 +569,6 @@ bool Tessellator::addAxisAlignedFaceWithUVFast(int_t side, tess_coord_t x, tess_
 		side < 0 || side > 5 || width <= (tess_coord_t)0.0f || height <= (tess_coord_t)0.0f)
 		return false;
 
-	const bool expandQuads = convertQuadsToTriangles;
-	ensureRawBufferCapacity(expandQuads ? 48 : 32);
-	hasTexture = true;
-
 	const tess_coord_t x1 = x + ((side <= 3) ? width : (tess_coord_t)1.0f);
 	const tess_coord_t y1 = y + ((side >= 2) ? height : (tess_coord_t)1.0f);
 	tess_coord_t z1 = z + (tess_coord_t)1.0f;
@@ -468,6 +576,22 @@ bool Tessellator::addAxisAlignedFaceWithUVFast(int_t side, tess_coord_t x, tess_
 		z1 = z + height;
 	else if (side >= 4)
 		z1 = z + width;
+
+#if defined(DSI_PLATFORM)
+	if (tryAddAxisAlignedFaceFastPreconverted(side,
+			(float)(x + xOffset), (float)(x1 + xOffset),
+			(float)(y + yOffset), (float)(y1 + yOffset),
+			(float)(z + zOffset), (float)(z1 + zOffset),
+			(float)u0, (float)u1, (float)v0, (float)v1))
+	{
+		hasTexture = true;
+		return true;
+	}
+#endif
+
+	const bool expandQuads = convertQuadsToTriangles;
+	ensureRawBufferCapacity(expandQuads ? 48 : 32);
+	hasTexture = true;
 
 	const int_t x0Bits = floatToRawIntBits((float)(x + xOffset));
 	const int_t x1Bits = floatToRawIntBits((float)(x1 + xOffset));
@@ -559,6 +683,17 @@ bool Tessellator::addAxisAlignedFaceWithUVFast(int_t side, tess_coord_t x, tess_
 bool Tessellator::addAxisAlignedUnitFaceWithUVFast(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,
 	tess_coord_t u0, tess_coord_t u1, tess_coord_t v0, tess_coord_t v1)
 {
+#if defined(DSI_PLATFORM)
+	if (tryAddAxisAlignedFaceFastPreconverted(side,
+			(float)(x + xOffset), (float)(x + (tess_coord_t)1.0f + xOffset),
+			(float)(y + yOffset), (float)(y + (tess_coord_t)1.0f + yOffset),
+			(float)(z + zOffset), (float)(z + (tess_coord_t)1.0f + zOffset),
+			(float)u0, (float)u1, (float)v0, (float)v1))
+	{
+		hasTexture = true;
+		return true;
+	}
+#endif
 	return addAxisAlignedUnitFaceWithPackedUVFast(side, x, y, z,
 		floatToRawIntBits((float)u0), floatToRawIntBits((float)u1),
 		floatToRawIntBits((float)v0), floatToRawIntBits((float)v1));

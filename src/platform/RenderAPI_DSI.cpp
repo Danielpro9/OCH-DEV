@@ -1878,6 +1878,32 @@ bool renderCaptureInterleaved(const RenderInterleavedMesh& mesh, RenderCapturedM
 //       for a prefix word this call site never needs. drawCapturedMeshFast()
 //       below mirrors that exact DMA call, not glCallList().
 //
+// Build-time counterpart to dsiRepackCapturedMeshStep()'s stage 0 below --
+// same conversion (kInvVertexScale/floattov16/floattot16, same texture-
+// residency gate), callable before a vertex is ever captured instead of
+// only after. Tessellator.cpp's fast axis-aligned face emitters use this
+// (via the dsi/DsiEarlyInit.h declaration, the usual cross-platform-code-
+// calls-a-DSi-only-free-function precedent this file already has several
+// of -- dsiTextureVramBytes() chief among them) so an eligible quad can be
+// written already-converted, skipping stage 0 -- and the one scheduler
+// call it still costs even when every per-vertex branch inside it is a
+// no-op -- entirely for that quad's vertices.
+bool dsiPackFastTerrainVertex(int terrainTextureId, float x, float y, float z, float u, float v,
+	std::int32_t outPosV16[3], std::int32_t outUvT16[2])
+{
+	const DsiTexture* terrainTex = textureSlot(terrainTextureId);
+	const bool texResident = terrainTex && terrainTex->allocated && terrainTex->width > 0 && terrainTex->height > 0;
+	if (!texResident)
+		return false;
+
+	outPosV16[0] = floattov16(x * kInvVertexScale);
+	outPosV16[1] = floattov16(y * kInvVertexScale);
+	outPosV16[2] = floattov16(z * kInvVertexScale);
+	outUvT16[0] = floattot16(u * static_cast<float>(terrainTex->width));
+	outUvT16[1] = floattot16(v * static_cast<float>(terrainTex->height));
+	return true;
+}
+
 // Fixed 5-word-per-vertex layout, one self-contained command header per
 // vertex (matching ClassiCube's DSTexturedVertex struct, NOT this file's own
 // emitColorIfChanged() run-length colour dedup in drawCapturedMeshFast()

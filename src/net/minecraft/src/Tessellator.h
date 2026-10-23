@@ -68,6 +68,17 @@ public:
 	bool addAxisAlignedUnitFaceWithPackedUVFast(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,
 		int_t u0Bits, int_t u1Bits, int_t v0Bits, int_t v1Bits);
 #endif
+#if defined(DSI_PLATFORM)
+	// Companion to the fast-path emitters above: captures whichever of this
+	// batch's vertices were written already-converted to the DS GPU's v16/t16
+	// fixed-point format (see dsiPackFastTerrainVertex(), RenderAPI_DSI.cpp)
+	// as their OWN RenderCapturedMesh, separate from capture()'s normal
+	// float-format output. Returns false (out left untouched) if none of this
+	// batch's vertices qualified -- see addAxisAlignedUnitFaceWithPackedUVFast()'s
+	// own comment (Tessellator.cpp) for when that happens (chiefly: the
+	// terrain texture was not resident yet at build time).
+	bool captureFastPreconverted(RenderCapturedMesh &out);
+#endif
 	void addVertex(tess_coord_t x, tess_coord_t y, tess_coord_t z);
 	void setColorOpaque_I(int color);
 	void setColorRGBA_I(int color, int alpha);
@@ -97,9 +108,37 @@ public:
 private:
 	void reset();
 	void ensureRawBufferCapacity(int_t additionalInts);
+#if defined(DSI_PLATFORM)
+	// Shared by addAxisAlignedFaceWithUVFast() and
+	// addAxisAlignedUnitFaceWithUVFast(): tries to write this face's 4
+	// vertices directly into fastPreconvertedBuffer, already converted to
+	// v16/t16 (see dsiPackFastTerrainVertex(), dsi/DsiEarlyInit.h), instead
+	// of the float format capture()'s normal output still uses. Returns
+	// false (buffer untouched) if the terrain texture is not resident yet,
+	// or if this batch's state does not match the fast path's own
+	// eligibility checks -- the caller falls back to its existing float
+	// emission in that case, unchanged.
+	bool tryAddAxisAlignedFaceFastPreconverted(int_t side,
+		float x0, float x1, float y0, float y1, float z0, float z1,
+		float u0, float u1, float v0, float v1);
+#endif
 
 	int_t* rawBuffer;
 	int_t bufferSize;
+#if defined(DSI_PLATFORM)
+	// Parallel output stream for captureFastPreconverted(): vertices the fast
+	// axis-aligned face emitters above wrote directly in the DS GPU's v16/t16
+	// fixed-point format (position+texcoord already converted, same stride/
+	// layout writeFastTerrainVertex() always uses), kept apart from rawBuffer
+	// because capture()'s normal output is still float and the two cannot
+	// share one RenderCapturedMesh (positionIsV16/texCoordIsT16 are whole-mesh
+	// flags). std::vector, not a manually-grown int_t* like rawBuffer: this
+	// path is DSi-only and far colder than the main per-vertex hot path, so
+	// automatic growth is one less manual-capacity class to get wrong for a
+	// stream that did not exist before.
+	std::vector<int_t> fastPreconvertedBuffer;
+	int_t fastPreconvertedVertexCount = 0;
+#endif
 
 	int_t vertexCount;
 	tess_coord_t textureU;

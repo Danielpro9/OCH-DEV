@@ -2,6 +2,7 @@
 #ifdef DSI_PLATFORM
 
 #include <cstddef>
+#include <cstdint>
 #include <nds/ndstypes.h>
 
 // Brings up video (top screen 3D via the libnds GL wrapper, bottom screen flat
@@ -123,6 +124,27 @@ std::size_t dsiTextureVramBytes(int name);
 // which would mean the same already-loaded chunk(s) are being rebuilt over
 // and over rather than replayed cheaply, instead of guessing at the cause.
 unsigned int dsiGetTotalRendererRebuilds();
+
+// Converts one terrain vertex's position+texcoord to the DS GPU's native
+// v16/t16 fixed-point format, the exact same conversion
+// dsiRepackCapturedMeshStep()'s stage 0 (RenderAPI_DSI.cpp) performs on a
+// captured mesh -- just usable at BUILD time, before capture, instead of
+// only afterward. Tessellator.cpp's fast axis-aligned face emitters call
+// this so an eligible quad can skip stage 0 (and the one extra scheduler
+// call it costs just to walk an already-converted mesh doing nothing --
+// see dsiRepackStageFast's own comment, WorldRenderer.h) entirely, going
+// straight to stage 1 (FIFO compile) the first time it is ever repacked.
+//
+// Returns false (outPosV16/outUvT16 left untouched; caller must fall back
+// to the ordinary float path) when terrainTextureId is not resident yet --
+// the one case dsiRepackCapturedMeshStep()'s own stage 0 also falls back
+// on (texCoordIsT16 stays false, texture-not-ready retry). That case is
+// rare past the first few seconds of a world (terrain.png loads once and
+// stays resident -- confirmed from real-hardware debug.log texture-churn
+// evidence this session, unlike mob textures, which do evict/reload), but
+// always possible, so this is never assumed to succeed.
+bool dsiPackFastTerrainVertex(int terrainTextureId, float x, float y, float z, float u, float v,
+	std::int32_t outPosV16[3], std::int32_t outUvT16[2]);
 
 // Cumulative count of every time WorldRenderer::markDirty() discarded an
 // ACTIVE build's progress (WorldRenderer.cpp's DSI branch: dsiBuildActive

@@ -234,6 +234,8 @@ void WorldRenderer::dsiResetBuildState()
 	{
 		std::vector<int_t>().swap(dsiBuildRawBuffer[p]);
 		dsiBuildVertexCount[p] = 0;
+		std::vector<int_t>().swap(dsiBuildRawBufferFast[p]);
+		dsiBuildVertexCountFast[p] = 0;
 		dsiBuildHasTexture[p] = false;
 		dsiBuildHasColor[p] = false;
 		dsiBuildHasBrightness[p] = false;
@@ -247,6 +249,10 @@ void WorldRenderer::dsiResetBuildState()
 		dsiRepackStage[p] = 0;
 		dsiRepackCursor[p] = 0;
 		dsiRepackRetryCount[p] = 0;
+		renderStaticMeshDestroy(dsiStagingMeshFast[p]);
+		dsiRepackStageFast[p] = 0;
+		dsiRepackCursorFast[p] = 0;
+		dsiRepackRetryCountFast[p] = 0;
 	}
 }
 
@@ -759,6 +765,22 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			dsiBuildHasColor[dsiBuildPass] |= stepMesh.hasColor;
 			dsiBuildHasBrightness[dsiBuildPass] |= stepMesh.hasBrightness;
 		}
+		// Terrain-fast-path quads this step's blocks emitted already-converted
+		// to v16/t16 (Tessellator::addAxisAlignedUnitFaceWithUVFast() and
+		// friends, when the terrain texture was resident -- see
+		// dsiPackFastTerrainVertex()) -- a separate stream from stepMesh
+		// above, accumulated into its own buffer so it can publish as its
+		// own mesh that skips dsiRepackCapturedMeshStep()'s stage 0 entirely.
+		// See dsiLiveMeshFast's own comment (WorldRenderer.h) for why this
+		// cannot just be merged into stepMesh/dsiBuildRawBuffer instead.
+		static RenderCapturedMesh stepMeshFast;
+		stepMeshFast.clear();
+		if (tessellator->captureFastPreconverted(stepMeshFast))
+		{
+			dsiBuildRawBufferFast[dsiBuildPass].insert(dsiBuildRawBufferFast[dsiBuildPass].end(),
+				stepMeshFast.raw.begin(), stepMeshFast.raw.end());
+			dsiBuildVertexCountFast[dsiBuildPass] += stepMeshFast.vertexCount;
+		}
 		tessellator->setTranslationD(0.0, 0.0, 0.0);
 		dsiBuildChunkLit |= Chunk::isLit;
 		dsiStepDidWork |= processed > 0;
@@ -801,7 +823,45 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			renderStaticMeshDestroy(dsiStagingMesh[dsiBuildPass]);
 		}
 
+		// Same publish step for the fast-preconverted stream, but assigned
+		// directly instead of through renderStaticMeshCompile()/
+		// renderCaptureInterleaved(): those assume float input and would not
+		// know to set positionIsV16/texCoordIsT16, which this stream already
+		// has. dsiRepackStageFast starts at 1 (not 0, dsiRepackStage's own
+		// starting value): stage 0 would have nothing to convert here, so
+		// skip straight to stage 1 (FIFO compile) the first time this mesh
+		// is ever repacked -- the one scheduler call stage 0 would otherwise
+		// still cost just walking an all-no-op loop and yielding.
+		if (dsiBuildVertexCountFast[dsiBuildPass] > 0 && !dsiBuildRawBufferFast[dsiBuildPass].empty())
+		{
+			RenderCapturedMesh &fastMesh = dsiStagingMeshFast[dsiBuildPass].captured;
+			fastMesh.clear();
+			fastMesh.raw = std::move(dsiBuildRawBufferFast[dsiBuildPass]);
+			fastMesh.vertexCount = dsiBuildVertexCountFast[dsiBuildPass];
+			fastMesh.stride = 32;
+			fastMesh.primitive = RenderPrimitive::Quads;
+			fastMesh.hasTexture = true;
+			fastMesh.texCoordOffset = 12;
+			fastMesh.hasColor = true;
+			fastMesh.colorOffset = 20;
+			fastMesh.hasBrightness = true;
+			fastMesh.brightnessOffset = 28;
+			fastMesh.positionIsV16 = true;
+			fastMesh.texCoordIsT16 = true;
+			dsiRepackStageFast[dsiBuildPass] = 1;
+			dsiRepackCursorFast[dsiBuildPass] = 0;
+			dsiRepackRetryCountFast[dsiBuildPass] = 0;
+		}
+		else
+		{
+			renderStaticMeshDestroy(dsiStagingMeshFast[dsiBuildPass]);
+			dsiRepackStageFast[dsiBuildPass] = 2;
+			dsiRepackCursorFast[dsiBuildPass] = 0;
+		}
+
 		std::vector<int_t>().swap(dsiBuildRawBuffer[dsiBuildPass]);
+		std::vector<int_t>().swap(dsiBuildRawBufferFast[dsiBuildPass]);
+		dsiBuildVertexCountFast[dsiBuildPass] = 0;
 		dsiBuildPass++;
 		dsiBuildCursor = 0;
 		if (processed >= blockBudget)
@@ -862,6 +922,19 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStage[p], dsiRepackCursor[p], dsiRepackRetryCount[p]))
 			return false;
 	}
+	for (int p = 0; p < 2; ++p)
+	{
+		if (dsiRepackStageFast[p] >= 2)
+			continue;
+		// Same budgeted call as above, for dsiStagingMeshFast[p]. Starts at
+		// stage 1 (see the publish block's own comment), so this is almost
+		// always just the FIFO-compile pass -- stage 0 was already done at
+		// build time (dsiPackFastTerrainVertex()), not deferred to here.
+		dsiStepDidWork = true;
+		if (!dsiRepackCapturedMeshStep(dsiStagingMeshFast[p].captured, ConnectedTextures::getTerrainTextureId(),
+				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStageFast[p], dsiRepackCursorFast[p], dsiRepackRetryCountFast[p]))
+			return false;
+	}
 
 	// Linear scans instead of hash sets -- see the PS2/Wii build paths in
 	// net/minecraft/src/WorldRenderer.cpp for why (small lists, called rarely
@@ -885,10 +958,19 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	{
 		std::swap(dsiLiveMesh[p], dsiStagingMesh[p]);
 		renderStaticMeshDestroy(dsiStagingMesh[p]);
+		std::swap(dsiLiveMeshFast[p], dsiStagingMeshFast[p]);
+		renderStaticMeshDestroy(dsiStagingMeshFast[p]);
 		extraTextureMeshes[p].swap(dsiBuildExtraTextureMeshes[p]);
 		dsiBuildExtraTextureMeshes[p].clear();
+		// dsiBuildVertexCountFast[p] > 0 matters here: a section built
+		// entirely of fast-path-eligible full-cube faces (common for plain
+		// stone/ore sections with no decorations) has dsiBuildVertexCount[p]
+		// == 0 -- all of its geometry lives in dsiLiveMeshFast instead --
+		// and would otherwise be wrongly marked skip-this-pass, the same
+		// empty-looking-but-not-empty gap dsiBuildDrew exists to avoid for
+		// the ordinary mesh.
 		_skipRenderPass[p] = !(dsiBuildDrew[p] &&
-			(dsiBuildVertexCount[p] > 0 || !extraTextureMeshes[p].empty()));
+			(dsiBuildVertexCount[p] > 0 || dsiBuildVertexCountFast[p] > 0 || !extraTextureMeshes[p].empty()));
 	}
 	tileEntityRenderers = dsiBuildTileEntityRenderers;
 	const bool dirtyDuringBuild = dsiBuildDirtyDuringBuild;
@@ -932,7 +1014,12 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 
 	renderPushMatrix();
 	dsiRenderTranslateInt(posXClip, posYClip, posZClip);
-	const bool drew = renderStaticMeshDraw(dsiLiveMesh[pass]);
+	bool drew = renderStaticMeshDraw(dsiLiveMesh[pass]);
+	// Second mesh, same section-local transform: terrain-fast-path quads
+	// that were already v16/t16-converted at build time -- see
+	// dsiLiveMeshFast's own comment (WorldRenderer.h). A section built
+	// entirely from the fast path (common underground) draws only this one.
+	drew = renderStaticMeshDraw(dsiLiveMeshFast[pass]) || drew;
 	renderPopMatrix();
 	return drew;
 }

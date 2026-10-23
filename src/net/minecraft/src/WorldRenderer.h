@@ -369,6 +369,26 @@ private:
 	RenderStaticMesh dsiLiveMesh[2];
 	RenderStaticMesh dsiStagingMesh[2];
 
+	// Second, parallel mesh per pass for terrain-fast-path quads
+	// (Tessellator::addAxisAlignedUnitFaceWithUVFast() and friends) that were
+	// already resident-texture-checked and converted to the DS GPU's v16/t16
+	// fixed-point format at BUILD time (Tessellator::captureFastPreconverted(),
+	// RenderAPI_DSI.cpp's dsiPackFastTerrainVertex()) instead of staying in
+	// float form for a later repack pass to convert. Kept separate from
+	// dsiLiveMesh/dsiStagingMesh rather than merged into them because
+	// positionIsV16/texCoordIsT16 are whole-mesh flags: a section's ordinary
+	// per-block/decoration geometry (crossed grass, AO-enabled faces, a
+	// non-resident-texture fallback, ...) still needs the float path and the
+	// full repack, so it cannot share one buffer with content that is
+	// unconditionally already-converted. Drawn as an extra pass right after
+	// the normal mesh in drawCapturedTerrain(), under the same section-local
+	// transform. See dsiRepackStageFast's own comment for why this mesh
+	// starts repack at stage 1, not 0.
+	RenderStaticMesh dsiLiveMeshFast[2];
+	RenderStaticMesh dsiStagingMeshFast[2];
+	std::vector<int_t> dsiBuildRawBufferFast[2];
+	int_t dsiBuildVertexCountFast[2];
+
 	std::vector<int_t> dsiBuildRawBuffer[2];
 	std::vector<TessellatorTextureMesh> dsiBuildExtraTextureMeshes[2];
 	int_t dsiBuildVertexCount[2];
@@ -412,6 +432,19 @@ private:
 	// for its texture to become resident -- see dsiRepackCapturedMeshStep()'s
 	// own comment for why this is bounded rather than retried forever.
 	int dsiRepackRetryCount[2];
+
+	// Repack state for dsiStagingMeshFast/dsiLiveMeshFast, same meaning as
+	// the three above but started at stage 1 (FIFO compile), never 0: its
+	// mesh is published with positionIsV16/texCoordIsT16 already true, so
+	// stage 0 (the float->fixed conversion dsiRepackCapturedMeshStep()'s
+	// stage-0 loop performs) has nothing left to do for it -- skipping
+	// straight to stage 1 saves the one scheduler call that stage 0 would
+	// otherwise still cost just walking an all-no-op loop and yielding. 2
+	// (not 0) is the correct resting state for an empty-this-build fast
+	// mesh, same reasoning dsiRepackStage's own mesh.empty() check uses.
+	int dsiRepackStageFast[2];
+	int dsiRepackCursorFast[2];
+	int dsiRepackRetryCountFast[2];
 
 	void dsiResetBuildState();
 	void dsiBeginBuildState();
