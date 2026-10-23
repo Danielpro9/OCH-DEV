@@ -177,6 +177,22 @@ unsigned long dsiGetTotalDecorCulled();
 void dsiRecordGreedyFarSection();
 unsigned long dsiGetTotalGreedyFarSections();
 
+// Cumulative count of WorldRenderer::markDirtyFromLighting() calls on a DSi
+// renderer -- every time a light-level change (not a block edit, not a
+// chunk-population pass) asks a section to rebuild, whether that coalesces
+// into an already-active build (dsiBuildDirtyDuringBuild) or starts a fresh
+// one. Surfaced on Minecraft.cpp's memtrend line as lightingDirty=, next to
+// rebuilds=: this engine has no partial/incremental re-tessellation (see
+// World::updatingLighting()'s own comment, World.cpp) -- any rebuild this
+// counter attributes to lighting pays the SAME full per-block walk as one
+// from a real edit, even though only vertex brightness actually needs to
+// change. Exists to measure how much of rebuilds='s climb is lighting-
+// driven before investing in a cheaper relight-only path: if lightingDirty
+// tracks rebuilds closely, that investment is worth it; if edits/streaming
+// dominate instead, it would not move much.
+void dsiRecordLightingDirtyMark();
+unsigned long dsiGetTotalLightingDirtyMarks();
+
 // Per-section translate for the terrain draw hot path (WorldRendererDsi.cpp's
 // drawCapturedTerrain()/renderExtraTerrainMeshes(), called once per visible
 // section per pass, every frame). x/y/z are always whole block coordinates
