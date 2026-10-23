@@ -853,6 +853,36 @@ void ChunkProvider::serviceFrameGeneration()
 		static_cast<long_t>(PLATFORM_GENERATION_FRAME_BUDGET_US) * 1000LL, publishedChunk);
 }
 
+#if PLATFORM_DSI
+void ChunkProvider::serviceWarmupGeneration()
+{
+	// Deliberately does NOT share serviceFrameGeneration()'s s_lastGenerationStepMs
+	// gate. That gate assumes calls arrive roughly once per rendered frame
+	// (~16-33ms apart); Minecraft.cpp's changeWorld() warmup loop instead
+	// calls this once per iteration of a tight spin with no frame pacing at
+	// all, so the gate's 50ms floor -- backed by System::currentTimeMillis(),
+	// which java/System.cpp's own comment already documents as DSi hardware-
+	// tick-backed and capable of sitting "stuck for a stretch of real time
+	// and then jumping" -- does not degrade gracefully to "roughly one step
+	// per 50ms" here the way it does for a real frame cadence. It degrades to
+	// however long the clock happens to sit stuck, with the spin loop burning
+	// the warmup deadline doing nothing in between. Real-hardware regression
+	// this caused: sharing the gate with the warmup loop dropped a 2500ms-
+	// deadline debug.log's "built 0/18 sections" + a 6.97s catch-up runTick to
+	// an 8000ms-deadline log's "built 3/18 sections" + a 14.47s catch-up
+	// runTick -- worse on both counts despite the longer deadline, because
+	// the loop could no longer spend its allotted time on steps as fast as
+	// each one completed. This twin restores that: same per-call step/time
+	// ceiling as serviceFrameGeneration() (a single atomic step already
+	// exceeds either), just without an extra real-time floor on top.
+	if (PLATFORM_GENERATION_STEPS_PER_FRAME <= 0)
+		return;
+	bool publishedChunk = false;
+	drainPendingGeneration(PLATFORM_GENERATION_STEPS_PER_FRAME,
+		static_cast<long_t>(PLATFORM_GENERATION_FRAME_BUDGET_US) * 1000LL, publishedChunk);
+}
+#endif
+
 bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bool &publishedChunk)
 {
 	// publishedChunk reports the subset of the work below that actually adds a

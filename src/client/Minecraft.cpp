@@ -2719,7 +2719,21 @@ void Minecraft::changeWorld(World *world, const std::string &s, EntityPlayerSP *
             // fresh world's spawn chunks actually finish generating during
             // the loading screen instead of stalling gameplay for it.
             if (warmupChunkProvider != nullptr && !meshesReady)
+#if PLATFORM_DSI
+                // serviceFrameGeneration() now carries a real-time gate meant
+                // for its once-per-rendered-frame call site (EntityRenderer's
+                // camera/render setup) -- see that gate's own comment. This
+                // loop calls it from a tight, unpaced spin instead, where
+                // the gate's clock (System::currentTimeMillis(), DSi hardware-
+                // tick-backed and documented in java/System.cpp as able to
+                // sit stuck and then jump) does not degrade to "roughly one
+                // step per 50ms" the way it does for an actual frame cadence.
+                // serviceWarmupGeneration() is the same drain without that
+                // gate -- see its own comment for the regression this avoids.
+                warmupChunkProvider->serviceWarmupGeneration();
+#else
                 warmupChunkProvider->serviceFrameGeneration();
+#endif
 #endif
 
             const long_t now = System::currentTimeMillis();

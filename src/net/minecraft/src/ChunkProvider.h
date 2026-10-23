@@ -58,6 +58,16 @@ public:
 	// same per-slice budget streams a chunk in a fraction of the wall time.
 	// Called by EntityRenderer::renderWorld. See PLATFORM_GENERATION_STEPS_PER_FRAME.
 	void serviceFrameGeneration();
+#if PLATFORM_DSI
+	// Warmup-only twin of serviceFrameGeneration() that skips its real-time
+	// gate. See the gate's own comment in ChunkProvider.cpp for why: that
+	// gate assumes a smoothly-advancing millisecond clock to avoid stacking
+	// two atomic generation steps into one rendered frame during ordinary
+	// gameplay, but Minecraft.cpp's changeWorld() warmup loop is a tight
+	// spin with no frame pacing of its own -- its only job is to grind
+	// through as many steps as the deadline allows. Called from that loop.
+	void serviceWarmupGeneration();
+#endif
 #endif
 
 	bool    chunkExists(int_t i, int_t j) override;
