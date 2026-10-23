@@ -779,6 +779,17 @@ void WorldRenderer::setDontDraw()
 	renderStaticMeshDestroy(dsiLiveMesh[1]);
 	renderStaticMeshDestroy(dsiLiveMeshFast[0]);
 	renderStaticMeshDestroy(dsiLiveMeshFast[1]);
+	// Abandon any in-flight dsiRetryStuckLiveMesh() retry too: it is working
+	// from a copy of THIS section's old mesh, and this renderer is about to
+	// represent a different position (or go dormant) entirely. Left running,
+	// it would finish later and overwrite the next section's live mesh with
+	// this one's stale geometry -- wrong terrain drawn at the wrong place,
+	// not just a missed optimization.
+	for (int_t p = 0; p < 2; ++p)
+	{
+		dsiLiveRetryState[p].stage = 2;
+		dsiLiveRetryState[p].staging.captured.clear();
+	}
 	dsiResetBuildState();
 #endif
 	isInFrustum = false;

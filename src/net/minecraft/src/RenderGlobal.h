@@ -116,6 +116,17 @@ private:
 	// renderColor4f right before renderStaticMeshDraw, same precedent as
 	// skyMesh2's renderColor3f above its own renderStaticMeshDraw call).
 	void buildCloudMesh();
+	// Gives a few renderers at a time (kSweepBatch, local to this call) a
+	// bounded second chance at texcoord conversion if dsiRepackCapturedMeshStep()
+	// already gave up on their published mesh -- see
+	// WorldRenderer::dsiRetryStuckLiveMesh()'s own comment for the real-
+	// hardware evidence this is for (a section stuck on the slow float path
+	// forever once DSI_MESH_REPACK_MAX_RETRIES is exhausted, since nothing
+	// else ever revisits an already-published dsiLiveMesh). Cycles through
+	// sortedWorldRenderers a handful at a time via dsiStuckRetrySweepIndex
+	// so the whole set is eventually covered without adding a per-renderer
+	// check to every renderer's every frame.
+	void dsiSweepStuckTerrainRetries();
 #endif
 	void markRenderersForNewPosition(int_t i, int_t j, int_t k);
 #if PLATFORM_CENTER_VERTICAL_RENDERERS
@@ -203,6 +214,13 @@ private:
 	// qualified for the original no-normal compiled format -- it just never
 	// had anything call the repack for it.
 	DsiMeshRepackState cloudMeshRepack;
+	// Round-robin position into sortedWorldRenderers for
+	// dsiSweepStuckTerrainRetries(). Index-based, not a WorldRenderer*,
+	// since sortedWorldRenderers is re-sorted by priority every call to
+	// updateRenderers() -- an index just means "whichever renderer sits
+	// here now" and self-corrects next sweep if that changes; a raw
+	// pointer held across frames would not.
+	int_t dsiStuckRetrySweepIndex = 0;
 #endif
 #else
 	int_t starGLCallList = 0;

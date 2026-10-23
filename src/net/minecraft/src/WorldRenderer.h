@@ -8,6 +8,9 @@
 #include "platform/RenderTerrainAPI.h"
 #include "platform/PlatformConfig.h"
 #include "Tessellator.h"
+#ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiCapturedMeshRepack.h"
+#endif
 
 class World;
 class TileEntity;
@@ -67,6 +70,13 @@ public:
 	// and Wii. Returns false (and draws nothing) when the section is out of
 	// frustum, was never built, or this pass has no geometry.
 	bool drawCapturedTerrain(int_t pass);
+	// Called a few renderers at a time by RenderGlobal's periodic sweep
+	// (dsiSweepStuckTerrainRetries()), not every renderer every frame --
+	// see dsiLiveRetryState's own comment (below, private section) for why
+	// this exists and why it is safe to call on a section whose mesh is
+	// being drawn every frame. A cheap no-op on a renderer with nothing
+	// stuck to retry.
+	void dsiRetryStuckLiveMesh();
 #endif
 #if defined(WII_PLATFORM) || defined(PS2_PLATFORM) || defined(DSI_PLATFORM) || PLATFORM_PC_LEGACY
 	bool isTerrainBuildInProgress() const;
@@ -445,6 +455,30 @@ private:
 	int dsiRepackStageFast[2];
 	int dsiRepackCursorFast[2];
 	int dsiRepackRetryCountFast[2];
+
+	// dsiRepackCapturedMeshStep() gives up on a mesh's texcoord conversion
+	// after DSI_MESH_REPACK_MAX_RETRIES failed attempts (texture still not
+	// resident), leaving positionIsV16 true but texCoordIsT16 permanently
+	// false -- that mesh then replays via the slow float path forever,
+	// since nothing else ever revisits an already-published dsiLiveMesh.
+	// Real-hardware evidence this actually happens and matters: a debug.log
+	// left running idle for a very long time (no new rebuilds at all) still
+	// showed a fixed, never-draining 280 slow replays / 235,920 vertices
+	// every 20-frame window and a pinned 74ms "opaque" cost, confirming a
+	// handful of sections get stuck this way (most likely during the
+	// initial load burst's texture-residency contention) and simply never
+	// get a second chance while nothing else rebuilds them.
+	//
+	// dsiRetryStuckLiveMesh() (RenderGlobal's periodic sweep calls this a
+	// few renderers at a time, not every renderer every frame) gives a
+	// stuck dsiLiveMesh[p] a bounded second attempt WITHOUT the "never
+	// draws a partially-repacked mesh" rule's own hazard: it repacks a
+	// hidden copy (dsiLiveRetryState[p].staging), exactly like
+	// dsiBuildRendererStep() already does for a fresh build's dsiStagingMesh,
+	// and only overwrites dsiLiveMesh[p] once that copy's own repack fully
+	// finishes (success or gives up again) -- dsiLiveMesh[p] itself is
+	// never touched while a frame could still be drawing it.
+	DsiMeshRepackState dsiLiveRetryState[2];
 
 	void dsiResetBuildState();
 	void dsiBeginBuildState();

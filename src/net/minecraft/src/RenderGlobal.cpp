@@ -2005,6 +2005,35 @@ void RenderGlobal::buildCloudMesh()
 	// treats an empty mesh as trivially done, so this just no-ops.
 	dsiAdvanceMeshRepack(cloudMeshRepack, cloudMesh, true);
 }
+
+void RenderGlobal::dsiSweepStuckTerrainRetries()
+{
+	const int_t totalRenderers = renderChunksWide * renderChunksTall * renderChunksDeep;
+	if (sortedWorldRenderers == nullptr || totalRenderers <= 0)
+		return;
+
+	// 8 renderers/call -- same "small, bounded, not a guess pulled from
+	// nothing" first-estimate convention as every other per-call cap this
+	// fork uses, sized against this platform's own up-to-18-section
+	// universe (PLATFORM_VISIBLE_CHUNK_RADIUS/PLATFORM_VERTICAL_CHUNK_COUNT):
+	// the whole set is covered every 2-3 calls (every 2-3 frames) rather
+	// than needing dozens of frames to even reach a stuck one. The actual
+	// per-call cost is bounded separately and far more tightly by
+	// dsiRetryStuckLiveMesh()'s own DSI_MESH_REPACK_VERTICES_PER_STEP call
+	// budget -- this number only limits how many renderers get CHECKED
+	// (a cheap flag read apiece) for being stuck in the first place.
+	constexpr int_t kSweepBatch = 8;
+	const int_t checkCount = std::min(totalRenderers, kSweepBatch);
+	for (int_t i = 0; i < checkCount; ++i)
+	{
+		if (dsiStuckRetrySweepIndex >= totalRenderers)
+			dsiStuckRetrySweepIndex = 0;
+		WorldRenderer *renderer = sortedWorldRenderers[dsiStuckRetrySweepIndex];
+		++dsiStuckRetrySweepIndex;
+		if (renderer != nullptr)
+			renderer->dsiRetryStuckLiveMesh();
+	}
+}
 #endif
 
 void RenderGlobal::renderClouds(float f)
@@ -2392,6 +2421,15 @@ long ps2UpdateNoSlotBreaks = 0;
 
 bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 {
+#ifdef DSI_PLATFORM
+	// Runs every call regardless of whether anything below needs updating:
+	// the sections this looks for are, by definition, ones nothing else
+	// will ever touch again on its own (already published, needsUpdate
+	// false) -- the early return just below for an empty
+	// worldRenderersToUpdate is exactly the idle case this most needs to
+	// keep running through.
+	dsiSweepStuckTerrainRetries();
+#endif
 #if PLATFORM_PS2
 	const bool ps2MeshPressure = trimPs2MeshCache(entityliving);
 #endif

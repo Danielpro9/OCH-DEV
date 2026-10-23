@@ -966,6 +966,14 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		renderStaticMeshDestroy(dsiStagingMesh[p]);
 		std::swap(dsiLiveMeshFast[p], dsiStagingMeshFast[p]);
 		renderStaticMeshDestroy(dsiStagingMeshFast[p]);
+		// A fresh build just replaced this pass's live mesh outright. Any
+		// dsiRetryStuckLiveMesh() retry still in flight for it was working
+		// from the OLD mesh (copied before this rebuild started) -- left
+		// alone, it would finish later and stomp this brand-new mesh with
+		// its stale copy. The new mesh just came straight off the normal
+		// build pipeline, so it has nothing to retry; abandon it outright.
+		dsiLiveRetryState[p].stage = 2;
+		dsiLiveRetryState[p].staging.captured.clear();
 		extraTextureMeshes[p].swap(dsiBuildExtraTextureMeshes[p]);
 		dsiBuildExtraTextureMeshes[p].clear();
 		// dsiBuildVertexCountFast[p] > 0 matters here: a section built
@@ -1028,6 +1036,47 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	drew = renderStaticMeshDraw(dsiLiveMeshFast[pass]) || drew;
 	renderPopMatrix();
 	return drew;
+}
+
+void WorldRenderer::dsiRetryStuckLiveMesh()
+{
+	for (int p = 0; p < 2; ++p)
+	{
+		DsiMeshRepackState &retry = dsiLiveRetryState[p];
+		if (retry.stage >= 2)
+		{
+			// Not already mid-retry: only start one if this pass's
+			// published mesh actually gave up on texcoord conversion (see
+			// this field's own comment, WorldRenderer.h). Checked on
+			// dsiLiveMesh directly -- cheap, just reading flags already set.
+			RenderCapturedMesh &live = dsiLiveMesh[p].captured;
+			if (!live.hasTexture || live.texCoordIsT16 || live.empty())
+				continue;
+			retry.staging.captured = live;
+			retry.stage = 0;
+			retry.cursor = 0;
+			retry.retryCount = 0;
+		}
+		// Not dsiAdvanceMeshRepack(): that helper's vertexBudget=0 ("whole
+		// mesh in one call") is only safe for the few-dozen-vertex meshes
+		// it was built for (HUD/entities), not a terrain section that can
+		// hold thousands -- same budgeted call dsiBuildRendererStep() uses,
+		// and dsiGetBoundTexture() would read whatever happens to be bound
+		// at this arbitrary point in the frame instead of terrain.png
+		// specifically.
+		if (dsiRepackCapturedMeshStep(retry.staging.captured, ConnectedTextures::getTerrainTextureId(),
+				DSI_MESH_REPACK_VERTICES_PER_STEP, retry.stage, retry.cursor, retry.retryCount))
+		{
+			// Finished, one way or the other. Publish only if this attempt
+			// actually got texcoord conversion to stick -- if it gave up
+			// again (texture still not resident), leave dsiLiveMesh alone,
+			// still correctly drawable via its existing slow-path fallback,
+			// and try again on a later sweep pass.
+			if (retry.staging.captured.texCoordIsT16)
+				dsiLiveMesh[p].captured = retry.staging.captured;
+			retry.staging.captured.clear();
+		}
+	}
 }
 
 #endif // DSI_PLATFORM
