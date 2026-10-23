@@ -7,22 +7,27 @@
 // neutral names rather than branching on Wii/PS2 directly.
 #if PLATFORM_PS2 || PLATFORM_DSI
 #  define PLATFORM_LOAD_TERRAIN_MIN_MS             PS2_LOAD_TERRAIN_MIN_MS
-// DSi gets its own value inline, NOT via a dsi/tuning/*.h #undef+#define
-// override: this file is included (platform/PlatformTuning.h) AFTER
-// platform/tuning/PlatformDsiTuning.h, which is where those overrides run --
-// so a plain #define here, unconditionally reached for both PS2 and DSI,
-// silently wins over whatever an earlier DSi override already set, with no
-// warning. Real-hardware confirmation of exactly that: a dsi/tuning/
-// DsiWorldTuning.h override of this same macro to 8000 (chasing a 6.97s
-// world-entry stall this value's own too-short 2500 default was a root
-// cause of) had zero effect -- the next debug.log still reported "warmup
-// capped: built 0/18 sections in 2500ms" verbatim, proving the earlier
-// override never survived to here. PLATFORM_DSI is always defined 0 or 1
-// (PlatformConfig.h), so branching on it directly in the value expression,
-// same pattern PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME's own PC_LEGACY
-// ternary already uses below in this file's family, is the fix that
-// actually survives -- not a file this one is included after.
-#  define PLATFORM_LOAD_TERRAIN_WARMUP_MS          (PLATFORM_DSI ? 8000 : PS2_LOAD_TERRAIN_WARMUP_MS)
+// DSi briefly got its own value here (8000, up from PS2's 2500) via this same
+// ternary -- raising it DID finally take effect (a dsi/tuning/*.h #undef+
+// #define override of this macro never had, see the include-order note this
+// paragraph replaces: PlatformDsiTuning.h runs before this file, so a plain
+// #define reached here for both PS2 and DSI always wins). But three
+// real-hardware debug.log comparisons at 8000 all told the same story: the
+// warmup window itself got more productive (0/18 -> 3/18 -> 11/18 sections
+// built), yet the catch-up runTick immediately after "warmup capped" did NOT
+// shrink to match -- 6.97s (at 2500, 0/18) -> 14.47s (at 8000, 3/18) ->
+// 12.97s (at 8000, 11/18). Total time-to-playable (warmup + catch-up) went
+// from ~9.5s to ~21-22s: roughly DOUBLE, not better, confirming the catch-up
+// cost is dominated by something that does not scale down with less
+// remaining backlog (first-time texture loads/VRAM setup for the transition
+// out of the loading screen are the leading suspect, still unconfirmed) --
+// spending more real time in a longer warmup does not buy back that fixed
+// cost, it just adds its own wait on top. Reverted to PS2's plain 2500 for
+// both platforms: the shortest warmup measured is also the shortest total
+// wait measured. If this is revisited, profile the catch-up tick itself
+// (nothing within it is currently instrumented) before raising this again --
+// raising the deadline alone has now made total wait worse twice in a row.
+#  define PLATFORM_LOAD_TERRAIN_WARMUP_MS          PS2_LOAD_TERRAIN_WARMUP_MS
 #  define PLATFORM_PRELOAD_LIGHTING_STEPS          4
 #  define PLATFORM_UNLOAD_AFTER_PRELOAD             0
 #  define PLATFORM_DEFER_PORTAL_TRANSITION          0

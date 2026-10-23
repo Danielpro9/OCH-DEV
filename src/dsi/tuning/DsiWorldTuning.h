@@ -876,8 +876,25 @@
 // ceiling (not this count) is the real per-frame cost safety net, so widening
 // how many candidates get CONSIDERED cannot by itself raise per-frame cost,
 // only let more of them actually compete for the call budget below.
+//
+// REVERTED: that reasoning missed the actual mechanism. PLATFORM_CHUNK_
+// BUILD_BUDGET_MS bounds how much the scheduler spends per frame, but it does
+// NOT bound how many DISTINCT sections that time gets spread across -- widening
+// the candidate pool (and the call cap below) just means more sections start
+// competing for the same fixed 3ms, so each one gets a smaller share and takes
+// LONGER to finish, growing the "currently mid-repack" population instead of
+// draining it. Real-hardware confirmation, same debug.log comparison
+// methodology as every other knob here: the very next log, with 128/48 in
+// place, showed meshreplay's slow-path vertex count averaging 88,446/window
+// (peak 213,396) versus the PRIOR build's (64/24) 67,110 average (peak
+// 141,280) -- roughly 30-50% WORSE, not better, and the user's own real-time
+// impression matched ("el rendimiento está peor que antes"). Reverted to 64:
+// admission should not outrun the wall-clock budget that actually gates
+// progress. The real lever for draining this backlog, if it needs revisiting
+// again, is PLATFORM_CHUNK_BUILD_BUDGET_MS itself (raising the clock), not
+// how many candidates are allowed to queue behind it.
 #undef  PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME
-#define PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME 128
+#define PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME 64
 
 // Follow-up to the dsiStepDidWork fix above (WorldRendererDsi.cpp's repack-
 // loop comment): that fix was necessary -- repack-only calls now correctly
@@ -912,8 +929,16 @@
 // 10->24 raise's own comment -- this only decides how many of the now-wider
 // 128-candidate pool actually get a call before that clock (or the pool)
 // runs out, so raising it is safe by the same argument that justified 24.
+//
+// REVERTED -- see the candidate cap's own comment just above for the real-
+// hardware regression this caused (slow-path backlog 30-50% WORSE, not
+// better) and why: this count and the candidate cap only decide how many
+// sections COMPETE for PLATFORM_CHUNK_BUILD_BUDGET_MS's fixed 3ms, they do
+// not add more of that clock. Admitting more competitors just spreads the
+// same fixed time thinner across more in-progress sections, so each one
+// takes longer to finish. Back to 24.
 #undef  PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME
-#define PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME    48
+#define PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME    24
 
 // Real-hardware evidence (two debug.log comparisons, one from before a round
 // of GUI/render caching work and one from after -- both showing the same
@@ -1116,8 +1141,23 @@
 // lever here short of giving MapGenCaves/MapGenRavine their own internal
 // cursor (a much larger change). Still does not change what gets
 // generated -- same columns, same rolls, same seed, just one at a time.
+//
+// REVERTED: the next real-hardware debug.log, taken specifically to check
+// whether this cut to 1 actually lowered the worst case, showed individual
+// "generation step (Caves)" lines STILL reaching 180584us and 163438us --
+// essentially the same 130-220ms ceiling as the 4x cut above, not the
+// roughly-4x-lower number this change was supposed to produce. That rules
+// out "several columns stacking together" as the dominant cost (cutting to
+// 1 would have fixed exactly that) and confirms the alternative this
+// comment already named: a SINGLE successful carve can itself cost up to
+// ~180ms, so no columns-per-step number can bound the worst case -- only
+// giving MapGenCaves/MapGenRavine their own internal cursor would. Meanwhile
+// cutting to 1 still quadrupled the number of separate atomic calls needed
+// to sweep the same radius-3 area (49 one-column steps instead of 13
+// four-column ones), each paying its own call/reseed/logging overhead for
+// no measured benefit. Reverted to 4.
 #undef  PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP
-#define PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP 1
+#define PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP 4
 
 // The structure-placement sweep's own separate per-step column count --
 // same "atomic step sets the floor, budget only interrupts between steps"
@@ -1271,8 +1311,8 @@
 // hanging. PLATFORM_LOAD_TERRAIN_MIN_MS (the floor, 1200ms) is untouched --
 // only the ceiling moves.
 //
-// CORRECTION: this #undef/#define here never actually took effect. This
-// file (via PlatformDsiTuning.h) is included BEFORE
+// CORRECTION, PART 1 (mechanism): this #undef/#define here never actually
+// took effect. This file (via PlatformDsiTuning.h) is included BEFORE
 // platform/tuning/PlatformClientTuning.h in PlatformTuning.h's include
 // order, and that file's own later, unconditional
 // "#define PLATFORM_LOAD_TERRAIN_WARMUP_MS PS2_LOAD_TERRAIN_WARMUP_MS"
@@ -1280,10 +1320,20 @@
 // was set here, with no compiler warning. Confirmed on real hardware: the
 // next debug.log after shipping this override still read "warmup capped:
 // built 0/18 sections in 2500ms" verbatim -- the value never moved off
-// PS2's default. The actual fix now lives directly in
-// PlatformClientTuning.h as a PLATFORM_DSI ternary, which does survive
-// (it IS the last definition in include order). Left this analysis here
-// rather than deleting it since the reasoning for why 8000ms is the right
-// number is still accurate -- only the mechanism for applying it was wrong.
+// PS2's default.
+//
+// CORRECTION, PART 2 (the number itself): once the mechanism was fixed (the
+// value briefly lived in PlatformClientTuning.h as a PLATFORM_DSI ternary,
+// 8000 for DSi), real hardware proved the premise below wrong too. Three
+// debug.log comparisons all showed the catch-up runTick right after "warmup
+// capped" NOT shrinking to match a more productive warmup -- 6.97s (2500ms,
+// 0/18 built) -> 14.47s (8000ms, 3/18) -> 12.97s (8000ms, 11/18) -- so total
+// time-to-playable roughly DOUBLED instead of improving. See
+// PlatformClientTuning.h's own comment on this macro (the actual definition
+// site now) for the full writeup; it has been reverted back to PS2's plain
+// 2500 for both platforms. Left this whole paragraph and the one above it
+// here rather than deleting them: the diagnosis of WHY 2500ms alone stalls
+// gameplay is still correct, it is "raise the deadline" specifically that
+// turned out not to be the fix.
 
 #endif // PLATFORM_DSI
