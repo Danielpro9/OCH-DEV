@@ -49,6 +49,15 @@
 // of them are implemented here -- DSi uses the same captured/immediate mesh
 // replay path PS2 uses instead of native persistent geometry.
 
+// Quads are the DS geometry engine's native, cheapest primitive for block
+// faces: one polygon and 4 vertices of the per-frame 2048-polygon / 6144-vertex
+// RAM, where the same face as two triangles is 2 polygons and 6 vertices --
+// half the faces per frame, 50% more vertex transforms. Every compiled
+// terrain path here is built for GL_QUADS (dsiRepackCapturedMeshStep() gives
+// up on anything else). Keep it that way.
+static_assert(PLATFORM_TESSELLATOR_CONVERT_QUADS == 0,
+	"DSi must keep terrain as native quads -- converting to triangles halves the geometry the DS can draw per frame");
+
 namespace
 {
 

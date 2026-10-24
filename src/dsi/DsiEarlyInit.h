@@ -253,6 +253,12 @@ void dsiSetTerrainViewerPosition(double x, double y, double z);
 // swapBuffers() right after glFlush() and does nothing unless armed.
 void dsiArmVBlankSlackWork(bool armed);
 void dsiRunVBlankSlackWork();
+// 30 FPS pacing on the same armed swaps (DSI_FRAME_PACING_30FPS): called
+// before glFlush(), holds a frame that is ready early until the vblank after
+// the previous frame's has passed. dsiNoteVBlank() timestamps every return
+// from swiWaitForVBlank() for it.
+void dsiPaceFrameBeforeFlush();
+void dsiNoteVBlank();
 
 // Per-tile repeating terrain textures for tiled greedy merges (implemented in
 // RenderAPI_DSI.cpp next to DsiTerrainTileCache, whose banner explains why the

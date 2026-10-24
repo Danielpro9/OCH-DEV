@@ -148,11 +148,15 @@ void swapBuffers()
 	// The polygon/vertex RAM counters describe everything submitted since
 	// the previous swap and are reset by this one, so this is the one point
 	// where they cover the whole frame -- see dsiSampleGpuRamUsage().
+	// 30 FPS pacing: a frame ready before the vblank after the previous
+	// frame's waits for it (see dsiPaceFrameBeforeFlush()).
+	dsiPaceFrameBeforeFlush();
 	dsiSampleGpuRamUsage();
 	glFlush(0);
 	// The frame is fully queued; until the vblank the CPU would only idle.
 	dsiRunVBlankSlackWork();
 	swiWaitForVBlank();
+	dsiNoteVBlank();
 	heartbeat();
 }
 

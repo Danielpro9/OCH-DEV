@@ -1485,4 +1485,12 @@
 #define DSI_VBLANK_SLACK_GUARD_US                 5000
 #define DSI_VBLANK_SLACK_MAX_CALLS                4
 
+// 30 FPS frame pacing (dsiPaceFrameBeforeFlush(), DsiVBlankSlack.cpp): a frame
+// that is ready before the vblank after its predecessor's is held until that
+// vblank, so frames never alternate between one and two display periods
+// (60/30 judder) -- a steady 30 when the game keeps up. Never makes a frame
+// later than it would otherwise be presented; the held time builds meshes.
+// Only the main loop's swaps are paced, never loading screens.
+#define DSI_FRAME_PACING_30FPS                    1
+
 #endif // PLATFORM_DSI
