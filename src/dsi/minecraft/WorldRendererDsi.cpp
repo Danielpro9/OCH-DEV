@@ -179,6 +179,30 @@ namespace
 	// See dsiGetTotalGreedyFarSections()'s own comment (DsiEarlyInit.h).
 	unsigned long g_dsiTotalGreedyFarSections = 0ul;
 
+	// renderStaticMeshDestroy() only clear()s, which keeps every vector's
+	// capacity: after a publish the staging slot is left holding the
+	// previous live mesh's buffers (raw + compiled list) until the next
+	// build happens to reuse them -- for every section, doubling terrain
+	// mesh RAM in steady state. Hand the memory back instead.
+	void dsiReleaseStaticMesh(RenderStaticMesh &mesh)
+	{
+		renderStaticMeshDestroy(mesh);
+		mesh.captured = RenderCapturedMesh();
+	}
+
+	// A published, compiled terrain mesh never reads raw again: every replay
+	// is compiledCommands (POLY_ALPHA precomputed in compiledAlpha31), and
+	// raw -- 32 bytes/vertex, more than twice the compact compiled records --
+	// would sit unused until the next rebuild. A mesh that did NOT compile
+	// keeps it: the per-vertex fallback replays raw, and
+	// dsiRetryStuckLiveMesh() repacks from it.
+	void dsiReleaseCompiledRaw(RenderStaticMesh &mesh)
+	{
+		RenderCapturedMesh &captured = mesh.captured;
+		if (!captured.compiledCommands.empty() && !captured.raw.empty())
+			std::vector<std::int32_t>().swap(captured.raw);
+	}
+
 #if DSI_TERRAIN_FACE_CULL
 	// See dsiSetTerrainViewerPosition()'s own comment (DsiEarlyInit.h).
 	bool g_dsiTerrainViewerValid = false;
@@ -318,11 +342,11 @@ void WorldRenderer::dsiResetBuildState()
 		// staging mesh, never a published live one -- dsiLiveMesh is untouched
 		// here, exactly like Wii's terrainChunkHandlesClearStaging() leaves
 		// the live GX handles alone on a restart.
-		renderStaticMeshDestroy(dsiStagingMesh[p]);
+		dsiReleaseStaticMesh(dsiStagingMesh[p]);
 		dsiRepackStage[p] = 0;
 		dsiRepackCursor[p] = 0;
 		dsiRepackRetryCount[p] = 0;
-		renderStaticMeshDestroy(dsiStagingMeshFast[p]);
+		dsiReleaseStaticMesh(dsiStagingMeshFast[p]);
 		dsiRepackStageFast[p] = 0;
 		dsiRepackCursorFast[p] = 0;
 		dsiRepackRetryCountFast[p] = 0;
@@ -1041,9 +1065,11 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	for (int_t p = 0; p < 2; ++p)
 	{
 		std::swap(dsiLiveMesh[p], dsiStagingMesh[p]);
-		renderStaticMeshDestroy(dsiStagingMesh[p]);
+		dsiReleaseStaticMesh(dsiStagingMesh[p]);
 		std::swap(dsiLiveMeshFast[p], dsiStagingMeshFast[p]);
-		renderStaticMeshDestroy(dsiStagingMeshFast[p]);
+		dsiReleaseStaticMesh(dsiStagingMeshFast[p]);
+		dsiReleaseCompiledRaw(dsiLiveMesh[p]);
+		dsiReleaseCompiledRaw(dsiLiveMeshFast[p]);
 		// A fresh build just replaced this pass's live mesh outright. Any
 		// dsiRetryStuckLiveMesh() retry still in flight for it was working
 		// from the OLD mesh (copied before this rebuild started) -- left
