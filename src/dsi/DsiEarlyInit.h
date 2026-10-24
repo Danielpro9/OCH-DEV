@@ -199,21 +199,6 @@ unsigned long dsiGetTotalDecorCulled();
 void dsiRecordGreedyFarSection();
 unsigned long dsiGetTotalGreedyFarSections();
 
-// Resets RenderEngine.cpp's per-rendered-frame cold-texture-load counter to
-// 0. Called once per real hardware frame by lwjgl::Display::swapBuffers()
-// (Display_dsi.cpp) -- that call site's own comment has the two-step real-
-// hardware history of why it ended up there specifically (first tried at
-// RenderGlobal::clipRenderersByFrustrum(), which only runs with a world
-// loaded; then at EntityRenderer::updateCameraAndRender(), which still
-// does not run during this platform's startup asset-preload burst; both
-// produced the same "every cold load after the second one ever" stuck-
-// forever bug, just surfacing on different screens/textures each time).
-// See DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME's own comment (DsiWorldTuning.h)
-// for what this is bounding and why. The counter itself stays file-local to
-// RenderEngine.cpp (same reason g_dsiColdTextureLoadBurst does); this is
-// the one cross-file entry point into it.
-void dsiResetColdTextureLoadBudget();
-
 // Per-section translate for the terrain draw hot path (WorldRendererDsi.cpp's
 // drawCapturedTerrain()/renderExtraTerrainMeshes(), called once per visible
 // section per pass, every frame). x/y/z are always whole block coordinates

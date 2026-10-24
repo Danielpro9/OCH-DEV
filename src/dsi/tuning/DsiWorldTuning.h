@@ -1282,73 +1282,29 @@
 // confirmed fix yet.
 #define DSI_MAX_FRUSTUM_REVEALS_PER_FRAME 2
 
-// DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME bounds how many brand-new texture
-// names RenderEngine::getTexture() will pay the real cost for (full SD-card
-// read + decode + GPU upload, including the palette-quantization retry
-// chain) in one rendered frame. Same shape as DSI_MAX_FRUSTUM_REVEALS_PER_
-// FRAME just above -- a per-frame cap on a GPU-submission burst that can
-// race Display_dsi.cpp's single swiWaitForVBlank-per-frame wait -- for a
-// different real-hardware report: the screen flashes white, loosely
-// associated with mob spawns (RenderEngine.cpp's g_dsiLastColdTextureLoadUs/
-// g_dsiColdTextureLoadBurst comment has the full account). That comment
-// also cites the confirmed cost this is bounding: a single cold load's
-// palette-quantization retry chain alone measured an 862ms frame on real
-// hardware, and nothing capped how many of those could land together --
-// several new mob skins (or textures this platform's own mid-session
-// eviction just released and now needs back) becoming visible in the same
-// frame stacks their full costs with no throttle at all, unlike terrain
-// SECTIONS, which the frustum-reveal cap above already covers.
-//
-// 1 rather than 2: a single cold load is already the expensive case this is
-// bounding (862ms, not a cheap box test), so the first one in a frame is
-// let through unconditionally and anything beyond that defers to the next
-// frame -- the same threshold the existing diagnostic already uses for
-// "notable" (g_dsiColdTextureLoadBurst >= 2 is what logs at all). A
-// deferred load is retried almost immediately (the very next getTexture()
-// call for that name, not the ordinary multi-second TEXTURE_RETRY_INTERVAL
-// backoff -- see getTexture()'s own dsiColdLoadDeferred handling) and binds
-// the checkerboard placeholder in the meantime, same visible-cost shape as
-// a newly-revealed section taking a few extra frames to start drawing: the
-// only user-visible cost is a texture showing checkerboard for up to a
-// frame or two longer than today, never a permanently wrong texture.
-// Unmeasured whether this is enough to close the real-hardware race (needs
-// a new log checking whether "texture cold-load burst=" still fires, the
-// same way DSI_MAX_FRUSTUM_REVEALS_PER_FRAME's own comment describes for
-// its sibling diagnostic) -- treat this as the experiment the diagnostic
-// was added to size, not a confirmed fix yet.
-//
-// CORRECTION (real-hardware report, first build this shipped in): the title
-// screen came up with the logo/panorama/gui textures almost entirely
-// checkerboard -- a debug.log comparison against the prior build (same
-// texture load sequence, zero upload failures there) confirmed this cap
-// caused it, not the title-screen content itself. Root cause was never this
-// macro's own value -- it was WHERE dsiResetColdTextureLoadBudget() got
-// called from: RenderGlobal::clipRenderersByFrustrum(), which only runs
-// from renderWorld(), itself only called while a world is loaded. On the
-// title screen there is no world, so that reset never fired even once --
-// this platform's first-ever cold texture load set the counter to 1 and
-// nothing ever brought it back down, so every cold load after that one
-// read as over-budget for the rest of the menu/title sequence. Moved to
-// EntityRenderer::updateCameraAndRender(), the actual once-per-rendered-
-// frame entry point, menu or world alike -- so it looked at the time.
-//
-// CORRECTION, PART 2 (same bug, new location): the very next real-hardware
-// debug.log -- taken specifically to confirm part 1 -- showed the title
-// screen itself now clean, but the exact same "every cold load after the
-// second one ever" cascade on the HUD/hotbar/hearts/hunger/XP-bar/crosshair
-// textures (gui.png, gui/icons.png) and the player skin (mob/char.png).
-// updateCameraAndRender() turned out to still not be universal enough: this
-// platform's startup asset-preload burst (font, logo, panorama, gui.png,
-// mob skin, tickboxes -- the "heap checkpoint (startGame texture preload)"
-// window) runs before the main loop ever calls updateCameraAndRender() for
-// the first time, so the counter still never reset during that whole burst
-// and got stuck after its second texture -- same bug, just surfacing one
-// phase earlier than the fix reached. Moved again, to
-// lwjgl::Display::swapBuffers() (Display_dsi.cpp): the one function proven
-// to run once per real hardware frame through every phase (preload, a
-// loading screen, the menu, and gameplay alike -- see that call site's own
-// comment). The cap itself (1) was never the problem either time.
-#define DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME 1
+// DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME (a per-frame cap on how many brand-
+// new texture names getTexture() pays the full decode+upload cost for, same
+// shape as DSI_MAX_FRUSTUM_REVEALS_PER_FRAME above) was tried and reverted.
+// It was meant to close a real-hardware white-flash report loosely
+// associated with mob spawns, but never got to confirm that fix: three
+// consecutive real-hardware builds each surfaced the same underlying flaw
+// in a different place first -- deferring a cold load to "next frame" only
+// recovers once something else happens to call getTexture() for that exact
+// name again, which is not guaranteed soon for every texture, and several
+// legitimate bursts (the startup asset preload, and entering a world, each
+// measured loading 5-10 textures within what the hardware treats as one or
+// two real frames) blew straight through the cap regardless of which
+// function reset its counter. Each fix attempt (resetting from
+// clipRenderersByFrustrum(), then updateCameraAndRender(), then
+// lwjgl::Display::swapBuffers()) turned a stuck counter into checkerboard
+// placeholders stuck on-screen for an unbounded time -- the title screen
+// first, then the HUD/hotbar/hearts/XP-bar/player-skin textures -- never
+// confirmed to actually stop the original white flash in exchange. Reverted
+// rather than risk a fourth regression chasing an unconfirmed fix; revisit
+// with a real retry queue (actively drained every frame, not dependent on
+// an incidental re-request) if the white-flash report needs another pass.
+// See RenderEngine.cpp's g_dsiLastColdTextureLoadUs/g_dsiColdTextureLoadBurst
+// comment for that original report and its own diagnostic, left in place.
 
 // World-generation stall budgets: still PS2's unmodified defaults
 // (PS2_GENERATION_*, Ps2WorldTuning.h). ChunkProvider::drainPendingGeneration()

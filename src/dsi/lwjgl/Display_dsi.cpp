@@ -158,27 +158,6 @@ void swapBuffers()
 	swiWaitForVBlank();
 	dsiNoteVBlank();
 	heartbeat();
-
-	// DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME's per-frame budget
-	// (RenderEngine.cpp's g_dsiColdTextureLoadsThisFrame) resets here, not
-	// from any higher-level game-logic call: swapBuffers() is the one
-	// function genuinely called once per real hardware frame regardless of
-	// game state (menu, the boot-time asset preload sequence, a loading
-	// screen, or normal gameplay -- see LoadingScreenRenderer.cpp's and
-	// Minecraft.cpp's own calls into lwjgl::Display::update()/swapBuffers()
-	// directly). An earlier version of this reset lived in
-	// EntityRenderer::updateCameraAndRender() instead -- real-hardware
-	// evidence (a debug.log showing the exact same "every cold load after
-	// the second one ever" failure cascade this was meant to fix, this time
-	// surfacing in the HUD/hotbar/hearts/XP bar/player-skin textures
-	// instead of the title screen) proved that still was not universal
-	// enough: this platform's startup asset-preload burst (font, logo,
-	// panorama, gui.png, mob skin, tickboxes, ...) runs before the main
-	// loop ever reaches updateCameraAndRender() for the first time, so the
-	// counter still never reset during that whole burst and got stuck after
-	// its second texture, same bug, just moved earlier. swapBuffers() is
-	// the one place proven to run through all of those phases.
-	dsiResetColdTextureLoadBudget();
 }
 
 void update(bool doProcessMessages)
