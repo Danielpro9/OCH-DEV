@@ -78,6 +78,16 @@ public:
 	// own comment (Tessellator.cpp) for when that happens (chiefly: the
 	// terrain texture was not resident yet at build time).
 	bool captureFastPreconverted(RenderCapturedMesh &out);
+	// Tiled greedy merge (DsiGreedyMesh.cpp): the same face layout as
+	// addAxisAlignedFaceWithUVFast(), written straight into the pre-converted
+	// stream, but textured from atlas tile `tile`'s own repeating texture --
+	// UVs run 0..width x 0..height tiles, so the tile repeats once per block
+	// instead of stretching -- and tagged in the vertex's otherwise unused
+	// normal word for the compile (see dsiPackTiledTerrainVertex(),
+	// dsi/DsiEarlyInit.h). False, nothing written, unless that tile's texture
+	// is ready and this batch matches the fast path's own eligibility.
+	bool addAxisAlignedFaceTiledDsi(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,
+		tess_coord_t width, tess_coord_t height, int_t tile);
 #endif
 	void addVertex(tess_coord_t x, tess_coord_t y, tess_coord_t z);
 	void setColorOpaque_I(int color);

@@ -207,6 +207,9 @@ struct DsiCompiledGroups
     // were compiled against; a mismatch means those textures are gone.
     std::uint16_t tileEpoch;
     bool hasTilePart;
+    // Some per-tile quads were tagged under an older epoch and left out:
+    // the section must be rebuilt to get them back.
+    bool droppedTiles;
     // false: grouped only to keep the tile part separate -- never cull.
     bool cullable;
 };

@@ -89,5 +89,9 @@ enum { DSI_GREEDY_FACE_COUNT = 6 };
 // merging is happening, not just that the code path was reached.
 unsigned long dsiGetTotalGreedyQuads();
 unsigned long dsiGetTotalGreedyFacesCovered();
+// Of dsiGetTotalGreedyQuads(), how many were tiled merges (own repeating tile
+// texture, see DSI_GREEDY_TILED_TEXTURES): 0 while the faces/quads ratio
+// still rises means every tile fell back to the 2x2 path (texture VRAM full).
+unsigned long dsiGetTotalGreedyTiledQuads();
 
 #endif // DSI_PLATFORM

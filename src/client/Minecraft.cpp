@@ -2079,7 +2079,7 @@ void Minecraft::runTick()
                 // fires, after the first build's greedyFaces/greedyQuads
                 // ratio gave no way to tell "not firing" from "firing but not
                 // visible in that aggregate".
-                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u greedyQuads=%lu greedyFaces=%lu waterMerged=%lu decorCulled=%lu greedyFarSections=%lu\n",
+                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u greedyQuads=%lu greedyTiled=%lu greedyFaces=%lu waterMerged=%lu decorCulled=%lu greedyFarSections=%lu\n",
                     (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
                     (unsigned)(dsiTotalTextureVramBytes() / 1024u),
                     (int)theWorld->getLoadedChunkCount(),
@@ -2088,6 +2088,7 @@ void Minecraft::runTick()
                     dsiGetTotalRendererRebuilds(),
                     dsiGetTotalBuildRestarts(),
                     dsiGetTotalGreedyQuads(),
+                    dsiGetTotalGreedyTiledQuads(),
                     dsiGetTotalGreedyFacesCovered(),
                     dsiGetTotalWaterQuadsMerged(),
                     dsiGetTotalDecorCulled(),

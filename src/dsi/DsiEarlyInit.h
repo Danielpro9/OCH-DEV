@@ -254,4 +254,18 @@ void dsiSetTerrainViewerPosition(double x, double y, double z);
 void dsiArmVBlankSlackWork(bool armed);
 void dsiRunVBlankSlackWork();
 
+// Per-tile repeating terrain textures for tiled greedy merges (implemented in
+// RenderAPI_DSI.cpp next to DsiTerrainTileCache, whose banner explains why the
+// DS needs them: it can only repeat a whole texture, never an atlas region).
+// dsiEnsureTerrainTile(): true once atlas tile `tile` has its own wrapping
+// texture -- creates it on first use, at most DSI_TERRAIN_TILE_CREATES_PER_FRAME
+// per frame; false means "merge this tile the old 2x2 way". dsiPackTiledTerrainVertex():
+// a vertex for such a quad (UVs in tiles of that texture) plus the word-6 tag
+// the compile reads. dsiTerrainTileEpoch(): moves on whenever the cache is
+// dropped (the atlas really changed), invalidating compiled tile parts.
+bool dsiEnsureTerrainTile(int atlasName, int tile);
+bool dsiPackTiledTerrainVertex(int atlasName, int tile, float x, float y, float z, float uTiles, float vTiles,
+	std::int32_t outPosV16[3], std::int32_t outUvT16[2], std::uint32_t& outTag);
+std::uint16_t dsiTerrainTileEpoch();
+
 #endif // DSI_PLATFORM

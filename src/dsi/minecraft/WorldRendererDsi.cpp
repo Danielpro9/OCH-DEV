@@ -927,6 +927,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			fastMesh.brightnessOffset = 28;
 			fastMesh.positionIsV16 = true;
 			fastMesh.texCoordIsT16 = true;
+			// Same stream Tessellator::captureFastPreconverted() flags: word 6
+			// carries the tile tag of tiled greedy merges, zero otherwise.
+			fastMesh.tileTagged = true;
 			dsiRepackStageFast[dsiBuildPass] = 1;
 			dsiRepackCursorFast[dsiBuildPass] = 0;
 			dsiRepackRetryCountFast[dsiBuildPass] = 0;
@@ -1151,6 +1154,21 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 #endif
 	renderPopMatrix();
 	return drew;
+}
+
+bool WorldRenderer::dsiHasStaleTileParts() const
+{
+	const std::uint16_t epoch = dsiTerrainTileEpoch();
+	const RenderCapturedMesh *meshes[2] = { &dsiLiveMesh[0].captured, &dsiLiveMeshFast[0].captured };
+	for (const RenderCapturedMesh *mesh : meshes)
+	{
+		if (mesh->dsiGroups.empty())
+			continue;
+		const DsiCompiledGroups &table = mesh->dsiGroups[0];
+		if (table.droppedTiles || (table.hasTilePart && table.tileEpoch != epoch))
+			return true;
+	}
+	return false;
 }
 
 void WorldRenderer::dsiRetryStuckLiveMesh()

@@ -77,6 +77,10 @@ public:
 	// being drawn every frame. A cheap no-op on a renderer with nothing
 	// stuck to retry.
 	void dsiRetryStuckLiveMesh();
+	// True when this section's published opaque meshes reference per-tile
+	// textures that no longer exist (the tile cache moved to a new epoch) or
+	// had to leave tiled quads out: the same sweep then queues a rebuild.
+	bool dsiHasStaleTileParts() const;
 #endif
 #if defined(WII_PLATFORM) || defined(PS2_PLATFORM) || defined(DSI_PLATFORM) || PLATFORM_PC_LEGACY
 	bool isTerrainBuildInProgress() const;

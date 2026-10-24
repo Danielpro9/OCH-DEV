@@ -2042,7 +2042,17 @@ void RenderGlobal::dsiSweepStuckTerrainRetries()
 		WorldRenderer *renderer = sortedWorldRenderers[dsiStuckRetrySweepIndex];
 		++dsiStuckRetrySweepIndex;
 		if (renderer != nullptr)
+		{
 			renderer->dsiRetryStuckLiveMesh();
+			// Its tiled greedy merges point at per-tile textures that were
+			// dropped (the terrain atlas really changed): they are skipped at
+			// draw time until the section is rebuilt against the new ones.
+			if (!renderer->needsUpdate && renderer->dsiHasStaleTileParts())
+			{
+				renderer->markDirty();
+				enqueueRendererUpdate(renderer);
+			}
+		}
 	}
 }
 #endif

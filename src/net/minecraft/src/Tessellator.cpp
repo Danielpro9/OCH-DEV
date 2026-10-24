@@ -216,6 +216,9 @@ bool Tessellator::captureFastPreconverted(RenderCapturedMesh &out)
     // uses this to start that mesh's repack state at stage 1 instead of 0.
     out.positionIsV16 = true;
     out.texCoordIsT16 = true;
+    // Word 6 is zero for every quad except tiled greedy merges
+    // (addAxisAlignedFaceTiledDsi()), which carry their tile tag there.
+    out.tileTagged = true;
 
     std::vector<int_t>().swap(fastPreconvertedBuffer);
     fastPreconvertedVertexCount = 0;
@@ -493,6 +496,48 @@ void Tessellator::addVertexWithUV(tess_coord_t d, tess_coord_t d1, tess_coord_t 
 }
 
 #if defined(DSI_PLATFORM)
+namespace
+{
+struct DsiFastVertexF { float x, y, z, u, v; };
+
+// The six axis-aligned face layouts shared by every fast terrain emitter
+// (addAxisAlignedUnitFaceWithPackedUVFast()'s switch below is the same tuple
+// for tuple): RenderBlocks' winding, U mirrored on faces 2 and 5.
+bool dsiFastFaceLayout(int_t side, float x0, float x1, float y0, float y1, float z0, float z1,
+	float u0, float u1, float v0, float v1, DsiFastVertexF verts[4])
+{
+	switch (side)
+	{
+	case 0:
+		verts[0] = {x0, y0, z1, u0, v1}; verts[1] = {x0, y0, z0, u0, v0};
+		verts[2] = {x1, y0, z0, u1, v0}; verts[3] = {x1, y0, z1, u1, v1};
+		return true;
+	case 1:
+		verts[0] = {x1, y1, z1, u1, v1}; verts[1] = {x1, y1, z0, u1, v0};
+		verts[2] = {x0, y1, z0, u0, v0}; verts[3] = {x0, y1, z1, u0, v1};
+		return true;
+	case 2:
+		verts[0] = {x0, y1, z0, u1, v0}; verts[1] = {x1, y1, z0, u0, v0};
+		verts[2] = {x1, y0, z0, u0, v1}; verts[3] = {x0, y0, z0, u1, v1};
+		return true;
+	case 3:
+		verts[0] = {x0, y1, z1, u0, v0}; verts[1] = {x0, y0, z1, u0, v1};
+		verts[2] = {x1, y0, z1, u1, v1}; verts[3] = {x1, y1, z1, u1, v0};
+		return true;
+	case 4:
+		verts[0] = {x0, y1, z1, u1, v0}; verts[1] = {x0, y1, z0, u0, v0};
+		verts[2] = {x0, y0, z0, u0, v1}; verts[3] = {x0, y0, z1, u1, v1};
+		return true;
+	case 5:
+		verts[0] = {x1, y0, z1, u0, v1}; verts[1] = {x1, y0, z0, u1, v1};
+		verts[2] = {x1, y1, z0, u1, v0}; verts[3] = {x1, y1, z1, u0, v0};
+		return true;
+	default:
+		return false;
+	}
+}
+}
+
 bool Tessellator::tryAddAxisAlignedFaceFastPreconverted(int_t side,
 	float x0, float x1, float y0, float y1, float z0, float z1,
 	float u0, float u1, float v0, float v1)
@@ -510,37 +555,9 @@ bool Tessellator::tryAddAxisAlignedFaceFastPreconverted(int_t side,
 		side < 0 || side > 5 || convertQuadsToTriangles)
 		return false;
 
-	struct FastVertexF { float x, y, z, u, v; };
-	FastVertexF verts[4];
-	switch (side)
-	{
-	case 0:
-		verts[0] = {x0, y0, z1, u0, v1}; verts[1] = {x0, y0, z0, u0, v0};
-		verts[2] = {x1, y0, z0, u1, v0}; verts[3] = {x1, y0, z1, u1, v1};
-		break;
-	case 1:
-		verts[0] = {x1, y1, z1, u1, v1}; verts[1] = {x1, y1, z0, u1, v0};
-		verts[2] = {x0, y1, z0, u0, v0}; verts[3] = {x0, y1, z1, u0, v1};
-		break;
-	case 2:
-		verts[0] = {x0, y1, z0, u1, v0}; verts[1] = {x1, y1, z0, u0, v0};
-		verts[2] = {x1, y0, z0, u0, v1}; verts[3] = {x0, y0, z0, u1, v1};
-		break;
-	case 3:
-		verts[0] = {x0, y1, z1, u0, v0}; verts[1] = {x0, y0, z1, u0, v1};
-		verts[2] = {x1, y0, z1, u1, v1}; verts[3] = {x1, y1, z1, u1, v0};
-		break;
-	case 4:
-		verts[0] = {x0, y1, z1, u1, v0}; verts[1] = {x0, y1, z0, u0, v0};
-		verts[2] = {x0, y0, z0, u0, v1}; verts[3] = {x0, y0, z1, u1, v1};
-		break;
-	case 5:
-		verts[0] = {x1, y0, z1, u0, v1}; verts[1] = {x1, y0, z0, u1, v1};
-		verts[2] = {x1, y1, z0, u1, v0}; verts[3] = {x1, y1, z1, u0, v0};
-		break;
-	default:
+	DsiFastVertexF verts[4];
+	if (!dsiFastFaceLayout(side, x0, x1, y0, y1, z0, z1, u0, u1, v0, v1, verts))
 		return false;
-	}
 
 	const int terrainTextureId = ConnectedTextures::getTerrainTextureId();
 	std::int32_t posV16[4][3];
@@ -563,6 +580,61 @@ bool Tessellator::tryAddAxisAlignedFaceFastPreconverted(int_t side,
 	}
 	addedVertices += 4;
 	fastPreconvertedVertexCount += 4;
+	return true;
+}
+
+bool Tessellator::addAxisAlignedFaceTiledDsi(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,
+	tess_coord_t width, tess_coord_t height, int_t tile)
+{
+	if (!isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
+		side < 0 || side > 5 || convertQuadsToTriangles ||
+		width <= (tess_coord_t)0.0f || height <= (tess_coord_t)0.0f)
+		return false;
+
+	// Same extents addAxisAlignedFaceWithUVFast() derives from width/height.
+	const tess_coord_t x1 = x + ((side <= 3) ? width : (tess_coord_t)1.0f);
+	const tess_coord_t y1 = y + ((side >= 2) ? height : (tess_coord_t)1.0f);
+	tess_coord_t z1 = z + (tess_coord_t)1.0f;
+	if (side <= 1)
+		z1 = z + height;
+	else if (side >= 4)
+		z1 = z + width;
+
+	// U spans the face's width and V its height in every layout, so 0..width
+	// x 0..height tiles repeats the tile once per block, mirrored exactly as
+	// the single-block face is.
+	DsiFastVertexF verts[4];
+	if (!dsiFastFaceLayout(side,
+			(float)(x + xOffset), (float)(x1 + xOffset),
+			(float)(y + yOffset), (float)(y1 + yOffset),
+			(float)(z + zOffset), (float)(z1 + zOffset),
+			0.0f, (float)width, 0.0f, (float)height, verts))
+		return false;
+
+	const int terrainTextureId = ConnectedTextures::getTerrainTextureId();
+	std::int32_t posV16[4][3];
+	std::int32_t uvT16[4][2];
+	std::uint32_t tag = 0;
+	for (int i = 0; i < 4; ++i)
+	{
+		if (!dsiPackTiledTerrainVertex(terrainTextureId, (int)tile, verts[i].x, verts[i].y, verts[i].z,
+				verts[i].u, verts[i].v, posV16[i], uvT16[i], tag))
+			return false;
+	}
+
+	const std::size_t base = fastPreconvertedBuffer.size();
+	fastPreconvertedBuffer.resize(base + 32);
+	int_t *dst = fastPreconvertedBuffer.data() + base;
+	for (int i = 0; i < 4; ++i)
+	{
+		writeFastTerrainVertex(dst, posV16[i][0], posV16[i][1], posV16[i][2],
+			uvT16[i][0], uvT16[i][1], color, brightness);
+		dst[6] = (int_t)tag;
+		dst += 8;
+	}
+	addedVertices += 4;
+	fastPreconvertedVertexCount += 4;
+	hasTexture = true;
 	return true;
 }
 #endif

@@ -1444,6 +1444,22 @@
 #define DSI_CLUSTER_FRUSTUM_CULL                  1
 #define DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS         1.0f
 
+// Tiled greedy meshing. DSI_GREEDY_MAX_MERGE stays at 2 because a merged quad
+// textured from the atlas can only stretch one tile (the DS cannot repeat a
+// sub-region of a texture). With this on, each atlas tile a merged face needs
+// gets its own small GL_TEXTURE_WRAP texture (RenderAPI_DSI.cpp's
+// DsiTerrainTileCache, a few hundred bytes of texture VRAM each), the merged
+// quad switches to it inside its compiled record, and the greedy pass merges
+// up to DSI_GREEDY_MAX_MERGE_TILED blocks per axis with the tile repeated once
+// per block -- what the per-block path draws, at a fraction of the quads on
+// flat ground, walls and cave surfaces. Unlike PS2 (whose software clipper
+// is why PS2_GREEDY_MAX_MERGE stays 2), the DS geometry engine clips in
+// hardware, so large quads near the camera are fine. A tile whose texture
+// cannot be created (VRAM full) silently keeps the old 2x2 behaviour.
+#define DSI_GREEDY_TILED_TEXTURES                 1
+#define DSI_GREEDY_MAX_MERGE_TILED                16
+#define DSI_TERRAIN_TILE_CREATES_PER_FRAME        8
+
 // How far (blocks) the real camera may sit from the interpolated
 // renderViewEntity position the cull test uses. First person: view bobbing
 // (<0.1), orientCamera()'s 0.1 pull-back and the sleeping offset (0.3) all fit
