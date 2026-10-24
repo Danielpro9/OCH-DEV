@@ -1457,10 +1457,11 @@
 // culling (Ps2SectionVisibility.cpp/Ps2SectionOcclusion.cpp), ported to
 // DSi's own build pipeline and renderer grid -- see RenderGlobalDsi.cpp's
 // own banner comment and WorldRenderer.h's dsiBuildOpaqueBits/
-// dsiVisibleFacesFrom comments for the full mechanism. Skips building AND
-// drawing a section the camera cannot actually reach through open air this
-// frame (sealed-off caves, the far side of a hill), on top of whatever
-// frustum culling already lets through.
+// dsiVisibleFacesFrom comments for the full mechanism. Skips drawing (not
+// building: RenderGlobal.cpp's cpuOccluded check is draw-list only) a
+// section the camera cannot actually reach through open air this frame
+// (sealed-off caves, the far side of a hill), on top of whatever frustum
+// culling already lets through.
 //
 // This is a DEDICATED macro, not a reuse of PS2's own shared
 // PLATFORM_CPU_SECTION_OCCLUSION: that one defaults to 0 everywhere except
@@ -1470,8 +1471,10 @@
 // PS2's own setting or PLATFORM_CPU_SECTION_OCCLUSION's shared default.
 //
 // Unmeasured whether this nets positive on real hardware: the flood-fill
-// (DsiSectionVisibility::build(), up to a 4096-cell BFS) is new CPU work
-// added to every qualifying section's build, on top of an already-tight
+// (DsiSectionVisibility::build(), one unbudgeted call at publish time) is
+// new CPU work added to every qualifying section's build -- now a row-wise
+// fill, 16 cells per step, since PS2's per-cell BFS works out (from its
+// ARM9 code) to several ms per surface section -- on top of an already-tight
 // ~3ms/frame build budget on an FPU-less ARM9 -- PS2's own version runs on
 // a CPU clocked over 2x higher with none of this fork's FPU gap, so "cheap
 // there" does not by itself mean "cheap here" (the same lesson

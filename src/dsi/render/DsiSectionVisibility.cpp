@@ -15,34 +15,79 @@ namespace
     // to the cheap case.
     constexpr int kVisibilityShortcutOpaqueCount = 256;
 
+    // One row = the 16 cells along x at a fixed (y, z); row index (y << 4) | z,
+    // so a cell's local index (y << 8) | (z << 4) | x is row * 16 + x and a
+    // row is one 16-bit slice of opaqueBits.
+    constexpr int kRowCount = DsiSectionVisibility::kSectionSize * DsiSectionVisibility::kSectionSize;
+    constexpr std::uint32_t kRowMask = 0xFFFFu;
+
+    // The flood-fill works on whole rows instead of single cells: PS2's
+    // per-cell BFS (what this file first ported) compiles to ~200 Thumb
+    // instructions per open cell for the ARM946E-S -- an estimated several
+    // milliseconds for a section near the surface, in one go, at publish
+    // time -- which no per-step build budget or the vblank-slack guard
+    // (DSI_VBLANK_SLACK_GUARD_US) accounts for. A row expands 16 cells per
+    // step with a handful of ALU ops. Same components, same result.
     struct VisibilityScratch
     {
-        std::array<std::uint64_t, DsiSectionVisibility::kWordCount> visited{};
-        std::array<std::uint16_t, DsiSectionVisibility::kCellCount> queue{};
+        std::array<std::uint16_t, kRowCount> air{};
+        std::array<std::uint16_t, kRowCount> reached{};
+        std::array<std::uint16_t, kRowCount> pending{};
+        std::array<std::uint8_t, kRowCount> stack{};
+        std::array<bool, kRowCount> queued{};
     };
 
     VisibilityScratch s_visibilityScratch;
 
-    int localIndex(int x, int y, int z)
+    std::uint16_t opaqueRow(const std::array<std::uint64_t, DsiSectionVisibility::kWordCount> &opaqueBits, int row)
     {
-        return (y << 8) | (z << 4) | x;
+        const std::uint64_t word = opaqueBits[static_cast<std::size_t>(row >> 2)];
+        const std::uint32_t half = (row & 2) != 0 ? static_cast<std::uint32_t>(word >> 32) : static_cast<std::uint32_t>(word);
+        return static_cast<std::uint16_t>((row & 1) != 0 ? half >> 16 : half & kRowMask);
     }
 
-    bool isOpaque(const std::array<std::uint64_t, DsiSectionVisibility::kWordCount> &opaqueBits, int index)
+    // Every cell of `air` connected along the row to a seed in `seeds`
+    // (seeds must be a subset of air): occluded fills toward the high and the
+    // low end, 1 + 2 + 4 + 8 = 15 cells each way in four shifts.
+    std::uint32_t fillRow(std::uint32_t seeds, std::uint32_t air)
     {
-        return (opaqueBits[static_cast<std::size_t>(index >> 6)] &
-            (std::uint64_t{1} << (index & 63))) != 0;
+        std::uint32_t up = seeds;
+        std::uint32_t upPass = air;
+        up |= upPass & (up << 1); upPass &= upPass << 1;
+        up |= upPass & (up << 2); upPass &= upPass << 2;
+        up |= upPass & (up << 4); upPass &= upPass << 4;
+        up |= upPass & (up << 8);
+
+        std::uint32_t down = seeds;
+        std::uint32_t downPass = air;
+        down |= downPass & (down >> 1); downPass &= downPass >> 1;
+        down |= downPass & (down >> 2); downPass &= downPass >> 2;
+        down |= downPass & (down >> 4); downPass &= downPass >> 4;
+        down |= downPass & (down >> 8);
+
+        return (up | down) & kRowMask;
     }
 
-    std::uint8_t boundaryFaces(int x, int y, int z)
+    // Cells of a row on the section boundary: the whole row at y or z = 0/15,
+    // otherwise just its two ends (x = 0 and x = 15).
+    std::uint32_t boundaryCells(int row)
     {
+        const int y = row >> 4;
+        const int z = row & 15;
+        return (y == 0 || y == 15 || z == 0 || z == 15) ? kRowMask : 0x8001u;
+    }
+
+    std::uint8_t boundaryFaces(int row, std::uint32_t cells)
+    {
+        const int y = row >> 4;
+        const int z = row & 15;
         std::uint8_t faces = 0;
         if (y == 0) faces |= 1u << DsiSectionVisibility::Down;
         if (y == 15) faces |= 1u << DsiSectionVisibility::Up;
         if (z == 0) faces |= 1u << DsiSectionVisibility::North;
         if (z == 15) faces |= 1u << DsiSectionVisibility::South;
-        if (x == 0) faces |= 1u << DsiSectionVisibility::West;
-        if (x == 15) faces |= 1u << DsiSectionVisibility::East;
+        if ((cells & 0x0001u) != 0) faces |= 1u << DsiSectionVisibility::West;
+        if ((cells & 0x8000u) != 0) faces |= 1u << DsiSectionVisibility::East;
         return faces;
     }
 }
@@ -65,74 +110,73 @@ void DsiSectionVisibility::build(
     if (opaqueCount >= kCellCount)
         return;
 
-    s_visibilityScratch.visited.fill(0);
-    auto &visited = s_visibilityScratch.visited;
-    auto &queue = s_visibilityScratch.queue;
+    auto &air = s_visibilityScratch.air;
+    auto &reached = s_visibilityScratch.reached;
+    auto &pending = s_visibilityScratch.pending;
+    auto &stack = s_visibilityScratch.stack;
+    auto &queued = s_visibilityScratch.queued;
+    for (int row = 0; row < kRowCount; ++row)
+        air[static_cast<std::size_t>(row)] = static_cast<std::uint16_t>(~opaqueRow(opaqueBits, row) & kRowMask);
+    reached.fill(0);
+    pending.fill(0);
+    queued.fill(false);
 
-    auto wasVisited = [&](int index) -> bool
+    // Seed one component from each still-unreached open boundary cell, in the
+    // same order the per-cell version scanned them (the result does not
+    // depend on it: components are disjoint and only OR into visibleByFace).
+    for (int seedRow = 0; seedRow < kRowCount; ++seedRow)
     {
-        return (visited[static_cast<std::size_t>(index >> 6)] &
-            (std::uint64_t{1} << (index & 63))) != 0;
-    };
-    auto markVisited = [&](int index)
-    {
-        visited[static_cast<std::size_t>(index >> 6)] |=
-            std::uint64_t{1} << (index & 63);
-    };
-
-    for (int y = 0; y < kSectionSize; ++y)
-    {
-        for (int z = 0; z < kSectionSize; ++z)
+        for (;;)
         {
-            for (int x = 0; x < kSectionSize; ++x)
+            const std::uint32_t candidates = air[static_cast<std::size_t>(seedRow)] &
+                boundaryCells(seedRow) & ~static_cast<std::uint32_t>(reached[static_cast<std::size_t>(seedRow)]);
+            if (candidates == 0)
+                break;
+
+            std::uint8_t componentFaces = 0;
+            int stackSize = 0;
+            pending[static_cast<std::size_t>(seedRow)] = static_cast<std::uint16_t>(candidates & (0u - candidates));
+            queued[static_cast<std::size_t>(seedRow)] = true;
+            stack[static_cast<std::size_t>(stackSize++)] = static_cast<std::uint8_t>(seedRow);
+
+            while (stackSize > 0)
             {
-                const std::uint8_t startFaces = boundaryFaces(x, y, z);
-                if (startFaces == 0)
+                const int row = stack[static_cast<std::size_t>(--stackSize)];
+                queued[static_cast<std::size_t>(row)] = false;
+                const std::uint32_t seeds = pending[static_cast<std::size_t>(row)];
+                pending[static_cast<std::size_t>(row)] = 0;
+
+                // A run is only ever reached whole, so the fill is either all
+                // new or all already reached.
+                const std::uint32_t cells = fillRow(seeds, air[static_cast<std::size_t>(row)]) &
+                    ~static_cast<std::uint32_t>(reached[static_cast<std::size_t>(row)]);
+                if (cells == 0)
                     continue;
+                reached[static_cast<std::size_t>(row)] = static_cast<std::uint16_t>(reached[static_cast<std::size_t>(row)] | cells);
+                componentFaces |= boundaryFaces(row, cells);
 
-                const int startIndex = localIndex(x, y, z);
-                if (isOpaque(opaqueBits, startIndex) || wasVisited(startIndex))
-                    continue;
-
-                int queueRead = 0;
-                int queueWrite = 0;
-                std::uint8_t componentFaces = 0;
-                queue[static_cast<std::size_t>(queueWrite++)] = static_cast<std::uint16_t>(startIndex);
-                markVisited(startIndex);
-
-                while (queueRead < queueWrite)
+                const int y = row >> 4;
+                const int z = row & 15;
+                const int neighbours[4] = { row - 16, row + 16, row - 1, row + 1 };
+                const bool valid[4] = { y > 0, y < 15, z > 0, z < 15 };
+                for (int side = 0; side < 4; ++side)
                 {
-                    const int index = queue[static_cast<std::size_t>(queueRead++)];
-                    const int cellX = index & 15;
-                    const int cellZ = (index >> 4) & 15;
-                    const int cellY = (index >> 8) & 15;
-                    componentFaces |= boundaryFaces(cellX, cellY, cellZ);
-
-                    const int neighbours[kFaceCount] = {
-                        index - 256, index + 256,
-                        index - 16, index + 16,
-                        index - 1, index + 1
-                    };
-                    const bool valid[kFaceCount] = {
-                        cellY > 0, cellY < 15,
-                        cellZ > 0, cellZ < 15,
-                        cellX > 0, cellX < 15
-                    };
-
-                    for (int side = 0; side < kFaceCount; ++side)
+                    if (!valid[side])
+                        continue;
+                    const std::size_t next = static_cast<std::size_t>(neighbours[side]);
+                    const std::uint32_t spread = cells & air[next] & ~static_cast<std::uint32_t>(reached[next]);
+                    if (spread == 0)
+                        continue;
+                    pending[next] = static_cast<std::uint16_t>(pending[next] | spread);
+                    if (!queued[next])
                     {
-                        if (!valid[side])
-                            continue;
-                        const int neighbour = neighbours[side];
-                        if (isOpaque(opaqueBits, neighbour) || wasVisited(neighbour))
-                            continue;
-                        markVisited(neighbour);
-                        queue[static_cast<std::size_t>(queueWrite++)] = static_cast<std::uint16_t>(neighbour);
+                        queued[next] = true;
+                        stack[static_cast<std::size_t>(stackSize++)] = static_cast<std::uint8_t>(next);
                     }
                 }
-
-                setComponentVisible(componentFaces);
             }
+
+            setComponentVisible(componentFaces);
         }
     }
 }
