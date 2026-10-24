@@ -223,6 +223,25 @@ struct RenderCapturedMesh
     // texCoordIsT16.
     std::vector<std::uint32_t> compiledCommands;
 
+#ifdef DSI_PLATFORM
+    // DSi-only: compiledCommands laid out as kDsiFaceGroupCount contiguous
+    // runs of whole quads, one per outward face direction -- +X, -X, +Y, -Y,
+    // +Z, -Z, then everything not axis-aligned (same order and meaning as
+    // PS2's Ps2MeshSort.h face groups). Group g spans words
+    // [g == 0 ? 0 : faceGroupEndWord[g - 1], faceGroupEndWord[g]).
+    // faceGroupPlaneMin/Max are the section-local plane coordinates (v16
+    // units, the same space as the compiled positions) of the faces in each
+    // axis-aligned group, so drawCapturedMeshFast() can skip a whole group
+    // whose every face points away from the eye without ever DMAing it.
+    // Only built for opaque terrain quads (see dsiRepackCapturedMeshStep()'s
+    // groupFaces argument); faceGroupsValid false means "one undivided run".
+    static const int kDsiFaceGroupCount = 7;
+    bool faceGroupsValid = false;
+    std::uint32_t faceGroupEndWord[kDsiFaceGroupCount] = {};
+    std::int32_t faceGroupPlaneMin[kDsiFaceGroupCount] = {};
+    std::int32_t faceGroupPlaneMax[kDsiFaceGroupCount] = {};
+#endif
+
     bool empty() const { return vertexCount <= 0 || raw.empty(); }
     std::size_t byteSize() const { return raw.size() * sizeof(std::int32_t); }
     void clear()
@@ -254,6 +273,15 @@ struct RenderCapturedMesh
         // previous, unrelated fill of this same mesh object.
         texCoordIsT16 = false;
         compiledCommands.clear();
+#ifdef DSI_PLATFORM
+        faceGroupsValid = false;
+        for (int g = 0; g < kDsiFaceGroupCount; ++g)
+        {
+            faceGroupEndWord[g] = 0;
+            faceGroupPlaneMin[g] = 0;
+            faceGroupPlaneMax[g] = 0;
+        }
+#endif
     }
 };
 

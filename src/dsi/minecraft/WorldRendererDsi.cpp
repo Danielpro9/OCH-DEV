@@ -101,6 +101,7 @@
 #include "net/minecraft/src/TileEntityRenderer.h"
 #include "net/minecraft/src/Config.h"
 #include "net/minecraft/src/EntityLiving.h"
+#include "net/minecraft/src/GameSettings.h"
 #include "net/minecraft/src/WorldProvider.h"
 #include "client/Minecraft.h"
 #include "platform/RenderTerrainAPI.h"
@@ -176,6 +177,44 @@ namespace
 	unsigned long g_dsiTotalDecorCulled = 0ul;
 	// See dsiGetTotalGreedyFarSections()'s own comment (DsiEarlyInit.h).
 	unsigned long g_dsiTotalGreedyFarSections = 0ul;
+
+#if DSI_TERRAIN_FACE_CULL
+	// See dsiSetTerrainViewerPosition()'s own comment (DsiEarlyInit.h).
+	bool g_dsiTerrainViewerValid = false;
+	double g_dsiTerrainViewerX = 0.0, g_dsiTerrainViewerY = 0.0, g_dsiTerrainViewerZ = 0.0;
+	std::int32_t g_dsiTerrainFaceCullMarginV16 = 0;
+
+	// World eye coordinate -> section-local v16 units (16 per block, the
+	// space dsiRepackCapturedMeshStep() compiles positions into: x/256 in
+	// 4.12 fixed point). Truncates toward zero; the sub-1/16-block error
+	// that leaves on negative offsets is far inside the cull margin.
+	std::int32_t dsiEyeToSectionV16(double eye, int_t sectionOrigin)
+	{
+		return static_cast<std::int32_t>((eye - static_cast<double>(sectionOrigin)) * 16.0);
+	}
+#endif
+}
+
+void dsiSetTerrainViewerPosition(double x, double y, double z)
+{
+#if DSI_TERRAIN_FACE_CULL
+	g_dsiTerrainViewerX = x;
+	g_dsiTerrainViewerY = y;
+	g_dsiTerrainViewerZ = z;
+	g_dsiTerrainViewerValid = true;
+	// Third person (F5, either side) moves the real camera up to 4 blocks
+	// away from this position inside orientCamera()'s modelview; see
+	// DSI_FACE_CULL_EYE_MARGIN_THIRD_PERSON. Re-read every pass so toggling
+	// the view takes effect the very next frame.
+	Minecraft *mc = Minecraft::getMinecraft();
+	const bool firstPerson = mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->thirdPersonView == 0;
+	const float marginBlocks = firstPerson ? DSI_FACE_CULL_EYE_MARGIN_FIRST_PERSON : DSI_FACE_CULL_EYE_MARGIN_THIRD_PERSON;
+	g_dsiTerrainFaceCullMarginV16 = static_cast<std::int32_t>(marginBlocks * 16.0f);
+#else
+	(void)x;
+	(void)y;
+	(void)z;
+#endif
 }
 
 unsigned int dsiGetTotalRendererRebuilds()
@@ -925,7 +964,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// repack phase instead of the greedy one.
 		dsiStepDidWork = true;
 		if (!dsiRepackCapturedMeshStep(dsiStagingMesh[p].captured, ConnectedTextures::getTerrainTextureId(),
-				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStage[p], dsiRepackCursor[p], dsiRepackRetryCount[p]))
+				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStage[p], dsiRepackCursor[p], dsiRepackRetryCount[p],
+				DSI_TERRAIN_FACE_CULL && p == 0))
 			return false;
 	}
 	for (int p = 0; p < 2; ++p)
@@ -938,7 +978,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// build time (dsiPackFastTerrainVertex()), not deferred to here.
 		dsiStepDidWork = true;
 		if (!dsiRepackCapturedMeshStep(dsiStagingMeshFast[p].captured, ConnectedTextures::getTerrainTextureId(),
-				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStageFast[p], dsiRepackCursorFast[p], dsiRepackRetryCountFast[p]))
+				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStageFast[p], dsiRepackCursorFast[p], dsiRepackRetryCountFast[p],
+				DSI_TERRAIN_FACE_CULL && p == 0))
 			return false;
 	}
 
@@ -1028,12 +1069,33 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 
 	renderPushMatrix();
 	dsiRenderTranslateInt(posXClip, posYClip, posZClip);
+#if DSI_TERRAIN_FACE_CULL
+	// Opaque pass only: its meshes are the face-grouped ones (see the
+	// groupFaces argument in dsiBuildRendererStep()), and only it draws with
+	// back-face culling on -- pass 1 (water/ice) is double-sided by design.
+	// Vertices are local to posX/Y/Z (the build's setTranslationD), so the
+	// eye goes into that same space; posXClip only differs by the RenderList
+	// bucket origin, which the matrix stack already accounts for.
+	const bool faceCull = pass == 0 && g_dsiTerrainViewerValid;
+	if (faceCull)
+	{
+		dsiSetCapturedMeshFaceCull(true,
+			dsiEyeToSectionV16(g_dsiTerrainViewerX, posX),
+			dsiEyeToSectionV16(g_dsiTerrainViewerY, posY),
+			dsiEyeToSectionV16(g_dsiTerrainViewerZ, posZ),
+			g_dsiTerrainFaceCullMarginV16);
+	}
+#endif
 	bool drew = renderStaticMeshDraw(dsiLiveMesh[pass]);
 	// Second mesh, same section-local transform: terrain-fast-path quads
 	// that were already v16/t16-converted at build time -- see
 	// dsiLiveMeshFast's own comment (WorldRenderer.h). A section built
 	// entirely from the fast path (common underground) draws only this one.
 	drew = renderStaticMeshDraw(dsiLiveMeshFast[pass]) || drew;
+#if DSI_TERRAIN_FACE_CULL
+	if (faceCull)
+		dsiSetCapturedMeshFaceCull(false, 0, 0, 0, 0);
+#endif
 	renderPopMatrix();
 	return drew;
 }
@@ -1065,7 +1127,8 @@ void WorldRenderer::dsiRetryStuckLiveMesh()
 		// at this arbitrary point in the frame instead of terrain.png
 		// specifically.
 		if (dsiRepackCapturedMeshStep(retry.staging.captured, ConnectedTextures::getTerrainTextureId(),
-				DSI_MESH_REPACK_VERTICES_PER_STEP, retry.stage, retry.cursor, retry.retryCount))
+				DSI_MESH_REPACK_VERTICES_PER_STEP, retry.stage, retry.cursor, retry.retryCount,
+				DSI_TERRAIN_FACE_CULL && p == 0))
 		{
 			// Finished, one way or the other. Publish only if this attempt
 			// actually got texcoord conversion to stick -- if it gave up

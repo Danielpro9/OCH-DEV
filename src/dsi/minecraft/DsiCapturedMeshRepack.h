@@ -63,8 +63,26 @@ struct RenderCapturedMesh;
 // for the real-hardware bug this bound exists to prevent). Caller-owned,
 // same lifetime/reset rules as stage/cursor: 0 for a mesh that has not
 // started repacking, reset together with them on a fresh recompile.
+//
+// groupFaces: lay the compiled command stream out as one contiguous run per
+// outward face direction (RenderCapturedMesh::faceGroupEndWord and friends)
+// so drawCapturedMeshFast() can skip the directions facing away from the
+// eye. Only for opaque terrain (pass 0): reordering quads is free there
+// (depth-tested, culled, no blending), but pass 1 relies on submission order.
+// Costs stage 1 one extra classification sweep over the mesh's positions,
+// budgeted and resumable exactly like the rest of this function.
 bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, int vertexBudget,
-	int& stage, int& cursor, int& retryCount);
+	int& stage, int& cursor, int& retryCount, bool groupFaces = false);
+
+// Arms (enabled) or disarms the face-direction cull drawCapturedMeshFast()
+// applies to face-grouped meshes (see groupFaces above). eye is the camera
+// position in the drawn mesh's own section-local v16 space (block offset from
+// the section origin * 16, the same units as its compiled positions); margin
+// is in those units too. WorldRendererDsi.cpp's drawCapturedTerrain() arms it
+// around each opaque section draw and disarms it straight after, so nothing
+// else ever replays with a stale eye. Meshes without face groups ignore it.
+void dsiSetCapturedMeshFaceCull(bool enabled, std::int32_t eyeX, std::int32_t eyeY, std::int32_t eyeZ,
+	std::int32_t margin);
 
 // The GL texture name RenderAPI_DSI.cpp's own renderBindTexture() most
 // recently bound (0 if none yet). Added for callers like GuiIngame.cpp's

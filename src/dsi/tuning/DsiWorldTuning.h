@@ -1421,4 +1421,25 @@
 // gameplay is still correct, it is "raise the deadline" specifically that
 // turned out not to be the fix.
 
+// Face-direction culling for compiled terrain display lists (pass 0 only).
+// dsiRepackCapturedMeshStep() lays each opaque section's GX command stream
+// out as one run per outward face direction (+X,-X,+Y,-Y,+Z,-Z, other) and
+// drawCapturedMeshFast() skips every run whose faces all point away from the
+// camera -- the same faces the GPU's own POLY_CULL_BACK would discard, but
+// rejected BEFORE they are DMA'd into the GX FIFO and transformed by the
+// geometry engine, which is where their cost actually lands (the CPU busy-
+// waits on that DMA). Same scheme PS2 ships (PLATFORM_FACE_BUCKET_CULL,
+// Ps2MeshSort.cpp), classified from the already-v16 positions here.
+// 0 compiles both halves out (stream stays one undivided run, as before).
+#define DSI_TERRAIN_FACE_CULL                     1
+
+// How far (blocks) the real camera may sit from the interpolated
+// renderViewEntity position the cull test uses. First person: view bobbing
+// (<0.1), orientCamera()'s 0.1 pull-back and the sleeping offset (0.3) all fit
+// in 1.0. Third person: orientCamera() pulls the camera up to 4 blocks back
+// along the view vector, so this has to cover that whole arc -- same
+// reasoning as PS2_FACE_CULL_EYE_MARGIN (4.0), plus the first-person slack.
+#define DSI_FACE_CULL_EYE_MARGIN_FIRST_PERSON     1.0f
+#define DSI_FACE_CULL_EYE_MARGIN_THIRD_PERSON     4.5f
+
 #endif // PLATFORM_DSI

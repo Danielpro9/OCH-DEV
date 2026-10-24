@@ -230,4 +230,19 @@ void dsiResetColdTextureLoadBudget();
 // live.
 void dsiRenderTranslateInt(int x, int y, int z);
 
+// Reads the 3D engine's polygon/vertex RAM counters (hardware ceilings: 2048
+// polygons, 6144 vertices per frame -- geometry past them is silently
+// dropped) into RenderAPI_DSI.cpp's 20-frame "gpu" dsi.perf line. Called by
+// Display_dsi.cpp's swapBuffers() right before glFlush(), the last moment
+// they still describe the frame being presented (the swap resets them).
+void dsiSampleGpuRamUsage();
+
+// The interpolated eye position the opaque terrain pass is drawn from,
+// published by RenderTerrainAPI_DSI.cpp's renderTerrainSetViewerPosition()
+// (RenderGlobal::renderSortedRenderers() calls it before submitting any
+// section). WorldRendererDsi.cpp keeps it, together with the third-person-
+// aware margin (DSI_FACE_CULL_EYE_MARGIN_*), to arm the per-section face
+// cull -- see dsiSetCapturedMeshFaceCull() (DsiCapturedMeshRepack.h).
+void dsiSetTerrainViewerPosition(double x, double y, double z);
+
 #endif // DSI_PLATFORM
