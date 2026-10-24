@@ -1442,4 +1442,20 @@
 #define DSI_FACE_CULL_EYE_MARGIN_FIRST_PERSON     1.0f
 #define DSI_FACE_CULL_EYE_MARGIN_THIRD_PERSON     4.5f
 
+// Vblank-slack mesh building (dsi/minecraft/DsiVBlankSlack.cpp): the time
+// between glFlush() and the vblank the swap waits on -- on average half a
+// display period, ~8ms, at this port's frame times -- goes to the chunk-mesh
+// scheduler instead of idling in swiWaitForVBlank(). Adds build throughput
+// (fewer frames of pop-in after streaming, faster block-edit rebuilds through
+// the urgent lane) without lengthening the frame, as long as it stops before
+// the vblank: only starts when at least MIN_US remain, caps each scheduler
+// call at (remaining - GUARD_US), and GUARD_US covers one more
+// PLATFORM_CHUNK_BUILD_STEP_US (3ms) step overrunning the cap plus margin.
+// The 60-frame "vblankslack" dsi.perf line reports overruns; if they show up,
+// widen GUARD_US before anything else. 0 disables it entirely.
+#define DSI_VBLANK_SLACK_MESH_BUILD               1
+#define DSI_VBLANK_SLACK_MIN_US                   8000
+#define DSI_VBLANK_SLACK_GUARD_US                 5000
+#define DSI_VBLANK_SLACK_MAX_CALLS                4
+
 #endif // PLATFORM_DSI

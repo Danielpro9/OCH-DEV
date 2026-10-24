@@ -150,6 +150,8 @@ void swapBuffers()
 	// where they cover the whole frame -- see dsiSampleGpuRamUsage().
 	dsiSampleGpuRamUsage();
 	glFlush(0);
+	// The frame is fully queued; until the vblank the CPU would only idle.
+	dsiRunVBlankSlackWork();
 	swiWaitForVBlank();
 	heartbeat();
 }

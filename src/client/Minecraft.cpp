@@ -981,8 +981,17 @@ void Minecraft::run()
                 ClientProfiler::lighting(System::nanoTime() - clientLightingStartNs);
 
                 const long_t swapStartNs = System::nanoTime();
+#if PLATFORM_DSI
+                // Lets this swap (and only this one -- not the loading-screen or
+                // startup swaps) spend its wait for the vblank building chunk
+                // meshes; see dsi/minecraft/DsiVBlankSlack.cpp.
+                dsiArmVBlankSlackWork(theWorld != nullptr && !skipRenderWorld);
+#endif
                 if (!lwjgl::Keyboard::isKeyDown(0x41))
                     lwjgl::Display::update();
+#if PLATFORM_DSI
+                dsiArmVBlankSlackWork(false);
+#endif
                 ClientProfiler::displayUpdate(System::nanoTime() - swapStartNs);
                 const long_t swapEndNs = System::nanoTime();
                 cpuGpuSwapNs += swapEndNs - swapStartNs;

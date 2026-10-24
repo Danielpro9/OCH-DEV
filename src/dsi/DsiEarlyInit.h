@@ -245,4 +245,13 @@ void dsiSampleGpuRamUsage();
 // cull -- see dsiSetCapturedMeshFaceCull() (DsiCapturedMeshRepack.h).
 void dsiSetTerrainViewerPosition(double x, double y, double z);
 
+// Vblank-slack mesh building (dsi/minecraft/DsiVBlankSlack.cpp): spends the
+// time between glFlush() and the vblank the swap waits for on RenderGlobal's
+// chunk-mesh scheduler. dsiArmVBlankSlackWork(true/false) brackets the main
+// game loop's own Display::update() (Minecraft.cpp) so loading screens never
+// trigger it; dsiRunVBlankSlackWork() is called by Display_dsi.cpp's
+// swapBuffers() right after glFlush() and does nothing unless armed.
+void dsiArmVBlankSlackWork(bool armed);
+void dsiRunVBlankSlackWork();
+
 #endif // DSI_PLATFORM
