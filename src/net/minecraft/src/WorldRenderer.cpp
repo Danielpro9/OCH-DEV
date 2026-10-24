@@ -201,6 +201,8 @@ WorldRenderer::WorldRenderer(World *world, std::vector<TileEntity *> *tileEntiti
 		dsiBuildHasTexture[p] = false;
 		dsiBuildHasColor[p] = false;
 		dsiBuildHasBrightness[p] = false;
+		dsiPassNeedsAlphaTest[p] = true;
+		dsiBuildNeedsAlphaTest[p] = false;
 		dsiBuildDrew[p] = false;
 		dsiRepackStage[p] = 0;
 		dsiRepackCursor[p] = 0;
@@ -218,6 +220,11 @@ WorldRenderer::WorldRenderer(World *world, std::vector<TileEntity *> *tileEntiti
 	dsiBuildChunkLit = false;
 	dsiBuildDirtyDuringBuild = false;
 	dsiStepDidWork = false;
+	dsiBuildOpaqueBits.fill(0);
+	dsiBuildOpaqueCount = 0;
+	for (int_t face = 0; face < 6; ++face)
+		dsiPublishedVisibility[face] = 0x3f;
+	dsiCpuVisible = true;
 #endif
 }
 
@@ -790,6 +797,15 @@ void WorldRenderer::setDontDraw()
 		dsiLiveRetryState[p].stage = 2;
 		dsiLiveRetryState[p].staging.captured.clear();
 	}
+	// Same reason and same fail-open default as the constructor's own reset
+	// (PS2's setDontDraw() resets ps2PublishedVisibility/ps2CpuVisible here
+	// too, just above in this same function): this renderer's published
+	// visibility graph describes a section that no longer exists once it is
+	// recycled, and leaving it stale could wrongly occlude whatever new
+	// position's build has not published its own answer yet.
+	for (int_t face = 0; face < 6; ++face)
+		dsiPublishedVisibility[face] = 0x3f;
+	dsiCpuVisible = true;
 	dsiResetBuildState();
 #endif
 	isInFrustum = false;

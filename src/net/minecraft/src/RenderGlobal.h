@@ -156,6 +156,16 @@ private:
 	bool trimPs2MeshCache(EntityLiving *viewer);
 	bool evictStreamingBuildForUrgent(EntityLiving *viewer);
 #endif
+#if PLATFORM_DSI
+	// Same mechanism as updatePs2SectionVisibility()/ps2RendererIndexAtSection()
+	// just above, ported to DSi's own (much smaller) renderer grid -- see
+	// RenderGlobalDsi.cpp's own comment and DsiSectionOcclusion.h/.cpp for
+	// the full account, and DSI_CPU_SECTION_OCCLUSION's own comment
+	// (DsiWorldTuning.h) for why this is still an unconfirmed experiment on
+	// this hardware, same status Wii's alpha-test draw split has.
+	void updateDsiSectionVisibility(EntityLiving *viewer);
+	int_t dsiRendererIndexAtSection(int_t sectionX, int_t sectionY, int_t sectionZ) const;
+#endif
 #if PLATFORM_PC
 	void checkOcclusionQueryResult(int_t i, int_t j, double playerX, double playerY, double playerZ);
 #endif

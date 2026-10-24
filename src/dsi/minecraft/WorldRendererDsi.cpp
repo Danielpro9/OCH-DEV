@@ -108,6 +108,7 @@
 #include "dsi/render/DsiBlockRenderInfo.h"
 #include "dsi/render/DsiWaterMerge.h"
 #include "dsi/render/DsiGreedyMesh.h"
+#include "dsi/render/DsiSectionVisibility.h"
 #include "dsi/DsiEarlyInit.h"
 
 #include <algorithm>
@@ -230,6 +231,8 @@ void WorldRenderer::dsiResetBuildState()
 	dsiBuildDirtyDuringBuild = false;
 	dsiStepDidWork = false;
 	dsiBuildTileEntityRenderers.clear();
+	dsiBuildOpaqueBits.fill(0);
+	dsiBuildOpaqueCount = 0;
 	for (int_t p = 0; p < 2; ++p)
 	{
 		std::vector<int_t>().swap(dsiBuildRawBuffer[p]);
@@ -239,6 +242,7 @@ void WorldRenderer::dsiResetBuildState()
 		dsiBuildHasTexture[p] = false;
 		dsiBuildHasColor[p] = false;
 		dsiBuildHasBrightness[p] = false;
+		dsiBuildNeedsAlphaTest[p] = false;
 		dsiBuildDrew[p] = false;
 		dsiBuildExtraTextureMeshes[p].clear();
 		// A build being abandoned/restarted only ever has a half-finished
@@ -669,6 +673,25 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 					if (block == nullptr)
 						continue;
 
+#if DSI_CPU_SECTION_OCCLUSION
+					// Feeds dsiBuildOpaqueBits/dsiBuildOpaqueCount (see those
+					// fields' own comment, WorldRenderer.h) for
+					// DsiSectionVisibility::build() at publish time below.
+					// Placed BEFORE the greedy-skip continue just below so
+					// this sees every opaque cell regardless of whether the
+					// greedy pass or this per-block path ends up emitting
+					// that cell's actual geometry -- cursor is already
+					// exactly the (y<<8)|(z<<4)|x local index
+					// DsiSectionVisibility expects, same layout PS2's own
+					// equivalent tracking (WorldRendererPs2.cpp) uses.
+					if (dsiBuildPass == 0 && dsiGetBlockRenderInfo(id).simpleOpaqueCube)
+					{
+						dsiBuildOpaqueBits[static_cast<std::size_t>(cursor >> 6)] |=
+							std::uint64_t{1} << (cursor & 63);
+						++dsiBuildOpaqueCount;
+					}
+#endif
+
 #if PLATFORM_ENABLE_GREEDY_MESH
 					// Already emitted by the greedy pass above for the opaque pass.
 					if (dsiAllowGreedyMesh && dsiBuildPass == 0 && renderTerrainIsGreedyCube(block))
@@ -733,6 +756,14 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 
 		tessellator->captureTextureGroups(dsiBuildExtraTextureMeshes[dsiBuildPass], true);
 		dsiBuildDrew[dsiBuildPass] = dsiBuildDrew[dsiBuildPass] || stepDrew;
+		// RenderBlocks is reconstructed fresh every call to this function (see
+		// this call's own `RenderBlocks renderblocks(&chunkcache);` above), so
+		// its usedAlphaTestedTexture has to be OR'd into the pass-wide
+		// accumulator before it goes out of scope -- same reason and same
+		// shape as Wii's own wiiBuildNeedsAlphaTest accumulation
+		// (WorldRendererWii.cpp). Feeds terrainPassNeedsAlphaTest() (publish
+		// time, below) for dsi/minecraft/RenderList.cpp's early-depth split.
+		dsiBuildNeedsAlphaTest[dsiBuildPass] |= renderblocks.usedAlphaTestedTexture;
 
 		static RenderCapturedMesh stepMesh;
 		stepMesh.clear();
@@ -976,6 +1007,11 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiLiveRetryState[p].staging.captured.clear();
 		extraTextureMeshes[p].swap(dsiBuildExtraTextureMeshes[p]);
 		dsiBuildExtraTextureMeshes[p].clear();
+		// What terrainPassNeedsAlphaTest(p) answers from here on, until this
+		// pass's next build publishes again -- see dsiBuildNeedsAlphaTest's
+		// own comment (WorldRenderer.h) and the accumulation site above
+		// (dsiBuildRendererStep()'s per-call RenderBlocks OR-in).
+		dsiPassNeedsAlphaTest[p] = dsiBuildNeedsAlphaTest[p];
 		// dsiBuildVertexCountFast[p] > 0 matters here: a section built
 		// entirely of fast-path-eligible full-cube faces (common for plain
 		// stone/ore sections with no decorations) has dsiBuildVertexCount[p]
@@ -989,6 +1025,21 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	tileEntityRenderers = dsiBuildTileEntityRenderers;
 	const bool dirtyDuringBuild = dsiBuildDirtyDuringBuild;
 	isChunkLit = dsiBuildChunkLit;
+#if DSI_CPU_SECTION_OCCLUSION
+	// Ported from PS2's identically-placed publish-time call
+	// (WorldRendererPs2.cpp, right before its own isInitialized = true) --
+	// see dsiBuildOpaqueBits's own comment (WorldRenderer.h) for how the
+	// per-block loop above filled this section's opacity map, and
+	// dsiVisibleFacesFrom()'s own comment for what dsiPublishedVisibility
+	// means to this renderer's callers.
+	DsiSectionVisibility sectionVisibility;
+	sectionVisibility.build(dsiBuildOpaqueBits, dsiBuildOpaqueCount);
+	for (int_t face = 0; face < DsiSectionVisibility::kFaceCount; ++face)
+		dsiPublishedVisibility[face] = sectionVisibility.visibleFacesFrom(face);
+#else
+	for (int_t face = 0; face < 6; ++face)
+		dsiPublishedVisibility[face] = 0x3f;
+#endif
 	isInitialized = true;
 	needsUpdate = dirtyDuringBuild;
 	chunksUpdated++;
@@ -1077,6 +1128,20 @@ void WorldRenderer::dsiRetryStuckLiveMesh()
 			retry.staging.captured.clear();
 		}
 	}
+}
+
+bool WorldRenderer::terrainPassNeedsAlphaTest(int_t pass) const
+{
+	if (pass < 0 || pass > 1)
+		return true;
+	return dsiPassNeedsAlphaTest[pass];
+}
+
+std::uint8_t WorldRenderer::dsiVisibleFacesFrom(int_t face) const
+{
+	if (face < 0 || face >= DsiSectionVisibility::kFaceCount)
+		return DsiSectionVisibility::kAllFaces;
+	return dsiPublishedVisibility[face];
 }
 
 #endif // DSI_PLATFORM

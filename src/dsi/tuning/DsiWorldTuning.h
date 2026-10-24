@@ -1316,6 +1316,22 @@
 // same way DSI_MAX_FRUSTUM_REVEALS_PER_FRAME's own comment describes for
 // its sibling diagnostic) -- treat this as the experiment the diagnostic
 // was added to size, not a confirmed fix yet.
+//
+// CORRECTION (real-hardware report, first build this shipped in): the title
+// screen came up with the logo/panorama/gui textures almost entirely
+// checkerboard -- a debug.log comparison against the prior build (same
+// texture load sequence, zero upload failures there) confirmed this cap
+// caused it, not the title-screen content itself. Root cause was never this
+// macro's own value -- it was WHERE dsiResetColdTextureLoadBudget() got
+// called from: RenderGlobal::clipRenderersByFrustrum(), which only runs
+// from renderWorld(), itself only called while a world is loaded. On the
+// title screen there is no world, so that reset never fired even once --
+// this platform's first-ever cold texture load set the counter to 1 and
+// nothing ever brought it back down, so every cold load after that one
+// read as over-budget for the rest of the menu/title sequence. Moved to
+// EntityRenderer::updateCameraAndRender() (that call site's own comment has
+// the full account) -- the actual once-per-rendered-frame entry point,
+// menu or world alike. The cap itself (1) was never the problem.
 #define DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME 1
 
 // World-generation stall budgets: still PS2's unmodified defaults
@@ -1420,5 +1436,37 @@
 // here rather than deleting them: the diagnosis of WHY 2500ms alone stalls
 // gameplay is still correct, it is "raise the deadline" specifically that
 // turned out not to be the fix.
+
+// DSI_CPU_SECTION_OCCLUSION gates PS2's section-to-section visibility graph
+// culling (Ps2SectionVisibility.cpp/Ps2SectionOcclusion.cpp), ported to
+// DSi's own build pipeline and renderer grid -- see RenderGlobalDsi.cpp's
+// own banner comment and WorldRenderer.h's dsiBuildOpaqueBits/
+// dsiVisibleFacesFrom comments for the full mechanism. Skips building AND
+// drawing a section the camera cannot actually reach through open air this
+// frame (sealed-off caves, the far side of a hill), on top of whatever
+// frustum culling already lets through.
+//
+// This is a DEDICATED macro, not a reuse of PS2's own shared
+// PLATFORM_CPU_SECTION_OCCLUSION: that one defaults to 0 everywhere except
+// PS2 (PlatformGameTuning.h), and giving DSi its own name means this can be
+// flipped off independently -- same "emergency kill switch" precedent
+// DSI_GREEDY_MESH_RUNTIME_ENABLED already set above -- without touching
+// PS2's own setting or PLATFORM_CPU_SECTION_OCCLUSION's shared default.
+//
+// Unmeasured whether this nets positive on real hardware: the flood-fill
+// (DsiSectionVisibility::build(), up to a 4096-cell BFS) is new CPU work
+// added to every qualifying section's build, on top of an already-tight
+// ~3ms/frame build budget on an FPU-less ARM9 -- PS2's own version runs on
+// a CPU clocked over 2x higher with none of this fork's FPU gap, so "cheap
+// there" does not by itself mean "cheap here" (the same lesson
+// PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP's own history, just above in
+// this file, already learned the hard way for a different atomic-step
+// cost). Enabled (1) to actually gather that real-hardware evidence --
+// the next debug.log's renderphase build=/opaque= numbers, and whether
+// rebuilds=/chunksUpdated stay sane, say whether the saved draw calls are
+// worth the added build cost. Flip to 0 and nothing else changes if that
+// evidence says no.
+#undef  DSI_CPU_SECTION_OCCLUSION
+#define DSI_CPU_SECTION_OCCLUSION 1
 
 #endif // PLATFORM_DSI

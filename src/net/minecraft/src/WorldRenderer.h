@@ -77,6 +77,39 @@ public:
 	// being drawn every frame. A cheap no-op on a renderer with nothing
 	// stuck to retry.
 	void dsiRetryStuckLiveMesh();
+	// Whether this section's mesh for that pass can contain texels an alpha
+	// test would reject (leaves, glass panes, ...), as reported by
+	// RenderBlocks::usedAlphaTestedTexture while it was built -- same signal
+	// Wii's own terrainPassNeedsAlphaTest() (WorldRendererWii.cpp) already
+	// reads, just ported to DSi's own build/publish fields (dsiBuildNeeds
+	// AlphaTest/dsiPassNeedsAlphaTest, private section below) since DSi's
+	// build pipeline is its own, separate from Wii's. False means every
+	// quad in this pass is fully opaque with nothing to alpha-test, which is
+	// what lets dsi/minecraft/RenderList.cpp draw it before the alpha-tested
+	// sections: their solid geometry lands in the depth buffer first, so the
+	// GPU's ordinary depth test can reject already-hidden fragments in the
+	// alpha-tested group behind them. Conservative: an unbuilt or
+	// out-of-range pass answers true (same as Wii's own comment says).
+	bool terrainPassNeedsAlphaTest(int_t pass) const;
+	// PS2's section-to-section visibility graph culling
+	// (Ps2SectionVisibility.cpp/Ps2SectionOcclusion.cpp), ported to DSi --
+	// see RenderGlobal::updateDsiSectionVisibility()'s own comment for the
+	// per-frame BFS this feeds, and dsiBuildOpaqueBits's own comment
+	// (private section, below) for how the per-section flood-fill this
+	// answers from gets its input. Which of this section's 6 faces connect
+	// to which others through open air, as dsiPublishedVisibility[entryFace]
+	// (a bitmask of exit faces) already has it from the last build's
+	// DsiSectionVisibility::build() call. Out-of-range answers "every exit
+	// open" (all 6 bits set) -- same fail-open default Ps2SectionOcclusion's
+	// own kAllFaces default uses, so an unbuilt/edge-case section can never
+	// wrongly occlude a neighbour.
+	std::uint8_t dsiVisibleFacesFrom(int_t face) const;
+	// Whether RenderGlobal::updateDsiSectionVisibility()'s last BFS from the
+	// camera's own section reached this one through open air. Starts true
+	// (fail open, same as PS2's ps2CpuVisible) so a renderer that has never
+	// been visited by that BFS -- not yet built, or DSI_CPU_SECTION_OCCLUSION
+	// off -- is never wrongly culled.
+	bool dsiCpuVisible = true;
 #endif
 #if defined(WII_PLATFORM) || defined(PS2_PLATFORM) || defined(DSI_PLATFORM) || PLATFORM_PC_LEGACY
 	bool isTerrainBuildInProgress() const;
@@ -405,6 +438,17 @@ private:
 	bool dsiBuildHasTexture[2];
 	bool dsiBuildHasColor[2];
 	bool dsiBuildHasBrightness[2];
+	// Accumulated across every dsiBuildRendererStep() call this pass's build
+	// touches (RenderBlocks is reconstructed fresh each call, so this has to
+	// be OR'd in before each one goes out of scope -- same reason Wii's own
+	// wiiBuildNeedsAlphaTest accumulates the same way). Copied into
+	// dsiPassNeedsAlphaTest[p] at publish time; see that field's own comment.
+	bool dsiBuildNeedsAlphaTest[2];
+	// What terrainPassNeedsAlphaTest(pass) (public section, above) actually
+	// reads -- the published pass's own answer, stable while dsiLiveMesh[p]
+	// is what's being drawn, unlike dsiBuildNeedsAlphaTest above which is
+	// mid-build scratch state.
+	bool dsiPassNeedsAlphaTest[2];
 	bool dsiBuildDrew[2];
 	bool dsiBuildActive;
 	// Snapshot of the ChunkCache source columns the active staging mesh was
@@ -428,6 +472,31 @@ private:
 	// See lastTerrainBuildStepDidWork().
 	bool dsiStepDidWork;
 	std::vector<TileEntity *> dsiBuildTileEntityRenderers;
+
+	// Ported from PS2's ps2BuildOpaqueBits/ps2BuildOpaqueCount (above, that
+	// platform's own section) -- one bit per section-local cell (16x16x16 =
+	// 4096 cells, 64 bits/word = 64 words), set for every cell holding a
+	// dsiGetBlockRenderInfo(id).simpleOpaqueCube block, accumulated across
+	// however many dsiBuildRendererStep() calls pass 0's per-block loop needs
+	// (see that loop's own comment on where this gets set, WorldRendererDsi.cpp
+	// -- placed BEFORE the greedy-pass skip-continue so it sees every opaque
+	// cell regardless of whether greedy or the per-block path ends up
+	// emitting that cell's actual geometry; PS2's own equivalent tracking
+	// does not have this concern the same way since its greedy phase is a
+	// separate early-return branch that never reaches its per-block loop at
+	// all while active, not an interleaved skip). Reset to all-zero in
+	// dsiResetBuildState() (same function PS2's own ps2ResetBuildState()
+	// resets its own copy in), not per call -- this has to survive across
+	// every call the pass 0 per-block sweep takes.
+	// Feeds DsiSectionVisibility::build() at publish time, below.
+	std::array<std::uint64_t, 64> dsiBuildOpaqueBits;
+	int_t dsiBuildOpaqueCount;
+	// This section's own per-face visibility graph (DsiSectionVisibility::
+	// build()'s output), published once this build finishes -- see
+	// dsiVisibleFacesFrom()'s own comment (public section, above) for what
+	// it means and RenderGlobal::updateDsiSectionVisibility() for the BFS
+	// that consumes it every frame.
+	std::uint8_t dsiPublishedVisibility[6];
 
 	// Resumable/budgeted repack state, per pass -- see dsiRepackCapturedMeshStep()'s
 	// own comment (RenderAPI_DSI.cpp) for the full why. 0 = converting position/

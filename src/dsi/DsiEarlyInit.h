@@ -200,12 +200,21 @@ void dsiRecordGreedyFarSection();
 unsigned long dsiGetTotalGreedyFarSections();
 
 // Resets RenderEngine.cpp's per-rendered-frame cold-texture-load counter to
-// 0. Called once per rendered frame by RenderGlobal::clipRenderersByFrustrum(),
-// the exact spot its sibling g_dsiFrustumRevealsThisFrame already resets at
-// -- see DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME's own comment (DsiWorldTuning.h)
-// for what this is bounding and why. The counter itself stays file-local to
-// RenderEngine.cpp (same reason g_dsiColdTextureLoadBurst does); this is the
-// one cross-file entry point into it.
+// 0. Called once per rendered frame by EntityRenderer::updateCameraAndRender()
+// (EntityRenderer.cpp) -- NOT RenderGlobal::clipRenderersByFrustrum(), despite
+// that being the first, more "natural"-looking spot (same place its sibling
+// g_dsiFrustumRevealsThisFrame resets, and the original home of this call):
+// clipRenderersByFrustrum() only ever runs from renderWorld(), itself only
+// called while mc->theWorld != nullptr -- so on any screen with no world
+// loaded (the title screen above all), that reset never fired at all, and
+// every cold texture load after this platform's very first one ever just
+// stayed stuck "this frame's budget already spent" forever. Real-hardware
+// report: the title screen's logo/panorama/gui textures came up almost
+// entirely checkerboard. See DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME's own
+// comment (DsiWorldTuning.h) for what this is bounding and why. The counter
+// itself stays file-local to RenderEngine.cpp (same reason
+// g_dsiColdTextureLoadBurst does); this is the one cross-file entry point
+// into it.
 void dsiResetColdTextureLoadBudget();
 
 // Per-section translate for the terrain draw hot path (WorldRendererDsi.cpp's

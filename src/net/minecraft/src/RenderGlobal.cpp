@@ -1249,6 +1249,10 @@ int_t RenderGlobal::sortAndRender(EntityLiving *entityliving, int_t i, double d)
 	if (i == 0)
 		updatePs2SectionVisibility(entityliving);
 #endif
+#if PLATFORM_DSI
+	if (i == 0)
+		updateDsiSectionVisibility(entityliving);
+#endif
 
 #if PLATFORM_PC
 	const bool useOcclusion = occlusionEnabled
@@ -1508,6 +1512,17 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 		const bool cpuOccluded = !sortedRenderer->pcLegacyCpuVisible;
 #elif PLATFORM_PS2
 		const bool cpuOccluded = PLATFORM_CPU_SECTION_OCCLUSION && !sortedRenderer->ps2CpuVisible;
+#elif PLATFORM_DSI
+		// Same mechanism as PS2's own ps2CpuVisible just above, ported to
+		// DSi's own build pipeline (dsiBuildOpaqueBits/dsiPublishedVisibility,
+		// WorldRenderer.h/.cpp) and its own per-frame BFS
+		// (RenderGlobal::updateDsiSectionVisibility(), DsiSectionOcclusion.h)
+		// -- see that function's own comment for why DSi needed its own
+		// opaque-bit bookkeeping hooked into the per-block build loop rather
+		// than reusing PS2's, and DSI_CPU_SECTION_OCCLUSION's own comment
+		// (DsiWorldTuning.h) for the real-hardware status (unmeasured whether
+		// the flood-fill's own CPU cost nets positive on this ARM9).
+		const bool cpuOccluded = DSI_CPU_SECTION_OCCLUSION && !sortedRenderer->dsiCpuVisible;
 #else
 		const bool cpuOccluded = false;
 #endif
@@ -3618,12 +3633,6 @@ void RenderGlobal::clipRenderersByFrustrum(ICamera *icamera, float f)
 {
 #if PLATFORM_DSI
 	g_dsiFrustumRevealsThisFrame = 0;
-	// Same once-per-rendered-frame reset point as the counter just above,
-	// for the sibling cap on cold texture loads (RenderEngine.cpp's
-	// getTexture(), DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME) -- both bound a
-	// per-frame GPU-submission burst that can race Display_dsi.cpp's single
-	// swiWaitForVBlank-per-frame wait, just for different kinds of work.
-	dsiResetColdTextureLoadBudget();
 #endif
 	int_t total = renderChunksWide * renderChunksTall * renderChunksDeep;
 	for (int_t i = 0; i < total; i++)
