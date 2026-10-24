@@ -1,0 +1,163 @@
+// Vblank-slack mesh building for DSi.
+//
+// Every frame ends in Display_dsi.cpp's swapBuffers() with glFlush(0) +
+// swiWaitForVBlank(): the 3D engine only swaps on a vblank, so whatever is
+// left of the current ~16.7ms display period once the CPU has finished its
+// frame is spent idling in that wait. At this port's frame times that is,
+// on average, half a display period (~8ms) of every frame -- comparable to
+// or larger than the whole per-frame mesh budget the renderer gets inside
+// the frame (PLATFORM_CHUNK_BUILD_BUDGET_MS, 3ms).
+//
+// This spends that idle time on the one job that only needs the CPU and is
+// always behind: RenderGlobal's chunk-mesh scheduler (section builds,
+// repacks, the urgent lane for blocks the player just broke or placed). It
+// runs after glFlush(), when the frame's geometry is already queued, and
+// touches neither the GX FIFO nor DMA -- it only builds meshes in RAM -- so
+// it cannot delay the swap. The only way it can cost a frame is by still
+// running when the vblank arrives (swiWaitForVBlank() then waits for the
+// NEXT one), which is what DSI_VBLANK_SLACK_MIN_US/GUARD_US bound:
+// RenderGlobal::dsiUpdateRenderersWithin() caps the whole call (urgent lane
+// included) at the slack minus the guard, and a single scheduler step is
+// itself bounded by PLATFORM_CHUNK_BUILD_STEP_US. The 60-frame
+// "vblankslack" dsi.perf line counts any overrun, so a real-hardware log
+// says directly whether the guard is wide enough.
+//
+// dsiPaceFrameBeforeFlush() below adds 30 FPS pacing on the same hook.
+//
+// Only armed for the main game loop's own swap (Minecraft.cpp), never for
+// loading screens/startup presentation, which also call Display::update()
+// but run while RenderGlobal may be mid world change.
+#ifdef DSI_PLATFORM
+
+#include <nds.h>
+
+#include "client/Minecraft.h"
+#include "net/minecraft/src/EntityLiving.h"
+#include "net/minecraft/src/RenderGlobal.h"
+#include "net/minecraft/src/World.h"
+#include "platform/Log.h"
+#include "platform/PlatformCompat.h"
+#include "platform/PlatformTuning.h"
+#include "dsi/DsiEarlyInit.h"
+
+namespace
+{
+bool g_dsiSlackArmed = false;
+
+long long g_dsiSlackUsedUs = 0;
+int g_dsiSlackWorkCalls = 0;
+int g_dsiSlackOverruns = 0;
+int g_dsiSlackFrames = 0;
+int g_dsiPacedFrames = 0;
+
+// When the last swiWaitForVBlank() returned, i.e. (to within interrupt
+// latency) when the vblank the previous frame was presented on started.
+std::uint64_t g_dsiLastVBlankUs = 0;
+// 263 lines x 63.56us: one display period at 59.83Hz.
+constexpr long kDsiVBlankPeriodUs = 16716;
+
+// Microseconds until the next vblank starts (scanline 192). The DS scans 263
+// lines per frame, 192 visible; one line is 355 dots x 6 cycles at
+// 33.513982MHz = 63.56us. Already inside vblank (line >= 192) means the swap
+// glFlush() just requested lands on the NEXT vblank, a whole period away.
+long dsiMicrosUntilVBlank()
+{
+	const int line = REG_VCOUNT;
+	const int linesLeft = line < 192 ? 192 - line : 263 - line + 192;
+	return (long)linesLeft * 6356L / 100L;
+}
+
+// Microseconds since the most recent vblank started (from REG_VCOUNT alone).
+long dsiMicrosSinceVBlankStart()
+{
+	const int line = REG_VCOUNT;
+	return (long)((line + 263 - 192) % 263) * 6356L / 100L;
+}
+
+void dsiReportVBlankSlackIfDue()
+{
+	if (++g_dsiSlackFrames < 60)
+		return;
+	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d paced30=%d\n",
+		(long)(g_dsiSlackUsedUs / g_dsiSlackFrames), g_dsiSlackWorkCalls, g_dsiSlackFrames, g_dsiSlackOverruns,
+		g_dsiPacedFrames);
+	g_dsiSlackUsedUs = 0;
+	g_dsiSlackWorkCalls = 0;
+	g_dsiSlackOverruns = 0;
+	g_dsiSlackFrames = 0;
+	g_dsiPacedFrames = 0;
+}
+}
+
+void dsiArmVBlankSlackWork(bool armed)
+{
+	g_dsiSlackArmed = armed;
+}
+
+void dsiRunVBlankSlackWork()
+{
+#if DSI_VBLANK_SLACK_MESH_BUILD
+	if (!g_dsiSlackArmed)
+		return;
+
+	Minecraft *mc = Minecraft::getMinecraft();
+	if (mc == nullptr || mc->theWorld == nullptr || mc->renderGlobal == nullptr || mc->renderViewEntity == nullptr)
+		return;
+
+	const long slackAtStart = dsiMicrosUntilVBlank();
+	if (slackAtStart < DSI_VBLANK_SLACK_MIN_US)
+		return;
+
+	const uint64_t startUs = PlatformCompat::getMonotonicMicros();
+	for (int call = 0; call < DSI_VBLANK_SLACK_MAX_CALLS; ++call)
+	{
+		const long slackUs = dsiMicrosUntilVBlank();
+		if (slackUs < DSI_VBLANK_SLACK_MIN_US)
+			break;
+		if (mc->renderGlobal->dsiUpdateRenderersWithin(mc->renderViewEntity, slackUs - DSI_VBLANK_SLACK_GUARD_US))
+			break; // nothing left queued
+	}
+	const uint64_t usedUs = PlatformCompat::getMonotonicMicros() - startUs;
+	g_dsiSlackUsedUs += (long long)usedUs;
+	++g_dsiSlackWorkCalls;
+	if ((long long)usedUs >= (long long)slackAtStart)
+		++g_dsiSlackOverruns;
+#endif
+}
+
+// 30 FPS frame pacing. The swap only ever happens on a vblank, so a frame
+// that is ready early -- before the vblank after the one its predecessor went
+// up on -- would be presented after a single display period: a 60 FPS step
+// followed by the slower ones, the uneven 60/30/20 alternation that reads as
+// stutter even at a decent average. Holding such a frame until that next
+// vblank has passed makes every frame stay up at least two periods: a steady
+// 30 when the game keeps up, and never slower than it would have been. The
+// wait itself is spent on the chunk-mesh scheduler like the post-flush one.
+//
+// "Has a vblank started since the last one we returned from?" is answered by
+// subtracting the time since the most recent vblank start (REG_VCOUNT, exact)
+// from the time since that return and rounding to whole periods, so the
+// interrupt latency behind the timestamp can never be mistaken for a period.
+void dsiPaceFrameBeforeFlush()
+{
+#if DSI_FRAME_PACING_30FPS
+	if (!g_dsiSlackArmed || g_dsiLastVBlankUs == 0)
+		return;
+	const long long sinceReturnUs = (long long)(PlatformCompat::getMonotonicMicros() - g_dsiLastVBlankUs);
+	const long long periods = (sinceReturnUs - dsiMicrosSinceVBlankStart() + kDsiVBlankPeriodUs / 2) / kDsiVBlankPeriodUs;
+	if (periods > 0)
+		return;
+	dsiRunVBlankSlackWork();
+	swiWaitForVBlank();
+	++g_dsiPacedFrames;
+#endif
+}
+
+void dsiNoteVBlank()
+{
+	g_dsiLastVBlankUs = PlatformCompat::getMonotonicMicros();
+	if (g_dsiSlackArmed)
+		dsiReportVBlankSlackIfDue();
+}
+
+#endif // DSI_PLATFORM

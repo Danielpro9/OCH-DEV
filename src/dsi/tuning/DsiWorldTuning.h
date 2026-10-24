@@ -1485,4 +1485,76 @@
 #undef  DSI_CPU_SECTION_OCCLUSION
 #define DSI_CPU_SECTION_OCCLUSION 1
 
+// Per-section culling for compiled terrain display lists (pass 0 only).
+// dsiRepackCapturedMeshStep() lays each opaque section's GX command stream
+// out as runs per outward face direction (+X,-X,+Y,-Y,+Z,-Z, other) and
+// 2x2x2 cluster of the section (DsiCompiledGroups, platform/RenderAPI.h);
+// drawCapturedMeshFast() skips every run whose faces all point away from the
+// camera -- the same faces the GPU's own POLY_CULL_BACK would discard -- and,
+// with DSI_CLUSTER_FRUSTUM_CULL, every run whose cluster lies outside the
+// view frustum, both rejected BEFORE they are DMA'd into the GX FIFO and
+// transformed by the geometry engine, which is where their cost actually
+// lands (the CPU busy-waits on that DMA). The face test is the scheme PS2
+// ships (PLATFORM_FACE_BUCKET_CULL, Ps2MeshSort.cpp), classified from the
+// already-v16 positions here. 0 turns all per-section culling off.
+#define DSI_TERRAIN_FACE_CULL                     1
+
+// The cluster frustum half of the above: the section-level test only ever
+// keeps or drops a whole 16x16x16 section, so the column the player stands
+// in is always replayed whole, half of it behind the camera. The planes are
+// the frame's own ClippingHelper ones, converted to fixed point once per pass
+// and offset per section in integers (no soft-float per cluster). The margin
+// absorbs that conversion's rounding many times over.
+#define DSI_CLUSTER_FRUSTUM_CULL                  1
+#define DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS         1.0f
+
+// Tiled greedy meshing. DSI_GREEDY_MAX_MERGE stays at 2 because a merged quad
+// textured from the atlas can only stretch one tile (the DS cannot repeat a
+// sub-region of a texture). With this on, each atlas tile a merged face needs
+// gets its own small GL_TEXTURE_WRAP texture (RenderAPI_DSI.cpp's
+// DsiTerrainTileCache, a few hundred bytes of texture VRAM each), the merged
+// quad switches to it inside its compiled record, and the greedy pass merges
+// up to DSI_GREEDY_MAX_MERGE_TILED blocks per axis with the tile repeated once
+// per block -- what the per-block path draws, at a fraction of the quads on
+// flat ground, walls and cave surfaces. Unlike PS2 (whose software clipper
+// is why PS2_GREEDY_MAX_MERGE stays 2), the DS geometry engine clips in
+// hardware, so large quads near the camera are fine. A tile whose texture
+// cannot be created (VRAM full) silently keeps the old 2x2 behaviour.
+#define DSI_GREEDY_TILED_TEXTURES                 1
+#define DSI_GREEDY_MAX_MERGE_TILED                16
+#define DSI_TERRAIN_TILE_CREATES_PER_FRAME        8
+
+// How far (blocks) the real camera may sit from the interpolated
+// renderViewEntity position the cull test uses. First person: view bobbing
+// (<0.1), orientCamera()'s 0.1 pull-back and the sleeping offset (0.3) all fit
+// in 1.0. Third person: orientCamera() pulls the camera up to 4 blocks back
+// along the view vector, so this has to cover that whole arc -- same
+// reasoning as PS2_FACE_CULL_EYE_MARGIN (4.0), plus the first-person slack.
+#define DSI_FACE_CULL_EYE_MARGIN_FIRST_PERSON     1.0f
+#define DSI_FACE_CULL_EYE_MARGIN_THIRD_PERSON     4.5f
+
+// Vblank-slack mesh building (dsi/minecraft/DsiVBlankSlack.cpp): the time
+// between glFlush() and the vblank the swap waits on -- on average half a
+// display period, ~8ms, at this port's frame times -- goes to the chunk-mesh
+// scheduler instead of idling in swiWaitForVBlank(). Adds build throughput
+// (fewer frames of pop-in after streaming, faster block-edit rebuilds through
+// the urgent lane) without lengthening the frame, as long as it stops before
+// the vblank: only starts when at least MIN_US remain, caps each scheduler
+// call at (remaining - GUARD_US), and GUARD_US covers one more
+// PLATFORM_CHUNK_BUILD_STEP_US (3ms) step overrunning the cap plus margin.
+// The 60-frame "vblankslack" dsi.perf line reports overruns; if they show up,
+// widen GUARD_US before anything else. 0 disables it entirely.
+#define DSI_VBLANK_SLACK_MESH_BUILD               1
+#define DSI_VBLANK_SLACK_MIN_US                   8000
+#define DSI_VBLANK_SLACK_GUARD_US                 5000
+#define DSI_VBLANK_SLACK_MAX_CALLS                4
+
+// 30 FPS frame pacing (dsiPaceFrameBeforeFlush(), DsiVBlankSlack.cpp): a frame
+// that is ready before the vblank after its predecessor's is held until that
+// vblank, so frames never alternate between one and two display periods
+// (60/30 judder) -- a steady 30 when the game keeps up. Never makes a frame
+// later than it would otherwise be presented; the held time builds meshes.
+// Only the main loop's swaps are paced, never loading screens.
+#define DSI_FRAME_PACING_30FPS                    1
+
 #endif // PLATFORM_DSI

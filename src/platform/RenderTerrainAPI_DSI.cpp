@@ -3,6 +3,7 @@
 #include "platform/RenderTerrainAPI.h"
 #include "platform/RenderAPI.h"
 #include "dsi/render/DsiGreedyMesh.h"
+#include "dsi/DsiEarlyInit.h"
 
 // Same shape as RenderTerrainAPI_PC.cpp/RenderTerrainAPI_GL.cpp: PLATFORM_
 // NATIVE_TERRAIN_PIPELINE is Wii-only (see PlatformConfig.h), so DSi -- like
@@ -23,7 +24,7 @@ bool renderTerrainBeginChunkBatch(int) { return false; }
 bool renderTerrainAppendChunk(int) { return false; }
 void renderTerrainEndChunkBatch() {}
 void renderTerrainCaptureCamera() {}
-void renderTerrainSetViewerPosition(double, double, double) {}
+void renderTerrainSetViewerPosition(double x, double y, double z) { dsiSetTerrainViewerPosition(x, y, z); }
 void renderTerrainSetFog(RenderFogMode, float, float, float, float, float, float, float) {}
 void renderTerrainSetEarlyDepth(bool) {}
 bool renderTerrainSortOpaqueFaces(const std::vector<int_t>&, std::vector<int_t>&, int, int) { return false; }

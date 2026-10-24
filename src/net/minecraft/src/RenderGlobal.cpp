@@ -2024,6 +2024,14 @@ void RenderGlobal::buildCloudMesh()
 	dsiAdvanceMeshRepack(cloudMeshRepack, cloudMesh, true);
 }
 
+bool RenderGlobal::dsiUpdateRenderersWithin(EntityLiving *entityliving, long long budgetUs)
+{
+	dsiMeshBudgetOverrideUs = budgetUs > 0 ? budgetUs : 1;
+	const bool idle = updateRenderers(entityliving, false);
+	dsiMeshBudgetOverrideUs = 0;
+	return idle;
+}
+
 void RenderGlobal::dsiSweepStuckTerrainRetries()
 {
 	const int_t totalRenderers = renderChunksWide * renderChunksTall * renderChunksDeep;
@@ -2049,7 +2057,17 @@ void RenderGlobal::dsiSweepStuckTerrainRetries()
 		WorldRenderer *renderer = sortedWorldRenderers[dsiStuckRetrySweepIndex];
 		++dsiStuckRetrySweepIndex;
 		if (renderer != nullptr)
+		{
 			renderer->dsiRetryStuckLiveMesh();
+			// Its tiled greedy merges point at per-tile textures that were
+			// dropped (the terrain atlas really changed): they are skipped at
+			// draw time until the section is rebuilt against the new ones.
+			if (!renderer->needsUpdate && renderer->dsiHasStaleTileParts())
+			{
+				renderer->markDirty();
+				enqueueRendererUpdate(renderer);
+			}
+		}
 	}
 }
 #endif
@@ -2396,13 +2414,15 @@ namespace
 		int_t worked = 0;
 		int_t maxUpdates = (int_t)PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME;
 		long long spentUs = 0;
+		// PLATFORM_CHUNK_BUILD_BUDGET_MS unless a caller caps this one call
+		// differently (DSi's vblank-slack builder, dsiUpdateRenderersWithin()).
+		long long budgetUs = (long long)PLATFORM_CHUNK_BUILD_BUDGET_MS * 1000LL;
 
 		bool exhausted() const
 		{
 			if (worked >= maxUpdates)
 				return true;
-			return PLATFORM_CHUNK_BUILD_BUDGET_MS > 0 &&
-			       spentUs >= (long long)PLATFORM_CHUNK_BUILD_BUDGET_MS * 1000LL;
+			return budgetUs > 0 && spentUs >= budgetUs;
 		}
 
 		// Returns true when the renderer actually meshed, i.e. when the call
@@ -2472,6 +2492,15 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	const int_t effectiveUpdateLimit = std::max(1, std::min(requestedUpdateLimit, (int_t)PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME));
 	MeshBudget meshBudget;
 	meshBudget.maxUpdates = effectiveUpdateLimit;
+	long long urgentBudgetUs = (long long)PLATFORM_URGENT_MESH_BUDGET_MS * 1000LL;
+#ifdef DSI_PLATFORM
+	if (dsiMeshBudgetOverrideUs > 0)
+	{
+		meshBudget.budgetUs = dsiMeshBudgetOverrideUs;
+		if (urgentBudgetUs > dsiMeshBudgetOverrideUs)
+			urgentBudgetUs = dsiMeshBudgetOverrideUs;
+	}
+#endif
 
 	rendererUpdateCandidates.clear();
 	for (WorldRenderer *candidate : worldRenderersToUpdate)
@@ -2585,9 +2614,9 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	// its own wall-clock budget, before the shared per-frame budget is spent on
 	// streaming. Early Pocket Edition rebuilt the edited section synchronously;
 	// this is the bounded form of that. Sorted first, so they sit at the front.
+	long long urgentSpentUs = 0;
 	if (PLATFORM_URGENT_MESH_BUDGET_MS > 0)
 	{
-		long long urgentSpentUs = 0;
 		for (std::size_t i = 0; i < sortedCandidateCount; ++i)
 		{
 			WorldRenderer *candidate = rendererUpdateCandidates[i];
@@ -2631,7 +2660,7 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			int_t ownerPacketPolls = 0;
 			for (WorldRenderer *owner = WorldRenderer::ps2PublishOwnerRenderer();
 			     owner != nullptr && owner != candidate && urgentSteps < (int_t)PLATFORM_URGENT_MESH_STEP_CAP &&
-			     urgentSpentUs < (long long)PLATFORM_URGENT_MESH_BUDGET_MS * 1000LL;
+			     urgentSpentUs < urgentBudgetUs;
 			     owner = WorldRenderer::ps2PublishOwnerRenderer())
 			{
 				++urgentSteps;
@@ -2667,7 +2696,7 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			int_t urgentPacketPolls = 0;
 #endif
 			while (candidate->needsUpdate && urgentSteps < (int_t)PLATFORM_URGENT_MESH_STEP_CAP &&
-			       urgentSpentUs < (long long)PLATFORM_URGENT_MESH_BUDGET_MS * 1000LL)
+			       urgentSpentUs < urgentBudgetUs)
 			{
 				++urgentSteps;
 				const uint64_t t0 = PlatformCompat::getMonotonicMicros();
@@ -2708,6 +2737,14 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			}
 		}
 	}
+
+#ifdef DSI_PLATFORM
+	// A capped call (dsiUpdateRenderersWithin()) gets ONE budget for
+	// everything it does: whatever the urgent lane just spent comes out of
+	// the streaming budget below instead of being added on top of it.
+	if (dsiMeshBudgetOverrideUs > 0)
+		meshBudget.spentUs += urgentSpentUs;
+#endif
 
 	bool madeProgress = true;
 	while (!meshBudget.exhausted() && attempted < attemptLimit && madeProgress)

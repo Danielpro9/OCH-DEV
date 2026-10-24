@@ -981,8 +981,17 @@ void Minecraft::run()
                 ClientProfiler::lighting(System::nanoTime() - clientLightingStartNs);
 
                 const long_t swapStartNs = System::nanoTime();
+#if PLATFORM_DSI
+                // Lets this swap (and only this one -- not the loading-screen or
+                // startup swaps) spend its wait for the vblank building chunk
+                // meshes; see dsi/minecraft/DsiVBlankSlack.cpp.
+                dsiArmVBlankSlackWork(theWorld != nullptr && !skipRenderWorld);
+#endif
                 if (!lwjgl::Keyboard::isKeyDown(0x41))
                     lwjgl::Display::update();
+#if PLATFORM_DSI
+                dsiArmVBlankSlackWork(false);
+#endif
                 ClientProfiler::displayUpdate(System::nanoTime() - swapStartNs);
                 const long_t swapEndNs = System::nanoTime();
                 cpuGpuSwapNs += swapEndNs - swapStartNs;
@@ -2070,7 +2079,7 @@ void Minecraft::runTick()
                 // fires, after the first build's greedyFaces/greedyQuads
                 // ratio gave no way to tell "not firing" from "firing but not
                 // visible in that aggregate".
-                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u greedyQuads=%lu greedyFaces=%lu waterMerged=%lu decorCulled=%lu greedyFarSections=%lu\n",
+                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u greedyQuads=%lu greedyTiled=%lu greedyFaces=%lu waterMerged=%lu decorCulled=%lu greedyFarSections=%lu\n",
                     (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
                     (unsigned)(dsiTotalTextureVramBytes() / 1024u),
                     (int)theWorld->getLoadedChunkCount(),
@@ -2079,6 +2088,7 @@ void Minecraft::runTick()
                     dsiGetTotalRendererRebuilds(),
                     dsiGetTotalBuildRestarts(),
                     dsiGetTotalGreedyQuads(),
+                    dsiGetTotalGreedyTiledQuads(),
                     dsiGetTotalGreedyFacesCovered(),
                     dsiGetTotalWaterQuadsMerged(),
                     dsiGetTotalDecorCulled(),

@@ -84,6 +84,15 @@ public:
 	void renderCloudsFancy(float f);
 	bool hasCloudFog(double d, double d1, double d2, float f);
 	bool updateRenderers(EntityLiving *entityliving, bool flag);
+#ifdef DSI_PLATFORM
+	// One updateRenderers(entityliving, false) pass whose whole wall-clock
+	// cost -- urgent lane included -- is capped at budgetUs instead of
+	// PLATFORM_CHUNK_BUILD_BUDGET_MS / PLATFORM_URGENT_MESH_BUDGET_MS. Used by
+	// the vblank-slack builder (dsi/minecraft/DsiVBlankSlack.cpp) to spend
+	// time the CPU would otherwise idle in swiWaitForVBlank(). Returns
+	// updateRenderers()'s own result (true once nothing is queued).
+	bool dsiUpdateRenderersWithin(EntityLiving *entityliving, long long budgetUs);
+#endif
 	void drawBlockBreaking(EntityPlayer *entityplayer, MovingObjectPosition *movingobjectposition, int_t i, ItemStack *itemstack, float f);
 	void drawSelectionBox(EntityPlayer *entityplayer, MovingObjectPosition *movingobjectposition, int_t i, ItemStack *itemstack, float f);
 	void updateClouds();
@@ -231,6 +240,10 @@ private:
 	// here now" and self-corrects next sweep if that changes; a raw
 	// pointer held across frames would not.
 	int_t dsiStuckRetrySweepIndex = 0;
+	// Non-zero only for the duration of dsiUpdateRenderersWithin(): the
+	// per-call wall-clock cap updateRenderers() then applies instead of its
+	// usual per-frame budgets.
+	long long dsiMeshBudgetOverrideUs = 0;
 #endif
 #else
 	int_t starGLCallList = 0;

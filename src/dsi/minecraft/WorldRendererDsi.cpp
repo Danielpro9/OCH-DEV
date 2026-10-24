@@ -96,11 +96,13 @@
 #include "net/minecraft/src/Tessellator.h"
 #include "net/minecraft/src/Chunk.h"
 #include "net/minecraft/src/ChunkCache.h"
+#include "net/minecraft/src/ClippingHelperImpl.h"
 #include "net/minecraft/src/ExtendedBlockStorage.h"
 #include "net/minecraft/src/TileEntity.h"
 #include "net/minecraft/src/TileEntityRenderer.h"
 #include "net/minecraft/src/Config.h"
 #include "net/minecraft/src/EntityLiving.h"
+#include "net/minecraft/src/GameSettings.h"
 #include "net/minecraft/src/WorldProvider.h"
 #include "client/Minecraft.h"
 #include "platform/RenderTerrainAPI.h"
@@ -177,6 +179,101 @@ namespace
 	unsigned long g_dsiTotalDecorCulled = 0ul;
 	// See dsiGetTotalGreedyFarSections()'s own comment (DsiEarlyInit.h).
 	unsigned long g_dsiTotalGreedyFarSections = 0ul;
+
+	// renderStaticMeshDestroy() only clear()s, which keeps every vector's
+	// capacity: after a publish the staging slot is left holding the
+	// previous live mesh's buffers (raw + compiled list) until the next
+	// build happens to reuse them -- for every section, doubling terrain
+	// mesh RAM in steady state. Hand the memory back instead.
+	void dsiReleaseStaticMesh(RenderStaticMesh &mesh)
+	{
+		renderStaticMeshDestroy(mesh);
+		mesh.captured = RenderCapturedMesh();
+	}
+
+	// A published, compiled terrain mesh never reads raw again: every replay
+	// is compiledCommands (POLY_ALPHA precomputed in compiledAlpha31), and
+	// raw -- 32 bytes/vertex, more than twice the compact compiled records --
+	// would sit unused until the next rebuild. A mesh that did NOT compile
+	// keeps it: the per-vertex fallback replays raw, and
+	// dsiRetryStuckLiveMesh() repacks from it.
+	void dsiReleaseCompiledRaw(RenderStaticMesh &mesh)
+	{
+		RenderCapturedMesh &captured = mesh.captured;
+		if (!captured.compiledCommands.empty() && !captured.raw.empty())
+			std::vector<std::int32_t>().swap(captured.raw);
+	}
+
+#if DSI_TERRAIN_FACE_CULL
+	// See dsiSetTerrainViewerPosition()'s own comment (DsiEarlyInit.h).
+	bool g_dsiTerrainViewerValid = false;
+	double g_dsiTerrainViewerX = 0.0, g_dsiTerrainViewerY = 0.0, g_dsiTerrainViewerZ = 0.0;
+	std::int32_t g_dsiTerrainFaceCullMarginV16 = 0;
+
+	// This frame's view-frustum planes for the per-cluster test, captured
+	// once per opaque pass by dsiSetTerrainViewerPosition() from the same
+	// ClippingHelper the section-level test already uses on this platform,
+	// in 16.16 fixed point: plane i keeps world-relative-to-eye points with
+	// a*x + b*y + c*z + d >= 0 (normalised, so the value is in blocks).
+	// g_dsiFrustumD already folds in the eye, so a section only adds its own
+	// origin -- integer-only per section, no soft-float.
+	bool g_dsiTerrainFrustumValid = false;
+	std::int64_t g_dsiFrustumA[6], g_dsiFrustumB[6], g_dsiFrustumC[6], g_dsiFrustumD[6];
+
+	// World eye coordinate -> section-local v16 units (16 per block, the
+	// space dsiRepackCapturedMeshStep() compiles positions into: x/256 in
+	// 4.12 fixed point). Truncates toward zero; the sub-1/16-block error
+	// that leaves on negative offsets is far inside the cull margin.
+	std::int32_t dsiEyeToSectionV16(double eye, int_t sectionOrigin)
+	{
+		return static_cast<std::int32_t>((eye - static_cast<double>(sectionOrigin)) * 16.0);
+	}
+#endif
+}
+
+void dsiSetTerrainViewerPosition(double x, double y, double z)
+{
+#if DSI_TERRAIN_FACE_CULL
+	g_dsiTerrainViewerX = x;
+	g_dsiTerrainViewerY = y;
+	g_dsiTerrainViewerZ = z;
+	g_dsiTerrainViewerValid = true;
+	// Third person (F5, either side) moves the real camera up to 4 blocks
+	// away from this position inside orientCamera()'s modelview; see
+	// DSI_FACE_CULL_EYE_MARGIN_THIRD_PERSON. Re-read every pass so toggling
+	// the view takes effect the very next frame.
+	Minecraft *mc = Minecraft::getMinecraft();
+	const bool firstPerson = mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->thirdPersonView == 0;
+	const float marginBlocks = firstPerson ? DSI_FACE_CULL_EYE_MARGIN_FIRST_PERSON : DSI_FACE_CULL_EYE_MARGIN_THIRD_PERSON;
+	g_dsiTerrainFaceCullMarginV16 = static_cast<std::int32_t>(marginBlocks * 16.0f);
+
+	// Planes relative to this same interpolated position (EntityRenderer's
+	// Frustrum::setPosition(renderPos...) subtracts exactly it), already
+	// including any third-person offset baked into the modelview they were
+	// built from -- so unlike the face cull, no camera margin is needed here.
+	// A plane that is not unit length means getInstance() has not run yet
+	// (all zero) or produced garbage: skip the frustum test, never guess.
+	g_dsiTerrainFrustumValid = DSI_CLUSTER_FRUSTUM_CULL != 0;
+	const ClippingHelper *clip = ClippingHelperImpl::current();
+	for (int i = 0; i < 6 && g_dsiTerrainFrustumValid; ++i)
+	{
+		const double a = clip->frustum[i][0], b = clip->frustum[i][1], c = clip->frustum[i][2], d = clip->frustum[i][3];
+		const double lengthSq = a * a + b * b + c * c;
+		if (!(lengthSq > 0.98 && lengthSq < 1.02))
+		{
+			g_dsiTerrainFrustumValid = false;
+			break;
+		}
+		g_dsiFrustumA[i] = static_cast<std::int64_t>(a * 65536.0);
+		g_dsiFrustumB[i] = static_cast<std::int64_t>(b * 65536.0);
+		g_dsiFrustumC[i] = static_cast<std::int64_t>(c * 65536.0);
+		g_dsiFrustumD[i] = static_cast<std::int64_t>((d - a * x - b * y - c * z) * 65536.0);
+	}
+#else
+	(void)x;
+	(void)y;
+	(void)z;
+#endif
 }
 
 unsigned int dsiGetTotalRendererRebuilds()
@@ -249,11 +346,11 @@ void WorldRenderer::dsiResetBuildState()
 		// staging mesh, never a published live one -- dsiLiveMesh is untouched
 		// here, exactly like Wii's terrainChunkHandlesClearStaging() leaves
 		// the live GX handles alone on a restart.
-		renderStaticMeshDestroy(dsiStagingMesh[p]);
+		dsiReleaseStaticMesh(dsiStagingMesh[p]);
 		dsiRepackStage[p] = 0;
 		dsiRepackCursor[p] = 0;
 		dsiRepackRetryCount[p] = 0;
-		renderStaticMeshDestroy(dsiStagingMeshFast[p]);
+		dsiReleaseStaticMesh(dsiStagingMeshFast[p]);
 		dsiRepackStageFast[p] = 0;
 		dsiRepackCursorFast[p] = 0;
 		dsiRepackRetryCountFast[p] = 0;
@@ -885,6 +982,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			fastMesh.brightnessOffset = 28;
 			fastMesh.positionIsV16 = true;
 			fastMesh.texCoordIsT16 = true;
+			// Same stream Tessellator::captureFastPreconverted() flags: word 6
+			// carries the tile tag of tiled greedy merges, zero otherwise.
+			fastMesh.tileTagged = true;
 			dsiRepackStageFast[dsiBuildPass] = 1;
 			dsiRepackCursorFast[dsiBuildPass] = 0;
 			dsiRepackRetryCountFast[dsiBuildPass] = 0;
@@ -956,7 +1056,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// repack phase instead of the greedy one.
 		dsiStepDidWork = true;
 		if (!dsiRepackCapturedMeshStep(dsiStagingMesh[p].captured, ConnectedTextures::getTerrainTextureId(),
-				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStage[p], dsiRepackCursor[p], dsiRepackRetryCount[p]))
+				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStage[p], dsiRepackCursor[p], dsiRepackRetryCount[p],
+				DSI_TERRAIN_FACE_CULL && p == 0))
 			return false;
 	}
 	for (int p = 0; p < 2; ++p)
@@ -969,7 +1070,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// build time (dsiPackFastTerrainVertex()), not deferred to here.
 		dsiStepDidWork = true;
 		if (!dsiRepackCapturedMeshStep(dsiStagingMeshFast[p].captured, ConnectedTextures::getTerrainTextureId(),
-				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStageFast[p], dsiRepackCursorFast[p], dsiRepackRetryCountFast[p]))
+				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStageFast[p], dsiRepackCursorFast[p], dsiRepackRetryCountFast[p],
+				DSI_TERRAIN_FACE_CULL && p == 0))
 			return false;
 	}
 
@@ -994,9 +1096,11 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	for (int_t p = 0; p < 2; ++p)
 	{
 		std::swap(dsiLiveMesh[p], dsiStagingMesh[p]);
-		renderStaticMeshDestroy(dsiStagingMesh[p]);
+		dsiReleaseStaticMesh(dsiStagingMesh[p]);
 		std::swap(dsiLiveMeshFast[p], dsiStagingMeshFast[p]);
-		renderStaticMeshDestroy(dsiStagingMeshFast[p]);
+		dsiReleaseStaticMesh(dsiStagingMeshFast[p]);
+		dsiReleaseCompiledRaw(dsiLiveMesh[p]);
+		dsiReleaseCompiledRaw(dsiLiveMeshFast[p]);
 		// A fresh build just replaced this pass's live mesh outright. Any
 		// dsiRetryStuckLiveMesh() retry still in flight for it was working
 		// from the OLD mesh (copied before this rebuild started) -- left
@@ -1079,14 +1183,69 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 
 	renderPushMatrix();
 	dsiRenderTranslateInt(posXClip, posYClip, posZClip);
+#if DSI_TERRAIN_FACE_CULL
+	// Opaque pass only: its meshes are the face-grouped ones (see the
+	// groupFaces argument in dsiBuildRendererStep()), and only it draws with
+	// back-face culling on -- pass 1 (water/ice) is double-sided by design.
+	// Vertices are local to posX/Y/Z (the build's setTranslationD), so the
+	// eye goes into that same space; posXClip only differs by the RenderList
+	// bucket origin, which the matrix stack already accounts for.
+	const bool sectionCull = pass == 0 && g_dsiTerrainViewerValid;
+	if (sectionCull)
+	{
+		DsiSectionCull cull;
+		cull.faceCull = true;
+		cull.eye[0] = dsiEyeToSectionV16(g_dsiTerrainViewerX, posX);
+		cull.eye[1] = dsiEyeToSectionV16(g_dsiTerrainViewerY, posY);
+		cull.eye[2] = dsiEyeToSectionV16(g_dsiTerrainViewerZ, posZ);
+		cull.eyeMargin = g_dsiTerrainFaceCullMarginV16;
+		if (g_dsiTerrainFrustumValid)
+		{
+			// Section-local v16 point p is world point origin + p/16, so in
+			// the fixed-point plane: (a/16)*p + (a*origin + d'), with d' the
+			// eye-relative offset captured above. Clamped: a section that far
+			// away is either fully in or fully out of every plane anyway.
+			cull.frustum = true;
+			for (int i = 0; i < 6; ++i)
+			{
+				cull.planeA[i] = static_cast<std::int32_t>(g_dsiFrustumA[i] / 16);
+				cull.planeB[i] = static_cast<std::int32_t>(g_dsiFrustumB[i] / 16);
+				cull.planeC[i] = static_cast<std::int32_t>(g_dsiFrustumC[i] / 16);
+				const std::int64_t d = g_dsiFrustumD[i] + g_dsiFrustumA[i] * posX + g_dsiFrustumB[i] * posY + g_dsiFrustumC[i] * posZ;
+				cull.planeD[i] = static_cast<std::int32_t>(std::max<std::int64_t>(-(1LL << 30), std::min<std::int64_t>(1LL << 30, d)));
+			}
+			cull.frustumMargin = static_cast<std::int32_t>(DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS * 65536.0f);
+		}
+		dsiSetSectionCull(&cull);
+	}
+#endif
 	bool drew = renderStaticMeshDraw(dsiLiveMesh[pass]);
 	// Second mesh, same section-local transform: terrain-fast-path quads
 	// that were already v16/t16-converted at build time -- see
 	// dsiLiveMeshFast's own comment (WorldRenderer.h). A section built
 	// entirely from the fast path (common underground) draws only this one.
 	drew = renderStaticMeshDraw(dsiLiveMeshFast[pass]) || drew;
+#if DSI_TERRAIN_FACE_CULL
+	if (sectionCull)
+		dsiSetSectionCull(nullptr);
+#endif
 	renderPopMatrix();
 	return drew;
+}
+
+bool WorldRenderer::dsiHasStaleTileParts() const
+{
+	const std::uint16_t epoch = dsiTerrainTileEpoch();
+	const RenderCapturedMesh *meshes[2] = { &dsiLiveMesh[0].captured, &dsiLiveMeshFast[0].captured };
+	for (const RenderCapturedMesh *mesh : meshes)
+	{
+		if (mesh->dsiGroups.empty())
+			continue;
+		const DsiCompiledGroups &table = mesh->dsiGroups[0];
+		if (table.droppedTiles || (table.hasTilePart && table.tileEpoch != epoch))
+			return true;
+	}
+	return false;
 }
 
 void WorldRenderer::dsiRetryStuckLiveMesh()
@@ -1116,7 +1275,8 @@ void WorldRenderer::dsiRetryStuckLiveMesh()
 		// at this arbitrary point in the frame instead of terrain.png
 		// specifically.
 		if (dsiRepackCapturedMeshStep(retry.staging.captured, ConnectedTextures::getTerrainTextureId(),
-				DSI_MESH_REPACK_VERTICES_PER_STEP, retry.stage, retry.cursor, retry.retryCount))
+				DSI_MESH_REPACK_VERTICES_PER_STEP, retry.stage, retry.cursor, retry.retryCount,
+				DSI_TERRAIN_FACE_CULL && p == 0))
 		{
 			// Finished, one way or the other. Publish only if this attempt
 			// actually got texcoord conversion to stick -- if it gave up

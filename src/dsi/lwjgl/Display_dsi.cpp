@@ -144,8 +144,19 @@ void swapBuffers()
 	// correctly elsewhere, e.g. DsiBringup.cpp's own colour-cycle demo loop)
 	// -- added here to genuinely pace the CPU to one submitted frame per
 	// display refresh instead of assuming glFlush() already did that.
+	//
+	// The polygon/vertex RAM counters describe everything submitted since
+	// the previous swap and are reset by this one, so this is the one point
+	// where they cover the whole frame -- see dsiSampleGpuRamUsage().
+	// 30 FPS pacing: a frame ready before the vblank after the previous
+	// frame's waits for it (see dsiPaceFrameBeforeFlush()).
+	dsiPaceFrameBeforeFlush();
+	dsiSampleGpuRamUsage();
 	glFlush(0);
+	// The frame is fully queued; until the vblank the CPU would only idle.
+	dsiRunVBlankSlackWork();
 	swiWaitForVBlank();
+	dsiNoteVBlank();
 	heartbeat();
 
 	// DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME's per-frame budget

@@ -10,8 +10,10 @@
 #include "net/minecraft/src/BlockLeaves.h"
 #include "net/minecraft/src/Chunk.h"
 #include "net/minecraft/src/ChunkCache.h"
+#include "net/minecraft/src/ConnectedTextures.h"
 #include "net/minecraft/src/Tessellator.h"
 #include "dsi/render/DsiBlockRenderInfo.h"
+#include "dsi/DsiEarlyInit.h"
 
 namespace
 {
@@ -19,6 +21,9 @@ namespace
 // dsiGetTotalGreedyFacesCovered() for why these exist and what they prove.
 unsigned long g_dsiGreedyQuadCount = 0ul;
 unsigned long g_dsiGreedyFacesCoveredCount = 0ul;
+// Of g_dsiGreedyQuadCount, how many went out as tiled merges (own repeating
+// tile texture, merge limit DSI_GREEDY_MAX_MERGE_TILED).
+unsigned long g_dsiGreedyTiledQuadCount = 0ul;
 // See dsi_set_greedy_max_merge_override()'s own comment (DsiGreedyMesh.h).
 int g_dsiGreedyMaxMergeOverride = -1;
 
@@ -160,14 +165,43 @@ static const tess_coord_t kDsiGreedyUvGuard = (tess_coord_t)0.01;
 
 static void emitQuad(int_t face, const FaceKey &key,
 	                 int_t x, int_t y, int_t z,
-	                 int_t width, int_t height)
+	                 int_t width, int_t height, bool tiled)
 {
-	++g_dsiGreedyQuadCount;
-	g_dsiGreedyFacesCoveredCount += (unsigned long)(width * height);
-
 	Tessellator &t = Tessellator::instance;
 	t.setBrightness(key.brightness);
 	t.setColorOpaque((int_t)key.red, (int_t)key.green, (int_t)key.blue);
+
+	// Tiled merge: the run was allowed past DSI_GREEDY_MAX_MERGE because this
+	// tile has its own repeating texture (dsiEnsureTerrainTile()). If writing
+	// it that way fails after all (Tessellator state the fast path does not
+	// take), never stretch the tile across the whole run: emit the run as
+	// the single-block faces it covers instead -- correct, just unmerged.
+	if (tiled && (width > 1 || height > 1))
+	{
+		if (t.addAxisAlignedFaceTiledDsi(face, (tess_coord_t)x, (tess_coord_t)y, (tess_coord_t)z,
+				(tess_coord_t)width, (tess_coord_t)height, key.texture))
+		{
+			++g_dsiGreedyQuadCount;
+			++g_dsiGreedyTiledQuadCount;
+			g_dsiGreedyFacesCoveredCount += (unsigned long)(width * height);
+			return;
+		}
+		for (int_t dv = 0; dv < height; ++dv)
+		{
+			for (int_t du = 0; du < width; ++du)
+			{
+				int_t cx = x, cy = y, cz = z;
+				if (face <= 1) { cx += du; cz += dv; }
+				else if (face <= 3) { cx += du; cy += dv; }
+				else { cz += du; cy += dv; }
+				emitQuad(face, key, cx, cy, cz, 1, 1, false);
+			}
+		}
+		return;
+	}
+
+	++g_dsiGreedyQuadCount;
+	g_dsiGreedyFacesCoveredCount += (unsigned long)(width * height);
 
 	const tess_coord_t atlasU = (tess_coord_t)((key.texture & 0xf) << 4);
 	const tess_coord_t atlasV = (tess_coord_t)(key.texture & 0xf0);
@@ -317,6 +351,12 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	const int_t configuredMerge = g_dsiGreedyMaxMergeOverride > 0 ? g_dsiGreedyMaxMergeOverride : DSI_GREEDY_MAX_MERGE;
 	const int_t maxMerge = configuredMerge < 1 ? 1 :
 	                       (configuredMerge > 16 ? 16 : configuredMerge);
+	// A tile with its own repeating texture can merge much further: the
+	// texture repeats per block instead of stretching, so the only limit left
+	// is the section face itself (see DSI_GREEDY_TILED_TEXTURES).
+	const int_t tiledMerge = DSI_GREEDY_MAX_MERGE_TILED < 1 ? 1 :
+	                         (DSI_GREEDY_MAX_MERGE_TILED > 16 ? 16 : DSI_GREEDY_MAX_MERGE_TILED);
+	const int atlasTextureId = DSI_GREEDY_TILED_TEXTURES ? ConnectedTextures::getTerrainTextureId() : 0;
 
 	for (int_t slice = 0; slice < sliceCount; ++slice)
 	{
@@ -344,8 +384,12 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				if (used[first] || !mask[first].valid)
 					continue;
 
+				const bool tiled = atlasTextureId > 0 && tiledMerge > maxMerge &&
+					dsiEnsureTerrainTile(atlasTextureId, (int)mask[first].texture);
+				const int_t runMerge = tiled ? tiledMerge : maxMerge;
+
 				int_t width = 1;
-				while (width < maxMerge && u + width < uCount)
+				while (width < runMerge && u + width < uCount)
 				{
 					const int_t candidate = v * 16 + u + width;
 					if (used[candidate] || !sameKey(mask[first], mask[candidate]))
@@ -354,7 +398,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				}
 
 				int_t height = 1;
-				while (height < maxMerge && v + height < vCount)
+				while (height < runMerge && v + height < vCount)
 				{
 					bool rowMatches = true;
 					for (int_t du = 0; du < width; ++du)
@@ -377,7 +421,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 
 				int_t x, y, z;
 				faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
-				emitQuad(face, mask[first], x, y, z, width, height);
+				emitQuad(face, mask[first], x, y, z, width, height, tiled);
 				emittedAny = true;
 			}
 		}
@@ -394,6 +438,11 @@ unsigned long dsiGetTotalGreedyQuads()
 unsigned long dsiGetTotalGreedyFacesCovered()
 {
 	return g_dsiGreedyFacesCoveredCount;
+}
+
+unsigned long dsiGetTotalGreedyTiledQuads()
+{
+	return g_dsiGreedyTiledQuadCount;
 }
 
 #endif // DSI_PLATFORM

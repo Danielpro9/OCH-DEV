@@ -49,6 +49,15 @@
 // of them are implemented here -- DSi uses the same captured/immediate mesh
 // replay path PS2 uses instead of native persistent geometry.
 
+// Quads are the DS geometry engine's native, cheapest primitive for block
+// faces: one polygon and 4 vertices of the per-frame 2048-polygon / 6144-vertex
+// RAM, where the same face as two triangles is 2 polygons and 6 vertices --
+// half the faces per frame, 50% more vertex transforms. Every compiled
+// terrain path here is built for GL_QUADS (dsiRepackCapturedMeshStep() gives
+// up on anything else). Keep it that way.
+static_assert(PLATFORM_TESSELLATOR_CONVERT_QUADS == 0,
+	"DSi must keep terrain as native quads -- converting to triangles halves the geometry the DS can draw per frame");
+
 namespace
 {
 
@@ -133,6 +142,31 @@ void dsiRecordCapturedMeshReplay(bool fast, int vertexCount)
 	}
 }
 
+// Per-section cull for grouped (opaque terrain) meshes -- see DsiSectionCull
+// (DsiCapturedMeshRepack.h). Armed by WorldRendererDsi.cpp around each pass-0
+// section draw through dsiSetSectionCull().
+bool g_sectionCullActive = false;
+DsiSectionCull g_sectionCull;
+
+// Quads of grouped meshes actually DMA'd vs skipped -- by the back-face test
+// and by the cluster frustum test -- per 20-frame window: tells a real-
+// hardware log how much geometry-engine work each cull is saving, instead of
+// inferring it from FPS.
+long long g_dsiCullQuadsDrawn = 0, g_dsiCullQuadsSkippedFace = 0, g_dsiCullQuadsSkippedFrustum = 0;
+
+// Hardware geometry limits: the DS stores at most 2048 polygons and 6144
+// vertices per frame (GFX_POLYGON_RAM_USAGE/GFX_VERTEX_RAM_USAGE); anything
+// submitted past that is silently dropped, which reads on screen as holes or
+// flicker, not as a slowdown. Sampled once per frame by
+// dsiSampleGpuRamUsage() (Display_dsi.cpp, right before the swap resets them).
+int g_dsiGpuPolysMax = 0, g_dsiGpuVertsMax = 0;
+long long g_dsiGpuPolysSum = 0, g_dsiGpuVertsSum = 0;
+int g_dsiGpuSamples = 0;
+
+// Per-tile texture cache totals (defined with DsiTerrainTileCache below).
+int dsiTileReadyCount();
+std::size_t dsiTileVramBytes();
+
 // Called once per frame from renderSubmitFrame() below, same cadence as
 // dsiReportDmaWaitIfDue() above.
 void dsiReportCapturedMeshReplayIfDue()
@@ -142,11 +176,25 @@ void dsiReportCapturedMeshReplayIfDue()
 	MC_LOG_INFO("dsi.perf", "meshreplay fast=%lld/%lldv slow=%lld/%lldv n=%d\n",
 		g_dsiFastMeshReplays, g_dsiFastMeshVertices,
 		g_dsiSlowMeshReplays, g_dsiSlowMeshVertices, g_dsiMeshReplayFrames);
+	const int gpuSamples = g_dsiGpuSamples > 0 ? g_dsiGpuSamples : 1;
+	MC_LOG_INFO("dsi.perf", "gpu polys=%ld/%d verts=%ld/%d (avg/max of 2048/6144) cull drawn=%lld face=%lld frustum=%lld quads tiles=%d/%uB\n",
+		(long)(g_dsiGpuPolysSum / gpuSamples), g_dsiGpuPolysMax,
+		(long)(g_dsiGpuVertsSum / gpuSamples), g_dsiGpuVertsMax,
+		g_dsiCullQuadsDrawn, g_dsiCullQuadsSkippedFace, g_dsiCullQuadsSkippedFrustum,
+		dsiTileReadyCount(), (unsigned)dsiTileVramBytes());
 	g_dsiFastMeshReplays = 0;
 	g_dsiSlowMeshReplays = 0;
 	g_dsiFastMeshVertices = 0;
 	g_dsiSlowMeshVertices = 0;
 	g_dsiMeshReplayFrames = 0;
+	g_dsiCullQuadsDrawn = 0;
+	g_dsiCullQuadsSkippedFace = 0;
+	g_dsiCullQuadsSkippedFrustum = 0;
+	g_dsiGpuPolysMax = 0;
+	g_dsiGpuVertsMax = 0;
+	g_dsiGpuPolysSum = 0;
+	g_dsiGpuVertsSum = 0;
+	g_dsiGpuSamples = 0;
 }
 
 // -----------------------------------------------------------------------------
@@ -1107,6 +1155,222 @@ void dsiApplyFogTableIfDirty()
 		(double)g_fogFrustumNear, (double)g_fogFrustumFar, shift, offset);
 }
 
+// -----------------------------------------------------------------------------
+// Per-tile repeating terrain textures, for tiled greedy merges.
+// -----------------------------------------------------------------------------
+// The DS 3D engine can only wrap (repeat) a whole texture, never a sub-region
+// of one, so a greedy-merged WxH quad textured from the terrain atlas can only
+// stretch one tile across itself -- which is why DSI_GREEDY_MAX_MERGE has to
+// stay at 2. Cutting each tile a merged face needs into its own small texture
+// with GL_TEXTURE_WRAP_S|T lifts that: the merged quad's UVs run 0..W x 0..H
+// tiles and the hardware repeats the tile once per block, which is exactly
+// what the per-block path draws. The switch to a tile's texture lives inside
+// the compiled record (one TEX_FORMAT command, see dsiEmitCompactQuad()), so it
+// costs no CPU at draw time.
+//
+// Paletted atlas: the tile is cut to 8bpp indices against the atlas's own
+// stable palette, with the same dither at the same atlas coordinates as
+// tryUploadWithStablePalette(), so its pixels are identical to the atlas's.
+// It carries no palette of its own: while terrain draws, PLTT_BASE is the
+// atlas's, and the compiled record only switches TEXIMAGE_PARAM. A direct-
+// colour atlas gets GL_RGBA tiles. Either way a 16px tile is 256-512 bytes of
+// texture VRAM, and a world needs a few dozen.
+//
+// Tiles are never re-uploaded in place (that could move them in VRAM under
+// compiled records pointing at the old address). If the atlas really changes
+// -- texture pack switch: tile pixels differ, or the palette was rebuilt --
+// the whole cache is dropped and epoch moves on: records compiled against the
+// old epoch stop drawing their tile part (dsiTilePartDrawable()) and
+// RenderGlobal's sweep rebuilds those sections (WorldRenderer::
+// dsiHasStaleTileParts()).
+struct DsiTerrainTileCache
+{
+	int atlasName = 0;
+	int tileSize = 0;
+	std::uint16_t epoch = 1;
+	int name[256] = {};
+	std::uint32_t format[256] = {};
+	std::int8_t state[256] = {};      // 0 = not tried yet, 1 = ready, -1 = unusable
+	bool paletted[256] = {};
+	std::uint32_t checksum[256] = {}; // FNV-1a of the tile's RGBA8 source pixels
+	// Prefix of the atlas's stable palette the paletted tiles were cut
+	// against: the palette only ever grows by appending, so as long as this
+	// prefix is unchanged every index a tile holds still means the same colour.
+	std::size_t paletteSizeAtCut = 0;
+	std::uint32_t paletteHashAtCut = 0;
+	int createdThisFrame = 0;
+	int readyCount = 0;
+	std::size_t vramBytes = 0;
+};
+DsiTerrainTileCache g_tileCache;
+
+std::uint32_t dsiFnv1a(std::uint32_t hash, const void* data, std::size_t bytes)
+{
+	const std::uint8_t* p = static_cast<const std::uint8_t*>(data);
+	for (std::size_t i = 0; i < bytes; ++i)
+		hash = (hash ^ p[i]) * 16777619u;
+	return hash;
+}
+
+std::uint32_t dsiTileChecksum(const DsiTexture& atlas, int tile, int tileSize)
+{
+	const int x0 = (tile & 15) * tileSize, y0 = (tile >> 4) * tileSize;
+	std::uint32_t hash = 2166136261u;
+	for (int y = 0; y < tileSize; ++y)
+		hash = dsiFnv1a(hash, atlas.rgba.data() + ((std::size_t)(y0 + y) * atlas.width + x0) * 4, (std::size_t)tileSize * 4);
+	return hash;
+}
+
+std::uint32_t dsiPalettePrefixHash(const std::vector<std::uint16_t>& palette, std::size_t count)
+{
+	return dsiFnv1a(2166136261u, palette.data(), std::min(count, palette.size()) * sizeof(std::uint16_t));
+}
+
+void dsiResetTileCache(bool deleteTextures)
+{
+	if (deleteTextures)
+	{
+		for (int t = 0; t < 256; ++t)
+		{
+			if (g_tileCache.name[t] > 0)
+				glDeleteTextures(1, &g_tileCache.name[t]);
+		}
+	}
+	const std::uint16_t nextEpoch = static_cast<std::uint16_t>(g_tileCache.epoch == 0xFFFF ? 1 : g_tileCache.epoch + 1);
+	g_tileCache = DsiTerrainTileCache{};
+	g_tileCache.epoch = nextEpoch;
+}
+
+// The atlas's palette index for one of its own pixels: tryUploadWithStablePalette()'s
+// per-pixel mapping (same dither at the same atlas coordinates), except that a
+// colour the palette lacks maps to the nearest entry instead of being appended
+// -- the atlas's palette is already in VRAM and a tile has none of its own.
+std::uint8_t dsiAtlasPaletteIndex(const DsiTexture& atlas, int x, int y)
+{
+	const std::uint8_t* src = atlas.rgba.data() + ((std::size_t)y * atlas.width + x) * 4;
+	if (src[3] < 128)
+		return 0;
+	const int quantShift = atlas.stableQuantShift;
+	const std::uint8_t channelMask = static_cast<std::uint8_t>(~((1u << quantShift) - 1u) & 0x1Fu);
+	const int ditherStep = quantShift > 0 ? (1 << (quantShift + 3)) : 0;
+	std::uint8_t r8 = src[0], g8 = src[1], b8 = src[2];
+	if (ditherStep > 0)
+	{
+		const int bias = (kBayer4x4[y & 3][x & 3] * ditherStep) / 16;
+		r8 = static_cast<std::uint8_t>(std::min(255, r8 + bias));
+		g8 = static_cast<std::uint8_t>(std::min(255, g8 + bias));
+		b8 = static_cast<std::uint8_t>(std::min(255, b8 + bias));
+	}
+	const std::uint16_t color15 = static_cast<std::uint16_t>(((r8 >> 3) & channelMask)
+		| (((g8 >> 3) & channelMask) << 5) | (((b8 >> 3) & channelMask) << 10));
+	for (std::size_t i = 1; i < atlas.stablePalette.size(); ++i)
+	{
+		if (atlas.stablePalette[i] == color15)
+			return static_cast<std::uint8_t>(i);
+	}
+	return static_cast<std::uint8_t>(nearestPaletteIndex(atlas.stablePalette, color15));
+}
+
+bool dsiCreateTerrainTile(const DsiTexture& atlas, int tile)
+{
+	const int ts = g_tileCache.tileSize;
+	const int x0 = (tile & 15) * ts, y0 = (tile >> 4) * ts;
+	int name = 0;
+	glGenTextures(1, &name);
+	if (name <= 0)
+		return false;
+
+	const bool paletted = atlas.paletted && atlas.stableQuantShift >= 0 && atlas.stablePalette.size() > 1;
+	const int param = GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T;
+	int uploaded = 0;
+	glBindTexture(0, name);
+	if (paletted)
+	{
+		std::vector<std::uint8_t> indices((std::size_t)ts * ts);
+		for (int y = 0; y < ts; ++y)
+			for (int x = 0; x < ts; ++x)
+				indices[(std::size_t)y * ts + x] = dsiAtlasPaletteIndex(atlas, x0 + x, y0 + y);
+		uploaded = glTexImage2D(0, 0, GL_RGB256, ts, ts, 0, param | GL_TEXTURE_COLOR0_TRANSPARENT, indices.data());
+	}
+	else
+	{
+		std::vector<std::uint16_t> texels((std::size_t)ts * ts);
+		for (int y = 0; y < ts; ++y)
+			convertRgba8ToDs(atlas.rgba.data() + ((std::size_t)(y0 + y) * atlas.width + x0) * 4, texels.data() + (std::size_t)y * ts, ts);
+		uploaded = glTexImage2D(0, 0, GL_RGBA, ts, ts, 0, param, texels.data());
+	}
+	const std::uint32_t format = uploaded ? glGetTexParameter() : 0u;
+	// Put the hardware back on whatever renderBindTexture() last bound: its
+	// dedup (g_boundTexture) must keep describing what is really active.
+	glBindTexture(0, g_boundTexture > 0 ? g_boundTexture : 0);
+	if (!uploaded || format == 0)
+	{
+		glDeleteTextures(1, &name);
+		MC_LOG_INFO("dsi", "tile texture %d not created (%dpx, texture VRAM full?) -- merges of it stay 2x2\n", tile, ts);
+		return false;
+	}
+
+	g_tileCache.name[tile] = name;
+	g_tileCache.format[tile] = format;
+	g_tileCache.paletted[tile] = paletted;
+	g_tileCache.checksum[tile] = dsiTileChecksum(atlas, tile, ts);
+	if (paletted)
+	{
+		g_tileCache.paletteSizeAtCut = atlas.stablePalette.size();
+		g_tileCache.paletteHashAtCut = dsiPalettePrefixHash(atlas.stablePalette, g_tileCache.paletteSizeAtCut);
+	}
+	++g_tileCache.readyCount;
+	g_tileCache.vramBytes += (std::size_t)ts * ts * (paletted ? 1u : 2u);
+	return true;
+}
+
+// After a genuine full (re)load of the atlas: keep the tiles only if they
+// still show exactly what the atlas now holds.
+void dsiRevalidateTileCache(const DsiTexture& atlas)
+{
+	if (g_tileCache.readyCount == 0)
+		return;
+	bool keep = atlas.allocated && atlas.width == atlas.height && atlas.width / 16 == g_tileCache.tileSize;
+	bool anyPaletted = false;
+	for (int t = 0; t < 256 && keep; ++t)
+	{
+		if (g_tileCache.state[t] <= 0)
+			continue;
+		anyPaletted |= g_tileCache.paletted[t];
+		keep = dsiTileChecksum(atlas, t, g_tileCache.tileSize) == g_tileCache.checksum[t];
+	}
+	if (keep && anyPaletted)
+	{
+		keep = atlas.paletted && atlas.stablePalette.size() >= g_tileCache.paletteSizeAtCut &&
+			dsiPalettePrefixHash(atlas.stablePalette, g_tileCache.paletteSizeAtCut) == g_tileCache.paletteHashAtCut;
+	}
+	if (!keep)
+	{
+		MC_LOG_INFO("dsi", "terrain atlas changed: dropping %d tile textures, sections with tiled merges rebuild\n",
+			g_tileCache.readyCount);
+		dsiResetTileCache(true);
+	}
+}
+
+int dsiTileReadyCount()
+{
+	return g_tileCache.readyCount;
+}
+
+std::size_t dsiTileVramBytes()
+{
+	return g_tileCache.vramBytes;
+}
+
+// For the compile: the TEX_FORMAT word of a ready tile in the given epoch.
+bool dsiTileFormatForCompile(int tile, std::uint16_t epoch, std::uint32_t& format)
+{
+	if (tile < 0 || tile > 255 || epoch != g_tileCache.epoch || g_tileCache.state[tile] <= 0)
+		return false;
+	format = g_tileCache.format[tile];
+	return true;
+}
+
 } // namespace
 
 // Sum of textureVramBytes() across every currently-allocated texture: how much
@@ -1115,7 +1379,7 @@ void dsiApplyFogTableIfDirty()
 // calls this and why.
 std::size_t dsiTotalTextureVramBytes()
 {
-	std::size_t total = 0;
+	std::size_t total = g_tileCache.vramBytes;
 	for (const DsiTexture& tex : g_textures)
 		total += textureVramBytes(tex);
 	return total;
@@ -1135,6 +1399,75 @@ std::size_t dsiTextureVramBytes(int name)
 int dsiGetBoundTexture()
 {
 	return g_boundTexture;
+}
+
+// See dsi/DsiEarlyInit.h (and the tile-cache banner above DsiTerrainTileCache).
+std::uint16_t dsiTerrainTileEpoch()
+{
+	return g_tileCache.epoch;
+}
+
+bool dsiEnsureTerrainTile(int atlasName, int tile)
+{
+#if DSI_GREEDY_TILED_TEXTURES
+	if (tile < 0 || tile > 255)
+		return false;
+	const DsiTexture* atlas = textureSlot(atlasName);
+	if (!atlas || !atlas->allocated || atlas->rgba.empty() || atlas->width != atlas->height || (atlas->width & 15) != 0)
+		return false;
+	// One tile per 1/16th of the atlas; a valid DS texture size, and small
+	// enough that a 16-block run of it (16 * tileSize texels) still fits t16.
+	const int tileSize = atlas->width / 16;
+	if (tileSize < 8 || tileSize > 64 || (tileSize & (tileSize - 1)) != 0)
+		return false;
+	if (g_tileCache.atlasName != atlasName || g_tileCache.tileSize != tileSize)
+	{
+		if (g_tileCache.atlasName != 0)
+			dsiResetTileCache(true);
+		g_tileCache.atlasName = atlasName;
+		g_tileCache.tileSize = tileSize;
+	}
+
+	const std::int8_t state = g_tileCache.state[tile];
+	if (state != 0)
+		return state > 0 && (!g_tileCache.paletted[tile] || atlas->paletted);
+	// Bounded per frame: each creation briefly remaps texture VRAM to upload,
+	// and a burst of them is exactly the first frames of a new world.
+	if (g_tileCache.createdThisFrame >= DSI_TERRAIN_TILE_CREATES_PER_FRAME)
+		return false;
+	++g_tileCache.createdThisFrame;
+	g_tileCache.state[tile] = dsiCreateTerrainTile(*atlas, tile) ? 1 : -1;
+	return g_tileCache.state[tile] > 0;
+#else
+	(void)atlasName;
+	(void)tile;
+	return false;
+#endif
+}
+
+// See DsiCapturedMeshRepack.h.
+void dsiSetSectionCull(const DsiSectionCull* cull)
+{
+	g_sectionCullActive = cull != nullptr;
+	if (cull)
+		g_sectionCull = *cull;
+}
+
+// See dsi/DsiEarlyInit.h. Not waiting for GFX_BUSY first: if the geometry
+// engine is still chewing on the tail of the frame this reads a little low,
+// which is fine for a diagnostic -- waiting here would push the swap past a
+// vblank exactly on the GE-bound frames this is meant to observe.
+void dsiSampleGpuRamUsage()
+{
+	const int polys = GFX_POLYGON_RAM_USAGE & 0x0FFF;
+	const int verts = GFX_VERTEX_RAM_USAGE & 0x1FFF;
+	g_dsiGpuPolysSum += polys;
+	g_dsiGpuVertsSum += verts;
+	if (polys > g_dsiGpuPolysMax)
+		g_dsiGpuPolysMax = polys;
+	if (verts > g_dsiGpuVertsMax)
+		g_dsiGpuVertsMax = verts;
+	++g_dsiGpuSamples;
 }
 
 void dsiAdvanceMeshRepack(DsiMeshRepackState &state, RenderStaticMesh &live, bool recompiled)
@@ -1904,6 +2237,439 @@ bool dsiPackFastTerrainVertex(int terrainTextureId, float x, float y, float z, f
 	return true;
 }
 
+// Tiled counterpart of dsiPackFastTerrainVertex(): same v16 position, but the
+// UV is in TILES of tile's own repeating texture (dsiEnsureTerrainTile()),
+// converted to that texture's t16 texel space -- a run of W blocks spans
+// 0..W tiles and the hardware repeats the tile once per block. Fails (caller
+// falls back to unmerged faces) unless that tile texture is ready.
+//
+// outTag is what the vertex's word 6 must hold (RenderCapturedMesh::
+// tileTagged): the tile plus the cache epoch it was emitted under, so the
+// compile can tell a quad whose tile texture has since been dropped.
+bool dsiPackTiledTerrainVertex(int atlasName, int tile, float x, float y, float z, float uTiles, float vTiles,
+	std::int32_t outPosV16[3], std::int32_t outUvT16[2], std::uint32_t& outTag)
+{
+	if (tile < 0 || tile > 255 || g_tileCache.atlasName != atlasName || g_tileCache.state[tile] <= 0)
+		return false;
+	outTag = (static_cast<std::uint32_t>(g_tileCache.epoch) << 16) | static_cast<std::uint32_t>(tile + 1);
+	const float texels = static_cast<float>(g_tileCache.tileSize);
+	outPosV16[0] = floattov16(x * kInvVertexScale);
+	outPosV16[1] = floattov16(y * kInvVertexScale);
+	outPosV16[2] = floattov16(z * kInvVertexScale);
+	outUvT16[0] = floattot16(uTiles * texels);
+	outUvT16[1] = floattot16(vTiles * texels);
+	return true;
+}
+
+namespace
+{
+
+using DsiGroups = DsiCompiledGroups;
+constexpr int kDsiFaceOther = DsiGroups::kFaceCount - 1;
+// Half a section (8 blocks) in v16 units: the cluster split point per axis.
+constexpr std::int32_t kDsiClusterSplitV16 = 8 * 16;
+
+// Face of one quad from its 4 v16 positions: 0/1 = +X/-X, 2/3 = +Y/-Y,
+// 4/5 = +Z/-Z (face >> 1 is the axis, odd means the negative direction),
+// kDsiFaceOther for anything not exactly axis-aligned. outPlane receives the
+// plane coordinate along that axis.
+//
+// Same classification as PS2's ps2_mesh_sort_faces() (Ps2MeshSort.cpp), just
+// on integers: the outward normal is (p1-p0)x(p2-p0) -- Minecraft winds every
+// face so that this points away from the block (verified there against
+// RenderBlocks::renderTopFace/renderBottomFace), and it is the same winding
+// the GPU's POLY_CULL_BACK keys on, so "points away from the eye" here means
+// exactly "the GPU would have culled it". The visibility test that consumes
+// this is pure geometry. A quad only gets an axis face when the other two
+// normal components are exactly zero AND all four corners share the plane
+// coordinate -- v16 positions are exact integers for every block-aligned
+// face, so anything that fails this (crossed plants, torches' slanted faces,
+// a non-planar lava surface, a degenerate first triangle) lands in the
+// "other" face, which is always drawn: misclassifying can only cost a skip,
+// never drop a visible face. 64-bit products: positions are 16-bit values
+// widened to int32, so a product of two differences can exceed int32 in
+// principle even though section-local terrain never gets close.
+int dsiClassifyQuadFace(const std::int32_t p[4][3], std::int32_t& outPlane)
+{
+	const std::int64_t ax = p[1][0] - p[0][0], ay = p[1][1] - p[0][1], az = p[1][2] - p[0][2];
+	const std::int64_t bx = p[2][0] - p[0][0], by = p[2][1] - p[0][1], bz = p[2][2] - p[0][2];
+	const std::int64_t n[3] = { ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx };
+
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (n[axis] == 0 || n[(axis + 1) % 3] != 0 || n[(axis + 2) % 3] != 0)
+			continue;
+		const std::int32_t plane = p[0][axis];
+		if (p[1][axis] != plane || p[2][axis] != plane || p[3][axis] != plane)
+			return kDsiFaceOther;
+		outPlane = plane;
+		return axis * 2 + (n[axis] > 0 ? 0 : 1);
+	}
+	return kDsiFaceOther;
+}
+
+// The GX COLOR word one vertex compiles to: the texture x lightmap x tint
+// combine drawCapturedMeshFast()'s per-vertex fallback does at draw time (see
+// that loop's comments for why each branch exists), shared by both compile
+// formats so they cannot drift apart. A vertex with neither colour nor
+// lightmap compiles to explicit white, never to "whatever GFX_COLOR held".
+std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
+{
+	std::uint8_t r = 255, g = 255, b = 255;
+	bool haveLightmapColor = false;
+	std::uint8_t lightmapR = 255, lightmapG = 255, lightmapB = 255;
+	if (mesh.hasBrightness)
+	{
+		std::int32_t packedBrightness = 0;
+		std::memcpy(&packedBrightness, vertex + mesh.brightnessOffset, sizeof(packedBrightness));
+		const float lightU = static_cast<float>(packedBrightness & 0xffff) / 256.0f;
+		const float lightV = static_cast<float>((packedBrightness >> 16) & 0xffff) / 256.0f;
+		haveLightmapColor = lightmapColorAt(lightU, lightV, lightmapR, lightmapG, lightmapB);
+	}
+	if (mesh.hasColor)
+	{
+		std::uint8_t rgba[4];
+		std::memcpy(rgba, vertex + mesh.colorOffset, sizeof(rgba));
+		if (haveLightmapColor)
+		{
+			r = static_cast<std::uint8_t>((static_cast<int>(lightmapR) * rgba[0]) / 255);
+			g = static_cast<std::uint8_t>((static_cast<int>(lightmapG) * rgba[1]) / 255);
+			b = static_cast<std::uint8_t>((static_cast<int>(lightmapB) * rgba[2]) / 255);
+		}
+		else
+		{
+			r = rgba[0]; g = rgba[1]; b = rgba[2];
+		}
+	}
+	else if (haveLightmapColor)
+	{
+		r = lightmapR; g = lightmapG; b = lightmapB;
+	}
+	return static_cast<std::uint32_t>(RGB15(r >> 3, g >> 3, b >> 3));
+}
+
+// drawCapturedMeshFast()'s first+last-vertex alpha approximation (see
+// drawInterleavedMeshSlow()'s comment for why not a full scan), evaluated
+// once when the mesh compiles instead of on every replay.
+std::uint8_t dsiCompiledMeshAlpha31(const RenderCapturedMesh& mesh)
+{
+	if (!mesh.hasColor || mesh.raw.empty() || mesh.vertexCount <= 0)
+		return 31;
+	const std::uint8_t* base = reinterpret_cast<const std::uint8_t*>(mesh.raw.data());
+	const unsigned int alphaFirst = base[mesh.colorOffset + 3];
+	const unsigned int alphaLast = base[(std::size_t)(mesh.vertexCount - 1) * mesh.stride + mesh.colorOffset + 3];
+	const float averageAlpha = static_cast<float>(alphaFirst + alphaLast) / (255.0f * 2.0f);
+	return static_cast<std::uint8_t>(averageAlpha * 31.0f + 0.5f);
+}
+
+// Where one quad goes in the compact layout.
+struct DsiQuadInfo
+{
+	int group = 0;               // DsiCompiledGroups group index
+	int cell = 0;                // face * kClusterCount + cluster
+	int face = kDsiFaceOther;
+	int cluster = 0;
+	std::int32_t plane = 0;
+	std::int32_t lo[3] = {}, hi[3] = {};
+	std::uint16_t tileTag = 0;   // tile + 1 for a per-tile textured quad (part 1), else 0
+	std::uint32_t tileFormat = 0;
+	bool drop = false;
+};
+
+// Word 6 of a tile-tagged vertex (RenderCapturedMesh::tileTagged):
+// (tile-cache epoch << 16) | (tile + 1), written by the tiled emitter
+// (Tessellator::addAxisAlignedFaceTiledDsi() via dsiPackTiledTerrainVertex()).
+constexpr int kDsiTileTagOffset = 24;
+
+void dsiInspectQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, bool cullable, std::uint16_t tileEpoch,
+	DsiQuadInfo& info)
+{
+	std::int32_t p[4][3];
+	for (int corner = 0; corner < 4; ++corner)
+		std::memcpy(p[corner], quad + (std::size_t)corner * mesh.stride, sizeof(p[corner]));
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		info.lo[axis] = std::min(std::min(p[0][axis], p[1][axis]), std::min(p[2][axis], p[3][axis]));
+		info.hi[axis] = std::max(std::max(p[0][axis], p[1][axis]), std::max(p[2][axis], p[3][axis]));
+	}
+
+	if (cullable)
+	{
+		info.face = dsiClassifyQuadFace(p, info.plane);
+		info.cluster = (info.lo[0] >= kDsiClusterSplitV16 ? 1 : 0)
+			| (info.lo[1] >= kDsiClusterSplitV16 ? 2 : 0)
+			| (info.lo[2] >= kDsiClusterSplitV16 ? 4 : 0);
+	}
+	info.cell = info.face * DsiGroups::kClusterCount + info.cluster;
+
+	if (mesh.tileTagged)
+	{
+		std::uint32_t tag = 0;
+		std::memcpy(&tag, quad + kDsiTileTagOffset, sizeof(tag));
+		if (tag != 0)
+		{
+			// Depends only on the tag and the epoch the compile snapshotted,
+			// never on the cache's live state, so both sweeps decide alike: a
+			// quad emitted under an older epoch is dropped by both (its tile
+			// texture may be gone), and the table remembers to get rebuilt.
+			info.tileTag = static_cast<std::uint16_t>(tag & 0xFFFFu);
+			if ((tag >> 16) != tileEpoch || !dsiTileFormatForCompile(info.tileTag - 1, tileEpoch, info.tileFormat))
+				info.drop = true;
+		}
+	}
+	info.group = (info.tileTag != 0 ? DsiGroups::kCellCount : 0) + info.cell;
+}
+
+// One quad as a self-contained, packed GX command record:
+//   [TEX_FORMAT tile, BEGIN_VTXS quads]  only when texFormat != 0
+//   COLOR, TEX_COORD, VTX_16              vertex 0 -- full state, so a DMA
+//                                         burst may start at any record
+//   [COLOR], TEX_COORD, VTX_XY/XZ/YZ      vertices 1-3
+// A COLOR is only re-sent when it changed from the previous vertex, and a
+// vertex that shares a coordinate with the previous one (every vertex of an
+// axis-aligned face does) goes as a one-word VTX_XY/XZ/YZ instead of the
+// two-word VTX_16: an axis-aligned, flat-lit quad is 13 words instead of the
+// legacy format's 20. Commands are packed four per header word with NOPs
+// only as trailing padding of the record's last header.
+//
+// out == nullptr only measures, which is how the classification sweep sizes
+// every group exactly before the compile writes it.
+std::uint32_t dsiEmitCompactQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, std::uint32_t texFormat,
+	std::uint32_t* out)
+{
+	std::uint8_t cmd[16];
+	std::uint8_t cmdParams[16];
+	std::uint32_t params[24];
+	int cmdCount = 0;
+	int paramCount = 0;
+	auto push = [&](std::uint8_t id, int count, std::uint32_t first, std::uint32_t second)
+	{
+		cmd[cmdCount] = id;
+		cmdParams[cmdCount] = static_cast<std::uint8_t>(count);
+		++cmdCount;
+		if (count > 0)
+			params[paramCount++] = first;
+		if (count > 1)
+			params[paramCount++] = second;
+	};
+
+	if (texFormat != 0)
+	{
+		// Re-opening the vertex list after the texture switch makes the new
+		// TEXIMAGE_PARAM apply from this quad on regardless of when the
+		// hardware latches it; the previous quad was complete, so nothing is
+		// cut short, and POLYGON_ATTR is re-latched unchanged.
+		push(FIFO_TEX_FORMAT, 1, texFormat, 0);
+		push(FIFO_BEGIN, 1, GL_QUADS, 0);
+	}
+
+	std::int32_t prev[3] = {};
+	std::uint32_t prevColor = 0;
+	for (int corner = 0; corner < 4; ++corner)
+	{
+		const std::uint8_t* vertex = quad + (std::size_t)corner * mesh.stride;
+		const std::uint32_t color = dsiCompiledVertexColor(mesh, vertex);
+		if (corner == 0 || color != prevColor)
+			push(FIFO_COLOR, 1, color, 0);
+
+		std::int32_t uvT16[2];
+		std::memcpy(uvT16, vertex + mesh.texCoordOffset, sizeof(uvT16));
+		push(FIFO_TEX_COORD, 1, static_cast<std::uint32_t>(TEXTURE_PACK(static_cast<t16>(uvT16[0]), static_cast<t16>(uvT16[1]))), 0);
+
+		std::int32_t pos[3];
+		std::memcpy(pos, vertex, sizeof(pos));
+		const std::uint32_t x = static_cast<std::uint16_t>(pos[0]);
+		const std::uint32_t y = static_cast<std::uint16_t>(pos[1]);
+		const std::uint32_t z = static_cast<std::uint16_t>(pos[2]);
+		if (corner > 0 && pos[2] == prev[2])
+			push(FIFO_VERTEX_XY, 1, x | (y << 16), 0);
+		else if (corner > 0 && pos[1] == prev[1])
+			push(FIFO_VERTEX_XZ, 1, x | (z << 16), 0);
+		else if (corner > 0 && pos[0] == prev[0])
+			push(FIFO_VERTEX_YZ, 1, y | (z << 16), 0);
+		else
+			push(FIFO_VERTEX16, 2, x | (y << 16), z);
+
+		prev[0] = pos[0];
+		prev[1] = pos[1];
+		prev[2] = pos[2];
+		prevColor = color;
+	}
+
+	std::uint32_t words = 0;
+	int param = 0;
+	for (int first = 0; first < cmdCount; first += 4)
+	{
+		const int inHeader = std::min(4, cmdCount - first);
+		std::uint32_t header = 0;
+		for (int k = 0; k < inHeader; ++k)
+			header |= static_cast<std::uint32_t>(cmd[first + k]) << (8 * k);
+		if (out)
+			out[words] = header;
+		++words;
+		for (int k = 0; k < inHeader; ++k)
+		{
+			for (int j = 0; j < cmdParams[first + k]; ++j)
+			{
+				if (out)
+					out[words] = params[param];
+				++words;
+				++param;
+			}
+		}
+	}
+	return words;
+}
+
+// The TEX_FORMAT a per-tile quad must open with, or 0: only the first quad of
+// each part-1 cell and every change of tile within it switch -- each cell can
+// start a DMA burst, so it never relies on the texture a previous cell left.
+// Both sweeps call this in the same order, so they emit the same switches.
+std::uint32_t dsiTileSwitch(DsiGroups& table, const DsiQuadInfo& info)
+{
+	if (info.tileTag == 0 || table.lastTile[info.cell] == info.tileTag)
+		return 0;
+	table.lastTile[info.cell] = info.tileTag;
+	return info.tileFormat;
+}
+
+// Stage 1 for every quad mesh without normals (see dsiRepackCapturedMeshStep()).
+// Records are variable-length, so cursor runs over the mesh twice:
+// [0, vertexCount) classifies every quad and measures its record, giving each
+// group its exact size; [vertexCount, 2*vertexCount) writes each quad at its
+// group's running position. Both sweeps are time-budgeted and resume on a
+// quad boundary, and they make identical decisions (same inputs, same order),
+// so the sizes the first one computes are exactly what the second one writes.
+// cullable = opaque terrain: split into face/cluster cells for the draw-time
+// cull. Otherwise every quad lands in one cell and, unless a tile part had to
+// be kept apart, the table is dropped -- a plain undivided run, as before.
+bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stage, int& cursor, bool cullable)
+{
+	const int vertexCount = mesh.vertexCount;
+	const std::uint8_t* raw = reinterpret_cast<const std::uint8_t*>(mesh.raw.data());
+	const int quadSpan = (vertexBudget + 3) & ~3;
+
+	// The per-tile textures this compile may reference must stay the same set
+	// from the first sweep to the last write: if the cache moved to a new
+	// epoch meanwhile, start over against the new one.
+	if (cursor != 0 && (mesh.dsiGroups.empty() || mesh.dsiGroups[0].tileEpoch != dsiTerrainTileEpoch()))
+		cursor = 0;
+
+	if (cursor == 0)
+	{
+		mesh.compiledCommands.clear();
+		mesh.dsiGroups.assign(1, DsiGroups{});
+		DsiGroups& init = mesh.dsiGroups[0];
+		std::memset(&init, 0, sizeof(init));
+		for (int cell = 0; cell < DsiGroups::kCellCount; ++cell)
+		{
+			init.planeMin[cell] = INT16_MAX;
+			init.planeMax[cell] = INT16_MIN;
+		}
+		for (int c = 0; c < DsiGroups::kClusterCount; ++c)
+		{
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				init.clusterMin[c][axis] = INT16_MAX;
+				init.clusterMax[c][axis] = INT16_MIN;
+			}
+		}
+		init.cullable = cullable;
+		init.tileEpoch = dsiTerrainTileEpoch();
+	}
+	DsiGroups& table = mesh.dsiGroups[0];
+	const std::uint64_t stepStartUs = PlatformCompat::getMonotonicMicros();
+	auto outOfTime = [&](int quadIndex)
+	{
+		if (PLATFORM_CHUNK_BUILD_STEP_US <= 0 || (quadIndex & 3) != 3)
+			return false;
+		const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+		return nowUs > stepStartUs && nowUs - stepStartUs >= (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US;
+	};
+
+	if (cursor < vertexCount)
+	{
+		const int end = std::min(vertexCount, cursor + quadSpan);
+		int stoppedAt = end;
+		for (int v = cursor; v < end; v += 4)
+		{
+			const std::uint8_t* quad = raw + (std::size_t)v * mesh.stride;
+			DsiQuadInfo info;
+			dsiInspectQuad(mesh, quad, table.cullable, table.tileEpoch, info);
+			table.droppedTiles |= info.drop;
+			if (!info.drop)
+			{
+				table.endWord[info.group] += dsiEmitCompactQuad(mesh, quad, dsiTileSwitch(table, info), nullptr);
+				++table.quadCount[info.group];
+				if (info.face != kDsiFaceOther)
+				{
+					table.planeMin[info.cell] = static_cast<std::int16_t>(std::min<std::int32_t>(table.planeMin[info.cell], info.plane));
+					table.planeMax[info.cell] = static_cast<std::int16_t>(std::max<std::int32_t>(table.planeMax[info.cell], info.plane));
+				}
+				for (int axis = 0; axis < 3; ++axis)
+				{
+					table.clusterMin[info.cluster][axis] = static_cast<std::int16_t>(std::min<std::int32_t>(table.clusterMin[info.cluster][axis], info.lo[axis]));
+					table.clusterMax[info.cluster][axis] = static_cast<std::int16_t>(std::max<std::int32_t>(table.clusterMax[info.cluster][axis], info.hi[axis]));
+				}
+			}
+			if (outOfTime(v >> 2))
+			{
+				stoppedAt = v + 4;
+				break;
+			}
+		}
+		cursor = stoppedAt;
+		if (cursor < vertexCount)
+			return false;
+
+		// Sizes -> each group's first word; the write sweep advances these one
+		// record at a time, so they finish as each group's end word.
+		std::uint32_t running = 0;
+		for (int g = 0; g < DsiGroups::kGroupCount; ++g)
+		{
+			const std::uint32_t words = table.endWord[g];
+			table.endWord[g] = running;
+			running += words;
+		}
+		mesh.compiledCommands.assign(running, 0u);
+		std::memset(table.lastTile, 0, sizeof(table.lastTile));
+		// Yield between the sweeps, the same way stage 0 yields before stage
+		// 1: keeps one call's cost to one sweep's budget.
+		return false;
+	}
+
+	std::uint32_t* const out = mesh.compiledCommands.data();
+	const int first = cursor - vertexCount;
+	const int end = std::min(vertexCount, first + quadSpan);
+	int stoppedAt = end;
+	for (int v = first; v < end; v += 4)
+	{
+		const std::uint8_t* quad = raw + (std::size_t)v * mesh.stride;
+		DsiQuadInfo info;
+		dsiInspectQuad(mesh, quad, table.cullable, table.tileEpoch, info);
+		if (!info.drop)
+			table.endWord[info.group] += dsiEmitCompactQuad(mesh, quad, dsiTileSwitch(table, info), out + table.endWord[info.group]);
+		if (outOfTime(v >> 2))
+		{
+			stoppedAt = v + 4;
+			break;
+		}
+	}
+	cursor = vertexCount + stoppedAt;
+	if (stoppedAt < vertexCount)
+		return false;
+
+	mesh.compiledAlpha31 = dsiCompiledMeshAlpha31(mesh);
+	table.hasTilePart = table.endWord[DsiGroups::kGroupCount - 1] > table.endWord[DsiGroups::kCellCount - 1];
+	if (!table.cullable && !table.hasTilePart && !table.droppedTiles)
+		mesh.dsiGroups.clear();
+	stage = 2;
+	cursor = 0;
+	return true;
+}
+
+} // namespace
+
 // Fixed 5-word-per-vertex layout, one self-contained command header per
 // vertex (matching ClassiCube's DSTexturedVertex struct, NOT this file's own
 // emitColorIfChanged() run-length colour dedup in drawCapturedMeshFast()
@@ -1928,7 +2694,7 @@ bool dsiPackFastTerrainVertex(int terrainTextureId, float x, float y, float z, f
 // identical loop (same existing precedent this file already follows for that
 // pair) -- see that copy's own comments for why each branch exists.
 bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, int vertexBudget,
-	int& stage, int& cursor, int& retryCount)
+	int& stage, int& cursor, int& retryCount, bool groupFaces)
 {
 	if (mesh.empty())
 	{
@@ -2062,6 +2828,14 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 	}
 	retryCount = 0;
 
+	// Every quad mesh without normals -- terrain sections, the HUD caches,
+	// clouds -- compiles to compact self-contained quad records
+	// (dsiCompileCompactStep()); groupFaces additionally splits opaque
+	// terrain into DsiCompiledGroups' face/cluster cells for the draw-time
+	// cull. Meshes with normals keep the legacy fixed-size records below.
+	if (!mesh.hasNormals && (mesh.vertexCount & 3) == 0)
+		return dsiCompileCompactStep(mesh, vertexBudget, stage, cursor, groupFaces);
+
 	// Entity/mob model meshes (ModelRenderer's cube-based ModelBox/TexturedQuad
 	// geometry, cached the same "replay this many frames unchanged" way
 	// terrain sections and the HUD caches are -- see ModelRenderer.cpp's own
@@ -2081,7 +2855,10 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 	const int endVertex = std::min(mesh.vertexCount, cursor + vertexBudget);
 
 	if (cursor == 0)
+	{
 		mesh.compiledCommands.assign((std::size_t)mesh.vertexCount * wordsPerVertex, 0u);
+		mesh.dsiGroups.clear();
+	}
 	std::uint32_t* out = mesh.compiledCommands.data() + (std::size_t)cursor * wordsPerVertex;
 
 	// Same elapsed-time early exit as stage 0 above -- this per-vertex loop
@@ -2169,6 +2946,7 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 	if (cursor < mesh.vertexCount)
 		return false;
 
+	mesh.compiledAlpha31 = dsiCompiledMeshAlpha31(mesh);
 	stage = 2;
 	cursor = 0;
 	return true;
@@ -2176,6 +2954,177 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 
 namespace
 {
+
+// One BEGIN_VTXS block fed by one or more DMA bursts of compiled records
+// straight into the GX FIFO -- the same DMA call ClassiCube's CallDrawList()
+// (src/nds/Graphics_NDS.c) makes, i.e. libnds's glCallList() minus the
+// list-length prefix word this call site never needs.
+//
+// The busy-waits are load-bearing: the "all channels idle" one before each
+// kick works around the documented multi-channel DMA hardware bug libnds's
+// own glCallList() guards against, and the one after it keeps any later
+// direct GX register write (glEnd(), the next section's matrix commands)
+// from landing in the middle of a packed command's parameter words.
+//
+// CACHE COHERENCY: the DMA reads main RAM behind the ARM9's data cache, so
+// every burst is flushed first -- compiledCommands may still sit in dirty
+// lines from the compile or from a mesh copy one call earlier.
+//
+// The DMA-wait diagnostic is taken once per block (first kick to last
+// completion, flushes included) rather than per burst, so a grouped mesh's
+// several bursts do not pay for several 64-bit clock conversions each.
+struct DsiGxBurstWriter
+{
+	explicit DsiGxBurstWriter(GL_GLBEGIN_ENUM primitive) : primitive(primitive) {}
+
+	void send(const std::uint32_t* words, std::uint32_t count)
+	{
+		if (count == 0)
+			return;
+		if (!begun)
+		{
+			glBegin(primitive);
+			begun = true;
+			startUs = PlatformCompat::getMonotonicMicros();
+		}
+		DC_FlushRange(words, count * sizeof(std::uint32_t));
+		while (dmaBusy(0) || dmaBusy(1) || dmaBusy(2) || dmaBusy(3))
+			;
+		dmaSetParams(0, words, (void*)&GFX_FIFO, DMA_FIFO | count);
+		while (dmaBusy(0))
+			;
+		++bursts;
+	}
+
+	void end()
+	{
+		if (!begun)
+			return;
+		glEnd();
+		begun = false;
+		dsiRecordDmaWait((long long)(PlatformCompat::getMonotonicMicros() - startUs));
+	}
+
+	GL_GLBEGIN_ENUM primitive;
+	bool begun = false;
+	int bursts = 0;
+	std::uint64_t startUs = 0;
+};
+
+// Whether part 1 of a grouped mesh (per-tile texture switches) can be
+// replayed: its TEX_FORMAT words point at tile textures that must still exist.
+bool dsiTilePartDrawable(const DsiGroups& table)
+{
+	return table.tileEpoch == g_tileCache.epoch;
+}
+
+// Cluster c of a grouped mesh against the armed section frustum: the AABB
+// corner that maximises each plane must stay above -frustumMargin. 64-bit
+// sums so a far-away section cannot wrap (each term is a plane coefficient
+// up to 4096 times a v16 coordinate).
+bool dsiClusterInFrustum(const DsiGroups& table, int c)
+{
+	const DsiSectionCull& cull = g_sectionCull;
+	for (int i = 0; i < 6; ++i)
+	{
+		const std::int64_t x = cull.planeA[i] > 0 ? table.clusterMax[c][0] : table.clusterMin[c][0];
+		const std::int64_t y = cull.planeB[i] > 0 ? table.clusterMax[c][1] : table.clusterMin[c][1];
+		const std::int64_t z = cull.planeC[i] > 0 ? table.clusterMax[c][2] : table.clusterMin[c][2];
+		const std::int64_t value = cull.planeA[i] * x + cull.planeB[i] * y + cull.planeC[i] * z + cull.planeD[i];
+		if (value < -static_cast<std::int64_t>(cull.frustumMargin))
+			return false;
+	}
+	return true;
+}
+
+// Replays a grouped mesh (DsiCompiledGroups): every group whose cluster is
+// outside the armed frustum, or whose faces all point away from the armed
+// eye, is skipped before its DMA; contiguous kept groups go as one burst.
+// Part 0 (atlas quads) first, then part 1 (per-tile quads, which carry their
+// own TEX_FORMAT switches), after which the atlas binding is re-issued
+// directly -- renderBindTexture()'s dedup still believes the atlas is bound.
+// Returns the number of quads sent.
+int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burst)
+{
+	const DsiGroups& table = mesh.dsiGroups[0];
+	const std::uint32_t* words = mesh.compiledCommands.data();
+	const bool cull = table.cullable && g_sectionCullActive;
+
+	bool clusterVisible[DsiGroups::kClusterCount];
+	for (int c = 0; c < DsiGroups::kClusterCount; ++c)
+		clusterVisible[c] = !cull || !g_sectionCull.frustum || dsiClusterInFrustum(table, c);
+
+	int sentQuads = 0;
+	for (int part = 0; part < 2; ++part)
+	{
+		if (part == 1 && !(table.hasTilePart && dsiTilePartDrawable(table)))
+			break;
+		const int burstsBefore = burst.bursts;
+		std::uint32_t groupBegin = part == 0 ? 0 : table.endWord[DsiGroups::kCellCount - 1];
+		std::uint32_t runBegin = 0, runEnd = 0;
+		bool runOpen = false;
+		for (int cell = 0; cell < DsiGroups::kCellCount; ++cell)
+		{
+			const int g = part * DsiGroups::kCellCount + cell;
+			const std::uint32_t groupEnd = table.endWord[g];
+			if (groupEnd > groupBegin)
+			{
+				const int face = cell / DsiGroups::kClusterCount;
+				const bool inFrustum = clusterVisible[cell % DsiGroups::kClusterCount];
+				bool facing = true;
+				if (cull && inFrustum && g_sectionCull.faceCull && face != kDsiFaceOther)
+				{
+					// The cell's faces lie in planes [planeMin, planeMax] along
+					// axis face>>1. A +direction face is front-facing only from
+					// the + side of its plane, so the cell is invisible once the
+					// eye (widened by the margin) is not past its lowest plane;
+					// mirrored for -direction faces.
+					const int axis = face >> 1;
+					facing = (face & 1) == 0
+						? g_sectionCull.eye[axis] + g_sectionCull.eyeMargin > table.planeMin[cell]
+						: g_sectionCull.eye[axis] - g_sectionCull.eyeMargin < table.planeMax[cell];
+				}
+
+				if (inFrustum && facing)
+				{
+					if (runOpen && runEnd == groupBegin)
+					{
+						runEnd = groupEnd;
+					}
+					else
+					{
+						if (runOpen)
+							burst.send(words + runBegin, runEnd - runBegin);
+						runBegin = groupBegin;
+						runEnd = groupEnd;
+						runOpen = true;
+					}
+					sentQuads += table.quadCount[g];
+					if (cull)
+						g_dsiCullQuadsDrawn += table.quadCount[g];
+				}
+				else if (!inFrustum)
+				{
+					g_dsiCullQuadsSkippedFrustum += table.quadCount[g];
+				}
+				else
+				{
+					g_dsiCullQuadsSkippedFace += table.quadCount[g];
+				}
+			}
+			groupBegin = groupEnd;
+		}
+		if (runOpen)
+			burst.send(words + runBegin, runEnd - runBegin);
+
+		if (part == 1 && burst.bursts != burstsBefore)
+		{
+			burst.end();
+			glBindTexture(0, g_boundTexture);
+		}
+	}
+	return sentQuads;
+}
 
 // Draw-time counterpart of drawInterleavedMesh() above, for captured meshes:
 // identical per-vertex colour/lightmap/normal/texcoord handling (kept in
@@ -2201,17 +3150,26 @@ bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
 	// history if either investigation is needed again.
 
 	// Same translucency approximation as drawInterleavedMesh() -- see its
-	// own comment on why first+last vertex alpha is sampled, not scanned.
+	// own comment on why first+last vertex alpha is sampled, not scanned. A
+	// compiled mesh carries it precomputed (compiledAlpha31): it may already
+	// have released raw.
 	if (mesh.hasColor)
 	{
-		std::uint8_t alphaFirst;
-		std::memcpy(&alphaFirst, base + mesh.colorOffset + 3, sizeof(alphaFirst));
-		std::uint8_t alphaLast = alphaFirst;
-		if (mesh.vertexCount > 1)
-			std::memcpy(&alphaLast, base + (std::size_t)(mesh.vertexCount - 1) * mesh.stride + mesh.colorOffset + 3, sizeof(alphaLast));
-		const unsigned int alphaSum = static_cast<unsigned int>(alphaFirst) + static_cast<unsigned int>(alphaLast);
-		const float averageAlpha = static_cast<float>(alphaSum) / (255.0f * 2.0f);
-		g_poly.alpha31 = static_cast<std::uint8_t>(averageAlpha * 31.0f + 0.5f);
+		if (!mesh.compiledCommands.empty())
+		{
+			g_poly.alpha31 = mesh.compiledAlpha31;
+		}
+		else
+		{
+			std::uint8_t alphaFirst;
+			std::memcpy(&alphaFirst, base + mesh.colorOffset + 3, sizeof(alphaFirst));
+			std::uint8_t alphaLast = alphaFirst;
+			if (mesh.vertexCount > 1)
+				std::memcpy(&alphaLast, base + (std::size_t)(mesh.vertexCount - 1) * mesh.stride + mesh.colorOffset + 3, sizeof(alphaLast));
+			const unsigned int alphaSum = static_cast<unsigned int>(alphaFirst) + static_cast<unsigned int>(alphaLast);
+			const float averageAlpha = static_cast<float>(alphaSum) / (255.0f * 2.0f);
+			g_poly.alpha31 = static_cast<std::uint8_t>(averageAlpha * 31.0f + 0.5f);
+		}
 		markPolyDirty();
 	}
 
@@ -2238,48 +3196,22 @@ bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
 	if (!mesh.compiledCommands.empty())
 	{
 		// Fast path: dsiRepackCapturedMeshStep() (see its own banner comment
-		// above) already pre-packed every vertex's COLOR+TEX_COORD+VERTEX16
-		// command record once, back when this section's mesh was repacked --
-		// replay it as a single DMA transfer straight into the geometry
-		// engine's FIFO port instead of the per-vertex libnds call loop below
-		// (which still handles every mesh this backend draws that ISN'T
-		// eligible for pre-compilation: anything with normals, a non-quad
-		// primitive, or not yet through dsiRepackCapturedMeshStep() at all).
-		//
-		// Mirrors ClassiCube's own CallDrawList() (src/nds/Graphics_NDS.c),
-		// not libnds's higher-level glCallList(): glCallList() expects a
-		// leading word-count prefix baked into the list, since it can't
-		// otherwise know how long a general caller-built list is. This call
-		// site already knows the exact word count -- mesh.compiledCommands
-		// is always a whole number of fixed 5-word records, one per vertex,
-		// by construction in dsiRepackCapturedMeshStep() above -- so it
-		// skips that prefix and DMAs the buffer directly -- the same
-		// technique, minus a redundant word, and
-		// validated against ClassiCube's real, shipped implementation of
-		// exactly this DMA call rather than assumed.
-		//
-		// CACHE COHERENCY FIX: this DMA reads compiledCommands straight off
-		// the system bus, bypassing the ARM9's data cache -- any of its words
-		// still sitting in a dirty cache line (last written by
-		// dsiRepackCapturedMeshStep() or dsiAdvanceMeshRepack()'s swap,
-		// possibly just one call earlier on the very frame a repack finishes)
-		// would read stale/partial data instead of what was actually written.
-		// Previously missing here; added alongside drawInterleavedMeshFast()
-		// above, which has the identical gap for the same reason -- see that
-		// function's own comment for the fuller explanation.
-		DC_FlushRange(mesh.compiledCommands.data(), mesh.compiledCommands.size() * sizeof(std::uint32_t));
-		glBegin(glPrimitive);
-		const std::uint64_t dmaWaitStartUs = PlatformCompat::getMonotonicMicros();
-		while (dmaBusy(0) || dmaBusy(1) || dmaBusy(2) || dmaBusy(3))
-			;
-		dmaSetParams(0, mesh.compiledCommands.data(), (void*)&GFX_FIFO,
-		             DMA_FIFO | static_cast<std::uint32_t>(mesh.compiledCommands.size()));
-		while (dmaBusy(0))
-			;
-		dsiRecordDmaWait((long long)(PlatformCompat::getMonotonicMicros() - dmaWaitStartUs));
-		glEnd();
+		// above) already compiled this mesh into packed GX command records
+		// once, back when it was repacked -- replay them by DMA straight into
+		// the geometry engine's FIFO port (DsiGxBurstWriter) instead of the
+		// per-vertex libnds call loop below, which still handles every mesh
+		// that is not compiled (yet). A grouped mesh (opaque terrain) is
+		// replayed group by group so the armed section cull can drop what
+		// the camera cannot see; anything else is one burst.
+		DsiGxBurstWriter burst(glPrimitive);
+		int sentVertices = mesh.vertexCount;
+		if (mesh.dsiGroups.empty())
+			burst.send(mesh.compiledCommands.data(), static_cast<std::uint32_t>(mesh.compiledCommands.size()));
+		else
+			sentVertices = 4 * dsiDrawCompiledGroups(mesh, burst);
+		burst.end();
 		glPopMatrix(1);
-		dsiRecordCapturedMeshReplay(true, mesh.vertexCount);
+		dsiRecordCapturedMeshReplay(true, sentVertices);
 		return true;
 	}
 
@@ -2725,6 +3657,10 @@ void renderDeleteTextures(int count, const int* textures)
 		// whatever texture the hardware still happened to have loaded.
 		if (textures[i] > 0 && textures[i] == g_boundTexture)
 			g_boundTexture = 0;
+		// Tile textures were cut from this atlas; whatever is uploaded under
+		// a reused name later is not what they show.
+		if (textures[i] > 0 && textures[i] == g_tileCache.atlasName)
+			dsiResetTileCache(true);
 	}
 }
 
@@ -2829,6 +3765,8 @@ void renderTextureImageRgba(int level, int width, int height, const void* pixels
 	// old stable palette (if any -- e.g. a texture pack switch reusing this
 	// same GL texture name) may not apply to this content at all.
 	tex->allocated = uploadTexture(g_boundTexture, *tex, true);
+	if (g_boundTexture == g_tileCache.atlasName)
+		dsiRevalidateTileCache(*tex);
 }
 
 // Real-hardware symptom this fixes: once the panorama texture upload above
@@ -2900,6 +3838,7 @@ bool renderTextureIsValid(int texture)
 void renderResetResources()
 {
 	glResetTextures();
+	dsiResetTileCache(false); // glResetTextures() already freed them
 	g_textures.clear();
 	g_boundTexture = 0;
 }
@@ -3104,6 +4043,7 @@ void renderSubmitFrame()
 	// g_dsiDmaWaitSumUs) is flushed from here.
 	dsiReportDmaWaitIfDue();
 	dsiReportCapturedMeshReplayIfDue();
+	g_tileCache.createdThisFrame = 0;
 }
 
 // ASSUMED (real-hardware report: in-world sky renders solid black instead of

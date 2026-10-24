@@ -170,6 +170,51 @@ struct RenderInterleavedMesh
 
 };
 
+#ifdef DSI_PLATFORM
+// DSi-only layout of an opaque terrain section's compiled GX command stream
+// (RenderCapturedMesh::compiledCommands): contiguous runs ("groups") of whole,
+// self-contained quad records -- each opens with its own COLOR and a full
+// VTX_16, so a DMA burst may start at any group boundary. Ordered
+// part -> face -> cluster:
+//   part    0 = quads textured from the bound atlas; 1 = quads that switch to
+//             their own per-tile repeating texture (tiled greedy merges --
+//             each such group opens with a TEX_FORMAT switch)
+//   face    0..5 = outward normal +X,-X,+Y,-Y,+Z,-Z; 6 = not axis-aligned
+//   cluster 0..7 = 2x2x2 octant of the section the quad's min corner is in
+// so drawCapturedMeshFast() can drop whole groups that face away from the
+// eye or whose cluster lies outside the view frustum before any DMA. Face
+// before cluster: the face test rejects whole directions, so the kept
+// groups stay contiguous and merge into few DMA bursts.
+struct DsiCompiledGroups
+{
+    static const int kFaceCount = 7;
+    static const int kClusterCount = 8;
+    static const int kCellCount = kFaceCount * kClusterCount; // face * kClusterCount + cluster
+    static const int kGroupCount = 2 * kCellCount;            // part * kCellCount + cell
+
+    std::uint32_t endWord[kGroupCount];  // group g spans [g ? endWord[g-1] : 0, endWord[g])
+    std::uint16_t quadCount[kGroupCount];
+    // Plane extents (v16 units, along the face axis) of each cell's faces,
+    // shared by both parts; meaningless for face 6 and for empty cells.
+    std::int16_t planeMin[kCellCount];
+    std::int16_t planeMax[kCellCount];
+    // Exact v16 bounds of every quad assigned to each cluster (min > max = empty).
+    std::int16_t clusterMin[kClusterCount][3];
+    std::int16_t clusterMax[kClusterCount][3];
+    // Compile-time scratch: last tile switched to in each part-1 cell.
+    std::uint16_t lastTile[kCellCount];
+    // RenderAPI_DSI.cpp's per-tile texture epoch the part-1 TEX_FORMAT words
+    // were compiled against; a mismatch means those textures are gone.
+    std::uint16_t tileEpoch;
+    bool hasTilePart;
+    // Some per-tile quads were tagged under an older epoch and left out:
+    // the section must be rebuilt to get them back.
+    bool droppedTiles;
+    // false: grouped only to keep the tile part separate -- never cull.
+    bool cullable;
+};
+#endif
+
 struct RenderCapturedMesh
 {
     std::vector<std::int32_t> raw;
@@ -223,8 +268,36 @@ struct RenderCapturedMesh
     // texCoordIsT16.
     std::vector<std::uint32_t> compiledCommands;
 
-    bool empty() const { return vertexCount <= 0 || raw.empty(); }
-    std::size_t byteSize() const { return raw.size() * sizeof(std::int32_t); }
+#ifdef DSI_PLATFORM
+    // DSi-only (RenderAPI_DSI.cpp's dsiRepackCapturedMeshStep()/
+    // drawCapturedMeshFast()): how compiledCommands is laid out. Empty means
+    // "one undivided run, replay it whole" -- every mesh that is not opaque
+    // terrain, and every mesh compiled in the legacy fixed-size format. One
+    // element (kept on the heap so the many small entity/HUD meshes do not
+    // pay for it) means the run is split into DsiCompiledGroups' groups.
+    std::vector<DsiCompiledGroups> dsiGroups;
+
+    // POLY_ALPHA for this mesh, worked out from raw at compile time (first
+    // and last vertex alpha, same approximation the per-vertex path uses at
+    // draw time) so a compiled mesh never has to read raw again -- which is
+    // what lets a published terrain mesh drop raw altogether.
+    std::uint8_t compiledAlpha31 = 31;
+
+    // Word 6 of each vertex (the normal slot, unused by terrain) carries a
+    // per-tile texture tag: 0 = textured from the bound atlas, t+1 = UVs are
+    // relative to atlas tile t's own repeating texture (tiled greedy merges,
+    // DsiGreedyMesh.cpp). Only ever set for the fast pre-converted terrain
+    // stream, whose writer zero-fills that word for every other quad.
+    bool tileTagged = false;
+#endif
+
+    // A compiled mesh may have released raw (DSi publishes terrain that way)
+    // and is still drawable from compiledCommands alone.
+    bool empty() const { return vertexCount <= 0 || (raw.empty() && compiledCommands.empty()); }
+    std::size_t byteSize() const
+    {
+        return raw.size() * sizeof(std::int32_t) + compiledCommands.size() * sizeof(std::uint32_t);
+    }
     void clear()
     {
         raw.clear();
@@ -254,6 +327,11 @@ struct RenderCapturedMesh
         // previous, unrelated fill of this same mesh object.
         texCoordIsT16 = false;
         compiledCommands.clear();
+#ifdef DSI_PLATFORM
+        dsiGroups.clear();
+        compiledAlpha31 = 31;
+        tileTagged = false;
+#endif
     }
 };
 
