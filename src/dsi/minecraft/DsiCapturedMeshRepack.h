@@ -74,15 +74,31 @@ struct RenderCapturedMesh;
 bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, int vertexBudget,
 	int& stage, int& cursor, int& retryCount, bool groupFaces = false);
 
-// Arms (enabled) or disarms the face-direction cull drawCapturedMeshFast()
-// applies to face-grouped meshes (see groupFaces above). eye is the camera
-// position in the drawn mesh's own section-local v16 space (block offset from
-// the section origin * 16, the same units as its compiled positions); margin
-// is in those units too. WorldRendererDsi.cpp's drawCapturedTerrain() arms it
-// around each opaque section draw and disarms it straight after, so nothing
-// else ever replays with a stale eye. Meshes without face groups ignore it.
-void dsiSetCapturedMeshFaceCull(bool enabled, std::int32_t eyeX, std::int32_t eyeY, std::int32_t eyeZ,
-	std::int32_t margin);
+// Per-section cull drawCapturedMeshFast() applies to a grouped (opaque
+// terrain) mesh before any DMA -- see DsiCompiledGroups (platform/RenderAPI.h).
+// All coordinates are the drawn section's own local v16 space (block offset
+// from the section origin * 16, the units its compiled positions use).
+// WorldRendererDsi.cpp's drawCapturedTerrain() arms it around each opaque
+// section draw and disarms it straight after, so nothing else ever replays
+// against a stale camera. Meshes without groups ignore it.
+struct DsiSectionCull
+{
+	// Back-face groups: a +direction face group is drawn only while
+	// eye + eyeMargin is past its lowest plane, mirrored for -direction.
+	bool faceCull = false;
+	std::int32_t eye[3] = {};
+	std::int32_t eyeMargin = 0;
+	// Cluster frustum test: a cluster is kept while, for every plane i, the
+	// AABB corner that maximises planeA*x + planeB*y + planeC*z + planeD is
+	// above -frustumMargin (result in 1/65536 blocks, planes normalised).
+	bool frustum = false;
+	std::int32_t planeA[6] = {};
+	std::int32_t planeB[6] = {};
+	std::int32_t planeC[6] = {};
+	std::int32_t planeD[6] = {};
+	std::int32_t frustumMargin = 0;
+};
+void dsiSetSectionCull(const DsiSectionCull* cull); // nullptr disarms
 
 // The GL texture name RenderAPI_DSI.cpp's own renderBindTexture() most
 // recently bound (0 if none yet). Added for callers like GuiIngame.cpp's

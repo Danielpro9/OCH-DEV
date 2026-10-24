@@ -1076,14 +1076,16 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	// Vertices are local to posX/Y/Z (the build's setTranslationD), so the
 	// eye goes into that same space; posXClip only differs by the RenderList
 	// bucket origin, which the matrix stack already accounts for.
-	const bool faceCull = pass == 0 && g_dsiTerrainViewerValid;
-	if (faceCull)
+	const bool sectionCull = pass == 0 && g_dsiTerrainViewerValid;
+	if (sectionCull)
 	{
-		dsiSetCapturedMeshFaceCull(true,
-			dsiEyeToSectionV16(g_dsiTerrainViewerX, posX),
-			dsiEyeToSectionV16(g_dsiTerrainViewerY, posY),
-			dsiEyeToSectionV16(g_dsiTerrainViewerZ, posZ),
-			g_dsiTerrainFaceCullMarginV16);
+		DsiSectionCull cull;
+		cull.faceCull = true;
+		cull.eye[0] = dsiEyeToSectionV16(g_dsiTerrainViewerX, posX);
+		cull.eye[1] = dsiEyeToSectionV16(g_dsiTerrainViewerY, posY);
+		cull.eye[2] = dsiEyeToSectionV16(g_dsiTerrainViewerZ, posZ);
+		cull.eyeMargin = g_dsiTerrainFaceCullMarginV16;
+		dsiSetSectionCull(&cull);
 	}
 #endif
 	bool drew = renderStaticMeshDraw(dsiLiveMesh[pass]);
@@ -1093,8 +1095,8 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	// entirely from the fast path (common underground) draws only this one.
 	drew = renderStaticMeshDraw(dsiLiveMeshFast[pass]) || drew;
 #if DSI_TERRAIN_FACE_CULL
-	if (faceCull)
-		dsiSetCapturedMeshFaceCull(false, 0, 0, 0, 0);
+	if (sectionCull)
+		dsiSetSectionCull(nullptr);
 #endif
 	renderPopMatrix();
 	return drew;
