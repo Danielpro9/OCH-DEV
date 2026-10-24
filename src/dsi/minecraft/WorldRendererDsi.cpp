@@ -96,6 +96,7 @@
 #include "net/minecraft/src/Tessellator.h"
 #include "net/minecraft/src/Chunk.h"
 #include "net/minecraft/src/ChunkCache.h"
+#include "net/minecraft/src/ClippingHelperImpl.h"
 #include "net/minecraft/src/ExtendedBlockStorage.h"
 #include "net/minecraft/src/TileEntity.h"
 #include "net/minecraft/src/TileEntityRenderer.h"
@@ -184,6 +185,16 @@ namespace
 	double g_dsiTerrainViewerX = 0.0, g_dsiTerrainViewerY = 0.0, g_dsiTerrainViewerZ = 0.0;
 	std::int32_t g_dsiTerrainFaceCullMarginV16 = 0;
 
+	// This frame's view-frustum planes for the per-cluster test, captured
+	// once per opaque pass by dsiSetTerrainViewerPosition() from the same
+	// ClippingHelper the section-level test already uses on this platform,
+	// in 16.16 fixed point: plane i keeps world-relative-to-eye points with
+	// a*x + b*y + c*z + d >= 0 (normalised, so the value is in blocks).
+	// g_dsiFrustumD already folds in the eye, so a section only adds its own
+	// origin -- integer-only per section, no soft-float.
+	bool g_dsiTerrainFrustumValid = false;
+	std::int64_t g_dsiFrustumA[6], g_dsiFrustumB[6], g_dsiFrustumC[6], g_dsiFrustumD[6];
+
 	// World eye coordinate -> section-local v16 units (16 per block, the
 	// space dsiRepackCapturedMeshStep() compiles positions into: x/256 in
 	// 4.12 fixed point). Truncates toward zero; the sub-1/16-block error
@@ -210,6 +221,29 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 	const bool firstPerson = mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->thirdPersonView == 0;
 	const float marginBlocks = firstPerson ? DSI_FACE_CULL_EYE_MARGIN_FIRST_PERSON : DSI_FACE_CULL_EYE_MARGIN_THIRD_PERSON;
 	g_dsiTerrainFaceCullMarginV16 = static_cast<std::int32_t>(marginBlocks * 16.0f);
+
+	// Planes relative to this same interpolated position (EntityRenderer's
+	// Frustrum::setPosition(renderPos...) subtracts exactly it), already
+	// including any third-person offset baked into the modelview they were
+	// built from -- so unlike the face cull, no camera margin is needed here.
+	// A plane that is not unit length means getInstance() has not run yet
+	// (all zero) or produced garbage: skip the frustum test, never guess.
+	g_dsiTerrainFrustumValid = DSI_CLUSTER_FRUSTUM_CULL != 0;
+	const ClippingHelper *clip = ClippingHelperImpl::current();
+	for (int i = 0; i < 6 && g_dsiTerrainFrustumValid; ++i)
+	{
+		const double a = clip->frustum[i][0], b = clip->frustum[i][1], c = clip->frustum[i][2], d = clip->frustum[i][3];
+		const double lengthSq = a * a + b * b + c * c;
+		if (!(lengthSq > 0.98 && lengthSq < 1.02))
+		{
+			g_dsiTerrainFrustumValid = false;
+			break;
+		}
+		g_dsiFrustumA[i] = static_cast<std::int64_t>(a * 65536.0);
+		g_dsiFrustumB[i] = static_cast<std::int64_t>(b * 65536.0);
+		g_dsiFrustumC[i] = static_cast<std::int64_t>(c * 65536.0);
+		g_dsiFrustumD[i] = static_cast<std::int64_t>((d - a * x - b * y - c * z) * 65536.0);
+	}
 #else
 	(void)x;
 	(void)y;
@@ -1085,6 +1119,23 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 		cull.eye[1] = dsiEyeToSectionV16(g_dsiTerrainViewerY, posY);
 		cull.eye[2] = dsiEyeToSectionV16(g_dsiTerrainViewerZ, posZ);
 		cull.eyeMargin = g_dsiTerrainFaceCullMarginV16;
+		if (g_dsiTerrainFrustumValid)
+		{
+			// Section-local v16 point p is world point origin + p/16, so in
+			// the fixed-point plane: (a/16)*p + (a*origin + d'), with d' the
+			// eye-relative offset captured above. Clamped: a section that far
+			// away is either fully in or fully out of every plane anyway.
+			cull.frustum = true;
+			for (int i = 0; i < 6; ++i)
+			{
+				cull.planeA[i] = static_cast<std::int32_t>(g_dsiFrustumA[i] / 16);
+				cull.planeB[i] = static_cast<std::int32_t>(g_dsiFrustumB[i] / 16);
+				cull.planeC[i] = static_cast<std::int32_t>(g_dsiFrustumC[i] / 16);
+				const std::int64_t d = g_dsiFrustumD[i] + g_dsiFrustumA[i] * posX + g_dsiFrustumB[i] * posY + g_dsiFrustumC[i] * posZ;
+				cull.planeD[i] = static_cast<std::int32_t>(std::max<std::int64_t>(-(1LL << 30), std::min<std::int64_t>(1LL << 30, d)));
+			}
+			cull.frustumMargin = static_cast<std::int32_t>(DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS * 65536.0f);
+		}
 		dsiSetSectionCull(&cull);
 	}
 #endif

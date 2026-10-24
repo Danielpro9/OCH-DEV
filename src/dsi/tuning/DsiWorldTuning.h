@@ -1421,17 +1421,28 @@
 // gameplay is still correct, it is "raise the deadline" specifically that
 // turned out not to be the fix.
 
-// Face-direction culling for compiled terrain display lists (pass 0 only).
+// Per-section culling for compiled terrain display lists (pass 0 only).
 // dsiRepackCapturedMeshStep() lays each opaque section's GX command stream
-// out as one run per outward face direction (+X,-X,+Y,-Y,+Z,-Z, other) and
+// out as runs per outward face direction (+X,-X,+Y,-Y,+Z,-Z, other) and
+// 2x2x2 cluster of the section (DsiCompiledGroups, platform/RenderAPI.h);
 // drawCapturedMeshFast() skips every run whose faces all point away from the
-// camera -- the same faces the GPU's own POLY_CULL_BACK would discard, but
-// rejected BEFORE they are DMA'd into the GX FIFO and transformed by the
-// geometry engine, which is where their cost actually lands (the CPU busy-
-// waits on that DMA). Same scheme PS2 ships (PLATFORM_FACE_BUCKET_CULL,
-// Ps2MeshSort.cpp), classified from the already-v16 positions here.
-// 0 compiles both halves out (stream stays one undivided run, as before).
+// camera -- the same faces the GPU's own POLY_CULL_BACK would discard -- and,
+// with DSI_CLUSTER_FRUSTUM_CULL, every run whose cluster lies outside the
+// view frustum, both rejected BEFORE they are DMA'd into the GX FIFO and
+// transformed by the geometry engine, which is where their cost actually
+// lands (the CPU busy-waits on that DMA). The face test is the scheme PS2
+// ships (PLATFORM_FACE_BUCKET_CULL, Ps2MeshSort.cpp), classified from the
+// already-v16 positions here. 0 turns all per-section culling off.
 #define DSI_TERRAIN_FACE_CULL                     1
+
+// The cluster frustum half of the above: the section-level test only ever
+// keeps or drops a whole 16x16x16 section, so the column the player stands
+// in is always replayed whole, half of it behind the camera. The planes are
+// the frame's own ClippingHelper ones, converted to fixed point once per pass
+// and offset per section in integers (no soft-float per cluster). The margin
+// absorbs that conversion's rounding many times over.
+#define DSI_CLUSTER_FRUSTUM_CULL                  1
+#define DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS         1.0f
 
 // How far (blocks) the real camera may sit from the interpolated
 // renderViewEntity position the cull test uses. First person: view bobbing
