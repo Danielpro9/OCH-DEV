@@ -435,6 +435,7 @@ bool RenderEngine::loadTextureInto(const std::string &s, int_t texture, bool app
 
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/tuning/DsiWorldTuning.h"
 #include "platform/PlatformCompat.h"
 namespace
 {
@@ -471,6 +472,15 @@ int g_dsiLastDecodedHeight = 0;
 // before there is a number to size it against.
 std::uint64_t g_dsiLastColdTextureLoadUs = 0;
 int g_dsiColdTextureLoadBurst = 0;
+
+// The cap this diagnostic was sized for: how many of this rendered frame's
+// cold loads have already paid the real decode+upload cost. Reset once per
+// rendered frame by dsiResetColdTextureLoadBudget() (declared in
+// dsi/DsiEarlyInit.h, called from RenderGlobal::clipRenderersByFrustrum());
+// see DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME's own comment (DsiWorldTuning.h)
+// for the real-hardware evidence and the cap's own reasoning. Checked and
+// incremented at this function's cold-load call site, further down.
+int g_dsiColdTextureLoadsThisFrame = 0;
 
 // DSi only: the atlas's real-quality upload was confirmed failing for want
 // of room in the console's fixed 512KB texture-image VRAM budget
@@ -592,6 +602,16 @@ bool dsiIsDownscalableGuiBackground(const std::string &normalizedPath)
 		normalizedPath == "/gui/enchant.png" ||
 		normalizedPath == "/gui/allitems.png";
 }
+}
+
+// Declared in dsi/DsiEarlyInit.h -- the one external entry point into the
+// anonymous namespace above's g_dsiColdTextureLoadsThisFrame (kept file-
+// local, same as g_dsiColdTextureLoadBurst). Called once per rendered frame
+// by RenderGlobal::clipRenderersByFrustrum(); see
+// DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME's own comment (DsiWorldTuning.h).
+void dsiResetColdTextureLoadBudget()
+{
+	g_dsiColdTextureLoadsThisFrame = 0;
 }
 #endif
 
@@ -984,7 +1004,21 @@ int_t RenderEngine::getTexture(const std::string &s)
 	// a fresh failure would reach, exactly as if loadTextureInto() had just
 	// failed again -- same bound result, none of the repeated SD/VRAM cost.
 	const bool dsiAlreadyGaveUp = dsiTextureRetryAttempts[s] >= DSI_TEXTURE_MAX_RETRIES;
-	bool loaded = dsiAlreadyGaveUp ? false : loadTextureInto(s, texture);
+	// DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME (DsiWorldTuning.h) bounds how many
+	// of these full SD-decode-plus-upload loads this rendered frame will pay
+	// for -- see that macro's own comment for the real-hardware evidence
+	// (the white-flash report; one cold load's retry chain alone measured an
+	// 862ms frame) and why 1 is the threshold. Deferred, not failed: skips
+	// the real attempt exactly like dsiAlreadyGaveUp above does, but must
+	// NOT be treated as one -- it is excluded from the dsiTextureRetryAttempts
+	// increment below and gets a near-immediate retry instead of the ordinary
+	// multi-second TEXTURE_RETRY_INTERVAL backoff (see the checkerboard-
+	// fallback branch further down).
+	const bool dsiColdLoadDeferred = !dsiAlreadyGaveUp &&
+		g_dsiColdTextureLoadsThisFrame >= DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME;
+	bool loaded = (dsiAlreadyGaveUp || dsiColdLoadDeferred) ? false : loadTextureInto(s, texture);
+	if (!dsiAlreadyGaveUp && !dsiColdLoadDeferred)
+		++g_dsiColdTextureLoadsThisFrame;
 #else
 	bool loaded = loadTextureInto(s, texture);
 #endif
@@ -1000,8 +1034,10 @@ int_t RenderEngine::getTexture(const std::string &s)
 	// time a name is seen, so this is safe to increment unconditionally on a
 	// real failure. textureValid, not loaded, is the signal the checkerboard-
 	// fallback branch right below actually trusts, so that is what this
-	// counts against too.
-	if (!dsiAlreadyGaveUp && !textureValid)
+	// counts against too. dsiColdLoadDeferred is excluded here the same way
+	// it is above: a frame-budget defer is not a real failure and must not
+	// spend any of this name's permanent give-up budget.
+	if (!dsiAlreadyGaveUp && !dsiColdLoadDeferred && !textureValid)
 		++dsiTextureRetryAttempts[s];
 #endif
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
@@ -1105,7 +1141,13 @@ int_t RenderEngine::getTexture(const std::string &s)
 		// call site already tolerates with no validity check of its own (see
 		// this function's own comment above on that).
 		textureMap[s] = texture;
-		failedTextures[s] = TEXTURE_RETRY_INTERVAL;
+		// A frame-budget defer retries almost immediately (the very next
+		// getTexture() call for this name -- failedTextures' countdown is
+		// pre-decremented before the <=0 check, so 1 here means "next call")
+		// instead of the ordinary multi-second TEXTURE_RETRY_INTERVAL: it is
+		// not a failure, just this frame's budget being spent already. See
+		// dsiColdLoadDeferred's own comment, above in this function.
+		failedTextures[s] = dsiColdLoadDeferred ? 1 : TEXTURE_RETRY_INTERVAL;
 		return texture;
 #else
 		int_t name = texture;

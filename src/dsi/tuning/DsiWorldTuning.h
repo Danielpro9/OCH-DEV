@@ -1282,6 +1282,42 @@
 // confirmed fix yet.
 #define DSI_MAX_FRUSTUM_REVEALS_PER_FRAME 2
 
+// DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME bounds how many brand-new texture
+// names RenderEngine::getTexture() will pay the real cost for (full SD-card
+// read + decode + GPU upload, including the palette-quantization retry
+// chain) in one rendered frame. Same shape as DSI_MAX_FRUSTUM_REVEALS_PER_
+// FRAME just above -- a per-frame cap on a GPU-submission burst that can
+// race Display_dsi.cpp's single swiWaitForVBlank-per-frame wait -- for a
+// different real-hardware report: the screen flashes white, loosely
+// associated with mob spawns (RenderEngine.cpp's g_dsiLastColdTextureLoadUs/
+// g_dsiColdTextureLoadBurst comment has the full account). That comment
+// also cites the confirmed cost this is bounding: a single cold load's
+// palette-quantization retry chain alone measured an 862ms frame on real
+// hardware, and nothing capped how many of those could land together --
+// several new mob skins (or textures this platform's own mid-session
+// eviction just released and now needs back) becoming visible in the same
+// frame stacks their full costs with no throttle at all, unlike terrain
+// SECTIONS, which the frustum-reveal cap above already covers.
+//
+// 1 rather than 2: a single cold load is already the expensive case this is
+// bounding (862ms, not a cheap box test), so the first one in a frame is
+// let through unconditionally and anything beyond that defers to the next
+// frame -- the same threshold the existing diagnostic already uses for
+// "notable" (g_dsiColdTextureLoadBurst >= 2 is what logs at all). A
+// deferred load is retried almost immediately (the very next getTexture()
+// call for that name, not the ordinary multi-second TEXTURE_RETRY_INTERVAL
+// backoff -- see getTexture()'s own dsiColdLoadDeferred handling) and binds
+// the checkerboard placeholder in the meantime, same visible-cost shape as
+// a newly-revealed section taking a few extra frames to start drawing: the
+// only user-visible cost is a texture showing checkerboard for up to a
+// frame or two longer than today, never a permanently wrong texture.
+// Unmeasured whether this is enough to close the real-hardware race (needs
+// a new log checking whether "texture cold-load burst=" still fires, the
+// same way DSI_MAX_FRUSTUM_REVEALS_PER_FRAME's own comment describes for
+// its sibling diagnostic) -- treat this as the experiment the diagnostic
+// was added to size, not a confirmed fix yet.
+#define DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME 1
+
 // World-generation stall budgets: still PS2's unmodified defaults
 // (PS2_GENERATION_*, Ps2WorldTuning.h). ChunkProvider::drainPendingGeneration()
 // checks its wall-clock budget (the second argument below, this macro's own

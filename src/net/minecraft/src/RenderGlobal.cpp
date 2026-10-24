@@ -77,6 +77,9 @@
 #include "MovingObjectPosition.h"
 #include "RenderBlocks.h"
 #include "RenderEngine.h"
+#if PLATFORM_DSI
+#include "dsi/DsiEarlyInit.h"
+#endif
 #include "RenderHelper.h"
 #if !PLATFORM_PS2
 #include "RenderList.h"
@@ -3615,6 +3618,12 @@ void RenderGlobal::clipRenderersByFrustrum(ICamera *icamera, float f)
 {
 #if PLATFORM_DSI
 	g_dsiFrustumRevealsThisFrame = 0;
+	// Same once-per-rendered-frame reset point as the counter just above,
+	// for the sibling cap on cold texture loads (RenderEngine.cpp's
+	// getTexture(), DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME) -- both bound a
+	// per-frame GPU-submission burst that can race Display_dsi.cpp's single
+	// swiWaitForVBlank-per-frame wait, just for different kinds of work.
+	dsiResetColdTextureLoadBudget();
 #endif
 	int_t total = renderChunksWide * renderChunksTall * renderChunksDeep;
 	for (int_t i = 0; i < total; i++)
