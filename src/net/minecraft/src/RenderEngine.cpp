@@ -475,11 +475,11 @@ int g_dsiColdTextureLoadBurst = 0;
 
 // The cap this diagnostic was sized for: how many of this rendered frame's
 // cold loads have already paid the real decode+upload cost. Reset once per
-// rendered frame by dsiResetColdTextureLoadBudget() (declared in
-// dsi/DsiEarlyInit.h, called from EntityRenderer::updateCameraAndRender() --
-// see that call site's own comment for why NOT RenderGlobal::
-// clipRenderersByFrustrum(), despite that looking like the obvious spot);
-// see DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME's own comment (DsiWorldTuning.h)
+// real hardware frame by dsiResetColdTextureLoadBudget() (declared in
+// dsi/DsiEarlyInit.h, called from lwjgl::Display::swapBuffers() --
+// Display_dsi.cpp -- see that call site's own comment for the two earlier,
+// not-universal-enough spots this was tried at first); see
+// DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME's own comment (DsiWorldTuning.h)
 // for the real-hardware evidence and the cap's own reasoning. Checked and
 // incremented at this function's cold-load call site, further down.
 int g_dsiColdTextureLoadsThisFrame = 0;
@@ -608,9 +608,9 @@ bool dsiIsDownscalableGuiBackground(const std::string &normalizedPath)
 
 // Declared in dsi/DsiEarlyInit.h -- the one external entry point into the
 // anonymous namespace above's g_dsiColdTextureLoadsThisFrame (kept file-
-// local, same as g_dsiColdTextureLoadBurst). Called once per rendered frame
-// by EntityRenderer::updateCameraAndRender() -- that call site's own comment
-// explains why there, not RenderGlobal::clipRenderersByFrustrum(); see
+// local, same as g_dsiColdTextureLoadBurst). Called once per real hardware
+// frame by lwjgl::Display::swapBuffers() (Display_dsi.cpp) -- that call
+// site's own comment has the full history of why there; see
 // DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME's own comment (DsiWorldTuning.h).
 void dsiResetColdTextureLoadBudget()
 {

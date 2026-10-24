@@ -1329,9 +1329,25 @@
 // this platform's first-ever cold texture load set the counter to 1 and
 // nothing ever brought it back down, so every cold load after that one
 // read as over-budget for the rest of the menu/title sequence. Moved to
-// EntityRenderer::updateCameraAndRender() (that call site's own comment has
-// the full account) -- the actual once-per-rendered-frame entry point,
-// menu or world alike. The cap itself (1) was never the problem.
+// EntityRenderer::updateCameraAndRender(), the actual once-per-rendered-
+// frame entry point, menu or world alike -- so it looked at the time.
+//
+// CORRECTION, PART 2 (same bug, new location): the very next real-hardware
+// debug.log -- taken specifically to confirm part 1 -- showed the title
+// screen itself now clean, but the exact same "every cold load after the
+// second one ever" cascade on the HUD/hotbar/hearts/hunger/XP-bar/crosshair
+// textures (gui.png, gui/icons.png) and the player skin (mob/char.png).
+// updateCameraAndRender() turned out to still not be universal enough: this
+// platform's startup asset-preload burst (font, logo, panorama, gui.png,
+// mob skin, tickboxes -- the "heap checkpoint (startGame texture preload)"
+// window) runs before the main loop ever calls updateCameraAndRender() for
+// the first time, so the counter still never reset during that whole burst
+// and got stuck after its second texture -- same bug, just surfacing one
+// phase earlier than the fix reached. Moved again, to
+// lwjgl::Display::swapBuffers() (Display_dsi.cpp): the one function proven
+// to run once per real hardware frame through every phase (preload, a
+// loading screen, the menu, and gameplay alike -- see that call site's own
+// comment). The cap itself (1) was never the problem either time.
 #define DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME 1
 
 // World-generation stall budgets: still PS2's unmodified defaults

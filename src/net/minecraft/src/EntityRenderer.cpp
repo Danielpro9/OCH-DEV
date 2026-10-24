@@ -66,9 +66,6 @@
 #include <cmath>
 #include "platform/ConsoleAspectRatio.h"
 #include "platform/PlatformTuning.h"
-#if PLATFORM_DSI
-#include "dsi/DsiEarlyInit.h"
-#endif
 #if PLATFORM_PC_LEGACY
 #include "pc/render/PcLegacyLightmapCache.h"
 #endif
@@ -1197,34 +1194,6 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
 
 void EntityRenderer::updateCameraAndRender(float partialTicks)
 {
-#if PLATFORM_DSI
-    // Bug fix, real-hardware report: title/menu screens (logo, panorama,
-    // gui.png, font textures, ...) came up with large parts of the screen
-    // showing the checkerboard placeholder -- a debug.log comparison against
-    // the previous build (before DSI_MAX_COLD_TEXTURE_LOADS_PER_FRAME
-    // existed) confirmed this is new: that build loaded the exact same
-    // texture sequence with zero "failed to upload" lines, this one failed
-    // on nearly every texture starting from the second one ever loaded.
-    //
-    // Root cause: the cap's per-frame counter was reset from
-    // RenderGlobal::clipRenderersByFrustrum(), which only runs from
-    // renderWorld() below, itself only called when mc->theWorld != nullptr
-    // -- i.e. only while standing in an actual loaded world. On the title
-    // screen (no world yet), clipRenderersByFrustrum() never runs at all,
-    // so the counter set by this platform's very first cold texture load
-    // ever (e.g. /font/default.png) never got reset back to 0 -- every
-    // single cold load after that one, for the rest of the menu/title
-    // sequence, read as "this frame's budget already spent" and fell back
-    // to the checkerboard fallback path (which, misleadingly, logs the
-    // existing "failed to upload ... texture VRAM must be full" warning
-    // regardless of whether VRAM pressure was the real reason).
-    //
-    // Fix: reset here instead, at the true once-per-rendered-frame entry
-    // point this function already is (Minecraft.cpp calls this exactly
-    // once per rendered frame, menu or world, before branching on
-    // mc->theWorld below) -- not inside the world-only renderWorld() path.
-    dsiResetColdTextureLoadBudget();
-#endif
     Profiler::profilingEnabled = Config::isProfilerEnabled();
     PlatformCompat::setSmoothInputThreadPriority(Config::isSmoothInput());
 
