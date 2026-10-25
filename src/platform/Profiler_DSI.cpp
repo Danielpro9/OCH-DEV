@@ -31,10 +31,11 @@ namespace
 // than Sky: EntityRenderer.cpp only brackets Sky when renderDistance < 2,
 // which DSi's default of 3 never satisfies, while Frustum's bracket
 // (clipRenderersByFrustrum) is unconditional every frame.
-constexpr int kRenderPhaseSlots = 14; // PlatformRenderPhase's enum count
+constexpr int kRenderPhaseSlots = 18; // PlatformRenderPhase's enum count
 constexpr const char* const kRenderPhaseNames[kRenderPhaseSlots] = {
 	"sky", "frustum", "build", "opaque", "ents", "transl", "hand", "hud",
-	"entDraw", "tileDraw", "hudItems", "hudText", "hudHints", "screen"
+	"entDraw", "tileDraw", "hudItems", "hudText", "hudHints", "screen",
+	"setup", "particles", "select", "weather"
 };
 long long g_renderPhaseSumUs[kRenderPhaseSlots] = {};
 long long g_renderPhaseMaxUs[kRenderPhaseSlots] = {};
@@ -45,7 +46,8 @@ void reportRenderPhasesIfDue()
 	if (g_renderFrameCount < 20)
 		return;
 
-	char line[256];
+	// 18 phases at up to ~20 chars each; 256 would cut the tail off.
+	char line[448];
 	int len = 0;
 	for (int i = 0; i < kRenderPhaseSlots && len < (int)sizeof(line) - 32; ++i)
 	{

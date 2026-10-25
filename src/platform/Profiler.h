@@ -30,7 +30,17 @@ enum class PlatformRenderPhase
     // (its own PLATFORM_PROFILE_RENDER_PHASES wrap was missing), leaving a real
     // per-frame cost unaccounted for whenever a screen was open. Appended, not
     // inserted, per this enum's own rule above.
-    GuiScreen
+    GuiScreen,
+    // Appended for the same reason as the pairs above (PS2 indexes the enum
+    // and ignores values past its own table). The parts of
+    // EntityRenderer::renderWorld() no phase measured: on DSi "render" ran
+    // ~10 ms above the sum of every phase above (debug.log b0fe6c9d: ~23.7 ms
+    // against ~12-14 ms). Setup is viewport/fog colour/clear/camera transform/
+    // clipping matrices; Weather is rain/snow plus clouds.
+    Setup,
+    Particles,
+    Selection,
+    Weather,
 };
 
 enum class PlatformPopulatePhase

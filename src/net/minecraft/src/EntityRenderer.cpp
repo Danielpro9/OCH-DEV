@@ -1598,6 +1598,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
             }
         }
         
+#if PLATFORM_PROFILE_RENDER_PHASES
+        const std::uint32_t cycSetup = platformProfileRenderPhaseBegin();
+#endif
         renderViewport(0, 0, mc->displayWidth, mc->displayHeight);
         
         updateFogColor(partialTicks);
@@ -1613,6 +1616,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #endif
         
         ClippingHelperImpl::getInstance();
+#if PLATFORM_PROFILE_RENDER_PHASES
+        platformProfileRenderPhaseEnd(cycSetup, PlatformRenderPhase::Setup);
+#endif
         
         // Renderizar cielo (solo en distancias cortas)
         if (mc->gameSettings->renderDistance < 2)
@@ -1747,6 +1753,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #endif
         
         // Efectos (particulas de destruccion de bloques, etc.)
+#if PLATFORM_PROFILE_RENDER_PHASES
+        const std::uint32_t cycParticles = platformProfileRenderPhaseBegin();
+#endif
 #if !PLATFORM_SKIP_WORLD_PARTICLES
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
         const PlatformDrawSnapshot particlesDrawStart = platformProfileDrawSnapshot();
@@ -1767,6 +1776,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
         platformProfileDrawCategory(PlatformDrawCategory::Particles, particlesDrawStart);
 #endif
 #endif
+#if PLATFORM_PROFILE_RENDER_PHASES
+        platformProfileRenderPhaseEnd(cycParticles, PlatformRenderPhase::Particles);
+#endif
         
         // Seleccion de bloque bajo agua
 #if !PLATFORM_SKIP_BLOCK_SELECTION_BOX || PLATFORM_ENABLE_BLOCK_BREAK_OVERLAY
@@ -1779,6 +1791,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
             const PlatformDrawSnapshot selectionDrawStart = platformProfileDrawSnapshot();
 #endif
             
+#if PLATFORM_PROFILE_RENDER_PHASES
+            const std::uint32_t cycSelection = platformProfileRenderPhaseBegin();
+#endif
             renderDisable(RenderCapability::AlphaTest);
             renderglobal->drawBlockBreaking(entityplayer, mc->objectMouseOver, 0, 
                                            entityplayer->inventory->getCurrentItem(), partialTicks);
@@ -1787,6 +1802,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
                                           entityplayer->inventory->getCurrentItem(), partialTicks);
 #endif
             renderEnable(RenderCapability::AlphaTest);
+#if PLATFORM_PROFILE_RENDER_PHASES
+            platformProfileRenderPhaseEnd(cycSelection, PlatformRenderPhase::Selection);
+#endif
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
             platformProfileDrawCategory(PlatformDrawCategory::Selection, selectionDrawStart);
 #endif
@@ -1952,6 +1970,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
             const PlatformDrawSnapshot selectionDrawStart2 = platformProfileDrawSnapshot();
 #endif
             
+#if PLATFORM_PROFILE_RENDER_PHASES
+            const std::uint32_t cycSelection1 = platformProfileRenderPhaseBegin();
+#endif
             renderDisable(RenderCapability::AlphaTest);
             renderglobal->drawBlockBreaking(entityplayer1, mc->objectMouseOver, 0,
                                            entityplayer1->inventory->getCurrentItem(), partialTicks);
@@ -1960,6 +1981,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
                                           entityplayer1->inventory->getCurrentItem(), partialTicks);
 #endif
             renderEnable(RenderCapability::AlphaTest);
+#if PLATFORM_PROFILE_RENDER_PHASES
+            platformProfileRenderPhaseEnd(cycSelection1, PlatformRenderPhase::Selection);
+#endif
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
             platformProfileDrawCategory(PlatformDrawCategory::Selection, selectionDrawStart2);
 #endif
@@ -1967,6 +1991,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #endif
         
         // Lluvia y nieve
+#if PLATFORM_PROFILE_RENDER_PHASES
+        const std::uint32_t cycWeather = platformProfileRenderPhaseBegin();
+#endif
 #if !PLATFORM_SKIP_RAIN_SNOW
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
         const PlatformDrawSnapshot weatherDrawStart = platformProfileDrawSnapshot();
@@ -2002,6 +2029,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
         platformProfileDrawCategory(PlatformDrawCategory::Clouds, cloudsDrawStart);
 #endif
+#endif
+#if PLATFORM_PROFILE_RENDER_PHASES
+        platformProfileRenderPhaseEnd(cycWeather, PlatformRenderPhase::Weather);
 #endif
         
         renderDisable(RenderCapability::Fog);
