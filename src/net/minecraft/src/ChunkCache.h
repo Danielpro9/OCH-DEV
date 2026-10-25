@@ -16,7 +16,12 @@ class BiomeGenBase;
 class EnumSkyBlock;
 
 // net.minecraft.src.ChunkCache
-class ChunkCache : public IBlockAccess
+//
+// final: nothing derives from it, and it lets the compiler resolve this
+// class's own this->getBlockId()/getBlockMetadata() calls (brightness,
+// opacity, material lookups -- the mesh builder's hottest path) directly
+// instead of through the vtable, and inline them within ChunkCache.cpp.
+class ChunkCache final : public IBlockAccess
 {
 public:
 	ChunkCache(World *world, int_t i, int_t j, int_t k, int_t l, int_t i1, int_t j1);
@@ -102,7 +107,13 @@ private:
 	size_t chunkCellCount;
 	Chunk *chunkInline[kInlineDim * kInlineDim];
 	std::vector<Chunk *> chunkHeap;
-	size_t cellIndex(int_t localX, int_t localZ) const;
+	// Inline, not out of line in ChunkCache.cpp: every block accessor calls
+	// it, and without LTO (see Makefile.game) nothing could inline it there.
+	size_t cellIndex(int_t localX, int_t localZ) const
+	{
+		return static_cast<size_t>(localX) * static_cast<size_t>(chunkArrayDepth)
+			+ static_cast<size_t>(localZ);
+	}
 
 	Chunk **chunkArray;
 	World *worldObj;

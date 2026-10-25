@@ -2542,6 +2542,75 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 #endif
 
 	const int_t attemptLimit = std::max(1, (int_t)PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME);
+	// Source readiness is intentionally not pre-scanned here. The platform build
+	// step already owns the authoritative source-availability check and generation
+	// gate. Keeping the scheduler limited to the closest attemptLimit candidates
+	// avoids doing the same 3x3 chunkExists sweep twice for renderers that mesh.
+	const std::size_t sortedCandidateCount = std::min<std::size_t>(
+		rendererUpdateCandidates.size(), static_cast<std::size_t>(attemptLimit));
+#ifdef DSI_PLATFORM
+	// Same priority order as the comparator in the #else branch, as one
+	// integer key per candidate computed once per call instead of on both
+	// sides of every comparison. That comparator converted doubles to floats
+	// and ran soft-float arithmetic (distanceRing(), movementAhead(),
+	// distanceToEntitySquared() -- ~14 float ops on its own) for a and b on
+	// every one of the ~150 comparisons a full 18-candidate sort makes, and
+	// this function runs up to 5 times a frame while sections are queued
+	// (the in-frame call plus DsiVBlankSlack.cpp's). Integer block distances
+	// can only change which of two candidates at the same rounded distance
+	// goes first -- a build-order tie, not a correctness question.
+	//
+	// Key, most significant first: not urgent, not mid-build, not in
+	// frustum, ring (5 bits), not ahead of the movement, squared distance
+	// (23 bits); then chunkIndex as the final tie-break, as before.
+	if (sortedCandidateCount > 0)
+	{
+		struct DsiKeyedCandidate
+		{
+			std::uint64_t key;
+			WorldRenderer *renderer;
+		};
+		// Single-threaded on DSi; kept across calls so a sort never allocates.
+		static std::vector<DsiKeyedCandidate> keyed;
+		keyed.clear();
+
+		const int_t eyeX = MathHelper::floor_double(entityliving->posX);
+		const int_t eyeY = MathHelper::floor_double(entityliving->posY);
+		const int_t eyeZ = MathHelper::floor_double(entityliving->posZ);
+		// Motion in 1/1024 blocks per tick: only its sign against (dx, dz)
+		// matters, and 419 is the original 0.0004 threshold in those units.
+		const int_t moveX = static_cast<int_t>(entityliving->motionX * 1024.0);
+		const int_t moveZ = static_cast<int_t>(entityliving->motionZ * 1024.0);
+		const bool moving = moveX * moveX + moveZ * moveZ > 419;
+
+		for (WorldRenderer *renderer : rendererUpdateCandidates)
+		{
+			const int_t dx = renderer->posXPlus - eyeX;
+			const int_t dy = renderer->posYPlus - eyeY;
+			const int_t dz = renderer->posZPlus - eyeZ;
+			const int_t adx = dx < 0 ? -dx : dx;
+			const int_t adz = dz < 0 ? -dz : dz;
+			const std::uint32_t ring = std::min<std::uint32_t>(
+				static_cast<std::uint32_t>(std::max(adx, adz)) >> 4, 31u);
+			const bool ahead = moving && dx * moveX + dz * moveZ > 0;
+			const std::uint32_t distanceSq = std::min<std::uint32_t>(
+				static_cast<std::uint32_t>(dx * dx + dy * dy + dz * dz), 0x7FFFFFu);
+			const std::uint32_t high =
+				(renderer->urgentRebuild ? 0u : 1u) << 31 |
+				(buildInProgress(renderer) ? 0u : 1u) << 30 |
+				(renderer->isInFrustum ? 0u : 1u) << 29 |
+				ring << 24 |
+				(ahead ? 0u : 1u) << 23 |
+				distanceSq;
+			keyed.push_back({ static_cast<std::uint64_t>(high) << 32 |
+				static_cast<std::uint32_t>(renderer->chunkIndex), renderer });
+		}
+		std::sort(keyed.begin(), keyed.end(),
+			[](const DsiKeyedCandidate &a, const DsiKeyedCandidate &b) { return a.key < b.key; });
+		for (std::size_t i = 0; i < keyed.size(); ++i)
+			rendererUpdateCandidates[i] = keyed[i].renderer;
+	}
+#else
 	const float movementX = (float)entityliving->motionX;
 	const float movementZ = (float)entityliving->motionZ;
 	const bool hasMovementPriority = movementX * movementX + movementZ * movementZ > 0.0004f;
@@ -2587,18 +2656,13 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		return a->chunkIndex < b->chunkIndex;
 	};
 
-	// Source readiness is intentionally not pre-scanned here. The platform build
-	// step already owns the authoritative source-availability check and generation
-	// gate. Keeping the scheduler limited to the closest attemptLimit candidates
-	// avoids doing the same 3x3 chunkExists sweep twice for renderers that mesh.
-	const std::size_t sortedCandidateCount = std::min<std::size_t>(
-		rendererUpdateCandidates.size(), static_cast<std::size_t>(attemptLimit));
 	if (sortedCandidateCount > 0)
 	{
 		std::partial_sort(rendererUpdateCandidates.begin(),
 			rendererUpdateCandidates.begin() + sortedCandidateCount,
 			rendererUpdateCandidates.end(), rendererPriority);
 	}
+#endif
 
 	int_t attempted = 0;
 	int_t completed = 0;

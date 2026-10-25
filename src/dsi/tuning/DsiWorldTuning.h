@@ -564,8 +564,14 @@
 // PS2's, and this is unmeasured on real hardware yet (see that banner): a
 // smaller slice keeps the worst case per-step cost bounded while there is
 // still no frame-time measurement to size it against directly.
+//
+// 2 -> 1: the greedy loop now stops once PLATFORM_CHUNK_BUILD_STEP_US is
+// spent (see WorldRendererDsi.cpp), but only between batches, so a batch is
+// the granularity of that bound. One 16x16 slice per batch keeps a single
+// batch inside DSI_VBLANK_SLACK_GUARD_US; DSI_GREEDY_BATCHES_PER_CALL below
+// doubles to keep the same 12-slice ceiling per call when slices are cheap.
 #undef  DSI_GREEDY_SLICES_PER_STEP
-#define DSI_GREEDY_SLICES_PER_STEP               2
+#define DSI_GREEDY_SLICES_PER_STEP               1
 
 // DSI_GREEDY_BATCHES_PER_CALL: how many DSI_GREEDY_SLICES_PER_STEP-sized
 // batches WorldRendererDsi.cpp's dsiBuildRendererStep() runs back-to-back in
@@ -590,8 +596,12 @@
 // weakest link). Unmeasured against real per-step timing, same as
 // DSI_GREEDY_SLICES_PER_STEP itself; revisit both together once a real
 // build-time profile exists.
+//
+// 6 -> 12 with DSI_GREEDY_SLICES_PER_STEP 2 -> 1: the same 12-slice ceiling
+// per call, now only an upper bound -- PLATFORM_CHUNK_BUILD_STEP_US (3 ms,
+// no longer 0 on DSi) is what normally ends the call.
 #undef  DSI_GREEDY_BATCHES_PER_CALL
-#define DSI_GREEDY_BATCHES_PER_CALL              6
+#define DSI_GREEDY_BATCHES_PER_CALL              12
 
 // EMERGENCY KILL SWITCH, real-hardware evidence: Config::isConnectedTextures()
 // defaulted to true on DSi for this whole session (GameSettingsBackend_DSI.cpp

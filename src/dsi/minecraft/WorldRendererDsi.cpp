@@ -671,6 +671,22 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 					dsiBuildGreedySlice = 0;
 					dsiBuildGreedyFace++;
 				}
+
+				// The batch-count bound above predates PLATFORM_CHUNK_BUILD_STEP_US
+				// being non-zero on DSi (3000 now): with it alone one call ran up
+				// to DSI_GREEDY_BATCHES_PER_CALL batches regardless of time, the
+				// only build step left without a clock. Real-hardware evidence:
+				// vblank-slack work calls averaged ~29 ms against a <= 11.7 ms cap
+				// (vblankslack used=18796us/frame over 39 calls in 60 frames) with
+				// 22 overruns, each costing a whole extra display period. The
+				// state is already saved per batch, so stopping here resumes
+				// cleanly on the next call, same as the per-block loop below.
+				if (PLATFORM_CHUNK_BUILD_STEP_US > 0)
+				{
+					const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+					if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
+						break;
+				}
 			}
 
 			// Real root cause of the catastrophic steady-state regression this

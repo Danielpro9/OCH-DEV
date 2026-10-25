@@ -101,12 +101,6 @@ ChunkCache::~ChunkCache()
 {
 }
 
-size_t ChunkCache::cellIndex(int_t localX, int_t localZ) const
-{
-	return static_cast<size_t>(localX) * static_cast<size_t>(chunkArrayDepth)
-		+ static_cast<size_t>(localZ);
-}
-
 #if PLATFORM_FAST_CHUNK_BLOCK_READS
 bool ChunkCache::resolveFastBases()
 {

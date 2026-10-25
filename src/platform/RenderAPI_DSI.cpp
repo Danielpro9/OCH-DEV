@@ -3025,9 +3025,22 @@ struct DsiGxBurstWriter
 			begun = true;
 			startUs = PlatformCompat::getMonotonicMicros();
 		}
-		DC_FlushRange(words, count * sizeof(std::uint32_t));
+		// The ARM946E-S data cache is 4 KB: a range flush walks every 32-byte
+		// line of the range (a compiled terrain section is 30-90 KB, ~1000-
+		// 2800 lines) although at most 128 can be cached, while DC_FlushAll()
+		// cleans those 128 directly and covers any range. It also evicts
+		// whatever else was cached, which this code then reloads, so it only
+		// pays off well past 4 KB; 16 KB keeps a margin on that refill cost.
+		// Flushed after the all-channels-idle wait: a whole-cache clean writes
+		// back lines outside this buffer too, so no other ARM9 DMA may be
+		// mid-transfer underneath them.
 		while (dmaBusy(0) || dmaBusy(1) || dmaBusy(2) || dmaBusy(3))
 			;
+		const std::uint32_t bytes = count * sizeof(std::uint32_t);
+		if (bytes >= 16u * 1024u)
+			DC_FlushAll();
+		else
+			DC_FlushRange(words, bytes);
 		dmaSetParams(0, words, (void*)&GFX_FIFO, DMA_FIFO | count);
 		while (dmaBusy(0))
 			;
