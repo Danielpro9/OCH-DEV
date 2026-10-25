@@ -84,25 +84,42 @@ namespace
 	constexpr float SIN_TABLE_QUARTER = (float)(SIN_ENTRIES / 4);
 }
 
+namespace
+{
+	// Reference copy for repairSinTable(), deliberately NOT
+	// PLATFORM_FAST_RODATA: it must sit outside the DTCM a stack overflow
+	// reaches, so it survives whatever corrupted SIN_TABLE. Zero-initialised
+	// static storage, filled by initSinTable() below during this file's own
+	// dynamic initialisation, so there is no init-order question.
+	float s_sinTableReference[1 << PLATFORM_SIN_TABLE_BITS];
+}
+
 bool MathHelper::initSinTable()
 {
 	for (int_t i = 0; i < SIN_TABLE_SIZE; i++)
 		SIN_TABLE[i] = (float)JavaMath::sin(((double)i * 3.1415926535897931 * 2.0) / (double)SIN_TABLE_SIZE);
+	std::memcpy(s_sinTableReference, SIN_TABLE, sizeof(SIN_TABLE));
 	return true;
 }
 
 int_t MathHelper::repairSinTable()
 {
-	// Same expression initSinTable() stores, so an intact entry compares
-	// bit-exact; a NaN left by a stray write compares unequal, as it should.
+	// Compared against the reference copy, not recomputed: recomputing called
+	// JavaMath::sin() (fdlibm, soft-float double on DSi) once per entry, and
+	// the memtrend tick that runs this every 3 s went from never being logged
+	// (under 20 ms) to averaging 50-57 ms in every real-hardware log since --
+	// a periodic hitch of its own. memcmp first so the intact case is one pass
+	// over 256 bytes; bit patterns, so a NaN written over an entry still
+	// counts.
+	if (std::memcmp(SIN_TABLE, s_sinTableReference, sizeof(SIN_TABLE)) == 0)
+		return 0;
 	int_t bad = 0;
 	for (int_t i = 0; i < SIN_TABLE_SIZE; i++)
 	{
-		if (SIN_TABLE[i] != (float)JavaMath::sin(((double)i * 3.1415926535897931 * 2.0) / (double)SIN_TABLE_SIZE))
+		if (std::memcmp(&SIN_TABLE[i], &s_sinTableReference[i], sizeof(float)) != 0)
 			++bad;
 	}
-	if (bad != 0)
-		initSinTable();
+	std::memcpy(SIN_TABLE, s_sinTableReference, sizeof(SIN_TABLE));
 	return bad;
 }
 

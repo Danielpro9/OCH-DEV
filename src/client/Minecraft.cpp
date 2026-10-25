@@ -2116,14 +2116,45 @@ void Minecraft::runTick()
                 // fires, after the first build's greedyFaces/greedyQuads
                 // ratio gave no way to tell "not firing" from "firing but not
                 // visible in that aggregate".
+                // stackLow=/sinTable= and the SIN_TABLE check: see
+                // ConnectedTextures::peekTerrainTextureId() for the stack
+                // overflow into DTCM that froze the player (a corrupt sine
+                // table zeroes Entity::moveFlying()'s direction) and broke
+                // every chunk generated after it. Error level commits the log
+                // immediately. Repairing keeps the session playable if some
+                // other deep path ever does the same; the line still says so.
+                //
+                // diagUs=mallinfo/sinCheck: this block's own diagnostic cost.
+                // Real-hardware logs 07e9bd4a and b0fe6c9d: since these
+                // diagnostics were added, EVERY memtrend tick ran 50-57 ms on
+                // average (it never reached the 20 ms runTick log threshold
+                // before) -- a hitch every 3 s. The SIN_TABLE check now
+                // compares against a reference copy instead of recomputing 64
+                // soft-float sines; mallinfo() (whose cost depends on how the C
+                // library walks its heap) now runs on one memtrend in ten, the
+                // last value reported in between. Both are timed so the next
+                // log says which one it was.
+                static unsigned s_dsiMemtrendCount = 0;
+                static unsigned s_dsiInUseKb = 0;
+                const std::uint64_t dsiDiagStartUs = PlatformCompat::getMonotonicMicros();
+                if (s_dsiMemtrendCount++ % 10 == 0)
+                    s_dsiInUseKb = (unsigned)(dsiGetHeapInUse() / 1024u);
+                const std::uint64_t dsiDiagMallinfoUs = PlatformCompat::getMonotonicMicros();
+                const int_t dsiSinTableBad = MathHelper::repairSinTable();
+                const std::uint64_t dsiDiagEndUs = PlatformCompat::getMonotonicMicros();
+                if (dsiSinTableBad != 0)
+                    MC_LOG_ERROR("dsi", "SIN_TABLE had %d corrupt entries (stack overflow into DTCM?) stackLow=0x%08lx sinTable=0x%08lx -- rebuilt\n",
+                        (int)dsiSinTableBad, dsiGetStackLowWater(),
+                        static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())));
+
                 // sections=loaded/skipped/clipped/occluded/submitted, last
                 // opaque pass (RenderGlobal::dsiGetSectionCounts()).
                 int_t dsiSecLoaded = 0, dsiSecSkipped = 0, dsiSecClipped = 0, dsiSecOccluded = 0, dsiSecSubmitted = 0;
                 if (renderGlobal != nullptr)
                     renderGlobal->dsiGetSectionCounts(dsiSecLoaded, dsiSecSkipped, dsiSecClipped, dsiSecOccluded, dsiSecSubmitted);
-                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u greedyQuads=%lu greedyTiled=%lu greedyFaces=%lu waterMerged=%lu decorCulled=%lu greedyFarSections=%lu stackLow=0x%08lx sinTable=0x%08lx sections=%d/%d/%d/%d/%d\n",
+                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u greedyQuads=%lu greedyTiled=%lu greedyFaces=%lu waterMerged=%lu decorCulled=%lu greedyFarSections=%lu stackLow=0x%08lx sinTable=0x%08lx sections=%d/%d/%d/%d/%d diagUs=%u/%u\n",
                     (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
-                    (unsigned)(dsiGetHeapInUse() / 1024u),
+                    s_dsiInUseKb,
                     (unsigned)(dsiTotalTextureVramBytes() / 1024u),
                     (int)theWorld->getLoadedChunkCount(),
                     (unsigned)theWorld->loadedEntityList.size(),
@@ -2138,20 +2169,8 @@ void Minecraft::runTick()
                     dsiGetTotalGreedyFarSections(),
                     dsiGetStackLowWater(),
                     static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())),
-                    (int)dsiSecLoaded, (int)dsiSecSkipped, (int)dsiSecClipped, (int)dsiSecOccluded, (int)dsiSecSubmitted);
-
-                // stackLow=/sinTable= and this check: see
-                // ConnectedTextures::peekTerrainTextureId() for the stack
-                // overflow into DTCM that froze the player (a corrupt sine
-                // table zeroes Entity::moveFlying()'s direction) and broke
-                // every chunk generated after it. Error level commits the log
-                // immediately. Repairing keeps the session playable if some
-                // other deep path ever does the same; the line still says so.
-                const int_t dsiSinTableBad = MathHelper::repairSinTable();
-                if (dsiSinTableBad != 0)
-                    MC_LOG_ERROR("dsi", "SIN_TABLE had %d corrupt entries (stack overflow into DTCM?) stackLow=0x%08lx sinTable=0x%08lx -- rebuilt\n",
-                        (int)dsiSinTableBad, dsiGetStackLowWater(),
-                        static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())));
+                    (int)dsiSecLoaded, (int)dsiSecSkipped, (int)dsiSecClipped, (int)dsiSecOccluded, (int)dsiSecSubmitted,
+                    (unsigned)(dsiDiagMallinfoUs - dsiDiagStartUs), (unsigned)(dsiDiagEndUs - dsiDiagMallinfoUs));
 
                 // ClientPlatformPolicy_DSI.cpp's releaseWorldExitAssets() already
                 // proved /mob/*.png (~40 distinct skins vanilla can load across a
