@@ -10,7 +10,9 @@
 #include "net/minecraft/src/BlockLeaves.h"
 #include "net/minecraft/src/Chunk.h"
 #include "net/minecraft/src/ChunkCache.h"
+#include "net/minecraft/src/Config.h"
 #include "net/minecraft/src/ConnectedTextures.h"
+#include "net/minecraft/src/RenderBlocks.h"
 #include "net/minecraft/src/Tessellator.h"
 #include "dsi/render/DsiBlockRenderInfo.h"
 #include "dsi/DsiEarlyInit.h"
@@ -68,16 +70,6 @@ static bool sameKey(const FaceKey &a, const FaceKey &b)
 	       a.red == b.red && a.green == b.green && a.blue == b.blue;
 }
 
-static unsigned char quantizeColor(float value)
-{
-	int_t component = (int_t)(value * 255.0f);
-	if (component < 0)
-		component = 0;
-	else if (component > 255)
-		component = 255;
-	return (unsigned char)component;
-}
-
 // Called once per candidate cell scanned while merging a section's greedy
 // mesh -- by far the hottest sub-function in this file (dsi_greedy_mesh_face()
 // itself only runs ~6 times per section build, once per face direction; this
@@ -128,23 +120,29 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, int_t face, int_t 
 	if (texture < 0)
 		return key;
 
-	const int_t tint = renderInfo.defaultWhiteColorMultiplier
-		? 0xffffff
-		: block->colorMultiplier(&cc, x, y, z);
-	const float tintR = (float)(tint >> 16 & 0xff) / 255.0f;
-	const float tintG = (float)(tint >> 8 & 0xff) / 255.0f;
-	const float tintB = (float)(tint & 0xff) / 255.0f;
-	static const float directionalShade[6] =
-	{
-		0.5f, 1.0f, 0.8f, 0.8f, 0.6f, 0.6f
-	};
-	const float shade = directionalShade[face];
+	// Grass is tinted on its top face only: RenderBlocks'
+	// renderStandardBlockWithColorMultiplier() leaves a grass block's sides and
+	// bottom at the plain directional shade (its `block != Block::grass`
+	// branch), and Fast graphics -- the only mode dsi_is_greedy_cube() lets
+	// grass in -- draws no tinted side overlay on top of them.
+	const bool tinted = !renderInfo.defaultWhiteColorMultiplier &&
+		(face == 1 || block != static_cast<Block *>(Block::grass));
+	const int_t tint = tinted ? block->colorMultiplier(&cc, x, y, z) : 0xffffff;
+	// Directional shade 0.5/1.0/0.8/0.8/0.6/0.6 as exact integer ratios: the
+	// float version converted each channel to float and back on every
+	// scanned cell, soft-float on this FPU-less ARM9, and truncated to the
+	// same values these produce (the shade floats sit at or a hair above the
+	// exact ratio, so their truncated products match the floored ones here).
+	static const unsigned char kShadeNum[6] = { 1, 1, 4, 4, 3, 3 };
+	static const unsigned char kShadeDen[6] = { 2, 1, 5, 5, 5, 5 };
+	const int_t num = kShadeNum[face];
+	const int_t den = kShadeDen[face];
 
 	key.texture = texture;
 	key.brightness = block->getMixedBrightnessForBlock(&cc, nx, ny, nz);
-	key.red = quantizeColor(shade * tintR);
-	key.green = quantizeColor(shade * tintG);
-	key.blue = quantizeColor(shade * tintB);
+	key.red = static_cast<unsigned char>(((tint >> 16) & 0xff) * num / den);
+	key.green = static_cast<unsigned char>(((tint >> 8) & 0xff) * num / den);
+	key.blue = static_cast<unsigned char>((tint & 0xff) * num / den);
 	key.valid = true;
 	return key;
 }
@@ -309,8 +307,7 @@ bool dsi_is_greedy_cube(Block *block)
 	if (block == nullptr || block->blockID < 0 || block->blockID >= Block::BLOCK_REGISTRY_SIZE)
 		return false;
 
-	// Grass uses a side overlay/tint path and stays in RenderBlocks. Leaves are
-	// different: ported from upstream OptiCraft Heritage Edition's PS2 fix
+	// Leaves (handled below): ported from upstream OptiCraft Heritage Edition's PS2 fix
 	// (ps2_is_greedy_cube) -- in Fast graphics BlockLeaves::isOpaqueCube()
 	// returns true (== !graphicsLevel) and already culls leaf-to-leaf faces
 	// the same as any other opaque cube, so it is safe to let Fast leaves
@@ -321,10 +318,26 @@ bool dsi_is_greedy_cube(Block *block)
 	// unless the player explicitly switches to Fancy. Fancy leaves
 	// (isOpaqueCube() false, translucent) still fall through to RenderBlocks
 	// below, unmerged, same as before.
-	if (block == static_cast<Block *>(Block::grass) ||
-		Block::isBlockContainer[block->blockID])
-	{
+	if (Block::isBlockContainer[block->blockID])
 		return false;
+
+	// Grass: the most common exposed face in the game (every surface
+	// column's top), and until now always left to RenderBlocks' per-block
+	// float path. It only needs that path for the looks Fast graphics does
+	// not draw: Fancy graphics (RenderBlocks::fancyGrass) adds a tinted side
+	// overlay quad (atlas tile 38) and Better Grass swaps side textures per
+	// neighbour, neither of which one FaceKey per merged run can represent.
+	// In Fast graphics with Better Grass off -- this platform's defaults --
+	// grass is a plain cube: an untinted side texture (3, or 68 under snow,
+	// both resolved by getBlockTexture() in makeFaceKey()), a dirt bottom, and
+	// a top tinted by its biome colour, which is constant across a biome with
+	// Smooth Biomes off (also this platform's default) and so merges like any
+	// other face. makeFaceKey() applies that tint to the top face only.
+	if (block == static_cast<Block *>(Block::grass))
+	{
+		if (RenderBlocks::fancyGrass || Config::isBetterGrass())
+			return false;
+		return dsiGetBlockRenderInfo(block->blockID).simpleOpaqueCube;
 	}
 
 	if (block == static_cast<Block *>(Block::leaves))
