@@ -1885,6 +1885,25 @@ bool ChunkProvider::saveChunks(bool flag, IProgressUpdate *iprogressupdate)
 
 bool ChunkProvider::unload100OldestChunks()
 {
+#if PLATFORM_DSI
+	// Breakdown of this call, logged only when the whole call is slow. Real-
+	// hardware log b0fe6c9d: World::tick's "chunkDrain" phase (this call)
+	// reached 829-1077 ms in single ticks, often three ticks in a row as the
+	// player crossed a chunk border, while every sub-cost this function
+	// already logs stayed silent -- no generation step, populate drain,
+	// deferred load or deferred save over its own 20 ms threshold. Lap times
+	// say which block the time is actually in instead of guessing again.
+	const long_t dsiDrainStartNs = System::nanoTime();
+	long_t dsiDrainMarkNs = dsiDrainStartNs;
+	long_t dsiDrainGenNs = 0, dsiDrainLoadNs = 0, dsiDrainPopulateNs = 0;
+	long_t dsiDrainUnloadNs = 0, dsiDrainSaveNs = 0, dsiDrainTailNs = 0;
+	auto dsiDrainLap = [&](long_t &into)
+	{
+		const long_t nowNs = System::nanoTime();
+		into += nowNs - dsiDrainMarkNs;
+		dsiDrainMarkNs = nowNs;
+	};
+#endif
 #if PLATFORM_DEFERRED_POPULATE
 	bool publishedThisTick = false;
 #endif
@@ -1937,6 +1956,9 @@ bool ChunkProvider::unload100OldestChunks()
 	if (incrementalGenerationWorked)
 		platformProfileGenerate(System::nanoTime() - generationStartNs);
 #endif
+#if PLATFORM_DSI
+	dsiDrainLap(dsiDrainGenNs);
+#endif
 #if PLATFORM_DEFERRED_POPULATE
 	// Advancing a stage does NOT reduce the decoration budget, publishing does
 	// -- the same rule the async block below documents at length, applied to the
@@ -1978,6 +2000,7 @@ bool ChunkProvider::unload100OldestChunks()
 		// 50ms gate instead, same as drainPendingSaves().
 		drainPendingLoads(4, loadPublishedChunk);
 	}
+	dsiDrainLap(dsiDrainLoadNs);
 #if PLATFORM_DEFERRED_POPULATE
 	publishedThisTick = publishedThisTick || loadPublishedChunk;
 #endif
@@ -2043,6 +2066,9 @@ bool ChunkProvider::unload100OldestChunks()
 		platformProfilePopulate(System::nanoTime() - populateStartNs);
 #endif
 	}
+#endif
+#if PLATFORM_DSI
+	dsiDrainLap(dsiDrainPopulateNs);
 #endif
 
 #if PLATFORM_PROFILE_STREAMING
@@ -2204,6 +2230,7 @@ bool ChunkProvider::unload100OldestChunks()
 	// catch-up burst still drains the backlog, just no faster than a single
 	// real frame could have anyway -- same total time to empty the queue,
 	// no multi-save pileup within one visible frame.
+	dsiDrainLap(dsiDrainUnloadNs);
 	static long_t s_lastDrainMs = 0;
 	const long_t nowMs = System::currentTimeMillis();
 	if (nowMs - s_lastDrainMs >= 50)
@@ -2211,11 +2238,25 @@ bool ChunkProvider::unload100OldestChunks()
 		drainPendingSaves(retentionPolicy.maxUnloadsPerTick);
 		s_lastDrainMs = nowMs;
 	}
+	dsiDrainLap(dsiDrainSaveNs);
 #endif
 	if (chunkLoader != nullptr)
 		chunkLoader->chunkTick();
 
 	const bool childUnloaded = chunkProvider != nullptr && chunkProvider->unload100OldestChunks();
+#if PLATFORM_DSI
+	dsiDrainLap(dsiDrainTailNs);
+	{
+		const long_t dsiDrainTotalUs = (System::nanoTime() - dsiDrainStartNs) / 1000;
+		if (dsiDrainTotalUs >= 100000)
+			MC_LOG_INFO("dsi", "chunk drain took %lldus: gen=%lld load=%lld populate=%lld unload=%lld(%d chunks) save=%lld tail=%lld us, chunks=%u genQueue=%u\n",
+				(long long)dsiDrainTotalUs,
+				(long long)(dsiDrainGenNs / 1000), (long long)(dsiDrainLoadNs / 1000),
+				(long long)(dsiDrainPopulateNs / 1000), (long long)(dsiDrainUnloadNs / 1000), (int)unloaded,
+				(long long)(dsiDrainSaveNs / 1000), (long long)(dsiDrainTailNs / 1000),
+				(unsigned)chunkMap.size(), (unsigned)generationQueue.size());
+	}
+#endif
 	return unloaded > 0 || childUnloaded;
 }
 

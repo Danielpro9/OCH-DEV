@@ -1243,8 +1243,17 @@
 // estimated), roughly double the calls needed per chunk to finish --
 // exactly the trade slicing exists for, pending a real-hardware log with
 // THIS change to confirm the estimate.
+//
+// Confirmed it, and the estimate was low: debug.log b0fe6c9d logged 75
+// "generation step (Decorate)" calls at 8, averaging 33 ms (max 35 ms) --
+// about 4 ms per iteration, not 2.5-2.75, and still a whole 30 fps frame
+// (33 ms) stacked on top of the frame it lands in, on every newly explored
+// chunk. Halved again to 4: ~17 ms per call by that same measured rate,
+// about twice the calls to finish a chunk. Per-iteration cost is unchanged,
+// so the total decoration time is the same; only the worst single frame
+// shrinks.
 #undef  PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL
-#define PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL 8
+#define PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL 4
 
 // Real-hardware report, still open at the time of writing: the screen
 // flashes white, most often while turning the camera or moving but also
