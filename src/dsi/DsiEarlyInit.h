@@ -129,14 +129,6 @@ std::size_t dsiTotalTextureVramBytes();
 // is measured against.
 std::size_t dsiTextureVramBytes(int name);
 
-// Vblank-aligned commit of animated-texture patches (RenderAPI_DSI.cpp, see
-// the comment above dsiStagePendingTextureUploads() there). Display_dsi.cpp's
-// swapBuffers() calls the first just before glFlush() and the second
-// immediately after swiWaitForVBlank(), so texture/palette VRAM is only
-// rewritten when the 3D engine is not drawing a frame that uses it.
-void dsiStagePendingTextureUploads();
-void dsiCommitStagedTextureUploads();
-
 // Cumulative count of every WorldRenderer::dsiBuildRendererStep() call across
 // the whole process that finished a section's build and published it (the
 // chunksUpdated++ right before dsiResetBuildState() at the end of that
