@@ -96,7 +96,11 @@ namespace
 // log one averaged line every 20 ticks (using "stats" as the once-per-tick
 // marker -- it is the first call runTick() makes, unconditionally, every
 // single tick).
-constexpr int kTickPhaseSlots = 16;
+// 16 was full in-world before runTick() even reached its last phases:
+// Minecraft.cpp's own plus World.cpp's entity/tick sub-phases register 16
+// distinct names first, so "stats", "joinChunks", "randomDisplay" and
+// "effects" were silently dropped from every in-world tickphase line.
+constexpr int kTickPhaseSlots = 32;
 constexpr int kTickPhaseNameChars = 16;
 struct DsiTickPhase
 {
@@ -134,7 +138,9 @@ void reportTickPhasesIfDue()
 	if (g_tickCount < 20)
 		return;
 
-	char line[512];
+	// Below McLog::write()'s 768-byte message buffer, so the line is never
+	// cut there either.
+	char line[720];
 	int len = 0;
 	for (int i = 0; i < g_tickPhaseCount && len < (int)sizeof(line) - 40; ++i)
 	{

@@ -551,7 +551,7 @@ bool Tessellator::tryAddAxisAlignedFaceFastPreconverted(int_t side,
 	// every DSi build (PLATFORM_TESSELLATOR_CONVERT_QUADS, PlatformGameTuning.h)
 	// -- bailing instead of handling that split here is simpler than
 	// carrying dead code for a case this platform cannot reach.
-	if (!isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
+	if (!dsiTerrainFastEmit || !isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
 		side < 0 || side > 5 || convertQuadsToTriangles)
 		return false;
 
@@ -586,7 +586,7 @@ bool Tessellator::tryAddAxisAlignedFaceFastPreconverted(int_t side,
 bool Tessellator::addAxisAlignedFaceTiledDsi(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,
 	tess_coord_t width, tess_coord_t height, int_t tile)
 {
-	if (!isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
+	if (!dsiTerrainFastEmit || !isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
 		side < 0 || side > 5 || convertQuadsToTriangles ||
 		width <= (tess_coord_t)0.0f || height <= (tess_coord_t)0.0f)
 		return false;

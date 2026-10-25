@@ -1479,7 +1479,20 @@
 // is why PS2_GREEDY_MAX_MERGE stays 2), the DS geometry engine clips in
 // hardware, so large quads near the camera are fine. A tile whose texture
 // cannot be created (VRAM full) silently keeps the old 2x2 behaviour.
-#define DSI_GREEDY_TILED_TEXTURES                 1
+//
+// 0 for now: it never ran on real hardware. Its atlas id came from
+// ConnectedTextures::getTerrainTextureId(), which returned 0 for every
+// session until Minecraft::startGame() started initialising it -- the same
+// fix that finally lets terrain sections compile to GX command lists and the
+// face/cluster culls above engage, none of which has run on hardware either.
+// Turning this on in the same build would also add something those do not:
+// tile creation is a glTexImage2D() from inside the chunk builder, i.e.
+// mid-frame or in the vblank-slack window -- the VRAM-write timing the
+// vblank-aligned texture commit (RenderAPI_DSI.cpp) exists to avoid -- plus
+// many small texture-VRAM allocations next to the large GUI textures that
+// load on demand later. Re-enable once a log confirms compiled terrain
+// ("cull drawn=" non-zero, terrain in "meshreplay fast=") on its own.
+#define DSI_GREEDY_TILED_TEXTURES                 0
 #define DSI_GREEDY_MAX_MERGE_TILED                16
 #define DSI_TERRAIN_TILE_CREATES_PER_FRAME        8
 

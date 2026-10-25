@@ -40,11 +40,28 @@
 // burst. Errors and warnings are unaffected either way -- they still commit
 // immediately, so the actual failure signal this project's debugging has
 // relied on all session is not weakened by this.
+//
+// DSi 8 -> 64, now measured: in-world, the steady dsi.perf output is ~4
+// Info lines/s, so 8 meant a commit roughly every 2 s. Replaying the
+// commit counter over a real-hardware debug.log (328f91c8) put a commit on
+// 31 of its 122 "tickphase" lines -- the one perf line written from INSIDE
+// runTick(), so its commit lands in the logged "runTick took" figure -- and
+// those ticks cost 0-960 ms (mean ~220 ms; worldTick and every other tick
+// phase 1-2 ms), while every non-commit tickphase line but one (a genuine
+// worldTick spike) was followed by an ordinary tick. 19 of the 27 >=100 ms
+// in-world ticks lined up with such a commit. The other ~7 of every 8
+// commits land on render-path lines and show up as frame= spikes instead.
+// At that rate this is on the order of 10% of play time and most of the
+// 0.5-1 s hitches, all from rewriting the same FAT/directory sectors -- the
+// SD write pattern that triggers the card's long internal erase stalls.
+// The crash handler logs at Error, which commits immediately and carries
+// every pending line with it; only a hard hang can now lose up to 63 lines,
+// and the return to the menu flushes (Minecraft::runTick()).
 #ifndef MC_LOG_COMMIT_EVERY
 #  if PLATFORM_PS2
 #    define MC_LOG_COMMIT_EVERY 16
 #  elif PLATFORM_DSI
-#    define MC_LOG_COMMIT_EVERY 8
+#    define MC_LOG_COMMIT_EVERY 64
 #  else
 #    define MC_LOG_COMMIT_EVERY 1
 #  endif

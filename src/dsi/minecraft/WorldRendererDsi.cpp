@@ -558,6 +558,10 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		Tessellator *tessellator = &Tessellator::instance;
 		tessellator->startDrawingQuads();
 		tessellator->setTranslationD(-(double)posX, -(double)posY, -(double)posZ);
+		// Disarmed again right after captureFastPreconverted() below, the
+		// only consumer of what this lets through -- see the flag's own
+		// comment (Tessellator.h). No return sits between the two.
+		tessellator->dsiTerrainFastEmit = true;
 
 		bool stepDrew = false;
 #if PLATFORM_ENABLE_GREEDY_MESH
@@ -909,6 +913,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				stepMeshFast.raw.begin(), stepMeshFast.raw.end());
 			dsiBuildVertexCountFast[dsiBuildPass] += stepMeshFast.vertexCount;
 		}
+		tessellator->dsiTerrainFastEmit = false;
 		tessellator->setTranslationD(0.0, 0.0, 0.0);
 		dsiBuildChunkLit |= Chunk::isLit;
 		dsiStepDidWork |= processed > 0;

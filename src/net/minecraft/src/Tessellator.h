@@ -88,6 +88,16 @@ public:
 	// is ready and this batch matches the fast path's own eligibility.
 	bool addAxisAlignedFaceTiledDsi(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,
 		tess_coord_t width, tess_coord_t height, int_t tile);
+	// Only WorldRendererDsi.cpp's chunk builder drains the pre-converted
+	// stream (captureFastPreconverted()). Every other RenderBlocks user that
+	// meets the fast-face eligibility -- renderBlockFallingSand() (brightness
+	// + colour, no normals, full cube), moving piston blocks, ... -- would
+	// have its faces diverted into that stream instead of its own draw, and
+	// leaked into whichever section builds next. The builder sets this for
+	// exactly the span between its startDrawingQuads() and
+	// captureFastPreconverted(); everywhere else the fast emitters fall back
+	// to the ordinary float path.
+	bool dsiTerrainFastEmit = false;
 #endif
 	void addVertex(tess_coord_t x, tess_coord_t y, tess_coord_t z);
 	void setColorOpaque_I(int color);

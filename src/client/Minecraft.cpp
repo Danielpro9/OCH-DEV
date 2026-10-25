@@ -16,6 +16,7 @@
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/render/DsiGreedyMesh.h"
 #include "dsi/render/DsiWaterMerge.h"
+#include "net/minecraft/src/ConnectedTextures.h"
 #endif
 
 #include <iostream>
@@ -582,6 +583,26 @@ void Minecraft::startGame()
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " TexturePackList ready\n");
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " RenderEngine begin\n");
     renderEngine = new RenderEngine(texturePackList, gameSettings);
+#if PLATFORM_DSI
+    // ConnectedTextures::renderEngine is only ever assigned by update(), and
+    // update() was only reached through RenderEngine::refreshTextures() (a
+    // texture-pack switch, F3+T, a few option toggles) -- never on a normal
+    // boot. Until then getTerrainTextureId() returns 0, and every DSi-only
+    // consumer of it reads textureSlot(0) == nullptr as "terrain.png is not
+    // resident": dsiRepackCapturedMeshStep() never sets texCoordIsT16 and
+    // gives up after DSI_MESH_REPACK_MAX_RETRIES, so no terrain section ever
+    // compiles to a GX command list; dsiPackFastTerrainVertex() rejects every
+    // face, so the build-time pre-converted stream stays empty; the per-tile
+    // cache never sees its atlas; and dsiRetryStuckLiveMesh() keeps copying
+    // and re-failing every section forever. Real-hardware evidence: all 22
+    // debug.logs from Oct 21-25 show in-world "meshreplay fast=" pinned at
+    // the HUD's own ~220/4160v and "cull drawn=0 face=0 frustum=0" in every
+    // sample -- terrain has only ever replayed through the per-vertex float
+    // path. On DSi Config::isConnectedTextures()/isNaturalTextures() are hard
+    // false, so this only sets the pointer and resets the id caches: no
+    // property scan, no SD access, no texture load.
+    ConnectedTextures::update(renderEngine);
+#endif
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " RenderEngine ready\n");
     platformMemoryCheckpoint("startGame RenderEngine");
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " FontRenderer begin\n");
@@ -1688,6 +1709,12 @@ void Minecraft::runTick()
             MC_LOG_INFO("client.exit", "back-to-menu trim=%lldus releaseAssets=%lldus\n",
                          (long long)poolTrimUs, (long long)releaseAssetsUs);
             platformMemoryCheckpoint("back-to-menu post-trim");
+#if PLATFORM_DSI
+            // MC_LOG_COMMIT_EVERY batches 64 lines on DSi (see Log.h): commit
+            // here so a session's tail is on the card once the player is back
+            // at the menu, the point a debug.log is usually collected from.
+            McLog::flush();
+#endif
 
             // WorldClient only borrows NetClientHandler. Once its old world is gone,
             // the multiplayer controller can release the handler, join its network
