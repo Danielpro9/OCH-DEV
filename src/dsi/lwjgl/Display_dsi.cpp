@@ -152,10 +152,20 @@ void swapBuffers()
 	// frame's waits for it (see dsiPaceFrameBeforeFlush()).
 	dsiPaceFrameBeforeFlush();
 	dsiSampleGpuRamUsage();
+	// Texture VRAM is only ever written right after the vblank below, never in
+	// the middle of building a frame: libnds's glTexImage2D()/glColorTableNtr()
+	// switch the texture/palette banks to LCD mode while copying, and the GPU
+	// keeps re-rendering the last swapped frame every refresh while the next one
+	// is built. A copy landing in that window is what showed up as short white
+	// flashes on random UI elements. See RenderAPI_DSI.cpp's "Vblank-aligned
+	// commit of animated-texture patches" comment. The expensive conversion
+	// happens here, before the swap; only the raw copy happens after it.
+	dsiStagePendingTextureUploads();
 	glFlush(0);
 	// The frame is fully queued; until the vblank the CPU would only idle.
 	dsiRunVBlankSlackWork();
 	swiWaitForVBlank();
+	dsiCommitStagedTextureUploads();
 	dsiNoteVBlank();
 	heartbeat();
 }

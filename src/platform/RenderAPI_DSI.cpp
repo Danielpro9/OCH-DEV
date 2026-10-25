@@ -362,6 +362,14 @@ struct DsiTexture
 	// landed in the shadow copy, so one upload there shows the same final
 	// pixels N separate uploads would have, for a fraction of the cost.
 	bool pendingUploadFlush = false;
+
+	// Set by renderBindTexture() whenever this texture is bound for drawing, and
+	// cleared by dsiStagePendingTextureUploads() once per frame (at the swap).
+	// It tells that function which pending patches belong to textures the frame
+	// that was just built actually used, so a patch to a texture nobody is
+	// drawing with (e.g. gui/items.png while no inventory is open) still costs
+	// nothing, exactly as the lazy bind-time flush used to guarantee.
+	bool usedSinceBoundary = false;
 };
 
 // How many bytes of the four 128 KB texture-image banks (DsiEarlyVideo.cpp)
@@ -411,6 +419,24 @@ DsiTexture* textureSlot(int name)
 	if (static_cast<std::size_t>(name) >= g_textures.size())
 		g_textures.resize(name + 1);
 	return &g_textures[name];
+}
+
+// True when a pending sub-image patch to this texture can be committed through
+// the vblank-aligned path (dsiStagePendingTextureUploads() /
+// dsiCommitStagedTextureUploads() below) instead of the old bind-time upload.
+// Only textures that are already resident in a format whose in-place re-upload
+// cannot newly fail qualify: a stable-paletted texture (same size, same
+// palette slot) or a forceHighPrecision GL_RGBA one (same size, same bank
+// range). Everything else -- a texture that is not allocated yet, one that
+// would need uploadTexture()'s paletted->RGBA fallback decisions -- keeps the
+// old immediate path, which can retry and log.
+bool dsiCanStagePatch(const DsiTexture& tex)
+{
+	if (!tex.allocated || tex.width <= 0 || tex.height <= 0 || tex.rgba.empty())
+		return false;
+	if (tex.paletted)
+		return tex.stableQuantShift >= 0;
+	return tex.forceHighPrecision;
 }
 
 // RGBA8 -> DS GL_RGBA (15-bit direct colour, 1-bit alpha). Bit layout VERIFIED
@@ -674,7 +700,13 @@ int nearestPaletteIndex(const std::vector<std::uint16_t>& palette, std::uint16_t
 // on every dynamic-tile update. Keeping the palette stable once established
 // removes both the per-patch full-atlas rescan (a real CPU cost paid on
 // every dynamic tile update) and the colour instability in one change.
-bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
+// CPU-only half of tryUploadWithStablePalette(): maps tex.rgba onto tex.
+// stablePalette (growing it with any colour it does not hold yet, up to 256)
+// and writes one palette index per pixel into `indices`. Split out so the
+// vblank-aligned patch path (dsiStagePendingTextureUploads() below) can do
+// this expensive scan BEFORE the swap and leave only the raw VRAM copy for
+// right after it -- see that function for why that split matters.
+void buildStablePaletteIndices(DsiTexture& tex, std::vector<std::uint8_t>& indices)
 {
 	const std::size_t pixelCount = static_cast<std::size_t>(tex.width) * tex.height;
 	const int quantShift = tex.stableQuantShift;
@@ -685,7 +717,7 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 	for (std::size_t i = 0; i < tex.stablePalette.size(); ++i)
 		colorToIndex[tex.stablePalette[i]] = static_cast<std::int16_t>(i);
 
-	std::vector<std::uint8_t> indices(pixelCount);
+	indices.assign(pixelCount, 0);
 	const std::uint8_t* src = tex.rgba.data();
 	for (std::size_t i = 0; i < pixelCount; ++i)
 	{
@@ -729,6 +761,12 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 		}
 		indices[i] = static_cast<std::uint8_t>(index);
 	}
+}
+
+bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
+{
+	std::vector<std::uint8_t> indices;
+	buildStablePaletteIndices(tex, indices);
 
 	glBindTexture(0, name);
 	const int uploaded = glTexImage2D(0, 0, GL_RGB256, tex.width, tex.height, 0,
@@ -3568,10 +3606,23 @@ void renderBindTexture(int texture)
 	// while an inventory-style screen is open) is never bound for drawing
 	// at all.
 	DsiTexture* tex = textureSlot(texture);
-	if (tex && tex->pendingUploadFlush)
+	if (tex)
 	{
-		tex->pendingUploadFlush = false;
-		dsiFlushPendingUpload(texture, *tex);
+		tex->usedSinceBoundary = true;
+
+		// A texture dsiCanStagePatch() accepts is NOT uploaded here any more:
+		// its pending patch is committed by dsiCommitStagedTextureUploads()
+		// right after the next vblank instead (see that function for the
+		// real-hardware reason -- an upload in the middle of building a frame
+		// corrupts the frame the GPU is still drawing). It may therefore show
+		// the previous tick's animation frame for one more refresh, which is
+		// invisible next to the white flashes this removes. Anything that
+		// cannot be staged still gets the old immediate flush here.
+		if (tex->pendingUploadFlush && !dsiCanStagePatch(*tex))
+		{
+			tex->pendingUploadFlush = false;
+			dsiFlushPendingUpload(texture, *tex);
+		}
 	}
 }
 
@@ -3708,6 +3759,166 @@ void dsiFlushPendingUpload(int name, DsiTexture& tex)
 	// palette instead of re-deriving it from this patch alone -- see
 	// tryUploadWithStablePalette()'s comment for why.
 	tex.allocated = uploadTexture(name, tex, false);
+}
+
+// -----------------------------------------------------------------------------
+// Vblank-aligned commit of animated-texture patches.
+// -----------------------------------------------------------------------------
+// Real-hardware symptom this fixes: short white flashes on random UI elements
+// (hotbar, hearts, text, menu buttons), recurring every second or so in-world.
+//
+// Root cause, read out of libnds's own videoGL.c: glTexImage2D() copies pixel
+// data into texture VRAM by switching the bank(s) holding that texture to LCD
+// mode for the duration of the copy (vramSetBankX(VRAM_X_LCD) ...
+// vramRestorePrimaryBanks()), and glColorTableNtr() does the same to palette
+// bank E. While a bank is in LCD mode the 3D rasterizer cannot read it -- every
+// polygon sampling a texture in that bank, or any paletted texture at all
+// while bank E is switched, comes out as garbage/flat colour for those
+// scanlines. That would be harmless if nothing were being drawn at the time,
+// but the DS 3D engine re-renders the LAST SWAPPED polygon list every single
+// refresh until the next swap, and this game takes 100-400 ms to build a frame
+// (see Display_dsi.cpp's swapBuffers() comment): the old bind-time upload
+// (renderBindTexture() -> dsiFlushPendingUpload(), terrain.png re-uploaded
+// after every 20 Hz water/lava/fire tick) ran its VRAM copy at a random point
+// inside that window, so a few of the 6-24 refreshes of the finished frame
+// showed a corrupted texture -- the "flash".
+//
+// The fix keeps the expensive part (RGBA->DS conversion / palette-index scan,
+// tens of ms) where it was relative to the frame but moves ONLY the raw VRAM
+// copy to the one moment nothing stale is being drawn: immediately after
+// swiWaitForVBlank() returns in Display_dsi.cpp's swapBuffers(), when the
+// previous list is finished and the new one has barely started.
+//   * dsiStagePendingTextureUploads(): called just BEFORE glFlush(). Converts
+//     every pending, stageable texture the finished frame actually used into
+//     its final VRAM representation, held in g_stagedPatches. Nothing touches
+//     VRAM here.
+//   * dsiCommitStagedTextureUploads(): called just AFTER the vblank wait.
+//     Performs only glTexImage2D() (+ glColorTableNtr() if the stable palette
+//     grew) per staged patch, then restores the binding renderBindTexture()'s
+//     dedupe guard believes is current.
+// A per-frame byte budget keeps the commit short enough to stay inside the
+// vblank period: one 128 KB RGBA atlas, or two 64 KB paletted ones. A texture
+// over budget simply stays pending and goes next frame.
+namespace
+{
+struct DsiStagedPatch
+{
+	int name = 0;
+	int width = 0;
+	int height = 0;
+	int param = 0;
+	bool paletted = false;
+	bool uploadPalette = false;
+	std::vector<std::uint8_t> indices;   // GL_RGB256 pixel data
+	std::vector<std::uint16_t> pixels15; // GL_RGBA pixel data
+	std::vector<std::uint16_t> palette;  // only when uploadPalette
+};
+
+std::vector<DsiStagedPatch> g_stagedPatches;
+constexpr std::size_t kDsiCommitBudgetBytes = 140u * 1024u;
+}
+
+void dsiStagePendingTextureUploads()
+{
+	std::size_t budget = 0;
+	for (std::size_t name = 1; name < g_textures.size(); ++name)
+	{
+		DsiTexture& tex = g_textures[name];
+		const bool used = tex.usedSinceBoundary;
+
+		if (!used || !tex.pendingUploadFlush || !dsiCanStagePatch(tex))
+		{
+			// Not drawn this frame, nothing pending, or not stageable (that
+			// one is flushed by renderBindTexture()'s own fallback): the
+			// "used" mark only ever means "drawn since the last swap".
+			tex.usedSinceBoundary = false;
+			continue;
+		}
+
+		const std::size_t bytes = textureVramBytes(tex);
+		if (!g_stagedPatches.empty() && budget + bytes > kDsiCommitBudgetBytes)
+			continue; // over budget: stays pending and marked used for the next swap
+
+		DsiStagedPatch patch;
+		patch.name = static_cast<int>(name);
+		patch.width = tex.width;
+		patch.height = tex.height;
+		patch.param = 0;
+		if (!tex.clamp)
+			patch.param |= GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T;
+
+		if (tex.paletted)
+		{
+			// Reuses tex's already-established stable palette, exactly like
+			// the immediate path does -- see tryUploadWithStablePalette().
+			// The colour table only needs re-sending if this patch added a
+			// colour: glTexImage2D() on a same-size texture reuses its VRAM
+			// block in place and leaves its palette association untouched,
+			// and glBindTexture() re-points GFX_PAL_FORMAT at it.
+			const std::size_t colorsBefore = tex.stablePalette.size();
+			buildStablePaletteIndices(tex, patch.indices);
+			patch.paletted = true;
+			patch.uploadPalette = tex.stablePalette.size() != colorsBefore;
+			if (patch.uploadPalette)
+				patch.palette = tex.stablePalette;
+		}
+		else
+		{
+			patch.pixels15.resize(static_cast<std::size_t>(tex.width) * tex.height);
+			convertRgba8ToDs(tex.rgba.data(), patch.pixels15.data(), tex.width * tex.height);
+		}
+
+		tex.pendingUploadFlush = false;
+		tex.usedSinceBoundary = false;
+		budget += bytes;
+		g_stagedPatches.push_back(std::move(patch));
+	}
+}
+
+void dsiCommitStagedTextureUploads()
+{
+	if (g_stagedPatches.empty())
+		return;
+
+	for (DsiStagedPatch& patch : g_stagedPatches)
+	{
+		glBindTexture(0, patch.name);
+		int ok = 0;
+		if (patch.paletted)
+		{
+			ok = glTexImage2D(0, 0, GL_RGB256, patch.width, patch.height, 0,
+				patch.param | GL_TEXTURE_COLOR0_TRANSPARENT, patch.indices.data());
+			if (ok && patch.uploadPalette)
+				ok = glColorTableNtr(patch.palette.size(), patch.palette.data());
+		}
+		else
+		{
+			ok = glTexImage2D(0, 0, GL_RGBA, patch.width, patch.height, 0,
+				patch.param, patch.pixels15.data());
+		}
+
+		if (!ok)
+		{
+			// Not expected (same size/format as the resident upload), but if
+			// it ever happens hand the texture back to the immediate path,
+			// which retries with its full fallback chain and logs why.
+			if (DsiTexture* tex = textureSlot(patch.name))
+			{
+				tex->allocated = false;
+				tex->pendingUploadFlush = true;
+			}
+		}
+	}
+
+	// Release the staging buffers (up to 128 KB each) instead of holding them
+	// for the life of the process: the heap is tight (see dsiGetHeapCeiling()).
+	std::vector<DsiStagedPatch>().swap(g_stagedPatches);
+
+	// libnds's glBindTexture() inside the loop moved ITS active texture to the
+	// last patched one; renderBindTexture()'s dedupe guard still believes
+	// g_boundTexture is current and would skip the real bind. Put the two
+	// back in agreement.
+	glBindTexture(0, g_boundTexture > 0 ? g_boundTexture : 0);
 }
 
 void renderTextureSubImageRgba(int level, int x, int y, int width, int height, const void* pixels)
