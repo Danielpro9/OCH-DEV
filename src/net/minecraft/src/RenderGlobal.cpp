@@ -1494,7 +1494,19 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 	{
 		EntityLiving *dsiFogViewEntity = mc->renderViewEntity;
 		dsiCullTerrainByFog = true;
-		dsiTerrainCullDistance = static_cast<float>(PLATFORM_VISIBLE_CHUNK_RADIUS * 16);
+		// With fog on, fogEnd is PLATFORM_VISIBLE_CHUNK_RADIUS*16 from the eye
+		// (EntityRenderer.cpp), so a section entirely past that is fully fogged
+		// and dropping it changes nothing. With fog off that reasoning (and the
+		// "nothing is visible past the loaded edge" note above) does not hold:
+		// the loaded grid reaches one whole chunk further than that from the
+		// eye -- radius 1 is the player's chunk plus one each side, up to ~24
+		// blocks away, and its diagonal corners further still. Real-hardware
+		// report, fog off: only one or two of the 3x3 chunks ever showed, the
+		// corner/far ones cut away depending on where in the chunk the player
+		// stood. Fog off culls at the grid's own extent instead, which never
+		// drops a loaded section horizontally.
+		dsiTerrainCullDistance = static_cast<float>(
+			(Config::isFogOff() ? PLATFORM_VISIBLE_CHUNK_RADIUS + 1 : PLATFORM_VISIBLE_CHUNK_RADIUS) * 16);
 		dsiFogEyeX = static_cast<float>(dsiFogViewEntity->lastTickPosX +
 			(dsiFogViewEntity->posX - dsiFogViewEntity->lastTickPosX) * d);
 		dsiFogEyeY = static_cast<float>(dsiFogViewEntity->lastTickPosY +
