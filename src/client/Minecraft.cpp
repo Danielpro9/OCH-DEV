@@ -2116,7 +2116,12 @@ void Minecraft::runTick()
                 // fires, after the first build's greedyFaces/greedyQuads
                 // ratio gave no way to tell "not firing" from "firing but not
                 // visible in that aggregate".
-                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u greedyQuads=%lu greedyTiled=%lu greedyFaces=%lu waterMerged=%lu decorCulled=%lu greedyFarSections=%lu stackLow=0x%08lx sinTable=0x%08lx\n",
+                // sections=loaded/skipped/clipped/occluded/submitted, last
+                // opaque pass (RenderGlobal::dsiGetSectionCounts()).
+                int_t dsiSecLoaded = 0, dsiSecSkipped = 0, dsiSecClipped = 0, dsiSecOccluded = 0, dsiSecSubmitted = 0;
+                if (renderGlobal != nullptr)
+                    renderGlobal->dsiGetSectionCounts(dsiSecLoaded, dsiSecSkipped, dsiSecClipped, dsiSecOccluded, dsiSecSubmitted);
+                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u greedyQuads=%lu greedyTiled=%lu greedyFaces=%lu waterMerged=%lu decorCulled=%lu greedyFarSections=%lu stackLow=0x%08lx sinTable=0x%08lx sections=%d/%d/%d/%d/%d\n",
                     (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
                     (unsigned)(dsiGetHeapInUse() / 1024u),
                     (unsigned)(dsiTotalTextureVramBytes() / 1024u),
@@ -2132,7 +2137,8 @@ void Minecraft::runTick()
                     dsiGetTotalDecorCulled(),
                     dsiGetTotalGreedyFarSections(),
                     dsiGetStackLowWater(),
-                    static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())));
+                    static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())),
+                    (int)dsiSecLoaded, (int)dsiSecSkipped, (int)dsiSecClipped, (int)dsiSecOccluded, (int)dsiSecSubmitted);
 
                 // stackLow=/sinTable= and this check: see
                 // ConnectedTextures::peekTerrainTextureId() for the stack

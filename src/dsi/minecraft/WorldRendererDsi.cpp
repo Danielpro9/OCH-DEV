@@ -1036,7 +1036,18 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 
 		std::vector<int_t>().swap(dsiBuildRawBuffer[dsiBuildPass]);
 		std::vector<int_t>().swap(dsiBuildRawBufferFast[dsiBuildPass]);
-		dsiBuildVertexCountFast[dsiBuildPass] = 0;
+		// dsiBuildVertexCountFast[] is deliberately NOT reset here: the
+		// publish block below reads it to decide _skipRenderPass. It used to
+		// be zeroed right here, so every section whose geometry had all gone
+		// through the fast stream published as empty -- skipped by
+		// RenderGlobal, never even frustum-tested (skipAllRenderPasses()).
+		// Harmless while the fast stream never filled (terrain id 0 until
+		// e58e61d); once it did, it is most of the terrain. Real-hardware log
+		// 07e9bd4a: in 442 of 662 perf windows no terrain was drawn at all
+		// (opaque=0ms, meshreplay down to the HUD's own 220/4160v), and what
+		// did show was the odd section that also had plain-stream geometry
+		// (tall grass, flowers, water). dsiResetBuildState() clears it when
+		// the next build starts.
 		dsiBuildPass++;
 		dsiBuildCursor = 0;
 		if (processed >= blockBudget)

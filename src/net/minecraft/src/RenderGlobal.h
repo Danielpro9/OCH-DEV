@@ -92,6 +92,18 @@ public:
 	// time the CPU would otherwise idle in swiWaitForVBlank(). Returns
 	// updateRenderers()'s own result (true once nothing is queued).
 	bool dsiUpdateRenderersWithin(EntityLiving *entityliving, long long budgetUs);
+	// Last opaque pass's section tally, for the memtrend line: loaded,
+	// skipped (nothing to draw), outside the frustum, occluded, submitted.
+	// "submitted" is counted before dsiSectionBeyondFog(), so it can be one or
+	// two higher than what reached the GPU.
+	void dsiGetSectionCounts(int_t &loaded, int_t &skipped, int_t &clipped, int_t &occluded, int_t &submitted) const
+	{
+		loaded = renderersLoaded;
+		skipped = renderersSkippingRenderPass;
+		clipped = renderersBeingClipped;
+		occluded = renderersBeingOccluded;
+		submitted = renderersBeingRendered;
+	}
 #endif
 	void drawBlockBreaking(EntityPlayer *entityplayer, MovingObjectPosition *movingobjectposition, int_t i, ItemStack *itemstack, float f);
 	void drawSelectionBox(EntityPlayer *entityplayer, MovingObjectPosition *movingobjectposition, int_t i, ItemStack *itemstack, float f);
