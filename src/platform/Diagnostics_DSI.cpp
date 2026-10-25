@@ -16,10 +16,15 @@ const char* platformOomDiagnosticLine(int index)
 
 void platformMemoryCheckpoint(const char* tag)
 {
-	MC_LOG_INFO("dsi", "heap checkpoint (%s): %u KB committed / %u KB ceiling\n",
+	// inUse/freeInside: see dsiGetHeapInUse() (DsiEarlyInit.h) -- committed
+	// alone cannot tell freed-but-pinned memory from memory still held.
+	MC_LOG_INFO("dsi", "heap checkpoint (%s): %u KB committed / %u KB ceiling, inUse=%u KB freeInside=%u KB in %u blocks\n",
 	            tag ? tag : "?",
 	            (unsigned)(dsiGetHeapCommitted() / 1024u),
-	            (unsigned)(dsiGetHeapCeiling() / 1024u));
+	            (unsigned)(dsiGetHeapCeiling() / 1024u),
+	            (unsigned)(dsiGetHeapInUse() / 1024u),
+	            (unsigned)(dsiGetHeapFreeInside() / 1024u),
+	            (unsigned)dsiGetHeapFreeBlocks());
 }
 
 void platformHardwareCheckpoint(const char* tag)

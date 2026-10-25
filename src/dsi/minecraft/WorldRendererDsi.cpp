@@ -179,6 +179,8 @@ namespace
 	unsigned long g_dsiTotalDecorCulled = 0ul;
 	// See dsiGetTotalGreedyFarSections()'s own comment (DsiEarlyInit.h).
 	unsigned long g_dsiTotalGreedyFarSections = 0ul;
+	// See dsiGetStackLowWater()'s own comment (DsiEarlyInit.h).
+	unsigned long g_dsiStackLowWater = 0ul;
 
 	// renderStaticMeshDestroy() only clear()s, which keeps every vector's
 	// capacity: after a publish the staging slot is left holding the
@@ -304,6 +306,21 @@ void dsiRecordGreedyFarSection()
 unsigned long dsiGetTotalGreedyFarSections()
 {
 	return g_dsiTotalGreedyFarSections;
+}
+
+// noinline so the probe is a real frame below its caller's, not folded into
+// it: the address of a local here is then at or below the caller's own SP.
+__attribute__((noinline)) void dsiNoteStackDepth()
+{
+	volatile unsigned char probe = 0;
+	const unsigned long sp = static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(&probe));
+	if (g_dsiStackLowWater == 0ul || sp < g_dsiStackLowWater)
+		g_dsiStackLowWater = sp;
+}
+
+unsigned long dsiGetStackLowWater()
+{
+	return g_dsiStackLowWater;
 }
 
 void WorldRenderer::updateRenderer()
@@ -1076,7 +1093,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// already found and fixed for the greedy branch above, just in the
 		// repack phase instead of the greedy one.
 		dsiStepDidWork = true;
-		if (!dsiRepackCapturedMeshStep(dsiStagingMesh[p].captured, ConnectedTextures::getTerrainTextureId(),
+		if (!dsiRepackCapturedMeshStep(dsiStagingMesh[p].captured, ConnectedTextures::peekTerrainTextureId(),
 				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStage[p], dsiRepackCursor[p], dsiRepackRetryCount[p],
 				DSI_TERRAIN_FACE_CULL && p == 0))
 			return false;
@@ -1090,7 +1107,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// always just the FIFO-compile pass -- stage 0 was already done at
 		// build time (dsiPackFastTerrainVertex()), not deferred to here.
 		dsiStepDidWork = true;
-		if (!dsiRepackCapturedMeshStep(dsiStagingMeshFast[p].captured, ConnectedTextures::getTerrainTextureId(),
+		if (!dsiRepackCapturedMeshStep(dsiStagingMeshFast[p].captured, ConnectedTextures::peekTerrainTextureId(),
 				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStageFast[p], dsiRepackCursorFast[p], dsiRepackRetryCountFast[p],
 				DSI_TERRAIN_FACE_CULL && p == 0))
 			return false;
@@ -1295,7 +1312,7 @@ void WorldRenderer::dsiRetryStuckLiveMesh()
 		// and dsiGetBoundTexture() would read whatever happens to be bound
 		// at this arbitrary point in the frame instead of terrain.png
 		// specifically.
-		if (dsiRepackCapturedMeshStep(retry.staging.captured, ConnectedTextures::getTerrainTextureId(),
+		if (dsiRepackCapturedMeshStep(retry.staging.captured, ConnectedTextures::peekTerrainTextureId(),
 				DSI_MESH_REPACK_VERTICES_PER_STEP, retry.stage, retry.cursor, retry.retryCount,
 				DSI_TERRAIN_FACE_CULL && p == 0))
 		{

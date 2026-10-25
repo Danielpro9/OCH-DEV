@@ -167,6 +167,8 @@ static void emitQuad(int_t face, const FaceKey &key,
 	                 int_t x, int_t y, int_t z,
 	                 int_t width, int_t height, bool tiled)
 {
+	// See dsiGetStackLowWater()'s own comment (DsiEarlyInit.h).
+	dsiNoteStackDepth();
 	Tessellator &t = Tessellator::instance;
 	t.setBrightness(key.brightness);
 	t.setColorOpaque((int_t)key.red, (int_t)key.green, (int_t)key.blue);
@@ -345,8 +347,15 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	    vCount <= 0 || vCount > 16)
 		return false;
 
-	FaceKey mask[16 * 16];
-	bool used[16 * 16];
+	// static, not locals: ~3.3 KB that sat on the ARM9's 16 KB DTCM stack on
+	// top of the caller's ChunkCache (~4.4 KB), on the deepest call chain in
+	// the game -- see ConnectedTextures::peekTerrainTextureId() for what
+	// overflowing that stack corrupted. Safe because this is never re-entered:
+	// it only runs from WorldRendererDsi's build step on the main thread, and
+	// nothing it calls builds a mesh. Both arrays are fully reset per slice
+	// below, so no state carries over between calls.
+	static FaceKey mask[16 * 16];
+	static bool used[16 * 16];
 	bool emittedAny = false;
 	const int_t configuredMerge = g_dsiGreedyMaxMergeOverride > 0 ? g_dsiGreedyMaxMergeOverride : DSI_GREEDY_MAX_MERGE;
 	const int_t maxMerge = configuredMerge < 1 ? 1 :
@@ -356,7 +365,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	// is the section face itself (see DSI_GREEDY_TILED_TEXTURES).
 	const int_t tiledMerge = DSI_GREEDY_MAX_MERGE_TILED < 1 ? 1 :
 	                         (DSI_GREEDY_MAX_MERGE_TILED > 16 ? 16 : DSI_GREEDY_MAX_MERGE_TILED);
-	const int atlasTextureId = DSI_GREEDY_TILED_TEXTURES ? ConnectedTextures::getTerrainTextureId() : 0;
+	const int atlasTextureId = DSI_GREEDY_TILED_TEXTURES ? ConnectedTextures::peekTerrainTextureId() : 0;
 
 	for (int_t slice = 0; slice < sliceCount; ++slice)
 	{

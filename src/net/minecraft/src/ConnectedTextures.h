@@ -16,6 +16,10 @@ public:
 	static int_t getConnectedTexture(IBlockAccess *blockAccess, Block *block, int_t x, int_t y, int_t z, int_t side, int_t tileNum);
 	static bool isConnectedGlassPanes();
 	static int_t getTerrainTextureId();
+	// getTerrainTextureId() without the load: 0 unless a getTerrainTextureId()
+	// call has already resolved the id in the current texture epoch. See the
+	// definition for why the DSi chunk builder must only ever use this one.
+	static int_t peekTerrainTextureId();
 	static int_t getCtmTextureId();
 	static int_t getGlassPaneTexture(bool linkP, bool linkN, bool linkYp, bool linkYn);
 	static int_t getReverseGlassPaneTexture(int_t texture);

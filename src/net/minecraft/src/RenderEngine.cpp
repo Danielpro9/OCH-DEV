@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <iostream>
 #include <set>
@@ -922,7 +923,16 @@ int_t RenderEngine::getTexture(const std::string &s)
 	// paired with adding the same id to those warnings, lets the next
 	// real-hardware log answer that with a simple id match instead of
 	// another guess.
-	MC_LOG_INFO("dsi", "texture id %d = '%s'\n", (int)texture, s.c_str());
+	//
+	// sp= is this call's own stack address: the PNG decode right below needs
+	// several more KB under it (stb_image's inflate tables), so a texture
+	// whose sp sits close to memtrend's sinTable= was decoded from a dangerously
+	// deep call chain -- see ConnectedTextures::peekTerrainTextureId().
+	{
+		volatile unsigned char dsiSpProbe = 0;
+		MC_LOG_INFO("dsi", "texture id %d = '%s' sp=0x%08lx\n", (int)texture, s.c_str(),
+			static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(&dsiSpProbe)));
+	}
 
 	// See g_dsiLastColdTextureLoadUs/g_dsiColdTextureLoadBurst's own comment
 	// above (white-flash investigation): count how many of these full cold

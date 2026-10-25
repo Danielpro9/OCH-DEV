@@ -91,6 +91,26 @@ bool MathHelper::initSinTable()
 	return true;
 }
 
+int_t MathHelper::repairSinTable()
+{
+	// Same expression initSinTable() stores, so an intact entry compares
+	// bit-exact; a NaN left by a stray write compares unequal, as it should.
+	int_t bad = 0;
+	for (int_t i = 0; i < SIN_TABLE_SIZE; i++)
+	{
+		if (SIN_TABLE[i] != (float)JavaMath::sin(((double)i * 3.1415926535897931 * 2.0) / (double)SIN_TABLE_SIZE))
+			++bad;
+	}
+	if (bad != 0)
+		initSinTable();
+	return bad;
+}
+
+const void *MathHelper::sinTableAddress()
+{
+	return SIN_TABLE;
+}
+
 bool MathHelper::sinTableInitialized = MathHelper::initSinTable();
 
 // DSi only: these four are tiny (a table lookup; a bit-hack-plus-two-

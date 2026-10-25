@@ -20,6 +20,7 @@
 #endif
 
 #include <iostream>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
@@ -1608,44 +1609,12 @@ void Minecraft::startCheckHasPaidThread()
 #endif
 }
 
-// ─── runTick ─────────────────────────────────────────────────────────────────
-
-void Minecraft::runTick()
+// The deferred World destruction runTick() performs at its top -- see the
+// worldsToDelete member comment (Minecraft.h) for why it cannot run inside
+// changeWorld() itself. Also called at the end of the tick that returned to
+// the menu on DSi; see that call's own comment.
+void Minecraft::flushDeferredWorldDeletes()
 {
-    if (rightClickDelayTimer > 0)
-        --rightClickDelayTimer;
-
-#if PLATFORM_DEFER_PORTAL_TRANSITION
-    if (pendingPortalTransition)
-    {
-        const int_t targetDimension = pendingPortalTargetDimension;
-        pendingPortalTransition = false;
-        runningPortalTransition = true;
-        usePortal(targetDimension);
-        runningPortalTransition = false;
-    }
-#endif
-
-    // Safe point to free GUI screens scrapped by purgeOwnedGuiScreens(): no screen
-    // handler is on the call stack here.
-    if (!guiScreensToDelete.empty())
-    {
-        validateProcessHeap("before deferred GUI destruction");
-        for (GuiScreen *s : guiScreensToDelete)
-        {
-            if (s == nullptr)
-                continue;
-            MC_LOG_DEBUG("heap", "Deleting deferred GUI ptr=%p type=%s\n",
-                static_cast<void *>(s), typeid(*s).name());
-            delete s;
-            if (!validateProcessHeap("after deferred GUI destruction"))
-                break;
-        }
-        guiScreensToDelete.clear();
-    }
-
-    // Safe point to free worlds abandoned by changeWorld(): no World::tick() is on the
-    // call stack here (the MP dimension-change path defers the delete to right here).
     if (!worldsToDelete.empty())
     {
         validateProcessHeap("before deferred World destruction");
@@ -1726,6 +1695,47 @@ void Minecraft::runTick()
             }
         }
     }
+}
+
+// ─── runTick ─────────────────────────────────────────────────────────────────
+
+void Minecraft::runTick()
+{
+    if (rightClickDelayTimer > 0)
+        --rightClickDelayTimer;
+
+#if PLATFORM_DEFER_PORTAL_TRANSITION
+    if (pendingPortalTransition)
+    {
+        const int_t targetDimension = pendingPortalTargetDimension;
+        pendingPortalTransition = false;
+        runningPortalTransition = true;
+        usePortal(targetDimension);
+        runningPortalTransition = false;
+    }
+#endif
+
+    // Safe point to free GUI screens scrapped by purgeOwnedGuiScreens(): no screen
+    // handler is on the call stack here.
+    if (!guiScreensToDelete.empty())
+    {
+        validateProcessHeap("before deferred GUI destruction");
+        for (GuiScreen *s : guiScreensToDelete)
+        {
+            if (s == nullptr)
+                continue;
+            MC_LOG_DEBUG("heap", "Deleting deferred GUI ptr=%p type=%s\n",
+                static_cast<void *>(s), typeid(*s).name());
+            delete s;
+            if (!validateProcessHeap("after deferred GUI destruction"))
+                break;
+        }
+        guiScreensToDelete.clear();
+    }
+
+    // Safe point to free worlds abandoned by changeWorld(): no World::tick() is on the
+    // call stack here (the MP dimension-change path defers the delete to right here).
+    flushDeferredWorldDeletes();
 
     #if PLATFORM_CLIENT_PAID_CHECK
     if (ticksRan == 6000)
@@ -2106,8 +2116,9 @@ void Minecraft::runTick()
                 // fires, after the first build's greedyFaces/greedyQuads
                 // ratio gave no way to tell "not firing" from "firing but not
                 // visible in that aggregate".
-                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u greedyQuads=%lu greedyTiled=%lu greedyFaces=%lu waterMerged=%lu decorCulled=%lu greedyFarSections=%lu\n",
+                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u greedyQuads=%lu greedyTiled=%lu greedyFaces=%lu waterMerged=%lu decorCulled=%lu greedyFarSections=%lu stackLow=0x%08lx sinTable=0x%08lx\n",
                     (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
+                    (unsigned)(dsiGetHeapInUse() / 1024u),
                     (unsigned)(dsiTotalTextureVramBytes() / 1024u),
                     (int)theWorld->getLoadedChunkCount(),
                     (unsigned)theWorld->loadedEntityList.size(),
@@ -2119,7 +2130,22 @@ void Minecraft::runTick()
                     dsiGetTotalGreedyFacesCovered(),
                     dsiGetTotalWaterQuadsMerged(),
                     dsiGetTotalDecorCulled(),
-                    dsiGetTotalGreedyFarSections());
+                    dsiGetTotalGreedyFarSections(),
+                    dsiGetStackLowWater(),
+                    static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())));
+
+                // stackLow=/sinTable= and this check: see
+                // ConnectedTextures::peekTerrainTextureId() for the stack
+                // overflow into DTCM that froze the player (a corrupt sine
+                // table zeroes Entity::moveFlying()'s direction) and broke
+                // every chunk generated after it. Error level commits the log
+                // immediately. Repairing keeps the session playable if some
+                // other deep path ever does the same; the line still says so.
+                const int_t dsiSinTableBad = MathHelper::repairSinTable();
+                if (dsiSinTableBad != 0)
+                    MC_LOG_ERROR("dsi", "SIN_TABLE had %d corrupt entries (stack overflow into DTCM?) stackLow=0x%08lx sinTable=0x%08lx -- rebuilt\n",
+                        (int)dsiSinTableBad, dsiGetStackLowWater(),
+                        static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())));
 
                 // ClientPlatformPolicy_DSI.cpp's releaseWorldExitAssets() already
                 // proved /mob/*.png (~40 distinct skins vanilla can load across a
@@ -2267,6 +2293,23 @@ void Minecraft::runTick()
             ClientProfiler::tickPhase("effects", System::nanoTime() - clientPhaseStartNs);
         }
     }
+
+#if PLATFORM_DSI
+    // Returning to the menu: free the old World now, at the end of this tick,
+    // instead of at the top of the next one. The frame rendered in between is
+    // the main menu's first, which decodes its textures (title, gui,
+    // particles, panorama) -- every debug.log so far shows those loads landing
+    // before "world delete pre", so they were allocated above the whole live
+    // world and pinned the heap top there: "world delete post" never dropped
+    // committed at all (pre == post in every one of them, 6.3-11 MB against
+    // the ~6.1 MB the same menu sat at before the world was entered). Freed
+    // first, the world's memory is free low in the heap by the time the menu
+    // allocates, so those allocations reuse it instead of stacking on top.
+    // This is the same safe point as the top of runTick(): no World::tick()
+    // is still on the stack once this tick's own world update has returned.
+    if (theWorld == nullptr && !worldsToDelete.empty())
+        flushDeferredWorldDeletes();
+#endif
 
     systemTime = System::currentTimeMillis();
 }

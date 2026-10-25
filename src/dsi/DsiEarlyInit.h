@@ -19,7 +19,22 @@ void dsiEnsureEarlyVideo();
 u32 dsiGetHeapCeiling();
 
 // Bytes currently committed to the malloc heap (getHeapEnd() - getHeapStart()).
+//
+// This is the heap's TOP, not what is in use: it only drops when the block at
+// the very top is freed, so anything still allocated above freed memory pins
+// it -- see dsiGetHeapInUse().
 u32 dsiGetHeapCommitted();
+
+// Bytes the allocator has actually handed out and not had back (mallinfo()
+// uordblks), and the free bytes sitting inside the committed range (fordblks)
+// with the number of pieces they are in. All three are 0 if the C library
+// does not provide mallinfo() (weak reference, so the link never depends on
+// it). committed - inUse is memory that is free but cannot be returned
+// because something above it is still live: the "RAM stays at 9 MB after
+// leaving a world" reading every back-to-menu checkpoint showed.
+u32 dsiGetHeapInUse();
+u32 dsiGetHeapFreeInside();
+u32 dsiGetHeapFreeBlocks();
 
 // Mounts the DSi's SD card and creates the save directory, at most once. Safe
 // and cheap to call again; the first call does the work. Returns whether the
@@ -206,6 +221,17 @@ unsigned long dsiGetTotalDecorCulled();
 // aggregate ratio."
 void dsiRecordGreedyFarSection();
 unsigned long dsiGetTotalGreedyFarSections();
+
+// Stack low-water mark for the chunk builder: the lowest stack address (the
+// ARM9 stack grows down) dsiNoteStackDepth() has seen, 0 before its first
+// call. Probed from the greedy mesher's per-quad emit, the deepest point of
+// the deepest call chain in the game (ChunkCache and RenderBlocks live in
+// the frames above it). Surfaced on the memtrend line as stackLow= next to
+// sinTable=, the address of the DTCM table a stack overflow corrupted (see
+// ConnectedTextures::peekTerrainTextureId()), so a real-hardware log shows
+// how much headroom is actually left instead of an estimate.
+void dsiNoteStackDepth();
+unsigned long dsiGetStackLowWater();
 
 // Per-section translate for the terrain draw hot path (WorldRendererDsi.cpp's
 // drawCapturedTerrain()/renderExtraTerrainMeshes(), called once per visible

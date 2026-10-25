@@ -207,6 +207,15 @@ public:
 		return id;
 	}
 
+	// The id get() last resolved, or 0 if get() has not resolved one since
+	// the last texture epoch change. Never calls getTexture(), so it can
+	// never load (and PNG-decode) anything -- for call sites too deep in the
+	// stack to afford a decode; see ConnectedTextures::peekTerrainTextureId().
+	int_t peek() const
+	{
+		return (id > 0 && resolvedEpoch == RenderEngine::textureEpoch()) ? id : 0;
+	}
+
 private:
 	int_t id = -1;
 	unsigned int resolvedEpoch = 0;

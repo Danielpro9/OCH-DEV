@@ -133,6 +133,32 @@ int_t ConnectedTextures::getTerrainTextureId()
 	return cachedTerrainTextureId.get(renderEngine, "/terrain.png");
 }
 
+// The DSi chunk builder (Tessellator's fast face emitters, the greedy mesher,
+// WorldRendererDsi's repack) asks for this id from the deepest stack in the
+// game: ChunkCache (~4.4 KB, its sectionBase table), the greedy pass's face
+// masks and RenderBlocks are all live below it. Real-hardware evidence of
+// what getTerrainTextureId() does there when the id is not resolved yet: the
+// first build after a world load decoded /terrain.png right there (debug.log
+// 1f76e225's "texture id 9 = '/terrain.png'" landed in the middle of the
+// warmup's generation steps), and stb_image's zlib inflate alone keeps two
+// Huffman tables plus a third for the code lengths on the stack (~6.6 KB).
+// Stacked on the builder's own frames that overruns the ARM9 stack, which
+// lives in the 16 KB DTCM directly above the PLATFORM_FAST_RODATA tables:
+// MathHelper::SIN_TABLE and Block's opaque-cube lookups. That session's
+// symptoms are exactly what a corrupted sine table produces, and they start
+// at that line: the player could turn but not walk (Entity::moveFlying()
+// takes its direction from sin/cos), and every chunk generated after it
+// logged BaseTerrain only, never Caves or Decorate again (both carve and
+// place from sin/cos), while the two generated before it were normal. The
+// memtrend line's stackLow=/sinTable= and its SIN_TABLE check (Minecraft.cpp)
+// now measure this directly. So the builder only peeks;
+// RenderGlobal::updateRenderers() resolves the id at its own, shallow entry
+// before any build step runs.
+int_t ConnectedTextures::peekTerrainTextureId()
+{
+	return cachedTerrainTextureId.peek();
+}
+
 int_t ConnectedTextures::getCtmTextureId()
 {
 	if (renderEngine == nullptr)

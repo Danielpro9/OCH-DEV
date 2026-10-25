@@ -71,6 +71,7 @@ public:
     void run();
     void startGame();
     void runTick();
+    void flushDeferredWorldDeletes();
     void shutdown();
 
     void displayGuiScreen(GuiScreen *guiscreen);
@@ -160,7 +161,7 @@ public:
     GuiScreen *currentScreen;
     std::vector<GuiScreen *> ownedGuiScreens;    // every screen we showed; purged when the stack is abandoned
     std::vector<GuiScreen *> guiScreensToDelete; // deferred frees; flushed at runTick start (never delete a screen mid-handler)
-    std::vector<World *> worldsToDelete;         // deferred world frees; flushed at runTick start (changeWorld can run mid-tick via MP packet handling -> never delete the world being ticked)
+    std::vector<World *> worldsToDelete;         // deferred world frees; flushed at runTick start, and on DSi also at the end of the tick that returned to the menu (changeWorld can run mid-tick via MP packet handling -> never delete the world being ticked)
     LoadingScreenRenderer *loadingScreen;
     EntityRenderer *entityRenderer;
     int_t ticksRan;

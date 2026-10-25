@@ -28,6 +28,15 @@ public:
 	static bool stringNullOrLengthZero(const jstring &s);
 	static int_t getRandomIntegerInRange(Random &random, int_t minimum, int_t maximum);
 
+	// Integrity check for SIN_TABLE: how many entries no longer hold what
+	// initSinTable() wrote (0 when intact), and if any, rewrites the whole
+	// table. On DSi the table sits in DTCM right below the ARM9 stack, which
+	// one real-hardware session overflowed into -- see
+	// ConnectedTextures::peekTerrainTextureId() and the memtrend line
+	// (Minecraft.cpp) that calls this.
+	static int_t repairSinTable();
+	static const void *sinTableAddress();
+
 private:
 	// Sized by PLATFORM_SIN_TABLE_BITS rather than vanilla's hardcoded 0x10000.
 	// Normal desktop sets 16, which is the original 65536-entry table; low-end

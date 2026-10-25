@@ -5,6 +5,7 @@
 #include "dsi/DsiEarlyInit.h"
 
 #include <nds.h>
+#include <malloc.h>
 
 namespace
 {
@@ -93,6 +94,39 @@ u32 dsiGetHeapCommitted()
 {
 	DsiEarlyMemory::captureInitialState();
 	return static_cast<u32>(getHeapEnd() - g_heapStart);
+}
+
+// Weak: if this C library has no mallinfo() the address is null and these
+// report 0 instead of failing the link. See dsiGetHeapInUse() (DsiEarlyInit.h).
+#pragma weak mallinfo
+
+namespace
+{
+bool dsiReadMallinfo(struct mallinfo &out)
+{
+	if (&mallinfo == nullptr)
+		return false;
+	out = mallinfo();
+	return true;
+}
+}
+
+u32 dsiGetHeapInUse()
+{
+	struct mallinfo mi;
+	return dsiReadMallinfo(mi) ? static_cast<u32>(mi.uordblks) : 0u;
+}
+
+u32 dsiGetHeapFreeInside()
+{
+	struct mallinfo mi;
+	return dsiReadMallinfo(mi) ? static_cast<u32>(mi.fordblks) : 0u;
+}
+
+u32 dsiGetHeapFreeBlocks()
+{
+	struct mallinfo mi;
+	return dsiReadMallinfo(mi) ? static_cast<u32>(mi.ordblks) : 0u;
 }
 
 #endif // DSI_PLATFORM

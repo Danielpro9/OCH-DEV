@@ -27,6 +27,7 @@
 #include "platform/RenderTerrainStaging.h"
 #include "client/Minecraft.h"
 #include "Config.h"
+#include "ConnectedTextures.h"
 #include "CustomColorizer.h"
 #include "Block.h"
 #include "BlockLeaves.h"
@@ -2466,6 +2467,14 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	// false) -- the early return just below for an empty
 	// worldRenderersToUpdate is exactly the idle case this most needs to
 	// keep running through.
+	// The only call in the whole terrain pipeline that may LOAD /terrain.png:
+	// every build step and repack below only peeks the id (see
+	// ConnectedTextures::peekTerrainTextureId() for the stack overflow a
+	// decode inside a build step caused). Every DSi build entry point -- the
+	// frame, the vblank slack (dsiUpdateRenderersWithin()) and the world-load
+	// warmup -- comes through here first, with none of the builder's frames
+	// on the stack yet; once resolved this is an epoch compare.
+	(void)ConnectedTextures::getTerrainTextureId();
 	dsiSweepStuckTerrainRetries();
 #endif
 #if PLATFORM_PS2

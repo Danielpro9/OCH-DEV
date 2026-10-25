@@ -559,7 +559,7 @@ bool Tessellator::tryAddAxisAlignedFaceFastPreconverted(int_t side,
 	if (!dsiFastFaceLayout(side, x0, x1, y0, y1, z0, z1, u0, u1, v0, v1, verts))
 		return false;
 
-	const int terrainTextureId = ConnectedTextures::getTerrainTextureId();
+	const int terrainTextureId = ConnectedTextures::peekTerrainTextureId();
 	std::int32_t posV16[4][3];
 	std::int32_t uvT16[4][2];
 	for (int i = 0; i < 4; ++i)
@@ -611,7 +611,7 @@ bool Tessellator::addAxisAlignedFaceTiledDsi(int_t side, tess_coord_t x, tess_co
 			0.0f, (float)width, 0.0f, (float)height, verts))
 		return false;
 
-	const int terrainTextureId = ConnectedTextures::getTerrainTextureId();
+	const int terrainTextureId = ConnectedTextures::peekTerrainTextureId();
 	std::int32_t posV16[4][3];
 	std::int32_t uvT16[4][2];
 	std::uint32_t tag = 0;
