@@ -1247,7 +1247,13 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
             updateLightmap();
         }
 #else
+#if PLATFORM_PROFILE_RENDER_PHASES
+        const std::uint32_t cycLightmap = platformProfileRenderPhaseBegin();
+#endif
         updateLightmap();
+#if PLATFORM_PROFILE_RENDER_PHASES
+        platformProfileRenderPhaseEnd(cycLightmap, PlatformRenderPhase::Lightmap);
+#endif
 #endif
     }
 
@@ -1411,7 +1417,13 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
             
             if (sleepTime > 0 && sleepTime < 500)
             {
+#if PLATFORM_PROFILE_RENDER_PHASES
+                const std::uint32_t cycCapSleep = platformProfileRenderPhaseBegin();
+#endif
                 PlatformCompat::delay((uint32_t)sleepTime);
+#if PLATFORM_PROFILE_RENDER_PHASES
+                platformProfileRenderPhaseEnd(cycCapSleep, PlatformRenderPhase::FrameCapSleep);
+#endif
             }
         }
         
@@ -1467,7 +1479,13 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
 
             if (sleepTime > 0 && sleepTime < 500)
             {
+#if PLATFORM_PROFILE_RENDER_PHASES
+                const std::uint32_t cycCapSleep = platformProfileRenderPhaseBegin();
+#endif
                 PlatformCompat::delay((uint32_t)sleepTime);
+#if PLATFORM_PROFILE_RENDER_PHASES
+                platformProfileRenderPhaseEnd(cycCapSleep, PlatformRenderPhase::FrameCapSleep);
+#endif
             }
         }
 
@@ -1534,7 +1552,13 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if !PLATFORM_SKIP_BLOCK_SELECTION_BOX || PLATFORM_ENABLE_BLOCK_RAYTRACE
     // PS2 still needs rayTrace for placing/breaking blocks and for the crack overlay.
     // Only the visual selection box is optional.
+#if PLATFORM_PROFILE_RENDER_PHASES
+    const std::uint32_t cycMouseOver = platformProfileRenderPhaseBegin();
+#endif
     getMouseOver(partialTicks);
+#if PLATFORM_PROFILE_RENDER_PHASES
+    platformProfileRenderPhaseEnd(cycMouseOver, PlatformRenderPhase::MouseOver);
+#endif
 #else
     mc->objectMouseOver = nullptr;
 #endif
@@ -1573,7 +1597,17 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
         chunkProviderMap->serviceAsyncChunkStreaming();
 #endif
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
+#if PLATFORM_PROFILE_RENDER_PHASES
+        // A generation step from the render path: 21-27 ms each on DSi
+        // (Decorate/BaseTerrain in debug.logs 511a7be5/49e943e9), and until
+        // this phase existed it showed up only as render time no phase
+        // accounted for.
+        const std::uint32_t cycFrameGen = platformProfileRenderPhaseBegin();
+#endif
         chunkProviderMap->serviceFrameGeneration();
+#if PLATFORM_PROFILE_RENDER_PHASES
+        platformProfileRenderPhaseEnd(cycFrameGen, PlatformRenderPhase::FrameGeneration);
+#endif
 #endif
     }
 #if PLATFORM_ENABLE_CHUNK_PREFETCH

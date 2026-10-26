@@ -30,6 +30,10 @@
 #include "WorldChunkManager.h"
 #include "Block.h"
 #include "java/Random.h"
+#if PLATFORM_DSI
+#include "java/System.h"
+#include "platform/Log.h"
+#endif
 
 #include <cstring>
 
@@ -228,8 +232,19 @@ void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *a
 	const int_t biomeX = JavaArithmetic::intSub(chunkBlockX, biomeMargin);
 	const int_t biomeZ = JavaArithmetic::intSub(chunkBlockZ, biomeMargin);
 
+#if PLATFORM_DSI
+	// Where BaseTerrain's 26 ms goes (every one of 150 "generation step
+	// (BaseTerrain)" lines in debug.logs 511a7be5/49e943e9 sat at 26-27 ms --
+	// most of a 30 fps frame, and the step is atomic): biome lookup, lattice
+	// blend, noise preparation and the per-column loop, logged per chunk, so
+	// the step can be split where the time actually is.
+	const long_t dsiHmStartNs = System::nanoTime();
+#endif
 	generationWorldChunkManager()->loadBlockGeneratorData(
 		liteBiomeHalo, biomeX, biomeZ, biomeStride, biomeStride);
+#if PLATFORM_DSI
+	const long_t dsiHmBiomesNs = System::nanoTime();
+#endif
 	if (biomesForGeneration.size() < static_cast<std::size_t>(chunkBiomeCount))
 		biomesForGeneration.resize(static_cast<std::size_t>(chunkBiomeCount));
 	if (generatedTemperatures.size() < static_cast<std::size_t>(chunkBiomeCount))
@@ -293,7 +308,13 @@ void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *a
 		}
 	}
 
+#if PLATFORM_DSI
+	const long_t dsiHmBlendNs = System::nanoTime();
+#endif
 	noise->prepareChunk(chunkBlockX, chunkBlockZ);
+#if PLATFORM_DSI
+	const long_t dsiHmPrepNs = System::nanoTime();
+#endif
 
 	// Surface-depth noise scale. replaceBlocksForBiome() computes
 	// depth = stoneNoise / 3 + 3 + rand * 0.25, and the detail octaves land in
@@ -347,6 +368,19 @@ void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *a
 			}
 		}
 	}
+#if PLATFORM_DSI
+	{
+		const long_t dsiHmEndNs = System::nanoTime();
+		const long_t dsiHmTotalUs = (dsiHmEndNs - dsiHmStartNs) / 1000;
+		if (dsiHmTotalUs >= 20000)
+			MC_LOG_INFO("dsi", "heightmap %d,%d took %lldus: biomes=%lld blend=%lld noisePrep=%lld columns=%lld us\n",
+				(int)i, (int)j, (long long)dsiHmTotalUs,
+				(long long)((dsiHmBiomesNs - dsiHmStartNs) / 1000),
+				(long long)((dsiHmBlendNs - dsiHmBiomesNs) / 1000),
+				(long long)((dsiHmPrepNs - dsiHmBlendNs) / 1000),
+				(long long)((dsiHmEndNs - dsiHmPrepNs) / 1000));
+	}
+#endif
 }
 
 

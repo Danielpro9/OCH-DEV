@@ -41,6 +41,18 @@ enum class PlatformRenderPhase
     Particles,
     Selection,
     Weather,
+    // Same rule. The four above all measured ~0 ms in debug.logs 511a7be5/
+    // 49e943e9 while "render" still ran ~12 ms above every phase's sum, so
+    // the remaining candidates around renderWorld(): the render-path
+    // generation step (ChunkProvider::serviceFrameGeneration()), the
+    // per-frame block raytrace (getMouseOver()), the lightmap update, and the
+    // "Power saver" limitFramerate sleep -- DSi's default (GameDefaults.cpp:
+    // limitFramerate = 2) -- timed with std::chrono, which java/System.cpp
+    // documents as unreliable on this hardware.
+    FrameGeneration,
+    MouseOver,
+    Lightmap,
+    FrameCapSleep,
 };
 
 enum class PlatformPopulatePhase

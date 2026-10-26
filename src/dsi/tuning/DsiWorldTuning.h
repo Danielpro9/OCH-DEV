@@ -1252,8 +1252,14 @@
 // about twice the calls to finish a chunk. Per-iteration cost is unchanged,
 // so the total decoration time is the same; only the worst single frame
 // shrinks.
+//
+// And again at 4: debug.logs 511a7be5/49e943e9 logged 121 Decorate calls
+// averaging 20-21 ms (max 24) -- ~5 ms per iteration, still most of a 33 ms
+// frame on every newly explored chunk, on top of the frame it lands in. 2:
+// ~10-11 ms per call at that rate, small enough to sit inside a frame's
+// slack instead of doubling it. Same total work, twice the calls again.
 #undef  PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL
-#define PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL 4
+#define PLATFORM_DECORATE_VEGETATION_STEPS_PER_CALL 2
 
 // Real-hardware report, still open at the time of writing: the screen
 // flashes white, most often while turning the camera or moving but also
