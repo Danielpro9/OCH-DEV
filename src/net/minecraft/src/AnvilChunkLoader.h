@@ -8,12 +8,20 @@
 #include "ChunkCoordIntPair.h"
 #include "IChunkLoader.h"
 #include "IThreadedFileIO.h"
+#include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include <zlib.h>
+#include "DsiSlicedChunkSaver.h"
+#endif
 
 class AnvilChunkLoaderPending;
 class NBTTagCompound;
 
 // net.minecraft.src.AnvilChunkLoader
 class AnvilChunkLoader : public IChunkLoader, public IThreadedFileIO
+#if PLATFORM_DSI
+    , public IDsiSlicedChunkSaver
+#endif
 {
 public:
     explicit AnvilChunkLoader(const std::string &worldDir, bool readOnly = false);
@@ -33,6 +41,23 @@ public:
     void saveExtraData() override;
     bool writeNextIO() override;
 
+#if PLATFORM_DSI
+    // IDsiSlicedChunkSaver: the same spread-out save McRegionChunkLoader has
+    // (see DsiSlicedChunkSaver.h for why Anvil needs it on this platform).
+    // beginSlicedSave() builds and serialises the NBT; continueSlicedSave()
+    // waits on the ARM7 compressor or, if it declined, deflates on the ARM9
+    // for up to budgetUs per call, and writes the result to the .mca region
+    // once done. saveChunk() above stays the synchronous path every other
+    // caller (full world saves, the "Saving world" screen) keeps using.
+    bool beginSlicedSave(World *world, Chunk *chunk) override;
+    bool continueSlicedSave(long_t budgetUs) override;
+    bool hasSlicedSaveTask() const override;
+    Chunk *slicedSaveChunk() const override;
+    void cancelSlicedSave() override;
+    void finishSlicedSaveNow() override;
+    Chunk *takeSlicedSaveChunk() override;
+#endif
+
 private:
     Chunk *loadChunkFromCompound(World *world, int_t expectedX, int_t expectedZ,
                                  NBTTagCompound *root, ChunkLoadStatus *status);
@@ -47,6 +72,26 @@ private:
     bool readOnly;
     std::vector<byte_t> readScratch;
     std::vector<byte_t> writeScratch;
+
+#if PLATFORM_DSI
+    struct SlicedSaveTask
+    {
+        bool active = false;
+        bool finished = false;
+        bool streamInitialized = false;
+        bool viaArm7 = false;
+        World *world = nullptr;
+        Chunk *chunk = nullptr;
+        std::vector<byte_t> rawNbt;
+        std::vector<byte_t> compressedOut;
+        z_stream zs{};
+    };
+    SlicedSaveTask slicedSave;
+
+    void endSlicedDeflateStream();
+    bool startSlicedArm9Deflate();
+    bool pumpSlicedDeflate(long_t budgetUs);
+#endif
 
     std::vector<AnvilChunkLoaderPending *> pendingSaves;
     std::unordered_set<ChunkCoordIntPair, ChunkCoordIntPairValueHash, ChunkCoordIntPairValueEqual> pendingCoordinates;

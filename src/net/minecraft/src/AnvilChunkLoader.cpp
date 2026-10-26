@@ -33,6 +33,11 @@
 #ifdef PS2_PLATFORM
 #include "ps2/storage/save/Ps2SaveFileSystem.h"
 #endif
+#if PLATFORM_DSI
+#include <cstring>
+#include "dsi/system/DsiArm7Compress.h"
+#include "java/System.h"
+#endif
 
 namespace
 {
@@ -119,6 +124,12 @@ AnvilChunkLoader::AnvilChunkLoader(const std::string &worldDir, bool readOnlyVal
 
 AnvilChunkLoader::~AnvilChunkLoader()
 {
+#if PLATFORM_DSI
+    // Defensive only, as in McRegionChunkLoader's destructor: every normal
+    // path (completion, cancelSlicedSave(), finishSlicedSaveNow()) already
+    // ends the stream.
+    endSlicedDeflateStream();
+#endif
     ThreadedFileIOBase::threadedIOInstance.waitForFinish();
     std::lock_guard<std::mutex> guard(pendingMutex);
     for (AnvilChunkLoaderPending *pending : pendingSaves)
@@ -292,6 +303,256 @@ void AnvilChunkLoader::saveChunk(World *world, Chunk *chunk)
                      chunk->xPosition, chunk->zPosition);
     }
 }
+
+#if PLATFORM_DSI
+// Sliced save -- see DsiSlicedChunkSaver.h for why this exists and
+// McRegionChunkLoader.cpp's beginSlicedSave()/continueSlicedSave(), which this
+// mirrors step for step; the differences are Anvil's own NBT layout
+// (writeChunkToLevel(), the same one saveChunk() writes) and the .mca region
+// it lands in.
+void AnvilChunkLoader::endSlicedDeflateStream()
+{
+    if (slicedSave.streamInitialized)
+    {
+        deflateEnd(&slicedSave.zs);
+        slicedSave.streamInitialized = false;
+    }
+}
+
+bool AnvilChunkLoader::startSlicedArm9Deflate()
+{
+    std::memset(&slicedSave.zs, 0, sizeof(slicedSave.zs));
+    // Same level RegionFile::write()'s compress2() uses on this platform
+    // (PLATFORM_FAST_REGION_COMPRESSION), and MAX_WBITS for the zlib wrapper
+    // RegionFile::writeSector() tags as version 2 -- byte-compatible with
+    // what saveChunk() would have written.
+#if PLATFORM_FAST_REGION_COMPRESSION
+    const int compressionLevel = Z_BEST_SPEED;
+#else
+    const int compressionLevel = Z_DEFAULT_COMPRESSION;
+#endif
+    if (deflateInit2(&slicedSave.zs, compressionLevel, Z_DEFLATED, MAX_WBITS,
+                     8, Z_DEFAULT_STRATEGY) != Z_OK)
+        return false;
+    slicedSave.streamInitialized = true;
+    slicedSave.zs.next_in = reinterpret_cast<Bytef *>(slicedSave.rawNbt.data());
+    slicedSave.zs.avail_in = static_cast<uInt>(slicedSave.rawNbt.size());
+    slicedSave.compressedOut.reserve(slicedSave.rawNbt.size() / 2 + 64);
+    return true;
+}
+
+bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
+{
+    if (slicedSave.active || world == nullptr || chunk == nullptr || storageDisabled || readOnly)
+        return false;
+
+    try
+    {
+        world->checkSessionLock();
+
+        const long_t serializeStartNs = System::nanoTime();
+        std::unique_ptr<NBTTagCompound> root(new NBTTagCompound());
+        NBTTagCompound *level = new NBTTagCompound();
+        root->setTag("Level", level);
+        writeChunkToLevel(chunk, world, level);
+
+        slicedSave.rawNbt.clear();
+        VectorOutputStream stream(slicedSave.rawNbt);
+        CompressedStreamTools::writeCompound(root.get(), stream);
+        if (!stream.good() || slicedSave.rawNbt.empty())
+            return false;
+        root.reset();
+        // Only this part still runs in one piece (it builds the whole NBT
+        // tree). Logged when it would be a visible hitch on its own, so the
+        // next real-hardware log says whether it needs slicing as well.
+        const long_t serializeUs = (System::nanoTime() - serializeStartNs) / 1000;
+        if (serializeUs >= 20000)
+            MC_LOG_INFO("dsi", "anvil save serialize at %d,%d took %lldus (%u bytes)\n",
+                (int)chunk->xPosition, (int)chunk->zPosition, (long long)serializeUs,
+                (unsigned)slicedSave.rawNbt.size());
+
+        slicedSave.compressedOut.clear();
+        slicedSave.finished = false;
+        slicedSave.chunk = chunk;
+        slicedSave.world = world;
+        slicedSave.active = true;
+
+        // The ARM7 compressor first, so the deflate leaves the ARM9 entirely;
+        // it declines (false) while busy or if its link never came up, and the
+        // sliced ARM9 deflate below takes the chunk instead.
+        slicedSave.viaArm7 = dsiArm7BeginCompress(slicedSave.rawNbt.data(), slicedSave.rawNbt.size());
+        if (slicedSave.viaArm7)
+            return true;
+        if (!startSlicedArm9Deflate())
+        {
+            slicedSave.active = false;
+            slicedSave.chunk = nullptr;
+            slicedSave.world = nullptr;
+            return false;
+        }
+        return true;
+    }
+    catch (...)
+    {
+        endSlicedDeflateStream();
+        slicedSave.active = false;
+        slicedSave.finished = false;
+        slicedSave.viaArm7 = false;
+        slicedSave.chunk = nullptr;
+        slicedSave.world = nullptr;
+        return false;
+    }
+}
+
+bool AnvilChunkLoader::pumpSlicedDeflate(long_t budgetUs)
+{
+    const long_t startNs = System::nanoTime();
+    constexpr std::size_t kOutputChunk = 4096;
+    for (;;)
+    {
+        const std::size_t writePos = slicedSave.compressedOut.size();
+        slicedSave.compressedOut.resize(writePos + kOutputChunk);
+        slicedSave.zs.next_out = reinterpret_cast<Bytef *>(slicedSave.compressedOut.data() + writePos);
+        slicedSave.zs.avail_out = static_cast<uInt>(kOutputChunk);
+
+        const int flushMode = (slicedSave.zs.avail_in == 0) ? Z_FINISH : Z_NO_FLUSH;
+        const int ret = deflate(&slicedSave.zs, flushMode);
+
+        const std::size_t produced = kOutputChunk - slicedSave.zs.avail_out;
+        slicedSave.compressedOut.resize(writePos + produced);
+
+        if (ret == Z_STREAM_END)
+            return true;
+        if (ret != Z_OK && ret != Z_BUF_ERROR)
+        {
+            MC_LOG_ERROR("chunk", "AnvilChunkLoader sliced save: deflate error %d\n", ret);
+            slicedSave.compressedOut.clear();
+            return true;
+        }
+
+        if (budgetUs > 0 && (System::nanoTime() - startNs) / 1000 >= budgetUs)
+            return false;
+    }
+}
+
+bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
+{
+    if (!slicedSave.active)
+        return false;
+    if (slicedSave.finished)
+        return true;
+
+    try
+    {
+        if (slicedSave.viaArm7)
+        {
+            // Same 4 s ceiling as McRegionChunkLoader: past it the ARM7 is
+            // treated as stuck and the ARM9 deflates this chunk itself.
+            constexpr std::uint64_t kArm7CompressTimeoutUs = 4'000'000;
+            std::size_t compressedLength = 0;
+            DsiArm7CompressResult result = dsiArm7PollCompress(compressedLength);
+            while (budgetUs <= 0 && result == DsiArm7CompressResult::Pending &&
+                   dsiArm7CompressElapsedUs() < kArm7CompressTimeoutUs)
+            {
+                result = dsiArm7PollCompress(compressedLength);
+            }
+            const bool timedOut = result == DsiArm7CompressResult::Pending &&
+                                  dsiArm7CompressElapsedUs() >= kArm7CompressTimeoutUs;
+            if (result == DsiArm7CompressResult::Pending && !timedOut)
+                return false;
+
+            slicedSave.viaArm7 = false;
+            if (result == DsiArm7CompressResult::Done)
+            {
+                const byte_t *bytes = reinterpret_cast<const byte_t *>(dsiArm7CompressedData());
+                slicedSave.compressedOut.assign(bytes, bytes + compressedLength);
+            }
+            else if (!startSlicedArm9Deflate())
+            {
+                slicedSave.finished = true;
+                return true;
+            }
+        }
+
+        if (slicedSave.streamInitialized)
+        {
+            if (!pumpSlicedDeflate(budgetUs))
+                return false;
+            endSlicedDeflateStream();
+        }
+
+        if (!slicedSave.compressedOut.empty())
+        {
+            const long_t writeStartNs = System::nanoTime();
+            std::shared_ptr<RegionFile> region = RegionFileCache::acquireRegionFile(
+                worldDir, slicedSave.chunk->xPosition, slicedSave.chunk->zPosition,
+                RegionFileCache::Format::Anvil);
+            region->writeAlreadyCompressed(slicedSave.chunk->xPosition & 31,
+                                           slicedSave.chunk->zPosition & 31,
+                                           slicedSave.compressedOut.data(),
+                                           slicedSave.compressedOut.size());
+            // The SD write is the one step neither the ARM7 nor slicing takes
+            // off this tick; logged on its own for the same reason as the
+            // serialise step in beginSlicedSave().
+            const long_t writeUs = (System::nanoTime() - writeStartNs) / 1000;
+            if (writeUs >= 20000)
+                MC_LOG_INFO("dsi", "anvil save write at %d,%d took %lldus (%u bytes compressed)\n",
+                    (int)slicedSave.chunk->xPosition, (int)slicedSave.chunk->zPosition,
+                    (long long)writeUs, (unsigned)slicedSave.compressedOut.size());
+        }
+    }
+    catch (...)
+    {
+    }
+    slicedSave.finished = true;
+    return true;
+}
+
+bool AnvilChunkLoader::hasSlicedSaveTask() const
+{
+    return slicedSave.active;
+}
+
+Chunk *AnvilChunkLoader::slicedSaveChunk() const
+{
+    return slicedSave.active ? slicedSave.chunk : nullptr;
+}
+
+void AnvilChunkLoader::cancelSlicedSave()
+{
+    if (!slicedSave.active)
+        return;
+    endSlicedDeflateStream();
+    slicedSave.active = false;
+    slicedSave.finished = false;
+    slicedSave.viaArm7 = false;
+    slicedSave.chunk = nullptr;
+    slicedSave.world = nullptr;
+    slicedSave.rawNbt.clear();
+    slicedSave.compressedOut.clear();
+}
+
+void AnvilChunkLoader::finishSlicedSaveNow()
+{
+    if (!slicedSave.active || slicedSave.finished)
+        return;
+    continueSlicedSave(0); // budgetUs <= 0: unbounded, runs to completion
+}
+
+Chunk *AnvilChunkLoader::takeSlicedSaveChunk()
+{
+    if (!slicedSave.active || !slicedSave.finished)
+        return nullptr;
+    Chunk *chunk = slicedSave.chunk;
+    slicedSave.active = false;
+    slicedSave.finished = false;
+    slicedSave.chunk = nullptr;
+    slicedSave.world = nullptr;
+    slicedSave.rawNbt.clear();
+    slicedSave.compressedOut.clear();
+    return chunk;
+}
+#endif // PLATFORM_DSI
 
 void AnvilChunkLoader::writeChunkToLevel(Chunk *chunk, World *world, NBTTagCompound *level)
 {

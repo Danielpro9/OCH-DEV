@@ -9,6 +9,7 @@
 #include <vector>
 #if PLATFORM_DSI
 #include <zlib.h>
+#include "DsiSlicedChunkSaver.h"
 #endif
 
 class World;
@@ -17,6 +18,9 @@ class NBTTagCompound;
 
 // net.minecraft.src.McRegionChunkLoader
 class McRegionChunkLoader : public IChunkLoader
+#if PLATFORM_DSI
+    , public IDsiSlicedChunkSaver
+#endif
 {
 public:
     explicit McRegionChunkLoader(const std::string &worldDir);

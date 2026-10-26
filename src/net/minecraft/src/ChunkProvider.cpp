@@ -16,6 +16,9 @@
 #include "ChunkProviderLoadOrGenerate.h"
 #include "ChunkProviderGenerate.h"
 #include "McRegionChunkLoader.h"
+#if PLATFORM_DSI
+#include "DsiSlicedChunkSaver.h"
+#endif
 #include "AnvilChunkLoader.h"
 #include "java/Arithmetic.h"
 #include "java/String.h"
@@ -1321,11 +1324,18 @@ void ChunkProvider::drainPendingSaves(int_t budget)
 	// 100-700ms+ for one chunk on real hardware. See that method's own
 	// comment for why only the compression loop needs slicing -- NBT
 	// building and the final sector write both stay single atomic steps.
-	McRegionChunkLoader *mcLoader = dynamic_cast<McRegionChunkLoader *>(chunkLoader);
+	IDsiSlicedChunkSaver *mcLoader = dynamic_cast<IDsiSlicedChunkSaver *>(chunkLoader);
+	//
+	// Through IDsiSlicedChunkSaver, not a McRegionChunkLoader cast: this
+	// platform's worlds are Anvil, so that cast always failed and every unload
+	// save took the whole-chunk fallback below (DsiSlicedChunkSaver.h has the
+	// real-hardware evidence). The same goes for flushPendingSaves() and
+	// reclaimPendingSave() below.
 	if (mcLoader == nullptr)
 	{
-		// Not McRegion (shouldn't happen on this platform -- defensive only):
-		// fall back to the old whole-chunk save rather than do nothing.
+		// No sliced saver for this loader (defensive only -- McRegion and
+		// Anvil both implement it): fall back to the old whole-chunk save
+		// rather than do nothing.
 		for (int_t i = 0; i < budget && !pendingSaveQueue.empty(); ++i)
 		{
 			Chunk *chunk = pendingSaveQueue.front();
@@ -1515,7 +1525,7 @@ void ChunkProvider::flushPendingSaves()
 	// Finish an in-flight sliced save right now rather than lose it or leave
 	// a half-written deflate stream hanging -- "done right now" is already
 	// the expected cost of a full/exit save (the "Saving world" screen).
-	if (McRegionChunkLoader *mcLoader = dynamic_cast<McRegionChunkLoader *>(chunkLoader))
+	if (IDsiSlicedChunkSaver *mcLoader = dynamic_cast<IDsiSlicedChunkSaver *>(chunkLoader))
 	{
 		if (mcLoader->hasSlicedSaveTask())
 		{
@@ -1561,7 +1571,7 @@ Chunk *ChunkProvider::reclaimPendingSave(std::uint64_t key)
 	// partial data was ever written -- see continueSlicedSave()'s own
 	// comment) and hand it back; it re-queues normally next time it unloads,
 	// if still dirty then.
-	if (McRegionChunkLoader *mcLoader = dynamic_cast<McRegionChunkLoader *>(chunkLoader))
+	if (IDsiSlicedChunkSaver *mcLoader = dynamic_cast<IDsiSlicedChunkSaver *>(chunkLoader))
 	{
 		if (Chunk *active = mcLoader->slicedSaveChunk())
 		{
