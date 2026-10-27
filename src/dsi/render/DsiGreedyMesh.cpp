@@ -161,27 +161,28 @@ static void addVertex(Tessellator &t, tess_coord_t x, tess_coord_t y, tess_coord
 // region-repeat to tile a scaled UV span against).
 static const tess_coord_t kDsiGreedyUvGuard = (tess_coord_t)0.01;
 
-// How far each merged quad is pushed out past its own cells, in blocks, along
-// both in-plane axes (never along its normal: the face stays in its plane).
-// Real-hardware report: a hairline of background showing along the outline of
-// every merged area -- grass, stone, mycelium; less visible on the darker
-// Nether blocks. Greedy merging puts T-junctions everywhere: the long edge of
-// a 2- or 4-block quad meets the corners of the 1-block quads next to it in
-// the middle of that edge, and the DS rasterizer rounds the long edge and the
-// short ones to different pixels, leaving uncovered pixels between them.
-// Overlapping the neighbours covers that rounding instead of chasing it. The
-// overlap is drawn coplanar, so the depth test keeps whichever quad was drawn
-// first there and nothing z-fights; UVs are left as they are (the tile
-// stretches by under 4% instead of sampling outside it, so no bleed from the
-// neighbouring atlas tile). At a silhouette the face sticks out by the same
-// amount edge-on, which is not visible at this resolution. 5/128 is exact in
-// the v16 vertex format; about one pixel of cover at 8 blocks away, where the
-// cracks were reported.
+// How far a grass top face is pushed out over a neighbouring grass top, in
+// blocks (never along its normal: the face stays in its plane). Real-hardware
+// report: a hairline of background along the outline of merged grass areas.
+// Greedy merging puts T-junctions everywhere -- the long edge of a 2- or
+// 4-block quad meets the corners of the 1-block quads next to it mid-edge --
+// and the DS rasterizer rounds the long edge and the short ones to different
+// pixels, leaving uncovered ones between them. Overlapping the neighbour
+// covers that rounding. On request it is limited to grass top faces and only
+// to edges with another grass top beyond them (the caller decides, see
+// dsi_greedy_mesh_face()): on a side face or at a terrain edge it showed as
+// the face sticking out of its block. The overlap is coplanar, so the depth
+// test keeps whichever quad was drawn first there and nothing z-fights; UVs
+// are unchanged (the tile stretches by under 4% instead of sampling the next
+// atlas tile). 5/128 is exact in the v16 vertex format.
 static const tess_coord_t kDsiGreedySeamOverlap = (tess_coord_t)0.0390625f;
 
+// edgeOverlap: how far to push each edge out (see kDsiGreedySeamOverlap) --
+// [0] -X, [1] +X, [2] -Z, [3] +Z; only ever non-null for grass top faces.
 static void emitQuad(int_t face, const FaceKey &key,
 	                 int_t x, int_t y, int_t z,
-	                 int_t width, int_t height, bool tiled)
+	                 int_t width, int_t height, bool tiled,
+	                 const tess_coord_t *edgeOverlap = nullptr)
 {
 	// See dsiGetStackLowWater()'s own comment (DsiEarlyInit.h).
 	dsiNoteStackDepth();
@@ -228,33 +229,20 @@ static void emitQuad(int_t face, const FaceKey &key,
 	const tess_coord_t u1 = (atlasU + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
 	const tess_coord_t v1 = (atlasV + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
 
-	// See kDsiGreedySeamOverlap. Grass only, on request: the cracks were
-	// reported on grass, and on a placed block (dirt, planks, a house wall)
-	// the overlap shows as the face sticking out past its block. Atlas tile
-	// 0 is the grass top, 3 the grass side (the only grass textures this
-	// greedy path ever sees: Fast graphics, Better Grass off).
-	const tess_coord_t overlap = (key.texture == 0 || key.texture == 3) ? kDsiGreedySeamOverlap : (tess_coord_t)0.0f;
+	// See kDsiGreedySeamOverlap: grass top faces only, and only towards the
+	// neighbouring grass tops (edgeOverlap, worked out by the caller), so
+	// nothing sticks out at a terrain edge.
 	tess_coord_t fx = (tess_coord_t)x;
 	tess_coord_t fy = (tess_coord_t)y;
 	tess_coord_t fz = (tess_coord_t)z;
-	tess_coord_t fw = (tess_coord_t)width + overlap * 2.0f;
-	tess_coord_t fh = (tess_coord_t)height + overlap * 2.0f;
-	// width/height are X/Z (faces 0-1), X/Y (2-3) or Z/Y (4-5); the remaining
-	// axis is the face's plane and stays put.
-	if (face <= 1)
+	tess_coord_t fw = (tess_coord_t)width;
+	tess_coord_t fh = (tess_coord_t)height;
+	if (edgeOverlap != nullptr && face == 1)
 	{
-		fx -= overlap;
-		fz -= overlap;
-	}
-	else if (face <= 3)
-	{
-		fx -= overlap;
-		fy -= overlap;
-	}
-	else
-	{
-		fz -= overlap;
-		fy -= overlap;
+		fx -= edgeOverlap[0];
+		fw += edgeOverlap[0] + edgeOverlap[1];
+		fz -= edgeOverlap[2];
+		fh += edgeOverlap[2] + edgeOverlap[3];
 	}
 	// Tessellator.h's addAxisAlignedFaceWithUVFast() guard now also admits
 	// DSI_PLATFORM. Verified bit-for-bit against the manual per-vertex
@@ -484,7 +472,37 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 
 				int_t x, y, z;
 				faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
-				emitQuad(face, mask[first], x, y, z, width, height, tiled);
+				// Seam overlap, on request: grass top faces only (atlas tile 0),
+				// pushed out only on an edge where the next cell over is also
+				// a visible grass top -- inside this slice's mask, or read
+				// from the chunk cache across the section border.
+				tess_coord_t edgeOverlap[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+				const bool grassTop = face == 1 && !tiled && mask[first].texture == 0;
+				if (grassTop)
+				{
+					auto grassTopAt = [&](int_t uu, int_t vv) -> bool
+					{
+						if (uu >= 0 && uu < uCount && vv >= 0 && vv < vCount)
+						{
+							const FaceKey &k = mask[vv * 16 + uu];
+							return k.valid && k.texture == 0;
+						}
+						int_t nx, ny, nz;
+						faceCellCoordinates(face, slice, uu, vv, x0, y0, z0, nx, ny, nz);
+						if (!cc.hasResidentChunkAtBlock(nx, nz))
+							return false;
+						return cc.getBlockId(nx, ny, nz) == Block::grass->blockID && !isOpaque(cc, nx, ny + 1, nz);
+					};
+					for (int_t dv = 0; dv < height && edgeOverlap[0] == 0.0f; ++dv)
+						if (grassTopAt(u - 1, v + dv)) edgeOverlap[0] = kDsiGreedySeamOverlap;
+					for (int_t dv = 0; dv < height && edgeOverlap[1] == 0.0f; ++dv)
+						if (grassTopAt(u + width, v + dv)) edgeOverlap[1] = kDsiGreedySeamOverlap;
+					for (int_t du = 0; du < width && edgeOverlap[2] == 0.0f; ++du)
+						if (grassTopAt(u + du, v - 1)) edgeOverlap[2] = kDsiGreedySeamOverlap;
+					for (int_t du = 0; du < width && edgeOverlap[3] == 0.0f; ++du)
+						if (grassTopAt(u + du, v + height)) edgeOverlap[3] = kDsiGreedySeamOverlap;
+				}
+				emitQuad(face, mask[first], x, y, z, width, height, tiled, grassTop ? edgeOverlap : nullptr);
 				emittedAny = true;
 			}
 		}

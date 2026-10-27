@@ -23,9 +23,12 @@
 #include <string>
 #include <vector>
 
-// Output sample rate: effects at 16 kHz, music and records at 22 kHz.
-constexpr int DSI_SOUND_RATE_EFFECT = 16000;
-constexpr int DSI_SOUND_RATE_MUSIC = 22050;
+// Output sample rate, kept low on request so the converted files stay small
+// (4-bit ADPCM: 5.5KB per second of effect, 8KB per second of music):
+// effects at 11 kHz, music and records at 16 kHz. Files already converted at
+// another rate keep working -- the rate is read from each file.
+constexpr int DSI_SOUND_RATE_EFFECT = 11025;
+constexpr int DSI_SOUND_RATE_MUSIC = 16000;
 
 // Converted-file path for a sound URL as the resource loader registers it
 // (a loose "sd:/.../resources/<rel>.ogg" path or a "pak://resources/<rel>.ogg"

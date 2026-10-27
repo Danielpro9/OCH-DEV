@@ -16,7 +16,7 @@
 //     samples, with distance volume, a left/right pan from where the player
 //     looks, and the game's pitch as the playback rate;
 //   * music and jukebox records: one stream on channel 15, read from the SD
-//     card a block at a time, decoded to PCM16 into a ~1.5s looping ring
+//     card a block at a time, decoded to PCM16 into a ~2s looping ring
 //     buffer that dsiAudioFrame() keeps ahead of the play position;
 //   * a sound with no converted file yet is queued and converted in the
 //     background, a small slice per frame, and plays from its next use on.
@@ -221,7 +221,7 @@ float panFor(float x, float z)
 
 // ---- music / record stream --------------------------------------------------
 
-constexpr int kRingSamples = 32768; // ~1.5s at 22 kHz, 64KB
+constexpr int kRingSamples = 32768; // ~2s at 16 kHz, 64KB
 // How far ahead of the play position the ring is kept full; the rest of the
 // ring is what protects the part being played from being overwritten.
 constexpr int kRefillLead = kRingSamples - 4096;
