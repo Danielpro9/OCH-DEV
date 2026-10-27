@@ -1511,6 +1511,12 @@ bool dsiGetTextureRgba(int name, const std::uint8_t** rgba, int* width, int* hei
 	return true;
 }
 
+// See dsi/DsiEarlyInit.h.
+int dsiGetTexture2DState()
+{
+	return g_texture2DEnabled;
+}
+
 // See DsiCapturedMeshRepack.h's own comment for who this is for and why.
 int dsiGetBoundTexture()
 {

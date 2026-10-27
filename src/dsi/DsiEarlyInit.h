@@ -272,6 +272,10 @@ void dsiCommitRenderEngineState();
 // re-uploaded or deleted.
 bool dsiGetTextureRgba(int name, const std::uint8_t** rgba, int* width, int* height);
 
+// RenderAPI_DSI.cpp's Texture2D enable state as last set by renderEnable()/
+// renderDisable(): 1 on, 0 off, -1 never set. Diagnostic use (RenderLiving).
+int dsiGetTexture2DState();
+
 // The interpolated eye position the opaque terrain pass is drawn from,
 // published by RenderTerrainAPI_DSI.cpp's renderTerrainSetViewerPosition()
 // (RenderGlobal::renderSortedRenderers() calls it before submitting any

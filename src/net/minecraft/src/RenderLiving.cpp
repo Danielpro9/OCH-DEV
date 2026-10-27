@@ -7,6 +7,14 @@
 #include "Tessellator.h"
 #include "FontRenderer.h"
 #include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include <algorithm>
+#include <vector>
+#include "dsi/DsiEarlyInit.h"
+#include "dsi/minecraft/DsiCapturedMeshRepack.h"
+#include "platform/Log.h"
+#include "platform/RenderAPI.h"
+#endif
 #if PLATFORM_OPTIFINE_RANDOM_MOBS
 #include "RandomMobs.h"
 #endif
@@ -275,7 +283,30 @@ void RenderLiving::renderModel(EntityLiving* entityliving, float f, float f1, fl
 #else
     const std::string &renderTexture = baseTexture;
 #endif
-    loadDownloadableImageTexture(entityliving->skinUrl, renderTexture);
+    const bool bound = loadDownloadableImageTexture(entityliving->skinUrl, renderTexture);
+#if PLATFORM_DSI
+    // Diagnostic: real-hardware report of mobs (pigs, sheep) drawn solid
+    // white, some for good, with their textures loaded and no "not resident"
+    // line from RenderAPI_DSI.cpp's draw-time check. A white model is one
+    // drawn without a texture, so record, once per texture name, any mob
+    // drawn with no skin bound, texturing off, or a bound name that holds
+    // no uploaded texture -- the next log says which of the three it is.
+    {
+        static std::vector<std::string> s_reported;
+        const int boundId = dsiGetBoundTexture();
+        const int tex2d = dsiGetTexture2DState();
+        const bool resident = boundId > 0 && renderTextureIsValid(boundId);
+        if ((!bound || tex2d == 0 || !resident) && s_reported.size() < 16 &&
+            std::find(s_reported.begin(), s_reported.end(), renderTexture) == s_reported.end())
+        {
+            s_reported.push_back(renderTexture);
+            MC_LOG_WARN("dsi", "mob '%s' drawn with skinBound=%d texture2D=%d boundId=%d resident=%d\n",
+                renderTexture.c_str(), bound ? 1 : 0, tex2d, boundId, resident ? 1 : 0);
+        }
+    }
+#else
+    (void)bound;
+#endif
     mainModel->render(entityliving, f, f1, f2, f3, f4, f5);
 }
 
