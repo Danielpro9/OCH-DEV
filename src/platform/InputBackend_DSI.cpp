@@ -33,8 +33,9 @@
 //                     ContainerSlotNavigator.cpp
 //   A                 jump         (keyBindJump)
 //   X                 inventory    (keyBindInventory)
-//   Y                 F3 debug overlay (see dsiPushGameplayKeyEvents()'s own
-//                     comment on why Y doesn't go to chat instead)
+//   SELECT            F3 debug overlay (see dsiPushGameplayKeyEvents()'s own
+//                     comment)
+//   Y                 nothing in gameplay for now (kept free on request)
 //   B + D-pad Left/Right   step the hotbar selection
 //   B + D-pad Up           chat (keyBindChat's default key T) -- now that
 //                     multiplayer is live (see NetworkManager.h's own
@@ -220,7 +221,7 @@ std::uint32_t mapTextButtons(std::uint32_t bits)
 	// (caps), and enter (submit) were simply unreachable from DSi's virtual
 	// keyboard before this, found while wiring up R's clear action above.
 	// Free to use during text input: dsiPushGameplayKeyEvents() already
-	// stops synthesizing its own X=inventory/Y=F3/START=pause events while
+	// stops synthesizing its own X=inventory/SELECT=F3/START=pause events while
 	// platformTextInputExclusive() is set, the same guard that made A/B
 	// stop double-firing into gameplay (see that function's own comment).
 	if (bits & KEY_X)     value |= PLATFORM_TEXT_SPACE;
@@ -450,14 +451,11 @@ void dsiPushGameplayKeyEvents(bool inMenu)
 		// when one is, so this needs no DSi-specific menu handling at all.
 		if (changed & KEY_START)
 			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_ESCAPE, (held & KEY_START) != 0);
-		// Y: mapped to F3 (toggles Minecraft.cpp's showDebugInfo overlay) rather
-		// than back to chat now that multiplayer is live -- B+Up (below) is the
-		// dedicated chat chord instead, the same reasoning that put hotbar
-		// stepping on a B chord rather than its own button: there is no spare
-		// single button left, and chat is not needed often enough to deserve
-		// one of the few there are.
-		if (changed & KEY_Y)
-			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_F3, (held & KEY_Y) != 0);
+		// SELECT: F3 (toggles Minecraft.cpp's showDebugInfo overlay). It used to
+		// be Y; moved on request so Y is left free for a gameplay action to be
+		// decided later. Chat stays on the B+Up chord below.
+		if (changed & KEY_SELECT)
+			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_F3, (held & KEY_SELECT) != 0);
 
 		// B + Left/Right: step the hotbar selection, the same mouse-wheel path
 		// a real scroll wheel drives (Minecraft.cpp's
