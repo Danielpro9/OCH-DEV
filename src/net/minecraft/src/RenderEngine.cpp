@@ -553,7 +553,16 @@ std::unique_ptr<BufferedImage> dsiDownscaleAtlasHalf(std::unique_ptr<BufferedIma
 				dst[out + 1] = 0;
 				dst[out + 2] = 0;
 			}
-			dst[out + 3] = static_cast<unsigned char>(a / 4u);
+			// Rounded, not truncated. Every upload path turns alpha into one
+			// bit at >= 128 (RenderAPI_DSI.cpp), and a 2x2 block with exactly
+			// two opaque texels sums to 510: truncating gave 127, i.e.
+			// transparent. That is precisely a torch stick or a lever handle --
+			// 2 texels wide at columns 7-8 of the tile, so each half lands in a
+			// different 2x2 block with one transparent neighbour -- which is why
+			// torches and lever handles never rendered at all on this platform.
+			// Rounding makes "half covered" opaque; blocks that were already
+			// more or less than half covered come out exactly as before.
+			dst[out + 3] = static_cast<unsigned char>((a + 2u) / 4u);
 		}
 	}
 
