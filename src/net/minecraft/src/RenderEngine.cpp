@@ -676,8 +676,16 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 		// request is 32KB -- comfortably inside the ~126KB that was free --
 		// so it uploads at full colour and alpha fidelity, just softer, the
 		// same trade terrain.png already makes.
-		if (normalizedPath == "/terrain.png" || normalizedPath == "/gui/items.png" ||
-			dsiIsDownscalableGuiBackground(normalizedPath) || dsiIsDownscalableWorldTexture(normalizedPath))
+		bool halveThisImage = normalizedPath == "/terrain.png" || normalizedPath == "/gui/items.png" ||
+			dsiIsDownscalableGuiBackground(normalizedPath) || dsiIsDownscalableWorldTexture(normalizedPath);
+#if DSI_TERRAIN_FULL_RES
+		// See DSI_TERRAIN_FULL_RES (DsiWorldTuning.h): real 16x16 tiles when
+		// the VRAM that is resident right now leaves room for 128KB.
+		if (normalizedPath == "/terrain.png" &&
+			dsiTotalTextureVramBytes() <= static_cast<std::size_t>(DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB) * 1024u)
+			halveThisImage = false;
+#endif
+		if (halveThisImage)
 			image = dsiDownscaleAtlasHalf(std::move(image));
 #endif
 #ifdef WII_PLATFORM

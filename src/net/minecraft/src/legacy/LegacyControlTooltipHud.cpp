@@ -12,6 +12,10 @@
 
 #include <algorithm>
 
+#ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiCapturedMeshRepack.h"
+#endif
+
 namespace
 {
 constexpr int_t PROMPT_COUNT = 4;
@@ -114,6 +118,14 @@ struct PromptRow
     RenderCapturedMesh captured;
     bool capturedValid;
     bool valid;
+#ifdef DSI_PLATFORM
+    // dsiRepackCapturedMeshStep()'s resume point for `captured`; stage 2 =
+    // compiled (or nothing to compile). The mesh may only be drawn once it
+    // reaches 2 -- mid-repack its bytes are a mix of float and fixed point.
+    int repackStage = 2;
+    int repackCursor = 0;
+    int repackRetries = 0;
+#endif
 
     PromptRow() : y(0), screenWidth(-1), screenHeight(-1), fontOwner(nullptr),
                   fontRevision(0), capturedValid(false), valid(false)
@@ -201,6 +213,11 @@ bool captureRow(FontRenderer *font, PromptRow &row)
     font->beginTextBatch();
     emitRow(font, row);
     row.capturedValid = font->captureTextBatch(row.captured);
+#ifdef DSI_PLATFORM
+    row.repackStage = 0;
+    row.repackCursor = 0;
+    row.repackRetries = 0;
+#endif
     return row.capturedValid;
 #else
     (void)font;
@@ -226,8 +243,23 @@ void drawRow(FontRenderer *font, PromptRow &row)
 #if (PLATFORM_PS2 && PS2_CACHE_LEGACY_HINT_TEXT) || PLATFORM_DSI
     if (!row.capturedValid)
         (void)captureRow(font, row);
+#ifdef DSI_PLATFORM
+    // The ~200 glyph quads of this row were replayed vertex by vertex through
+    // libnds every frame (hudHints ~0.95ms in the logs). Compiled once into
+    // the packed GX command stream instead -- the same repack the HUD caches
+    // and terrain sections get -- and replayed by DMA. Done in small steps on
+    // the frames after the row was built; until then (and if the font texture
+    // is not resident to take texel coordinates from) the row is drawn the
+    // old way.
+    if (row.capturedValid && row.repackStage < 2)
+        (void)dsiRepackCapturedMeshStep(row.captured, static_cast<int>(font->fontTextureName), 256,
+                                        row.repackStage, row.repackCursor, row.repackRetries);
+    if (row.capturedValid && row.repackStage >= 2 && font->drawCapturedText(row.captured))
+        return;
+#else
     if (row.capturedValid && font->drawCapturedText(row.captured))
         return;
+#endif
 #endif
 
     drawRowImmediate(font, row);

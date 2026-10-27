@@ -2199,6 +2199,26 @@ void Minecraft::runTick()
                     McLog::takeCommitStats(commits, commitTotalUs, commitMaxUs);
                     MC_LOG_INFO("dsi", "logcommit n=%u total=%lluus max=%uus\n", commits, commitTotalUs, commitMaxUs);
                 }
+                {
+                    // What is resident in texture VRAM while playing (the
+                    // exit-time dump only shows the menu's share): needed to
+                    // know how much room a full-resolution terrain atlas
+                    // really has. Once per ~10 memtrends -- it walks the
+                    // texture map -- and again whenever the total changes
+                    // by 32KB or more.
+                    static unsigned residentDumpCountdown = 0;
+                    static unsigned lastDumpKb = 0;
+                    const unsigned vramKb = (unsigned)(dsiTotalTextureVramBytes() / 1024u);
+                    const unsigned deltaKb = vramKb > lastDumpKb ? vramKb - lastDumpKb : lastDumpKb - vramKb;
+                    if (residentDumpCountdown == 0 || deltaKb >= 32u)
+                    {
+                        residentDumpCountdown = 10;
+                        lastDumpKb = vramKb;
+                        renderEngine->dsiLogResidentTextures("in game");
+                    }
+                    else
+                        --residentDumpCountdown;
+                }
 
                 // ClientPlatformPolicy_DSI.cpp's releaseWorldExitAssets() already
                 // proved /mob/*.png (~40 distinct skins vanilla can load across a

@@ -1,6 +1,7 @@
 #include "NoiseGeneratorPerlin.h"
 
 #include "MathHelper.h"
+#include "platform/PlatformCompat.h"
 
 #if PLATFORM_FLOAT_TERRAIN_NOISE
 #include <cstdint>
@@ -163,7 +164,12 @@ perlin_real_t NoiseGeneratorPerlin::generateNoise(perlin_real_t d, perlin_real_t
             lerp(d6, grad(permutations[i2+1],fx,fy-1.0f,fz-1.0f), grad(permutations[l2+1],fx-1.0f,fy-1.0f,fz-1.0f))));
 }
 
-void NoiseGeneratorPerlin::getCanSpawnHere(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
+// DSi: the lattice-noise loop the terrain heightmap's octaves run through
+// (the BaseTerrain stage was the 27ms step), a few KB of code whose floating-point helper calls would otherwise
+// compete with it for the 8KB instruction cache. PLATFORM_FAST_CODE is
+// ITCM_CODE there and nothing elsewhere; a size that does not fit is a
+// link error, not a runtime fault.
+PLATFORM_FAST_CODE void NoiseGeneratorPerlin::getCanSpawnHere(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
                                       int_t i, int_t j, int_t k,
                                       perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, perlin_real_t d6)
 {

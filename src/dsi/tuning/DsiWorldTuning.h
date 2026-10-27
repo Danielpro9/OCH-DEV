@@ -1557,6 +1557,19 @@
 // stutter) against 5.1ms of slack used per frame; 2ms more margin per call
 // costs a little build throughput and buys back those missed vblanks.
 #define DSI_VBLANK_SLACK_GUARD_US                 7000
+
+// Terrain atlas at its real 16x16 tiles (256x256 RGBA = 128KB) instead of the
+// 8x8 halving (128x128 = 32KB). OFF: the halving exists because a log showed
+// 459-535KB of the 512KB resident when textures failed to upload, and mid-
+// session loads (mob skins, inventory) have to keep fitting in what is left
+// -- +96KB on top of the ~360KB measured in game leaves ~56KB. Turn on only
+// after the "in game" resident-texture dump in debug.log shows the real
+// headroom. Even when on, the full size is only used if no more than
+// DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB are resident when terrain.png loads
+// (it loads on world entry, after the menu textures are released); otherwise
+// it falls back to the halving instead of failing the upload.
+#define DSI_TERRAIN_FULL_RES                      0
+#define DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB      200
 #define DSI_VBLANK_SLACK_MAX_CALLS                4
 
 // 30 FPS frame pacing (dsiPaceFrameBeforeFlush(), DsiVBlankSlack.cpp): a frame
