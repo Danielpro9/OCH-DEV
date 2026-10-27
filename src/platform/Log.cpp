@@ -8,6 +8,10 @@
 extern "C" void wiiPlatformLogWrite(const char* line);
 #endif
 
+#ifdef DSI_PLATFORM
+#include <nds.h>
+#endif
+
 namespace
 {
 const char* levelName(McLog::Level level)
@@ -70,11 +74,18 @@ int g_sinceCommit = 0;
 // Closing and reopening in append mode commits the directory entry. It is not
 // free, so it is amortised over MC_LOG_COMMIT_EVERY lines, and forced for the
 // errors and warnings that matter most.
+unsigned g_commitCount = 0;
+unsigned long long g_commitTotalUs = 0;
+unsigned g_commitMaxUs = 0;
+
 void commitFile()
 {
     if (!g_logFile || !g_logPath[0])
         return;
 
+#ifdef DSI_PLATFORM
+    const unsigned long long startTicks = systemCounterGetTicks();
+#endif
     std::fflush(g_logFile);
     std::fclose(g_logFile);
     g_sinceCommit = 0;
@@ -82,6 +93,13 @@ void commitFile()
     g_logFile = std::fopen(g_logPath, "a");
     if (g_logFile)
         std::setvbuf(g_logFile, g_fileBuffer, _IOFBF, sizeof(g_fileBuffer));
+#ifdef DSI_PLATFORM
+    const unsigned long long us = ((systemCounterGetTicks() - startTicks) * 1000000ULL) / (BUS_CLOCK / 64);
+    ++g_commitCount;
+    g_commitTotalUs += us;
+    if (us > g_commitMaxUs)
+        g_commitMaxUs = static_cast<unsigned>(us);
+#endif
 }
 
 bool isHighFrequencyTrace(McLog::Level level, const char* category)
@@ -126,6 +144,22 @@ void writeFile(const char* line, McLog::Level level, const char* category)
     if (++g_sinceCommit >= MC_LOG_COMMIT_EVERY)
         commitFile();
 }
+#endif
+}
+
+void McLog::takeCommitStats(unsigned& count, unsigned long long& totalUs, unsigned& maxUs)
+{
+#if MC_LOG_LEVEL > 0
+    count = g_commitCount;
+    totalUs = g_commitTotalUs;
+    maxUs = g_commitMaxUs;
+    g_commitCount = 0;
+    g_commitTotalUs = 0;
+    g_commitMaxUs = 0;
+#else
+    count = 0;
+    totalUs = 0;
+    maxUs = 0;
 #endif
 }
 

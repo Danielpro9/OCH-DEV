@@ -102,6 +102,13 @@ void flush();
 void setSyncWrites(bool enabled);
 bool syncWrites();
 
+// How much time the file sink's commits (close + reopen, see Log.cpp) have
+// cost since the last call, and how many of them there were. DSi only: a
+// commit lands inside whatever operation happened to write the line that
+// crossed the threshold, so its cost shows up as a random spike in
+// generation steps, saves and ticks -- this says how large it is.
+void takeCommitStats(unsigned& count, unsigned long long& totalUs, unsigned& maxUs);
+
 // Closes the file sink and clears the early buffer. Kept mainly for tests or a
 // future soft-restart path; normal console startup does not need to call it.
 void resetPlatformLog();

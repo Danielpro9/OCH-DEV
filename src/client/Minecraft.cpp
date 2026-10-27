@@ -2189,6 +2189,16 @@ void Minecraft::runTick()
                     static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())),
                     (int)dsiSecLoaded, (int)dsiSecSkipped, (int)dsiSecClipped, (int)dsiSecOccluded, (int)dsiSecSubmitted,
                     (unsigned)(dsiDiagMallinfoUs - dsiDiagStartUs), (unsigned)(dsiDiagEndUs - dsiDiagMallinfoUs));
+                {
+                    // What the debug.log's own SD commits (close + reopen every
+                    // MC_LOG_COMMIT_EVERY lines) cost since the last memtrend:
+                    // they land inside whatever operation wrote the line that
+                    // crossed the threshold.
+                    unsigned commits = 0, commitMaxUs = 0;
+                    unsigned long long commitTotalUs = 0;
+                    McLog::takeCommitStats(commits, commitTotalUs, commitMaxUs);
+                    MC_LOG_INFO("dsi", "logcommit n=%u total=%lluus max=%uus\n", commits, commitTotalUs, commitMaxUs);
+                }
 
                 // ClientPlatformPolicy_DSI.cpp's releaseWorldExitAssets() already
                 // proved /mob/*.png (~40 distinct skins vanilla can load across a
