@@ -860,7 +860,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						continue;
 #endif
 
-					if (dsiCullDecorationByFog)
+					if (DSI_DECORATION_DISTANCE_CULL && dsiCullDecorationByFog)
 					{
 						const int_t renderType = block->getRenderType();
 						if (renderType == 1 || renderType == 6)

@@ -263,6 +263,15 @@
 // state) -- a fixed ratio of the same PLATFORM_VISIBLE_CHUNK_RADIUS*16 base
 // distance is close enough for a geometry-thinning heuristic, not a visual
 // correctness requirement the way the fog table itself is.
+// Per-block decoration cull (tall grass, flowers, saplings, crops beyond
+// DSI_DECORATIVE_CULL_DISTANCE_SQ are left out of a section's mesh): off on
+// request. The distance is measured once, when the section is built, so
+// walking towards it showed nothing until that section happened to be
+// rebuilt -- tall grass "appearing out of nowhere" a few blocks away, worst
+// when moving fast. The far-section greedy LOD that shares the same
+// distance stays as it is.
+#define DSI_DECORATION_DISTANCE_CULL              0
+
 #undef  DSI_DECORATIVE_CULL_DISTANCE_SQ
 #define DSI_DECORATIVE_CULL_DISTANCE_SQ ((PLATFORM_VISIBLE_CHUNK_RADIUS * 16.0f * 0.55f) * (PLATFORM_VISIBLE_CHUNK_RADIUS * 16.0f * 0.55f))
 
