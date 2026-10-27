@@ -340,9 +340,15 @@ void RegionFile::setOffset(int_t x, int_t z, int_t value)
 void RegionFile::setTimestamp(int_t x, int_t z, int_t value)
 {
     timestamps[x + z * 32] = value;
+#if PLATFORM_DSI
+    // See timestampsDirty (RegionFile.h): one 4-byte write here was a seek
+    // plus a read-modify-write of a whole SD sector on every chunk save.
+    timestampsDirty = true;
+#else
     dataFile.clear();
     dataFile.seekp(4096 + (x + z * 32) * 4);
     writeInt32BE(dataFile, value);
+#endif
 }
 
 bool RegionFile::hasChunk(int_t x, int_t z)
@@ -736,12 +742,19 @@ void RegionFile::writeCompressedSectorsLocked(int_t x, int_t z, const byte_t *co
             {
                 // Grow the file.  Keep sectorOwner exactly in sync with
                 // sectorFree so later ownership checks remain reliable.
+                runStart = (int_t)sectorFree.size();
+#if !PLATFORM_DSI
+                // DSi skips the zero fill: writeSector() below writes the
+                // whole padded run at exactly the old end of the file, which
+                // extends it by the same sectors in one write instead of two.
                 dataFile.clear();
                 dataFile.seekp(0, std::ios::end);
-                runStart = (int_t)sectorFree.size();
+#endif
                 for (int_t i = 0; i < sectorNeeded; i++)
                 {
+#if !PLATFORM_DSI
                     dataFile.write((char*)emptySector, 4096);
+#endif
                     sectorFree.push_back(false);
                     sectorOwner.push_back(entryIndex);
                 }
@@ -814,9 +827,32 @@ void RegionFile::writeSector(int_t sectorNum, const byte_t *data, int_t length)
 {
     dataFile.clear();
     dataFile.seekp(static_cast<long_t>(JavaArithmetic::intMul(sectorNum, 4096)));
+#if PLATFORM_DSI
+    // One write of whole 4 KiB sectors -- the 5-byte chunk header, the data
+    // and the zero padding to the end of the last sector -- instead of three
+    // writes ending mid-sector. Real-hardware logs 54293f98/83c6c902: "anvil
+    // save write" took 320-420ms for 1.7-3KB of compressed chunk. A write
+    // that covers whole card sectors needs no read-modify-write of a
+    // partially written one, and growing the file this way allocates its
+    // clusters once (the grow path no longer zero-fills first). The padding
+    // is what the zero fill used to leave there, so the file is identical.
+    // Same sector count writeCompressedSectorsLocked() allocated (its
+    // formula, including the extra sector when length + 5 is an exact
+    // multiple of 4096), so a grown file ends exactly where sectorFree says.
+    const std::size_t total = ((static_cast<std::size_t>(length) + 5u) / 4096u + 1u) * 4096u;
+    sectorScratch.assign(total, 0);
+    sectorScratch[0] = static_cast<byte_t>(((length + 1) >> 24) & 0xff);
+    sectorScratch[1] = static_cast<byte_t>(((length + 1) >> 16) & 0xff);
+    sectorScratch[2] = static_cast<byte_t>(((length + 1) >> 8) & 0xff);
+    sectorScratch[3] = static_cast<byte_t>((length + 1) & 0xff);
+    sectorScratch[4] = 2; // version 2 = zlib deflate
+    std::memcpy(sectorScratch.data() + 5, data, static_cast<std::size_t>(length));
+    dataFile.write(reinterpret_cast<const char *>(sectorScratch.data()), static_cast<std::streamsize>(total));
+#else
     writeInt32BE(dataFile, length + 1);
     writeByte(dataFile, 2); // version 2 = zlib deflate
     dataFile.write((char*)data, length);
+#endif
 }
 
 void RegionFile::close()
@@ -851,6 +887,24 @@ void RegionFile::close()
 #else
     if (dataFile.is_open())
     {
+#if PLATFORM_DSI
+        // See timestampsDirty (RegionFile.h): the deferred timestamp table.
+        if (!readOnly && timestampsDirty)
+        {
+            byte_t table[4096];
+            for (int_t i = 0; i < 1024; ++i)
+            {
+                table[i * 4 + 0] = static_cast<byte_t>((timestamps[i] >> 24) & 0xff);
+                table[i * 4 + 1] = static_cast<byte_t>((timestamps[i] >> 16) & 0xff);
+                table[i * 4 + 2] = static_cast<byte_t>((timestamps[i] >> 8) & 0xff);
+                table[i * 4 + 3] = static_cast<byte_t>(timestamps[i] & 0xff);
+            }
+            dataFile.clear();
+            dataFile.seekp(4096);
+            dataFile.write(reinterpret_cast<const char *>(table), 4096);
+            timestampsDirty = false;
+        }
+#endif
         if (!readOnly)
             dataFile.flush();
         dataFile.close();

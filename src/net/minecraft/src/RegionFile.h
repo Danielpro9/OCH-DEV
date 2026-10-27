@@ -117,6 +117,15 @@ private:
     // (regions the player only read while passing through).
     bool dirty = false;
     bool readOnly = false;
+#if PLATFORM_DSI
+    // DSi: a chunk's sectors go out as one sector-aligned write (header,
+    // data and zero padding together) staged here -- see writeSector().
+    std::vector<byte_t> sectorScratch;
+    // DSi: setTimestamp() only updates timestamps[]; the 4 KiB table is
+    // written once in close(). Nothing reads timestamps back to locate a
+    // chunk, so a stale on-disk table after a power loss costs nothing.
+    bool timestampsDirty = false;
+#endif
     std::mutex mtx;
 #if PLATFORM_REGION_WHOLE_FILE_BUFFER
     // close() flushes the buffer to storage; guard against the double flush from
