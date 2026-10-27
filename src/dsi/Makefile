@@ -103,13 +103,17 @@ SOURCES_CPP	:= $(shell find -L $(SOURCEDIRS) -name "*.cpp")
 #   TextureResidencyPolicy_DSI.cpp, PlatformUserSettings_DSI.cpp,
 #   ScreenshotBackend_DSI.cpp, Profiler_DSI.cpp, ClientProfilerBackend_DSI.cpp,
 #   RenderLightingProfile_DSI.cpp, RenderTerrainAPI_DSI.cpp,
-#   audio/SoundManager_DSI.cpp, InputBackend_DSI.cpp,
+#   InputBackend_DSI.cpp,
 #   LegacyControlPromptBackend_DSI.cpp, GameSettingsBackend_DSI.cpp,
 #   ClientPlatformPolicy_DSI.cpp
 #                        -- small platform backends, unused by the bring-up
 #                           smoke test itself but compiled here so they are
 #                           proven against the real toolchain, same reasoning
 #                           as DsiEarlyVideo.cpp.
+#                           (audio/SoundManager_DSI.cpp left this list once
+#                           it became the real sound backend: it needs
+#                           dsi/audio's converter and Tremor, built only by
+#                           Makefile.game.)
 SOURCES_CPP	+= ../platform/Log.cpp \
 		   ../platform/storage/PathUtils.cpp \
 		   ../platform/storage/PosixFileSystem.cpp \
@@ -124,7 +128,6 @@ SOURCES_CPP	+= ../platform/Log.cpp \
 		   ../platform/ClientProfilerBackend_DSI.cpp \
 		   ../platform/RenderLightingProfile_DSI.cpp \
 		   ../platform/RenderTerrainAPI_DSI.cpp \
-		   ../platform/audio/SoundManager_DSI.cpp \
 		   ../platform/InputBackend_DSI.cpp \
 		   ../platform/LegacyControlPromptBackend_DSI.cpp \
 		   ../platform/GameSettingsBackend_DSI.cpp \
