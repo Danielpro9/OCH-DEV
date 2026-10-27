@@ -161,6 +161,24 @@ static void addVertex(Tessellator &t, tess_coord_t x, tess_coord_t y, tess_coord
 // region-repeat to tile a scaled UV span against).
 static const tess_coord_t kDsiGreedyUvGuard = (tess_coord_t)0.01;
 
+// How far each merged quad is pushed out past its own cells, in blocks, along
+// both in-plane axes (never along its normal: the face stays in its plane).
+// Real-hardware report: a hairline of background showing along the outline of
+// every merged area -- grass, stone, mycelium; less visible on the darker
+// Nether blocks. Greedy merging puts T-junctions everywhere: the long edge of
+// a 2- or 4-block quad meets the corners of the 1-block quads next to it in
+// the middle of that edge, and the DS rasterizer rounds the long edge and the
+// short ones to different pixels, leaving uncovered pixels between them.
+// Overlapping the neighbours covers that rounding instead of chasing it. The
+// overlap is drawn coplanar, so the depth test keeps whichever quad was drawn
+// first there and nothing z-fights; UVs are left as they are (the tile
+// stretches by under 4% instead of sampling outside it, so no bleed from the
+// neighbouring atlas tile). At a silhouette the face sticks out by the same
+// amount edge-on, which is not visible at this resolution. 5/128 is exact in
+// the v16 vertex format; about one pixel of cover at 8 blocks away, where the
+// cracks were reported.
+static const tess_coord_t kDsiGreedySeamOverlap = (tess_coord_t)0.0390625f;
+
 static void emitQuad(int_t face, const FaceKey &key,
 	                 int_t x, int_t y, int_t z,
 	                 int_t width, int_t height, bool tiled)
@@ -210,11 +228,28 @@ static void emitQuad(int_t face, const FaceKey &key,
 	const tess_coord_t u1 = (atlasU + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
 	const tess_coord_t v1 = (atlasV + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
 
-	const tess_coord_t fx = (tess_coord_t)x;
-	const tess_coord_t fy = (tess_coord_t)y;
-	const tess_coord_t fz = (tess_coord_t)z;
-	const tess_coord_t fw = (tess_coord_t)width;
-	const tess_coord_t fh = (tess_coord_t)height;
+	tess_coord_t fx = (tess_coord_t)x;
+	tess_coord_t fy = (tess_coord_t)y;
+	tess_coord_t fz = (tess_coord_t)z;
+	tess_coord_t fw = (tess_coord_t)width + kDsiGreedySeamOverlap * 2.0f;
+	tess_coord_t fh = (tess_coord_t)height + kDsiGreedySeamOverlap * 2.0f;
+	// See kDsiGreedySeamOverlap. width/height are X/Z (faces 0-1), X/Y (2-3)
+	// or Z/Y (4-5); the remaining axis is the face's plane and stays put.
+	if (face <= 1)
+	{
+		fx -= kDsiGreedySeamOverlap;
+		fz -= kDsiGreedySeamOverlap;
+	}
+	else if (face <= 3)
+	{
+		fx -= kDsiGreedySeamOverlap;
+		fy -= kDsiGreedySeamOverlap;
+	}
+	else
+	{
+		fz -= kDsiGreedySeamOverlap;
+		fy -= kDsiGreedySeamOverlap;
+	}
 	// Tessellator.h's addAxisAlignedFaceWithUVFast() guard now also admits
 	// DSI_PLATFORM. Verified bit-for-bit against the manual per-vertex
 	// switch this replaced (all 6 faces, including the U-mirroring on faces
