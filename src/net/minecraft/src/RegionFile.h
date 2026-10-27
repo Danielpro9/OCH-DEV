@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 #include <fstream>
 #include <mutex>
@@ -125,6 +126,15 @@ private:
     // written once in close(). Nothing reads timestamps back to locate a
     // chunk, so a stale on-disk table after a power loss costs nothing.
     bool timestampsDirty = false;
+    // DSi: setOffset() updates offsets[] only; the 4 KiB offset table goes to
+    // disk in one write every kDsiHeaderFlushEvery chunk saves and in close()
+    // (flushHeaderLocked()). Sectors a rewritten chunk gave up stay reserved
+    // in pendingFreeSectors (sector, owner) until that flush, so the on-disk
+    // header always points at intact data: a power loss before the flush
+    // loses only the newest saves, never corrupts a chunk.
+    int pendingHeaderUpdates = 0;
+    std::vector<std::pair<int_t, int_t>> pendingFreeSectors;
+    void flushHeaderLocked();
 #endif
     std::mutex mtx;
 #if PLATFORM_REGION_WHOLE_FILE_BUFFER

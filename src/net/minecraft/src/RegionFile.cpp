@@ -13,6 +13,9 @@
 #if PLATFORM_REGION_WHOLE_FILE_BUFFER
 #include "platform/Storage.h"
 #endif
+#if PLATFORM_DSI
+#include "java/System.h"
+#endif
 
 const byte_t RegionFile::emptySector[4096] = {};
 
@@ -332,10 +335,54 @@ int_t RegionFile::getOffset(int_t x, int_t z)
 void RegionFile::setOffset(int_t x, int_t z, int_t value)
 {
     offsets[x + z * 32] = value;
+#if PLATFORM_DSI
+    // See pendingHeaderUpdates (RegionFile.h): deferred to flushHeaderLocked().
+    ++pendingHeaderUpdates;
+#else
     dataFile.clear();
     dataFile.seekp((x + z * 32) * 4);
     writeInt32BE(dataFile, value);
+#endif
 }
+
+#if PLATFORM_DSI
+// Real-hardware logs 54293f98/83c6c902/ab9a0d9c: "anvil save write" stayed at
+// 320-560ms per chunk even after the data went out as one sector-aligned
+// write. Each save still touched the card in separate places -- the chunk's
+// sectors, then sector 0 of the region file for its 4-byte offset entry --
+// and an SD card pays its worst latency for small scattered writes. The
+// offset table is now written whole, once per kDsiHeaderFlushEvery saves.
+void RegionFile::flushHeaderLocked()
+{
+    if (pendingHeaderUpdates == 0 && pendingFreeSectors.empty())
+        return;
+    byte_t table[4096];
+    for (int_t i = 0; i < 1024; ++i)
+    {
+        table[i * 4 + 0] = static_cast<byte_t>((offsets[i] >> 24) & 0xff);
+        table[i * 4 + 1] = static_cast<byte_t>((offsets[i] >> 16) & 0xff);
+        table[i * 4 + 2] = static_cast<byte_t>((offsets[i] >> 8) & 0xff);
+        table[i * 4 + 3] = static_cast<byte_t>(offsets[i] & 0xff);
+    }
+    dataFile.clear();
+    dataFile.seekp(0);
+    dataFile.write(reinterpret_cast<const char *>(table), 4096);
+    if (!dataFile)
+        return; // keep the old sectors reserved; retried on the next flush
+    // The header on disk now points at the new runs: the old ones may be reused.
+    for (const std::pair<int_t, int_t> &entry : pendingFreeSectors)
+    {
+        const int_t sector = entry.first;
+        if (sector >= 2 && sector < (int_t)sectorOwner.size() && sectorOwner[sector] == entry.second)
+        {
+            sectorOwner[sector] = -1;
+            sectorFree[sector] = true;
+        }
+    }
+    pendingFreeSectors.clear();
+    pendingHeaderUpdates = 0;
+}
+#endif
 
 void RegionFile::setTimestamp(int_t x, int_t z, int_t value)
 {
@@ -707,6 +754,10 @@ void RegionFile::writeCompressedSectorsLocked(int_t x, int_t z, const byte_t *co
             entryValid[entryIndex] = false;
         }
 
+#if PLATFORM_DSI
+        const long_t dsiWriteStartNs = System::nanoTime();
+        bool dsiGrew = false;
+#endif
         if (existingOwned && existingLength == sectorNeeded)
         {
             // Same-size rewrite is safe in place because ownership is proven.
@@ -743,6 +794,9 @@ void RegionFile::writeCompressedSectorsLocked(int_t x, int_t z, const byte_t *co
                 // Grow the file.  Keep sectorOwner exactly in sync with
                 // sectorFree so later ownership checks remain reliable.
                 runStart = (int_t)sectorFree.size();
+#if PLATFORM_DSI
+                dsiGrew = true;
+#endif
 #if !PLATFORM_DSI
                 // DSi skips the zero fill: writeSector() below writes the
                 // whole padded run at exactly the old end of the file, which
@@ -796,8 +850,18 @@ void RegionFile::writeCompressedSectorsLocked(int_t x, int_t z, const byte_t *co
                     if (s >= 2 && s < (int_t)sectorOwner.size() &&
                         sectorOwner[s] == entryIndex)
                     {
+#if PLATFORM_DSI
+                        // The on-disk header still points here until
+                        // flushHeaderLocked(); keep it reserved until then.
+                        // Owner -2 ("referenced by a header entry") keeps the
+                        // ownership check above from treating it as this
+                        // chunk's current run.
+                        sectorOwner[s] = -2;
+                        pendingFreeSectors.emplace_back(s, -2);
+#else
                         sectorOwner[s] = -1;
                         sectorFree[s] = true;
+#endif
                     }
                 }
             }
@@ -810,6 +874,19 @@ void RegionFile::writeCompressedSectorsLocked(int_t x, int_t z, const byte_t *co
         dirty = true;
 #if PLATFORM_REGION_WHOLE_FILE_BUFFER
         flushed = false;
+#endif
+#if PLATFORM_DSI
+        const long_t dsiDataDoneNs = System::nanoTime();
+        constexpr int kDsiHeaderFlushEvery = 8;
+        const bool dsiFlushHeader = pendingHeaderUpdates >= kDsiHeaderFlushEvery;
+        if (dsiFlushHeader)
+            flushHeaderLocked();
+        const long_t dsiDataUs = (dsiDataDoneNs - dsiWriteStartNs) / 1000;
+        const long_t dsiHeaderUs = (System::nanoTime() - dsiDataDoneNs) / 1000;
+        if (dsiDataUs + dsiHeaderUs >= 20000)
+            MC_LOG_INFO("dsi", "region write %d,%d: data=%lldus (%d sectors%s) header=%lldus%s\n",
+                (int)x, (int)z, (long long)dsiDataUs, (int)sectorNeeded, dsiGrew ? ", grew file" : "",
+                (long long)dsiHeaderUs, dsiFlushHeader ? " (flushed)" : "");
 #endif
         // Do not flush on every chunk write during gameplay. The close()/
         // RegionFileCache::clearCache() path still flushes on save-all/exit, while
@@ -888,6 +965,8 @@ void RegionFile::close()
     if (dataFile.is_open())
     {
 #if PLATFORM_DSI
+        if (!readOnly)
+            flushHeaderLocked();
         // See timestampsDirty (RegionFile.h): the deferred timestamp table.
         if (!readOnly && timestampsDirty)
         {

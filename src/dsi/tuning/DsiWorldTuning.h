@@ -1543,7 +1543,11 @@
 // widen GUARD_US before anything else. 0 disables it entirely.
 #define DSI_VBLANK_SLACK_MESH_BUILD               1
 #define DSI_VBLANK_SLACK_MIN_US                   8000
-#define DSI_VBLANK_SLACK_GUARD_US                 5000
+// 5000 -> 7000: real-hardware log ab9a0d9c averaged 3.1 overruns per 60
+// frames (each one a frame shown for an extra display period, i.e. a visible
+// stutter) against 5.1ms of slack used per frame; 2ms more margin per call
+// costs a little build throughput and buys back those missed vblanks.
+#define DSI_VBLANK_SLACK_GUARD_US                 7000
 #define DSI_VBLANK_SLACK_MAX_CALLS                4
 
 // 30 FPS frame pacing (dsiPaceFrameBeforeFlush(), DsiVBlankSlack.cpp): a frame

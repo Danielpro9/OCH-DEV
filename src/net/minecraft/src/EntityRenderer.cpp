@@ -418,11 +418,46 @@ void EntityRenderer::updateLightmap()
     if (world == nullptr || world->worldProvider == nullptr)
         return;
 
+#if defined(DSI_PLATFORM)
+    // Real-hardware logs (every one since the render phases were split out,
+    // latest ab9a0d9c): "lightmap" costs 5ms of EVERY frame -- 256 entries of
+    // soft-float math on an FPU-less ARM9, about a sixth of a 30 FPS frame,
+    // to produce the same table frame after frame. Its inputs barely move:
+    // daylight drifts with the time of day, and the torch flicker is a
+    // per-tick random walk whose effect on this platform's baked vertex
+    // colours is not visible. So: daylight quantized to 1/64 steps, no
+    // flicker, and the table is rebuilt only when one of its inputs actually
+    // changed -- a few times per in-game hour instead of 30 times a second.
+    const float daylight = static_cast<float>(static_cast<int_t>(world->func_35464_b(1.0f) * 64.0f)) / 64.0f;
+    const float dsiTorchFlicker = 0.0f;
+    {
+        static const void *s_world = nullptr;
+        static const void *s_provider = nullptr;
+        static float s_daylight = -1.0f;
+        static float s_gamma = -1.0f;
+        static bool s_lightning = false;
+        const bool lightning = world->field_27172_i > 0;
+        const float gammaSetting = mc->gameSettings->ofBrightness;
+        if (s_world == world && s_provider == world->worldProvider && s_daylight == daylight &&
+            s_gamma == gammaSetting && s_lightning == lightning)
+            return;
+        s_world = world;
+        s_provider = world->worldProvider;
+        s_daylight = daylight;
+        s_gamma = gammaSetting;
+        s_lightning = lightning;
+    }
+#else
     const float daylight = world->func_35464_b(1.0f);
+#endif
     for (int_t i = 0; i < 256; ++i)
     {
         float sky = world->worldProvider->lightBrightnessTable[i >> 4] * (daylight * 0.95f + 0.05f);
+#if defined(DSI_PLATFORM)
+        float block = world->worldProvider->lightBrightnessTable[i & 15] * (dsiTorchFlicker * 0.1f + 1.5f);
+#else
         float block = world->worldProvider->lightBrightnessTable[i & 15] * (torchFlickerX * 0.1f + 1.5f);
+#endif
         if (world->field_27172_i > 0)
             sky = world->worldProvider->lightBrightnessTable[i >> 4];
 
