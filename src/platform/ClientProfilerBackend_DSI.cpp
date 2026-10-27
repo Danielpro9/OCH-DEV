@@ -58,11 +58,15 @@ void frameEnd(long long frameNs, long long tickNs, long long renderNs,
 	if (g_dsi.frames < 20)
 		return;
 
-	MC_LOG_INFO("dsi.perf", "frames=%d frame=%ld/%ldms tick=%ld/%ldms render=%ld/%ldms\n",
+	// Tenths of a millisecond, to match the renderphase/tickphase lines.
+	const long frameT = (long)(g_dsi.frameNs / g_dsi.frames / 100000LL);
+	const long tickT = (long)(g_dsi.tickNs / g_dsi.frames / 100000LL);
+	const long renderT = (long)(g_dsi.renderNs / g_dsi.frames / 100000LL);
+	MC_LOG_INFO("dsi.perf", "frames=%d frame=%ld.%ld/%ldms tick=%ld.%ld/%ldms render=%ld.%ld/%ldms\n",
 	            g_dsi.frames,
-	            (long)(g_dsi.frameNs / g_dsi.frames / 1000000LL), (long)(g_dsi.maxFrameNs / 1000000LL),
-	            (long)(g_dsi.tickNs / g_dsi.frames / 1000000LL), (long)(g_dsi.maxTickNs / 1000000LL),
-	            (long)(g_dsi.renderNs / g_dsi.frames / 1000000LL), (long)(g_dsi.maxRenderNs / 1000000LL));
+	            frameT / 10, frameT % 10, (long)(g_dsi.maxFrameNs / 1000000LL),
+	            tickT / 10, tickT % 10, (long)(g_dsi.maxTickNs / 1000000LL),
+	            renderT / 10, renderT % 10, (long)(g_dsi.maxRenderNs / 1000000LL));
 
 	g_dsi = DsiWindow{};
 }

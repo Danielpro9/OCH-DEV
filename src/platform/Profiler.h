@@ -53,6 +53,9 @@ enum class PlatformRenderPhase
     MouseOver,
     Lightmap,
     FrameCapSleep,
+    FogColor,   // EntityRenderer::updateFogColor()
+    Camera,     // setupCameraTransform() + ActiveRenderInfo::updateRenderInfo()
+    FogSetup,   // every setupFog() call of the frame, summed
 };
 
 enum class PlatformPopulatePhase

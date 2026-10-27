@@ -31,12 +31,12 @@ namespace
 // than Sky: EntityRenderer.cpp only brackets Sky when renderDistance < 2,
 // which DSi's default of 3 never satisfies, while Frustum's bracket
 // (clipRenderersByFrustrum) is unconditional every frame.
-constexpr int kRenderPhaseSlots = 22; // PlatformRenderPhase's enum count
+constexpr int kRenderPhaseSlots = 25; // PlatformRenderPhase's enum count
 constexpr const char* const kRenderPhaseNames[kRenderPhaseSlots] = {
 	"sky", "frustum", "build", "opaque", "ents", "transl", "hand", "hud",
 	"entDraw", "tileDraw", "hudItems", "hudText", "hudHints", "screen",
 	"setup", "particles", "select", "weather",
-	"frameGen", "mouseOver", "lightmap", "capSleep"
+	"frameGen", "mouseOver", "lightmap", "capSleep", "fogColor", "camera", "fogSetup"
 };
 long long g_renderPhaseSumUs[kRenderPhaseSlots] = {};
 long long g_renderPhaseMaxUs[kRenderPhaseSlots] = {};
@@ -48,14 +48,18 @@ void reportRenderPhasesIfDue()
 		return;
 
 	// 22 phases at up to ~20 chars each; 256 would cut the tail off.
-	char line[520];
+	char line[720];
 	int len = 0;
 	for (int i = 0; i < kRenderPhaseSlots && len < (int)sizeof(line) - 32; ++i)
 	{
 		if (g_renderPhaseSumUs[i] == 0 && g_renderPhaseMaxUs[i] == 0)
 			continue;
-		len += std::snprintf(line + len, sizeof(line) - len, " %s=%ld/%ldms",
-			kRenderPhaseNames[i], (long)(g_renderPhaseSumUs[i] / g_renderFrameCount / 1000LL),
+		// Average in tenths of a millisecond: whole milliseconds truncated every
+		// phase by up to 1ms, so ~20 phases of 0.5ms each summed to 10ms less
+		// than the measured render time (log 0b226e9c: phases 14ms of 21).
+		const long avgTenths = (long)(g_renderPhaseSumUs[i] / g_renderFrameCount / 100LL);
+		len += std::snprintf(line + len, sizeof(line) - len, " %s=%ld.%ld/%ldms",
+			kRenderPhaseNames[i], avgTenths / 10, avgTenths % 10,
 			(long)(g_renderPhaseMaxUs[i] / 1000LL));
 	}
 	MC_LOG_INFO("dsi.perf", "renderphase%s\n", line);
@@ -148,8 +152,9 @@ void reportTickPhasesIfDue()
 	for (int i = 0; i < g_tickPhaseCount && len < (int)sizeof(line) - 40; ++i)
 	{
 		const DsiTickPhase& slot = g_tickPhases[i];
-		len += std::snprintf(line + len, sizeof(line) - len, " %s=%ld/%ldms",
-			slot.name, (long)(slot.sumNs / g_tickCount / 1000000LL), (long)(slot.maxNs / 1000000LL));
+		const long avgTenths = (long)(slot.sumNs / g_tickCount / 100000LL); // tenths of a ms
+		len += std::snprintf(line + len, sizeof(line) - len, " %s=%ld.%ld/%ldms",
+			slot.name, avgTenths / 10, avgTenths % 10, (long)(slot.maxNs / 1000000LL));
 	}
 	MC_LOG_INFO("dsi.perf", "tickphase%s\n", line);
 

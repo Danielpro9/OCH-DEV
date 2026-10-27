@@ -89,6 +89,7 @@ private:
     void renderRainSnow(float partialTicks);
     void updateFogColor(float partialTicks);
     void setupFog(int fogMode, float partialTicks);
+    void setupFogImpl(int fogMode, float partialTicks);
     void updateTorchFlicker();
     void updateLightmap();
     

@@ -1574,8 +1574,16 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
     }
 }
 
+namespace
+{
+// Bumped once per renderWorld(); setupFog() below runs 7-8 times a frame with
+// the same inputs each time (see its cache).
+unsigned s_fogFrameStamp = 0;
+}
+
 void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano)
 {
+    ++s_fogFrameStamp;
     renderEnable(RenderCapability::CullFace);
     renderEnable(RenderCapability::DepthTest);
     
@@ -1672,14 +1680,26 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #endif
         renderViewport(0, 0, mc->displayWidth, mc->displayHeight);
         
+#if PLATFORM_PROFILE_RENDER_PHASES
+        const std::uint32_t cycFogColor = platformProfileRenderPhaseBegin();
+#endif
         updateFogColor(partialTicks);
+#if PLATFORM_PROFILE_RENDER_PHASES
+        platformProfileRenderPhaseEnd(cycFogColor, PlatformRenderPhase::FogColor);
+#endif
 
 
         renderClear(RenderClearMask::Color | RenderClearMask::Depth);  // 16640
         
         renderEnable(RenderCapability::CullFace);
+#if PLATFORM_PROFILE_RENDER_PHASES
+        const std::uint32_t cycCamera = platformProfileRenderPhaseBegin();
+#endif
         setupCameraTransform(partialTicks, eye);
         ActiveRenderInfo::updateRenderInfo(mc->thePlayer, mc->gameSettings->thirdPersonView == 2);
+#if PLATFORM_PROFILE_RENDER_PHASES
+        platformProfileRenderPhaseEnd(cycCamera, PlatformRenderPhase::Camera);
+#endif
 #if PLATFORM_NATIVE_TERRAIN_PIPELINE
         renderTerrainCaptureCamera();
 #endif
@@ -2647,9 +2667,18 @@ void EntityRenderer::updateFogColor(float partialTicks)
 
 void EntityRenderer::setupFog(int fogMode, float partialTicks)
 {
+#if PLATFORM_PROFILE_RENDER_PHASES
+    const std::uint32_t cycFogSetup = platformProfileRenderPhaseBegin();
+    setupFogImpl(fogMode, partialTicks);
+    platformProfileRenderPhaseEnd(cycFogSetup, PlatformRenderPhase::FogSetup);
+#else
+    setupFogImpl(fogMode, partialTicks);
+#endif
+}
+
+void EntityRenderer::setupFogImpl(int fogMode, float partialTicks)
+{
     EntityLiving *entityliving = mc->renderViewEntity;
-    EntityPlayer *player = dynamic_cast<EntityPlayer *>(entityliving);
-    const bool creativeMode = player != nullptr && player->capabilities.isCreativeMode;
 
     Potion::initPotions();
 
@@ -2673,7 +2702,26 @@ void EntityRenderer::setupFog(int fogMode, float partialTicks)
     renderNormal3f(0.0f, -1.0f, 0.0f);
     renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 
-    const int_t viewpointBlockId = ActiveRenderInfo::getBlockIdAtEntityViewpoint(mc->theWorld, entityliving, partialTicks);
+    // Called 7-8 times per frame (sky, terrain, entities, translucent, hand,
+    // ...) with the same camera each time; the viewpoint block costs a
+    // double-precision view projection plus one or two chunk lookups on the
+    // FPU-less ARM9, so it is worked out once per frame. Same for the linear
+    // fog distances below. Everything they read -- the camera, the world,
+    // the potion state, the settings -- is fixed for the whole of one
+    // renderWorld().
+    static unsigned s_viewpointStamp = ~0u;
+    static int_t s_viewpointBlock = 0;
+    int_t viewpointBlockId;
+    if (s_viewpointStamp == s_fogFrameStamp)
+    {
+        viewpointBlockId = s_viewpointBlock;
+    }
+    else
+    {
+        viewpointBlockId = ActiveRenderInfo::getBlockIdAtEntityViewpoint(mc->theWorld, entityliving, partialTicks);
+        s_viewpointBlock = viewpointBlockId;
+        s_viewpointStamp = s_fogFrameStamp;
+    }
     Material *viewpointMaterial = nullptr;
     if (viewpointBlockId > 0 && viewpointBlockId < Block::BLOCK_REGISTRY_SIZE && Block::blocksList[viewpointBlockId] != nullptr)
         viewpointMaterial = Block::blocksList[viewpointBlockId]->blockMaterial;
@@ -2721,7 +2769,32 @@ void EntityRenderer::setupFog(int fogMode, float partialTicks)
     }
     else
     {
+        renderFogi(RenderFogParameter::Mode, RenderFogMode::Linear);
+        if (Config::isFogFancy())
+        {
+            renderFogHint(RenderHintMode::Nicest);
+            renderFogi(RenderFogParameter::DistanceMode, RenderFogMode::EyeRadial);
+        }
+        else
+        {
+            renderFogHint(RenderHintMode::Fastest);
+        }
+
+        float fogStart;
+        float fogEnd;
+        struct FogDistances { unsigned stamp; float start; float end; };
+        static FogDistances s_fogDistances[3] = {{~0u, 0.0f, 0.0f}, {~0u, 0.0f, 0.0f}, {~0u, 0.0f, 0.0f}};
+        FogDistances &cachedFog = s_fogDistances[fogMode < 0 ? 0 : (fogMode == 0 ? 1 : 2)];
+        if (cachedFog.stamp == s_fogFrameStamp)
+        {
+            fogStart = cachedFog.start;
+            fogEnd = cachedFog.end;
+        }
+        else
+        {
         float effectiveFar = farPlaneDistance;
+        EntityPlayer *player = dynamic_cast<EntityPlayer *>(entityliving);
+        const bool creativeMode = player != nullptr && player->capabilities.isCreativeMode;
         if (Config::isDepthFog() && mc->theWorld->worldProvider->getWorldHasNoSky() && !creativeMode)
         {
             const int_t packedBrightness = entityliving->getBrightnessForRender(partialTicks);
@@ -2749,19 +2822,8 @@ void EntityRenderer::setupFog(int fogMode, float partialTicks)
             }
         }
 
-        renderFogi(RenderFogParameter::Mode, RenderFogMode::Linear);
-        if (Config::isFogFancy())
-        {
-            renderFogHint(RenderHintMode::Nicest);
-            renderFogi(RenderFogParameter::DistanceMode, RenderFogMode::EyeRadial);
-        }
-        else
-        {
-            renderFogHint(RenderHintMode::Fastest);
-        }
-
-        float fogStart = fogMode < 0 ? 0.0f : effectiveFar * Config::getFogStart();
-        float fogEnd = fogMode < 0 ? effectiveFar * 0.8f : effectiveFar;
+        fogStart = fogMode < 0 ? 0.0f : effectiveFar * Config::getFogStart();
+        fogEnd = fogMode < 0 ? effectiveFar * 0.8f : effectiveFar;
 
         if (mc->theWorld->worldProvider->func_48218_b((int_t)entityliving->posX, (int_t)entityliving->posZ))
         {
@@ -2801,6 +2863,11 @@ void EntityRenderer::setupFog(int fogMode, float partialTicks)
             fogStart = fogEnd * 0.55f;
         }
 #endif
+
+        cachedFog.start = fogStart;
+        cachedFog.end = fogEnd;
+        cachedFog.stamp = s_fogFrameStamp;
+        }
 
         renderFogf(RenderFogParameter::Start, fogStart);
         renderFogf(RenderFogParameter::End, fogEnd);
