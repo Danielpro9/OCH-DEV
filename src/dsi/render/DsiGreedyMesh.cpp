@@ -228,27 +228,33 @@ static void emitQuad(int_t face, const FaceKey &key,
 	const tess_coord_t u1 = (atlasU + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
 	const tess_coord_t v1 = (atlasV + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
 
+	// See kDsiGreedySeamOverlap. Grass only, on request: the cracks were
+	// reported on grass, and on a placed block (dirt, planks, a house wall)
+	// the overlap shows as the face sticking out past its block. Atlas tile
+	// 0 is the grass top, 3 the grass side (the only grass textures this
+	// greedy path ever sees: Fast graphics, Better Grass off).
+	const tess_coord_t overlap = (key.texture == 0 || key.texture == 3) ? kDsiGreedySeamOverlap : (tess_coord_t)0.0f;
 	tess_coord_t fx = (tess_coord_t)x;
 	tess_coord_t fy = (tess_coord_t)y;
 	tess_coord_t fz = (tess_coord_t)z;
-	tess_coord_t fw = (tess_coord_t)width + kDsiGreedySeamOverlap * 2.0f;
-	tess_coord_t fh = (tess_coord_t)height + kDsiGreedySeamOverlap * 2.0f;
-	// See kDsiGreedySeamOverlap. width/height are X/Z (faces 0-1), X/Y (2-3)
-	// or Z/Y (4-5); the remaining axis is the face's plane and stays put.
+	tess_coord_t fw = (tess_coord_t)width + overlap * 2.0f;
+	tess_coord_t fh = (tess_coord_t)height + overlap * 2.0f;
+	// width/height are X/Z (faces 0-1), X/Y (2-3) or Z/Y (4-5); the remaining
+	// axis is the face's plane and stays put.
 	if (face <= 1)
 	{
-		fx -= kDsiGreedySeamOverlap;
-		fz -= kDsiGreedySeamOverlap;
+		fx -= overlap;
+		fz -= overlap;
 	}
 	else if (face <= 3)
 	{
-		fx -= kDsiGreedySeamOverlap;
-		fy -= kDsiGreedySeamOverlap;
+		fx -= overlap;
+		fy -= overlap;
 	}
 	else
 	{
-		fz -= kDsiGreedySeamOverlap;
-		fy -= kDsiGreedySeamOverlap;
+		fz -= overlap;
+		fy -= overlap;
 	}
 	// Tessellator.h's addAxisAlignedFaceWithUVFast() guard now also admits
 	// DSI_PLATFORM. Verified bit-for-bit against the manual per-vertex
