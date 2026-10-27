@@ -1409,11 +1409,7 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
 
         legacyLookApplyWorldGrade(mc);
         
-#if defined(DSI_EXPERIMENT_60FPS) && DSI_EXPERIMENT_60FPS
-        if (false) // 60 FPS experiment: no frame-limit sleep (DsiWorldTuning.h)
-#else
         if (mc->gameSettings->limitFramerate == 2)
-#endif
         {
             int64_t sleepTime = (field_28133_I + (int64_t)(1000000000LL / (long)fpsLimitChar) - 
                                 std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1464,11 +1460,7 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         
         setupOverlayRendering();
         
-#if defined(DSI_EXPERIMENT_60FPS) && DSI_EXPERIMENT_60FPS
-        if (false) // 60 FPS experiment: no frame-limit sleep (DsiWorldTuning.h)
-#else
         if (mc->gameSettings->limitFramerate == 2)
-#endif
         {
             // No "+= 10 when behind schedule" fudge here, unlike an earlier
             // version of this block: the in-world branch just above (see its
