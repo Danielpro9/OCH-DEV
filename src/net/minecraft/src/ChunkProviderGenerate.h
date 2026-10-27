@@ -44,6 +44,11 @@ public:
 	// Cheap all-float 2D heightmap terrain path for weak consoles.  Drop-in
 	// replacement for generateTerrain(); see ChunkProviderGenerateLite.cpp.
 	void generateTerrainHeightmap(int_t i, int_t j, byte_t *abyte0);
+	// generateTerrainHeightmap() in three resumable pieces, run as separate
+	// incremental-generation steps (see ChunkProviderGenerateLite.cpp).
+	void heightmapPrepareBiomes(int_t i, int_t j);
+	void heightmapPrepareBlend(int_t i, int_t j);
+	void heightmapColumns(byte_t *abyte0, int_t l0, int_t l1);
 	void replaceBlocksForBiomeHeightmap(byte_t *blocks, BiomeGenBase **biomes);
 #endif
 	void replaceBlocksForBiome(int_t i, int_t j, byte_t *abyte0, BiomeGenBase **abiomegenbase);
@@ -179,6 +184,9 @@ private:
 	std::vector<LiteTerrain::BiomeBlendSample> liteBiomeSamples;
 	byte_t liteColumnTop[256] = {};
 	byte_t liteTerrainHeight[256] = {};
+	// The blended biome shape at the 5x5 lattice points of the chunk being
+	// generated: written by heightmapPrepareBlend(), read by heightmapColumns().
+	LiteTerrain::BiomeShape liteLatticeShape[5][5];
 #endif
 
 	TerrainNoiseBuffer field_4185_d;
@@ -198,6 +206,12 @@ private:
 	enum class GenerationStage
 	{
 		BaseTerrain,
+#if PLATFORM_USE_HEIGHTMAP_TERRAIN
+		// BaseTerrain split in pieces small enough to share a frame with its
+		// normal work -- see ChunkProviderGenerateLite.cpp.
+		TerrainBlend,
+		TerrainColumns,
+#endif
 		BiomeReplace,
 		Caves,
 		Ravines,
@@ -236,6 +250,12 @@ private:
 	};
 
 	GenerationTask generationTask;
+	// Set by the synchronous provideChunk() while a generation task is in
+	// flight: it reuses the members the first stages of a task keep their
+	// results in (biomes, temperatures, stone noise, terrain height, the
+	// noise preparation, the RNG), so a task caught between those stages
+	// restarts from BaseTerrain instead of finishing on the other chunk's data.
+	bool generationSharedStateClobbered = false;
 #endif
 
 #if PLATFORM_INCREMENTAL_POPULATE

@@ -215,36 +215,29 @@ namespace
 	}
 }
 
-void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *abyte0)
+// The heightmap terrain generator, in three resumable pieces. Together they are
+// the one 26ms call this used to be (real-hardware logs 511a7be5/49e943e9/
+// ab9a0d9c: 158 "generation step (BaseTerrain)" lines at 26-28ms, each a whole
+// frame's worth of CPU on top of a normal frame, i.e. a drop to 20 FPS every
+// time a chunk was generated):
+//   heightmapPrepareBiomes()  biome lookup, per-column temperatures      ~4.5ms
+//   heightmapPrepareBlend()   lattice blend + noise preparation          ~4.3ms
+//   heightmapColumns(l0, l1)  the column loop for local X in [l0, l1)    ~1.05ms per X
+// The incremental generation task (ChunkProviderGenerate::advanceGenerationTask)
+// runs them as separate steps; generateTerrainHeightmap() below runs them back to
+// back for the synchronous path.
+void ChunkProviderGenerate::heightmapPrepareBiomes(int_t i, int_t j)
 {
-	// The biome shape is blended on the four-block lattice the biome source
-	// already works on (BIOME_SAMPLE_SHIFT in WorldChunkManagerFast.cpp): five
-	// lattice points per axis cover local 0..16, and the 5x5 blend kernel around
-	// the last one reaches local 18, hence a three-block halo.
 	constexpr int_t biomeMargin = 3;
 	constexpr int_t biomeStride = 16 + biomeMargin * 2;
 	constexpr int_t chunkBiomeCount = 16 * 16;
-	constexpr int_t latticeShift = 2;
-	constexpr int_t latticeAxis = (16 >> latticeShift) + 1;
-	constexpr float latticeInverseStep = 1.0f / (float)(1 << latticeShift);
 	const int_t chunkBlockX = JavaArithmetic::intMul(i, 16);
 	const int_t chunkBlockZ = JavaArithmetic::intMul(j, 16);
 	const int_t biomeX = JavaArithmetic::intSub(chunkBlockX, biomeMargin);
 	const int_t biomeZ = JavaArithmetic::intSub(chunkBlockZ, biomeMargin);
 
-#if PLATFORM_DSI
-	// Where BaseTerrain's 26 ms goes (every one of 150 "generation step
-	// (BaseTerrain)" lines in debug.logs 511a7be5/49e943e9 sat at 26-27 ms --
-	// most of a 30 fps frame, and the step is atomic): biome lookup, lattice
-	// blend, noise preparation and the per-column loop, logged per chunk, so
-	// the step can be split where the time actually is.
-	const long_t dsiHmStartNs = System::nanoTime();
-#endif
 	generationWorldChunkManager()->loadBlockGeneratorData(
 		liteBiomeHalo, biomeX, biomeZ, biomeStride, biomeStride);
-#if PLATFORM_DSI
-	const long_t dsiHmBiomesNs = System::nanoTime();
-#endif
 	if (biomesForGeneration.size() < static_cast<std::size_t>(chunkBiomeCount))
 		biomesForGeneration.resize(static_cast<std::size_t>(chunkBiomeCount));
 	if (generatedTemperatures.size() < static_cast<std::size_t>(chunkBiomeCount))
@@ -272,13 +265,6 @@ void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *a
 		}
 	}
 
-	const int_t seaLevel   = PLATFORM_HEIGHTMAP_SEA_LEVEL;
-	const byte_t stoneId   = (byte_t)Block::stone->blockID;
-	const byte_t waterId   = (byte_t)Block::waterStill->blockID;
-	const byte_t iceId     = (byte_t)Block::ice->blockID;
-
-	LiteHeightNoise *noise = liteNoiseFor(worldObj->getRandomSeed());
-
 	const std::size_t biomeSampleCount = static_cast<std::size_t>(biomeStride * biomeStride);
 	if (liteBiomeSamples.size() < biomeSampleCount)
 		liteBiomeSamples.resize(biomeSampleCount);
@@ -288,17 +274,28 @@ void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *a
 		const LiteTerrain::BiomeShape shape{sample->minHeight, sample->maxHeight};
 		liteBiomeSamples[index] = LiteTerrain::makeBiomeBlendSample(shape);
 	}
+}
+
+void ChunkProviderGenerate::heightmapPrepareBlend(int_t i, int_t j)
+{
+	constexpr int_t biomeMargin = 3;
+	constexpr int_t biomeStride = 16 + biomeMargin * 2;
+	constexpr int_t latticeShift = 2;
+	constexpr int_t latticeAxis = (16 >> latticeShift) + 1;
+	const int_t chunkBlockX = JavaArithmetic::intMul(i, 16);
+	const int_t chunkBlockZ = JavaArithmetic::intMul(j, 16);
+
+	LiteHeightNoise *noise = liteNoiseFor(worldObj->getRandomSeed());
 
 	// Blend once per lattice point instead of once per block: the biome field is
 	// constant across each 4x4 cell, so the per-block kernel was re-evaluating
 	// 6400 weighted samples for 36 distinct inputs. Columns interpolate between
-	// the four surrounding lattice results below.
-	LiteTerrain::BiomeShape latticeShape[latticeAxis][latticeAxis];
+	// the four surrounding lattice results (heightmapColumns()).
 	for (int_t latticeX = 0; latticeX < latticeAxis; ++latticeX)
 	{
 		for (int_t latticeZ = 0; latticeZ < latticeAxis; ++latticeZ)
 		{
-			latticeShape[latticeX][latticeZ] = LiteTerrain::blendBiomeShape(
+			liteLatticeShape[latticeX][latticeZ] = LiteTerrain::blendBiomeShape(
 				(latticeX << latticeShift) + biomeMargin,
 				(latticeZ << latticeShift) + biomeMargin,
 				[this, biomeStride](int_t x, int_t z) -> const LiteTerrain::BiomeBlendSample &
@@ -307,14 +304,19 @@ void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *a
 				});
 		}
 	}
-
-#if PLATFORM_DSI
-	const long_t dsiHmBlendNs = System::nanoTime();
-#endif
 	noise->prepareChunk(chunkBlockX, chunkBlockZ);
-#if PLATFORM_DSI
-	const long_t dsiHmPrepNs = System::nanoTime();
-#endif
+}
+
+void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
+{
+	constexpr int_t latticeShift = 2;
+	constexpr float latticeInverseStep = 1.0f / (float)(1 << latticeShift);
+	const int_t seaLevel   = PLATFORM_HEIGHTMAP_SEA_LEVEL;
+	const byte_t stoneId   = (byte_t)Block::stone->blockID;
+	const byte_t waterId   = (byte_t)Block::waterStill->blockID;
+	const byte_t iceId     = (byte_t)Block::ice->blockID;
+
+	LiteHeightNoise *noise = liteNoiseFor(worldObj->getRandomSeed());
 
 	// Surface-depth noise scale. replaceBlocksForBiome() computes
 	// depth = stoneNoise / 3 + 3 + rand * 0.25, and the detail octaves land in
@@ -324,7 +326,7 @@ void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *a
 	// abyte0 is a fresh 32768-zero buffer, so air (0) above the terrain needs no
 	// writes.  Block index layout matches replaceBlocksForBiome():
 	//   index = (l*16 + k)*128 + y , worldX = i*16 + l , worldZ = j*16 + k
-	for (int_t l = 0; l < 16; l++)
+	for (int_t l = l0; l < l1; l++)
 	{
 		const int_t latticeX = l >> latticeShift;
 		const float fractionX = (float)(l & ((1 << latticeShift) - 1)) * latticeInverseStep;
@@ -332,10 +334,10 @@ void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *a
 		{
 			const int_t latticeZ = k >> latticeShift;
 			const float fractionZ = (float)(k & ((1 << latticeShift) - 1)) * latticeInverseStep;
-			const LiteTerrain::BiomeShape &shape00 = latticeShape[latticeX][latticeZ];
-			const LiteTerrain::BiomeShape &shape10 = latticeShape[latticeX + 1][latticeZ];
-			const LiteTerrain::BiomeShape &shape01 = latticeShape[latticeX][latticeZ + 1];
-			const LiteTerrain::BiomeShape &shape11 = latticeShape[latticeX + 1][latticeZ + 1];
+			const LiteTerrain::BiomeShape &shape00 = liteLatticeShape[latticeX][latticeZ];
+			const LiteTerrain::BiomeShape &shape10 = liteLatticeShape[latticeX + 1][latticeZ];
+			const LiteTerrain::BiomeShape &shape01 = liteLatticeShape[latticeX][latticeZ + 1];
+			const LiteTerrain::BiomeShape &shape11 = liteLatticeShape[latticeX + 1][latticeZ + 1];
 			const LiteTerrain::BiomeShape biome = LiteTerrain::bilinearBiomeShape(
 				shape00, shape10, shape01, shape11, fractionX, fractionZ);
 
@@ -368,17 +370,32 @@ void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *a
 			}
 		}
 	}
+}
+
+void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *abyte0)
+{
+#if PLATFORM_DSI
+	const long_t dsiHmStartNs = System::nanoTime();
+#endif
+	heightmapPrepareBiomes(i, j);
+#if PLATFORM_DSI
+	const long_t dsiHmBiomesNs = System::nanoTime();
+#endif
+	heightmapPrepareBlend(i, j);
+#if PLATFORM_DSI
+	const long_t dsiHmBlendNs = System::nanoTime();
+#endif
+	heightmapColumns(abyte0, 0, 16);
 #if PLATFORM_DSI
 	{
 		const long_t dsiHmEndNs = System::nanoTime();
 		const long_t dsiHmTotalUs = (dsiHmEndNs - dsiHmStartNs) / 1000;
 		if (dsiHmTotalUs >= 20000)
-			MC_LOG_INFO("dsi", "heightmap %d,%d took %lldus: biomes=%lld blend=%lld noisePrep=%lld columns=%lld us\n",
+			MC_LOG_INFO("dsi", "heightmap %d,%d took %lldus (one call): biomes=%lld blend+prep=%lld columns=%lld us\n",
 				(int)i, (int)j, (long long)dsiHmTotalUs,
 				(long long)((dsiHmBiomesNs - dsiHmStartNs) / 1000),
 				(long long)((dsiHmBlendNs - dsiHmBiomesNs) / 1000),
-				(long long)((dsiHmPrepNs - dsiHmBlendNs) / 1000),
-				(long long)((dsiHmEndNs - dsiHmPrepNs) / 1000));
+				(long long)((dsiHmEndNs - dsiHmBlendNs) / 1000));
 	}
 #endif
 }

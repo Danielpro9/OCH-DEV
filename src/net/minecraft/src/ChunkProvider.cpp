@@ -1,5 +1,6 @@
 #include "platform/Log.h"
 #include "ChunkProvider.h"
+#include "platform/PlatformCompat.h"
 
 #include <cstdio>
 #include <algorithm>
@@ -838,7 +839,29 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, bool &publishedChun
 // first in a given ~50ms window claims it, and the other sees its own gate
 // closed -- at most one atomic generation step lands per real tick
 // interval, from either source, instead of up to one from each.
-static long_t s_lastGenerationStepMs = 0;
+// ... and that shared timestamp is now a duty-cycle gate instead of a fixed
+// 50ms interval. With every step a single 26-135ms atomic call, 50ms between
+// them was the only way to keep a chunk's generation from running back to
+// back; now that BaseTerrain is split into ~4ms pieces (ChunkProviderGenerate
+// Lite.cpp) a flat 50ms would stretch one chunk's six terrain steps over 300ms
+// for no reason. After a call that ran for T, the next may start once
+// max(kGenerationMinGapUs, 2 * T) has passed: generation uses at most a third
+// of the time, small steps follow each other every other frame, and a big
+// step (a cave carve) still earns itself a proportionally long pause.
+static unsigned long long s_generationNextAllowedUs = 0;
+static constexpr unsigned long long kGenerationMinGapUs = 8000;
+
+static bool dsiGenerationGateOpen()
+{
+	return PlatformCompat::getMonotonicMicros() >= s_generationNextAllowedUs;
+}
+
+static void dsiGenerationGateClose(unsigned long long startUs)
+{
+	const unsigned long long endUs = PlatformCompat::getMonotonicMicros();
+	const unsigned long long usedUs = endUs - startUs;
+	s_generationNextAllowedUs = endUs + (usedUs * 2 > kGenerationMinGapUs ? usedUs * 2 : kGenerationMinGapUs);
+}
 #endif
 
 void ChunkProvider::serviceFrameGeneration()
@@ -847,19 +870,21 @@ void ChunkProvider::serviceFrameGeneration()
 		return;
 	bool publishedChunk = false;
 #if PLATFORM_DSI
-	const long_t frameGenNowMs = System::currentTimeMillis();
-	if (frameGenNowMs - s_lastGenerationStepMs < 50)
+	if (!dsiGenerationGateOpen())
 		return;
-	s_lastGenerationStepMs = frameGenNowMs;
+	const unsigned long long frameGenStartUs = PlatformCompat::getMonotonicMicros();
 #endif
 	drainPendingGeneration(PLATFORM_GENERATION_STEPS_PER_FRAME,
 		static_cast<long_t>(PLATFORM_GENERATION_FRAME_BUDGET_US) * 1000LL, publishedChunk);
+#if PLATFORM_DSI
+	dsiGenerationGateClose(frameGenStartUs);
+#endif
 }
 
 #if PLATFORM_DSI
 void ChunkProvider::serviceWarmupGeneration()
 {
-	// Deliberately does NOT share serviceFrameGeneration()'s s_lastGenerationStepMs
+	// Deliberately does NOT share serviceFrameGeneration()'s generation gate (dsiGenerationGateOpen())
 	// gate. That gate assumes calls arrive roughly once per rendered frame
 	// (~16-33ms apart); Minecraft.cpp's changeWorld() warmup loop instead
 	// calls this once per iteration of a tight spin with no frame pacing at
@@ -1948,16 +1973,16 @@ bool ChunkProvider::unload100OldestChunks()
 	// catch-up burst still drains the generation queue, just no faster than a
 	// single real frame could have anyway -- same shape as drainPendingSaves().
 	//
-	// s_lastGenerationStepMs is shared with serviceFrameGeneration()'s own
+	// The generation gate (dsiGenerationGateOpen()) is shared with serviceFrameGeneration()'s own
 	// gate (see that static's own comment, just above its definition) so the
 	// two independent per-frame/per-tick call sites for this same atomic step
 	// cannot both land in one visible frame.
-	const long_t genNowMs = System::currentTimeMillis();
-	const bool allowGenerationDrainThisTick = genNowMs - s_lastGenerationStepMs >= 50;
-	if (allowGenerationDrainThisTick)
-		s_lastGenerationStepMs = genNowMs;
+	const bool allowGenerationDrainThisTick = dsiGenerationGateOpen();
+	const unsigned long long tickGenStartUs = PlatformCompat::getMonotonicMicros();
 	const bool incrementalGenerationWorked = allowGenerationDrainThisTick &&
 		drainPendingGeneration(PLATFORM_GENERATION_STEPS_PER_TICK, incrementalPublishedChunk);
+	if (allowGenerationDrainThisTick)
+		dsiGenerationGateClose(tickGenStartUs);
 #else
 	const bool incrementalGenerationWorked =
 		drainPendingGeneration(PLATFORM_GENERATION_STEPS_PER_TICK, incrementalPublishedChunk);

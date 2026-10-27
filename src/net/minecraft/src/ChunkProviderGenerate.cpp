@@ -594,6 +594,10 @@ Chunk *ChunkProviderGenerate::provideChunk(int_t chunkX, int_t chunkZ)
 		MC_LOG_DEBUG("worldload", "provideChunk %d,%d\n", (int)chunkX, (int)chunkZ);
 
 	byte_t biomeIds[256] = {};
+#if PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	if (generationTask.active)
+		generationSharedStateClobbered = true;
+#endif
 	generateBaseTerrain(chunkX, chunkZ, blocksScratch.data(), biomeIds);
 	generateCaves(chunkX, chunkZ, blocksScratch.data());
 	generateRavines(chunkX, chunkZ, blocksScratch.data());
@@ -658,14 +662,64 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 			(int)generationTask.stage);
 	}
 
+	if (generationSharedStateClobbered)
+	{
+		generationSharedStateClobbered = false;
+		if (generationTask.stage == GenerationStage::BiomeReplace
+#if PLATFORM_USE_HEIGHTMAP_TERRAIN
+			|| generationTask.stage == GenerationStage::TerrainBlend
+			|| generationTask.stage == GenerationStage::TerrainColumns
+#endif
+			)
+		{
+			generationTask.stage = GenerationStage::BaseTerrain;
+			generationTask.sourceCursor = 0;
+		}
+	}
+
 	byte_t *blocks = generationTask.blocks.data();
 	switch (generationTask.stage)
 	{
 	case GenerationStage::BaseTerrain:
+#if PLATFORM_USE_HEIGHTMAP_TERRAIN
+		seedChunkGeneration(generationTask.chunkX, generationTask.chunkZ);
+		WorldLoadTrace::step("terrain");
+		std::fill(blocks, blocks + 32768, static_cast<byte_t>(0));
+		heightmapPrepareBiomes(generationTask.chunkX, generationTask.chunkZ);
+		generationTask.stage = GenerationStage::TerrainBlend;
+#else
 		generateBaseTerrainHeight(generationTask.chunkX, generationTask.chunkZ, blocks);
 		generationTask.stage = GenerationStage::BiomeReplace;
+#endif
 		break;
+#if PLATFORM_USE_HEIGHTMAP_TERRAIN
+	case GenerationStage::TerrainBlend:
+		heightmapPrepareBlend(generationTask.chunkX, generationTask.chunkZ);
+		generationTask.sourceCursor = 0;
+		generationTask.stage = GenerationStage::TerrainColumns;
+		break;
+	case GenerationStage::TerrainColumns:
+	{
+		// 4 of the 16 local-X columns per step (~4ms), in order.
+		const int_t first = generationTask.sourceCursor;
+		heightmapColumns(blocks, first, first + 4);
+		generationTask.sourceCursor = first + 4;
+		if (generationTask.sourceCursor >= 16)
+		{
+			generationTask.sourceCursor = 0;
+			generationTask.stage = GenerationStage::BiomeReplace;
+		}
+		break;
+	}
+#endif
 	case GenerationStage::BiomeReplace:
+#if PLATFORM_USE_HEIGHTMAP_TERRAIN
+		// The heightmap generator draws nothing from rand, so seeding it here
+		// gives the exact sequence seeding it at BaseTerrain did -- but now
+		// cannot be disturbed by whatever used rand (a populate step of another
+		// chunk) in the several steps between.
+		seedChunkGeneration(generationTask.chunkX, generationTask.chunkZ);
+#endif
 		generateBaseTerrainBiomeReplace(generationTask.chunkX, generationTask.chunkZ, blocks, generationTask.biomeIds);
 		generationTask.stage = GenerationStage::Caves;
 		break;
@@ -785,6 +839,10 @@ const char *ChunkProviderGenerate::generationTaskStageName() const
 	switch (generationTask.stage)
 	{
 	case GenerationStage::BaseTerrain:   return "BaseTerrain";
+#if PLATFORM_USE_HEIGHTMAP_TERRAIN
+	case GenerationStage::TerrainBlend:  return "TerrainBlend";
+	case GenerationStage::TerrainColumns: return "TerrainColumns";
+#endif
 	case GenerationStage::BiomeReplace:  return "BiomeReplace";
 	case GenerationStage::Caves:         return "Caves";
 	case GenerationStage::Ravines:     return "Ravines";
