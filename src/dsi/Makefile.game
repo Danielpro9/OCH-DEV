@@ -49,7 +49,9 @@ GAME_ICON	:= icon.bmp
 # INCLUDEDIRS as before. "net" (this project's own src/dsi/net/, not the
 # shared "../net" = src/net/ a few entries over) holds DsiNetworkSocket.cpp/
 # DsiPacketStream.cpp -- see NetworkManager.h's own DSI_PLATFORM comment.
-SOURCEDIRS	:= ../client ../java ../net ../util ../platform ../external system lwjgl java minecraft render compat net
+SOURCEDIRS	:= ../client ../java ../net ../util ../platform ../external system lwjgl java minecraft render compat net audio
+# "audio": the DSi sound converter plus the vendored Tremor/libogg decoder it
+# uses (audio/README.md) -- see the per-directory flags further down.
 # "compat" first: for #include <...>, -I directories are searched in the
 # order given, before the compiler's own built-in system headers either way,
 # but listing it first here keeps that precedence obvious at a glance.
@@ -61,7 +63,7 @@ SOURCEDIRS	:= ../client ../java ../net ../util ../platform ../external system lw
 # same "chunk streaming to SD" feature this whole port started from), and
 # src/external/stb_image.cpp needs stb_image.h. Neither has a DSi-specific
 # replacement: it is the same zlib deflate/inflate code every platform uses.
-INCLUDEDIRS	:= compat .. ../../external/zlib ../../external/stb build/$(NAME)/zconf
+INCLUDEDIRS	:= compat .. ../../external/zlib ../../external/stb build/$(NAME)/zconf audio/ogg/include
 
 DEFINES		:= -DDSI_PLATFORM=1
 
@@ -338,6 +340,14 @@ $(BUILDDIR)/%.s.o : %.s
 	@echo "  AS      $<"
 	@$(MKDIR) -p $(@D)
 	$(V)$(CC) $(ASFLAGS) -MMD -MP -c -o $@ $<
+
+# Tremor (audio/tremor): ARM mode, not Thumb, with its own smull/smlal
+# multiply helpers (_ARM_ASSEM_) -- Thumb-1 on the ARM946E-S has no 64-bit
+# multiply, and Vorbis decoding is nearly all 32x32->64 multiplies. Its
+# small per-call scratch arrays are C99 variable-length arrays (VAR_ARRAYS);
+# the one large one is on the heap (audio/README.md). libogg in ARM mode too.
+$(BUILDDIR)/audio/tremor/%.c.o : CFLAGS += -marm -D_ARM_ASSEM_ -DVAR_ARRAYS -Wno-unused -Wno-sign-compare
+$(BUILDDIR)/audio/ogg/%.c.o : CFLAGS += -marm
 
 $(BUILDDIR)/%.c.o : %.c
 	@echo "  CC      $<"
