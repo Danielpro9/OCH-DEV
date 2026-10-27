@@ -1552,6 +1552,12 @@
 // (60/30 judder) -- a steady 30 when the game keeps up. Never makes a frame
 // later than it would otherwise be presented; the held time builds meshes.
 // Only the main loop's swaps are paced, never loading screens.
-#define DSI_FRAME_PACING_30FPS                    1
+//
+// DSI_EXPERIMENT_60FPS: test build only (requested A/B: the same ROM with the
+// in-world cap at 60 instead of 30). Turns this pacing off and skips the
+// "Power saver" frame-limit sleep (EntityRenderer.cpp, ~40 FPS), leaving
+// only swapBuffers()'s own vblank wait -- i.e. at most 60 FPS.
+#define DSI_EXPERIMENT_60FPS                      1
+#define DSI_FRAME_PACING_30FPS                    (DSI_EXPERIMENT_60FPS ? 0 : 1)
 
 #endif // PLATFORM_DSI
