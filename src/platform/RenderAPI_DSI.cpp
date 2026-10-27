@@ -487,9 +487,31 @@ void dsiApplyTextureEnableForDraw()
 	}
 }
 
+// Diagnostic only: a textured draw whose bound name has no texture in VRAM
+// renders as flat vertex colour -- solid white for entities/HUD, exactly the
+// "entities completely white after re-entering a world" report this round
+// (logs 54293f98/83c6c902), where no upload failure explains every case.
+// Names the id once (up to 24 lines a session) so the next log can be
+// matched against its "texture id N = '...'" lines.
+void dsiNoteDrawWithUnallocatedTexture()
+{
+	static int s_reported = 0;
+	static int s_lastId = -1;
+	if (g_texture2DEnabled == 0 || g_boundTexture <= 0 || s_reported >= 24 || g_boundTexture == s_lastId)
+		return;
+	const DsiTexture* tex = textureSlot(g_boundTexture);
+	if (tex == nullptr || tex->allocated)
+		return;
+	s_lastId = g_boundTexture;
+	++s_reported;
+	MC_LOG_WARN("dsi", "draw with texture id %d bound but not resident in VRAM (renders untextured)\n",
+		g_boundTexture);
+}
+
 void dsiApplyDrawState()
 {
 	dsiApplyTextureEnableForDraw();
+	dsiNoteDrawWithUnallocatedTexture();
 	applyPolyFormatIfDirty();
 }
 

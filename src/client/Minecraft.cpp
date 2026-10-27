@@ -1387,6 +1387,21 @@ void Minecraft::displayGuiScreen(GuiScreen *guiscreen)
         // Back to gameplay: the menu stack is fully abandoned, so no screen references
         // another anymore -> safe to destroy them all at once.
         purgeOwnedGuiScreens();
+#if PLATFORM_DSI
+        // The pause/options screens load the legacy title, tick boxes and the
+        // GUI particle sheet, and nothing released them once play resumed:
+        // real-hardware log 83c6c902 lists '/legacy/title.png', the three
+        // tick-box textures and '/gui/particles.png' (~64KB) resident in the
+        // world while paintings and mob textures failed for want of texture
+        // VRAM. releaseTexture() is a no-op for a name that is not loaded,
+        // and the next pause menu reloads what it draws, so this only costs
+        // a reload when that menu is opened again.
+        if (theWorld != nullptr)
+        {
+            ClientPlatformPolicy::releaseWorldEntryAssets(renderEngine);
+            renderEngine->releaseTexture("/gui/particles.png");
+        }
+#endif
     }
 }
 
@@ -2580,6 +2595,13 @@ void Minecraft::usePortal(int_t targetDimension)
 
     changeWorld(destinationWorld, transitionMessage, thePlayer);
     thePlayer->worldObj = theWorld;
+    // Same reason as startWorld()'s second call: the portal transition's own
+    // loading screen draws the legacy panorama/title, which reloaded them
+    // into texture VRAM for the rest of the dimension. Real-hardware log
+    // 83c6c902: '/legacy/panorama.png' ~32KB still resident in the End, where
+    // VRAM then ran out (459-510/512KB) and paintings/dragon textures fell
+    // back to the checkerboard.
+    ClientPlatformPolicy::releaseWorldEntryAssets(renderEngine);
 
     if (thePlayer->isEntityAlive() && previousDimension < 1)
     {

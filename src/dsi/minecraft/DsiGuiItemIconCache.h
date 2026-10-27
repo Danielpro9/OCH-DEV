@@ -62,6 +62,15 @@ struct DsiCachedGuiIcon
 	// drawItemIntoGui() entirely, so nothing else rebinds this between
 	// slots; dsiDrawCachedItemIcon() must do it explicitly before replaying.
 	int textureId = 0;
+	// RenderEngine::textureEpoch() when textureId was captured. A raw GL id is
+	// only meaningful within one epoch: leaving a world releases terrain.png
+	// and gui/items.png and the next world reloads them under whatever ids
+	// glGenTextures() hands out then (real-hardware log 54293f98: items.png
+	// went from id 11 to 16, and 11 became a menu tick-box texture). This
+	// cache lives in GuiIngame/GuiContainer, which outlive the world, so a
+	// replay after re-entering rebound the stale id -- the corrupted hotbar
+	// and inventory icons. A changed epoch now forces a rebuild.
+	unsigned int textureEpoch = 0;
 	// True iff this mesh came from the 3D-block capture branch (see
 	// RenderItem::drawItemIntoGui()'s capturedAsBlock out-param). That
 	// branch's capture only stores the cube's LOCAL, pre-transform geometry

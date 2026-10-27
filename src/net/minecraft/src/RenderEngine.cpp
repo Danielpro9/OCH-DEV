@@ -594,6 +594,26 @@ bool dsiIsDownscalableGuiBackground(const std::string &normalizedPath)
 		normalizedPath == "/gui/enchant.png" ||
 		normalizedPath == "/gui/allitems.png";
 }
+
+// World textures halved for the same reason, found in real-hardware log
+// 83c6c902: '/art/kz.png' (every painting, 256x256 with more than 255
+// colours) failed to upload with ~459KB of the 512KB already resident and
+// fell back to the checkerboard -- the white paintings -- and in the End the
+// dragon's '/mob/enderdragon/ender.png'/'ender_eyes.png' and the portal's
+// '/misc/particlefield.png' (all 256x256) did the same at 490-506KB.
+// Paletted, each is 64KB at full size and 16KB halved. Their UVs are
+// fractions of the image too (RenderPainting divides by 256; ModelDragon's
+// boxes by its declared 256x256 texture size; the portal effect samples the
+// whole sheet), so shrinking the whole image uniformly changes no drawing
+// code. On a 256x192 screen a painting or the dragon never shows anywhere
+// near 256 texels across anyway.
+bool dsiIsDownscalableWorldTexture(const std::string &normalizedPath)
+{
+	return normalizedPath == "/art/kz.png" ||
+		normalizedPath == "/misc/particlefield.png" ||
+		normalizedPath == "/misc/tunnel.png" ||
+		normalizedPath.compare(0, 17, "/mob/enderdragon/") == 0;
+}
 }
 #endif
 
@@ -648,7 +668,7 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 		// so it uploads at full colour and alpha fidelity, just softer, the
 		// same trade terrain.png already makes.
 		if (normalizedPath == "/terrain.png" || normalizedPath == "/gui/items.png" ||
-			dsiIsDownscalableGuiBackground(normalizedPath))
+			dsiIsDownscalableGuiBackground(normalizedPath) || dsiIsDownscalableWorldTexture(normalizedPath))
 			image = dsiDownscaleAtlasHalf(std::move(image));
 #endif
 #ifdef WII_PLATFORM

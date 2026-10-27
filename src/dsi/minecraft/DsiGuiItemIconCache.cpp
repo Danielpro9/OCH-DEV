@@ -4,6 +4,7 @@
 
 #include "net/minecraft/src/RenderItem.h"
 #include "net/minecraft/src/ItemStack.h"
+#include "net/minecraft/src/RenderEngine.h"
 
 // Replays cache.mesh, redoing the exact renderPushMatrix()/Translate()/
 // Scale()/Rotate() sequence RenderItem::drawItemIntoGui()'s 3D-block branch
@@ -56,8 +57,10 @@ bool dsiDrawCachedItemIcon(RenderItem *itemRenderer, FontRenderer *fontRenderer,
 
 	const int damage = stack->getItemDamage();
 	const int stackSize = stack->stackSize;
+	const unsigned int epoch = RenderEngine::textureEpoch();
 	const bool signatureMatches = cache.signatureValid &&
-		cache.itemID == stack->itemID && cache.damage == damage && cache.stackSize == stackSize;
+		cache.itemID == stack->itemID && cache.damage == damage && cache.stackSize == stackSize &&
+		cache.textureEpoch == epoch;
 
 	bool handled = false;
 	if (!signatureMatches)
@@ -79,6 +82,7 @@ bool dsiDrawCachedItemIcon(RenderItem *itemRenderer, FontRenderer *fontRenderer,
 		cache.damage = damage;
 		cache.stackSize = stackSize;
 		cache.is3DBlock = capturedAsBlock;
+		cache.textureEpoch = epoch;
 		if (cache.cacheable)
 		{
 			// drawItemIntoGui() just bound whichever texture this item's
