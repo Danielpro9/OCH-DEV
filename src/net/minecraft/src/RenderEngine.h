@@ -42,6 +42,15 @@ public:
 	// see the DSi mid-session mob-skin eviction call site for why this is
 	// needed (releasing the player's own skin, not just other mobs').
 	void releaseTexturesWithPrefix(const std::string &prefix, const std::string &except = "");
+#if PLATFORM_DSI
+	// Diagnostic: one line per texture still holding texture VRAM, named when
+	// it is in textureMap and listed by id when it is not (allocated outside
+	// getTexture(), or deleted from the map without being freed), plus the
+	// total. Logged after leaving a world, where log 83c6c902 found 463 of
+	// 512KB still in use -- enough to push the menu panorama down to 93
+	// colours -- with no way to tell what was holding it.
+	void dsiLogResidentTextures(const char *when);
+#endif
 
 	// Bumped once every time deleteTexture() actually frees a GPU texture
 	// slot (releaseTexture()/releaseTexturesWithPrefix() both funnel through

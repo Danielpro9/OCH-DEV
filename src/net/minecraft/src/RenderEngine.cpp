@@ -2189,6 +2189,35 @@ void RenderEngine::releaseTexturesWithPrefix(const std::string &prefix, const st
 		releaseTexture(name);
 }
 
+#if PLATFORM_DSI
+void RenderEngine::dsiLogResidentTextures(const char *when)
+{
+	std::size_t tracked = 0;
+	int_t maxId = 0;
+	for (const auto &entry : textureMap)
+	{
+		const std::size_t bytes = dsiTextureVramBytes(entry.second);
+		tracked += bytes;
+		if (entry.second > maxId)
+			maxId = entry.second;
+		if (bytes > 0)
+			MC_LOG_INFO("dsi", "  [%s] resident: '%s' id=%d ~%uKB\n", when, entry.first.c_str(), (int)entry.second,
+				(unsigned)(bytes / 1024u));
+	}
+	for (int_t id = 1; id <= maxId + 32; ++id)
+	{
+		bool named = false;
+		for (const auto &entry : textureMap)
+			if (entry.second == id) { named = true; break; }
+		const std::size_t bytes = named ? 0 : dsiTextureVramBytes(static_cast<int>(id));
+		if (bytes > 0)
+			MC_LOG_INFO("dsi", "  [%s] resident: <unnamed> id=%d ~%uKB\n", when, (int)id, (unsigned)(bytes / 1024u));
+	}
+	MC_LOG_INFO("dsi", "texture VRAM %s: %u/512KB total, %uKB named\n", when,
+		(unsigned)(dsiTotalTextureVramBytes() / 1024u), (unsigned)(tracked / 1024u));
+}
+#endif
+
 void RenderEngine::clearDecodedTextureCache()
 {
 	field_28151_c.clear();

@@ -1688,6 +1688,9 @@ void Minecraft::flushDeferredWorldDeletes()
 
             const uint64_t releaseAssetsStartUs = PlatformCompat::getMonotonicMicros();
             ClientPlatformPolicy::releaseWorldExitAssets(renderEngine);
+#if PLATFORM_DSI
+            renderEngine->dsiLogResidentTextures("after world exit");
+#endif
             const uint64_t releaseAssetsUs = PlatformCompat::getMonotonicMicros() - releaseAssetsStartUs;
 
             MC_LOG_INFO("client.exit", "back-to-menu trim=%lldus releaseAssets=%lldus\n",
@@ -2673,6 +2676,9 @@ void Minecraft::changeWorld(World *world, const std::string &s, EntityPlayerSP *
     // that can null out theWorld) staying in place costs nothing extra.
     if (world == nullptr)
         ClientPlatformPolicy::releaseWorldExitAssets(renderEngine);
+#if PLATFORM_DSI
+        renderEngine->dsiLogResidentTextures("after world exit");
+#endif
 #endif
 
     // Un jugador TRANSFERIDO (portal SP, o cambio de dimension MP) conserva el mismo
