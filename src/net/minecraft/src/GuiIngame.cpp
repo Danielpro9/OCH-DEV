@@ -45,6 +45,7 @@
 #include "pc/render/PcLegacyHudCachePolicy.h"
 #endif
 #ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiBottomHotbar.h"
 #include "dsi/minecraft/DsiCapturedMeshRepack.h"
 #include "dsi/minecraft/DsiGuiItemIconCache.h"
 #endif
@@ -1010,7 +1011,13 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 #elif defined(PS2_PLATFORM)
 	ps2RenderHotbarFrame(sw, hudHeight, inv->currentItem);
 #elif defined(DSI_PLATFORM)
+#if DSI_BOTTOM_SCREEN_HOTBAR
+	// Drawn on the bottom screen instead -- see DsiBottomHotbar.h.
+	(void)inv;
+	dsiBottomHotbarFrame(mc);
+#else
 	dsiRenderHotbarFrame(sw, hudHeight, inv->currentItem);
+#endif
 #else
 	zLevel = -90.0f;
 	drawTexturedModalRect(sw / 2 - 91, hudHeight - 22, 0,  0, 182, 22);
@@ -1043,7 +1050,14 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 #elif defined(PS2_PLATFORM)
 		ps2RenderPlayerStatusHud(sw, hudHeight);
 #elif defined(DSI_PLATFORM)
+#if DSI_BOTTOM_SCREEN_HOTBAR
+		// Hearts/armour/food/xp sit 22px above the hotbar in vanilla's layout;
+		// with the hotbar on the bottom screen that row moves down into the
+		// space it left, to the bottom edge of the top screen.
+		dsiRenderPlayerStatusHud(sw, hudHeight + 22);
+#else
 		dsiRenderPlayerStatusHud(sw, hudHeight);
+#endif
 #else
 		renderPlayerStatusHudUncached(sw, hudHeight);
 #endif
@@ -1076,6 +1090,9 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	renderDepthMask(true);
 	renderDepthFunc(RenderCompare::LessEqual);
 #endif
+#if defined(DSI_PLATFORM) && DSI_BOTTOM_SCREEN_HOTBAR
+	(void)partialTick; // the bottom-screen hotbar draws the slot items
+#else
 	RenderHelper::enableGUIStandardItemLighting();
 	for (int_t l1 = 0; l1 < 9; l1++)
 	{
@@ -1084,6 +1101,7 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 		renderInventorySlot(l1, ix, iy, partialTick);
 	}
 	RenderHelper::disableStandardItemLighting();
+#endif
 #if PLATFORM_GUI_FORCE_DEPTH_DISABLED
 	renderDisable(RenderCapability::DepthTest);
 #endif

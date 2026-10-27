@@ -1497,6 +1497,20 @@ std::size_t dsiTextureVramBytes(int name)
 	return tex ? textureVramBytes(*tex) : 0;
 }
 
+// See dsi/DsiEarlyInit.h. Every DsiTexture keeps its RGBA8 copy for the
+// lifetime of the upload (sub-image patches are applied to it), so this is a
+// plain read of what is already in RAM -- no VRAM access.
+bool dsiGetTextureRgba(int name, const std::uint8_t** rgba, int* width, int* height)
+{
+	const DsiTexture* tex = textureSlot(name);
+	if (tex == nullptr || !tex->allocated || tex->rgba.empty() || tex->width <= 0 || tex->height <= 0)
+		return false;
+	*rgba = tex->rgba.data();
+	*width = tex->width;
+	*height = tex->height;
+	return true;
+}
+
 // See DsiCapturedMeshRepack.h's own comment for who this is for and why.
 int dsiGetBoundTexture()
 {

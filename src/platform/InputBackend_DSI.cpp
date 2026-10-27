@@ -7,6 +7,7 @@
 #include <nds.h>
 
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/minecraft/DsiBottomHotbar.h"
 #include "lwjgl/Display.h"
 #include "lwjgl/Keyboard.h"
 #include "lwjgl/Mouse.h"
@@ -121,6 +122,8 @@ namespace
 // buttons to disambiguate against during gameplay, unlike a phone's
 // touch-over-the-viewport controls, so every drag is a camera drag here).
 bool g_touchWasDown = false;
+// The current touch began on the bottom-screen hotbar (DsiBottomHotbar.h).
+bool g_touchOnHotbar = false;
 int g_touchLastX = 0;
 int g_touchLastY = 0;
 
@@ -289,7 +292,22 @@ void dsiUpdateTouchCameraDelta(bool inMenu)
 	// it. Still track g_touchLastX/Y below regardless, so leaving a menu
 	// mid-drag does not report one huge delta from a stale pre-menu sample
 	// on the first gameplay frame afterward.
-	if (touching && g_touchWasDown && !inMenu)
+#if DSI_BOTTOM_SCREEN_HOTBAR
+	// A touch that starts on the bottom-screen hotbar strip belongs to it for
+	// as long as the stylus stays down: it selects the slot under it (sliding
+	// along the strip moves the selection) and never turns the camera.
+	if (touching && !inMenu)
+	{
+		if (!g_touchWasDown)
+			g_touchOnHotbar = dsiBottomHotbarTouch(touch.px, touch.py);
+		else if (g_touchOnHotbar)
+			dsiBottomHotbarTouch(touch.px, touch.py);
+	}
+	if (!touching || inMenu)
+		g_touchOnHotbar = false;
+#endif
+
+	if (touching && g_touchWasDown && !inMenu && !g_touchOnHotbar)
 	{
 		const int rawDx = static_cast<int>(touch.px) - g_touchLastX;
 		const int rawDy = static_cast<int>(touch.py) - g_touchLastY;

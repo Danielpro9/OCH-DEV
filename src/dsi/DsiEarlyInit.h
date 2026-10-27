@@ -264,6 +264,14 @@ void dsiSampleGpuRamUsage();
 // right before glFlush(), and after renderResetResources().
 void dsiCommitRenderEngineState();
 
+// The RGBA8 pixels RenderAPI_DSI.cpp keeps in RAM for an uploaded texture
+// (row-major, width*height*4), for CPU-side consumers such as the bottom-
+// screen hotbar (DsiBottomHotbar.cpp), which draws item icons with the sub 2D
+// engine and so cannot sample the 3D engine's texture VRAM. false if the name
+// has no uploaded texture. The pointer is valid until that texture is
+// re-uploaded or deleted.
+bool dsiGetTextureRgba(int name, const std::uint8_t** rgba, int* width, int* height);
+
 // The interpolated eye position the opaque terrain pass is drawn from,
 // published by RenderTerrainAPI_DSI.cpp's renderTerrainSetViewerPosition()
 // (RenderGlobal::renderSortedRenderers() calls it before submitting any

@@ -30,6 +30,7 @@
 #include <nds.h>
 
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/minecraft/DsiBottomHotbar.h"
 #include "platform/Log.h"
 
 #include "client/Minecraft.h"
@@ -161,6 +162,7 @@ void swapBuffers()
 	dsiRunVBlankSlackWork();
 	swiWaitForVBlank();
 	dsiNoteVBlank();
+	dsiBottomHotbarAfterSwap();
 	heartbeat();
 }
 
