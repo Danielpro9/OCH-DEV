@@ -254,6 +254,16 @@ void dsiRenderTranslateInt(int x, int y, int z);
 // they still describe the frame being presented (the swap resets them).
 void dsiSampleGpuRamUsage();
 
+// Puts the 3D rendering engine's own registers -- DISP3DCNT's texture/alpha-
+// test/blend/fog enables and ALPHA_TEST_REF -- at the one fixed value this
+// backend uses. The engine re-reads them at EVERY vblank, including the
+// in-between ones of a 30 FPS frame where it re-renders the previous list, so
+// a mid-frame glEnable()/glDisable() repainted whole refreshes (the in-world
+// white flash); RenderAPI_DSI.cpp now expresses those toggles per polygon and
+// never writes these mid-frame. Called by Display_dsi.cpp's swapBuffers()
+// right before glFlush(), and after renderResetResources().
+void dsiCommitRenderEngineState();
+
 // The interpolated eye position the opaque terrain pass is drawn from,
 // published by RenderTerrainAPI_DSI.cpp's renderTerrainSetViewerPosition()
 // (RenderGlobal::renderSortedRenderers() calls it before submitting any

@@ -215,6 +215,12 @@ struct PolyFormatState
 	RenderShadeModel shade = RenderShadeModel::Smooth;
 	std::uint8_t alpha31 = 31; // POLY_ALPHA is 5 bits (0-31); 31 = opaque.
 	bool fogEnabled = false;
+	// GL_BLEND, emulated per polygon: DISP3DCNT's blend bit stays on for good
+	// (see dsiCommitRenderEngineState()), so "blending off" is expressed as
+	// drawing the polygon opaque instead -- which is what GL draws for it.
+	// false = GL's default, and what the hardware did before anything enabled
+	// blending (glInit() leaves DISP3DCNT's blend bit clear).
+	bool blendEnabled = false;
 	// APPROXIMATED: DS opaque polygons always write depth; there is no
 	// general glDepthMask() equivalent. POLY_TRANS_SET_DEPTH only affects
 	// TRANSLUCENT polygons (POLY_ALPHA < 31) writing depth, which is the
@@ -236,7 +242,11 @@ void applyPolyFormatIfDirty()
 		return;
 	g_poly.dirty = false;
 
-	u32 bits = POLY_ALPHA(g_poly.alpha31);
+	// Blending off draws the polygon opaque (alpha 0 stays 0: on this hardware
+	// that is the wireframe mode, not "transparent", so it is left exactly as
+	// the caller asked rather than turned into a solid quad).
+	const std::uint8_t alpha31 = (!g_poly.blendEnabled && g_poly.alpha31 != 0) ? 31 : g_poly.alpha31;
+	u32 bits = POLY_ALPHA(alpha31);
 	// g_poly.shade is intentionally NOT translated into POLY_DECAL/POLY_MODULATION
 	// here (an earlier version of this function did, believing POLY_DECAL was
 	// "the closest DS shading mode to no interpolation"). That mapping was wrong
@@ -383,26 +393,67 @@ std::size_t textureVramBytes(const DsiTexture& tex)
 std::vector<DsiTexture> g_textures; // index 0 unused (0 means "no texture" in GL)
 int g_boundTexture = 0;
 
-// Same dedup shape as g_boundTexture above, for the three capabilities that
-// go straight to glEnable()/glDisable() instead of through g_poly's dirty-
-// flag batching. 209 call sites across the engine toggle these (GUI draws,
-// item/particle rendering, translucent terrain passes), many consecutively
-// in the same state -- e.g. a run of opaque quads all calling
-// renderDisable(Blend) between each other for no reason. -1 means "unknown"
-// so the first real call for each always goes through; 0/1 afterwards skip
-// the hardware write when the state already matches.
+// -----------------------------------------------------------------------------
+// GL capability toggles vs. the 3D engine's rendering registers.
+// -----------------------------------------------------------------------------
+// Real-hardware symptom this fixes: in-world white flashes, every second or
+// so -- the HUD (hotbar, hearts, text) flashing solid white and, in the build
+// with the vblank-aligned texture-upload patch, blocks briefly showing only
+// their flat colour with no texture. Both are the same picture: a whole
+// refresh rendered with texture mapping OFF (modulation by "no texture" leaves
+// the vertex colour: white for the HUD, the shade/tint for terrain).
+//
+// Cause, read out of libnds and melonDS rather than guessed:
+//   * libnds's glEnable()/glDisable() (nds/arm9/videoGL.h) are
+//     `GFX_CONTROL |= bits` / `GFX_CONTROL &= ~bits` -- a direct write to
+//     DISP3DCNT, NOT a geometry command queued in the GX FIFO in draw order.
+//     glAlphaFunc() likewise writes ALPHA_TEST_REF directly.
+//   * The rendering engine samples DISP3DCNT (texture/alpha-test/blend/fog
+//     enables), ALPHA_TEST_REF, the fog registers and the clear colour at
+//     EVERY vblank, including the ones where no new list was swapped in and
+//     it just re-renders the previous one (melonDS GPU3D::VBlank(): the
+//     RenderDispCnt = DispCnt latch runs whether or not FlushRequest is set).
+//   * This game runs at 30 FPS, so every finished frame is shown for two
+//     refreshes, and the vblank between them lands at an arbitrary point in
+//     the CPU's work on the NEXT frame. renderDisable(Texture2D) cleared
+//     DISP3DCNT's texture bit for every untextured draw (sky, block outline,
+//     HUD rectangles, ...), so whenever that middle vblank fell inside one of
+//     those draws the whole repeat refresh of the previous frame came out
+//     untextured -- one 16.7ms white flash, at a rate set by how much of the
+//     frame is spent with texturing off. Blend/alpha-test/fog had the same
+//     race (a refresh with blending off draws water/HUD translucency opaque).
+//     No texture upload is involved, which is why moving uploads to the
+//     vblank (the patch) could not remove it: in-world dynTex measured 0ms.
+//
+// Fix: those rendering-engine registers are now set to one fixed value
+// (dsiCommitRenderEngineState(), re-asserted at every swap) and never touched
+// mid-frame; each toggle is expressed per polygon instead, through commands
+// that ARE queued in draw order:
+//   * Texture2D off -> TEXIMAGE_PARAM 0 ("no texture") for the draws made
+//     while it is off (glBindTexture(0, 0); texture name 0 is never generated,
+//     libnds glGenTextures() starts at 1), the real binding restored on the
+//     first textured draw after it -- see dsiApplyTextureEnableForDraw().
+//   * Blend off -> the polygon drawn opaque (PolyFormatState::blendEnabled).
+//   * Fog -> POLYGON_ATTR's per-polygon fog bit (already driven by
+//     g_poly.fogEnabled), with DISP3DCNT's fog enable left on.
+//   * Alpha test -> fixed at Minecraft's own standard threshold, see
+//     kDsiAlphaTestRef. Its on/off has no per-polygon equivalent, but on this
+//     backend it can only ever matter for nearly invisible polygons: every
+//     texture here has 1-bit alpha (GL_RGBA) or a transparent colour 0
+//     (GL_RGB256), whose transparent texels are never drawn either way.
+//
+// The dedup ints below remain: -1 means "unknown" so the first real call for
+// each always goes through; 0/1 afterwards skip redundant work.
 int g_texture2DEnabled = -1;
-int g_alphaTestEnabled = -1;
 int g_blendEnabled = -1;
-// Fog belongs in this group too: unlike CullFace/Light0/Light1 (pure g_poly
-// flags, no direct GL call at all), Fog's renderEnable/renderDisable cases
-// call glEnable(GL_FOG)/glDisable(GL_FOG) unconditionally on every call --
-// the exact gap the three above were added to close, just missed for this
-// one. RenderGlobal.cpp alone toggles it several times a frame (sky pass,
-// terrain pass, back to GUI/HUD), on top of every GuiScreen/FontRenderer/
-// GuiIngame call that disables it before drawing 2D -- the same "many
-// consecutive calls already in the right state" pattern as Blend.
-int g_fogEnabled = -1;
+// TEXIMAGE_PARAM 0 was issued for a Texture2D-off draw and the real binding
+// (g_boundTexture) has not been put back since.
+bool g_textureSuppressed = false;
+
+// Minecraft's standard glAlphaFunc(GL_GREATER, 0.1f), in renderAlphaFunc()'s
+// 0-31 mapping: what world rendering asks for, and what every caller that
+// changes it (weather's 0.01f) restores afterwards.
+constexpr int kDsiAlphaTestRef = 3;
 
 DsiTexture* textureSlot(int name)
 {
@@ -411,6 +462,35 @@ DsiTexture* textureSlot(int name)
 	if (static_cast<std::size_t>(name) >= g_textures.size())
 		g_textures.resize(name + 1);
 	return &g_textures[name];
+}
+
+// Per-draw half of the Texture2D emulation above. Run right before every
+// draw (dsiApplyDrawState()), so it also catches a real texture bound while
+// texturing is off -- renderBindTexture(), an upload, renderTextureParameters()
+// all go through glBindTexture(), which puts a real TEXIMAGE_PARAM back.
+void dsiApplyTextureEnableForDraw()
+{
+	if (g_texture2DEnabled == 0)
+	{
+		// libnds: name 0 was never generated, so this writes TEX_FORMAT = 0 and
+		// PAL_FORMAT = 0 and records "nothing bound" -- after which its own
+		// dedup lets the restore below actually rebind. No-op (no FIFO write)
+		// while that is already the case.
+		glBindTexture(0, 0);
+		g_textureSuppressed = true;
+	}
+	else if (g_textureSuppressed)
+	{
+		g_textureSuppressed = false;
+		if (g_boundTexture > 0)
+			glBindTexture(0, g_boundTexture);
+	}
+}
+
+void dsiApplyDrawState()
+{
+	dsiApplyTextureEnableForDraw();
+	applyPolyFormatIfDirty();
 }
 
 // RGBA8 -> DS GL_RGBA (15-bit direct colour, 1-bit alpha). Bit layout VERIFIED
@@ -1614,7 +1694,7 @@ bool drawInterleavedMeshSlow(const RenderInterleavedMesh& mesh)
 		markPolyDirty();
 	}
 
-	applyPolyFormatIfDirty();
+	dsiApplyDrawState();
 
 	GL_GLBEGIN_ENUM glPrimitive = GL_TRIANGLES;
 	switch (mesh.primitive)
@@ -1921,7 +2001,7 @@ bool drawInterleavedMeshFast(const RenderInterleavedMesh& mesh)
 		g_poly.alpha31 = static_cast<std::uint8_t>(averageAlpha * 31.0f + 0.5f);
 		markPolyDirty();
 	}
-	applyPolyFormatIfDirty();
+	dsiApplyDrawState();
 
 	const bool wantTexCoord = mesh.hasTexture; // already proven resident above
 	const bool wantNormal = mesh.hasNormals;
@@ -3186,7 +3266,7 @@ bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
 		markPolyDirty();
 	}
 
-	applyPolyFormatIfDirty();
+	dsiApplyDrawState();
 
 	GL_GLBEGIN_ENUM glPrimitive = GL_TRIANGLES;
 	switch (mesh.primitive)
@@ -3368,27 +3448,24 @@ void renderEnable(RenderCapability capability)
 {
 	switch (capability)
 	{
+		// Texture2D/AlphaTest/Blend/Fog never touch DISP3DCNT here: it is
+		// re-latched by the rendering engine at every vblank, so writing it
+		// mid-frame repaints whole refreshes -- see the "GL capability toggles
+		// vs. the 3D engine's rendering registers" block above.
 		case RenderCapability::Texture2D:
-			if (g_texture2DEnabled == 1) break;
-			g_texture2DEnabled = 1;
-			glEnable(GL_TEXTURE_2D);
+			g_texture2DEnabled = 1; // the real binding comes back on the next draw
 			break;
 		case RenderCapability::AlphaTest:
-			if (g_alphaTestEnabled == 1) break;
-			g_alphaTestEnabled = 1;
-			glEnable(GL_ALPHA_TEST);
-			break;
+			break; // fixed on, at kDsiAlphaTestRef
 		case RenderCapability::Blend:
 			if (g_blendEnabled == 1) break;
 			g_blendEnabled = 1;
-			glEnable(GL_BLEND);
+			g_poly.blendEnabled = true;
+			markPolyDirty();
 			break;
 		case RenderCapability::Fog:
 			g_poly.fogEnabled = true;
 			markPolyDirty();
-			if (g_fogEnabled == 1) break;
-			g_fogEnabled = 1;
-			glEnable(GL_FOG);
 			break;
 		case RenderCapability::CullFace:  g_poly.cullEnabled = true; markPolyDirty(); break;
 		case RenderCapability::Light0:    g_poly.light0 = true; markPolyDirty(); break;
@@ -3406,27 +3483,21 @@ void renderDisable(RenderCapability capability)
 {
 	switch (capability)
 	{
+		// See renderEnable(): per-polygon state only, never DISP3DCNT.
 		case RenderCapability::Texture2D:
-			if (g_texture2DEnabled == 0) break;
-			g_texture2DEnabled = 0;
-			glDisable(GL_TEXTURE_2D);
+			g_texture2DEnabled = 0; // TEXIMAGE_PARAM 0 from the next draw on
 			break;
 		case RenderCapability::AlphaTest:
-			if (g_alphaTestEnabled == 0) break;
-			g_alphaTestEnabled = 0;
-			glDisable(GL_ALPHA_TEST);
-			break;
+			break; // fixed on, at kDsiAlphaTestRef
 		case RenderCapability::Blend:
 			if (g_blendEnabled == 0) break;
 			g_blendEnabled = 0;
-			glDisable(GL_BLEND);
+			g_poly.blendEnabled = false;
+			markPolyDirty();
 			break;
 		case RenderCapability::Fog:
 			g_poly.fogEnabled = false;
 			markPolyDirty();
-			if (g_fogEnabled == 0) break;
-			g_fogEnabled = 0;
-			glDisable(GL_FOG);
 			break;
 		case RenderCapability::CullFace:  g_poly.cullEnabled = false; markPolyDirty(); break;
 		case RenderCapability::Light0:    g_poly.light0 = false; markPolyDirty(); break;
@@ -3520,10 +3591,14 @@ void renderAlphaFunc(RenderCompare, float reference)
 	// glAlphaFunc() takes a single 0-31 threshold and always compares as
 	// "greater than"; RenderCompare's function is ignored because Minecraft
 	// only ever requests alpha-greater-than-threshold (leaf/glass cutouts).
-	int threshold = static_cast<int>(reference * 31.0f + 0.5f);
-	if (threshold < 0) threshold = 0;
-	if (threshold > 31) threshold = 31;
-	glAlphaFunc(threshold);
+	//
+	// ALPHA_TEST_REF is a rendering-engine register re-latched at every vblank
+	// (see the "GL capability toggles vs. the 3D engine's rendering registers"
+	// block), so the per-call threshold is no longer written: the register
+	// stays at kDsiAlphaTestRef, dsiCommitRenderEngineState(). The callers
+	// asking for something else (weather's 0.01f, a fading dragon) differ from
+	// it only for polygons whose own alpha is at most 3/31.
+	(void)reference;
 }
 
 void renderCullFace(RenderFace face)
@@ -3854,6 +3929,24 @@ void renderResetResources()
 	dsiResetTileCache(false); // glResetTextures() already freed them
 	g_textures.clear();
 	g_boundTexture = 0;
+	g_textureSuppressed = false;
+	// glResetTextures() also zeroes DISP3DCNT (libnds videoGL.c: "reset the
+	// control bits"), texture mapping included; put the fixed state back now
+	// rather than leave it off until the next swap.
+	dsiCommitRenderEngineState();
+}
+
+// See dsi/DsiEarlyInit.h, and the "GL capability toggles vs. the 3D engine's
+// rendering registers" block for why these are fixed instead of following
+// renderEnable()/renderDisable()/renderAlphaFunc(). Only the four enable bits
+// this backend owns are touched: DISP3DCNT's fog shift (bits 8-11, written by
+// dsiApplyFogTableIfDirty() through glFogShift()) and everything else are left
+// as they are. Writing the same value every swap is harmless; it only makes
+// any other writer (glInit(), glResetTextures()) self-correcting.
+void dsiCommitRenderEngineState()
+{
+	GFX_CONTROL |= GL_TEXTURE_2D | GL_ALPHA_TEST | GL_BLEND | GL_FOG;
+	GFX_ALPHA_TEST = kDsiAlphaTestRef;
 }
 
 // See the fog comment block above: Start/End drive the real hardware table;
@@ -3978,7 +4071,7 @@ void renderColorMaterial(RenderFace, RenderColorMaterialMode mode)
 	// fogMode==999 lava/suffocation overlay) does not enable Light0/Light1 at
 	// all, so it is left alone rather than guessed at.
 	//
-	// Same dedup shape as g_boundTexture/g_texture2DEnabled/g_fogEnabled
+	// Same dedup shape as g_boundTexture/g_texture2DEnabled/g_blendEnabled
 	// above: RenderHelper::enableStandardItemLighting() -- the only caller
 	// that ever reaches this with AmbientAndDiffuse -- runs at least once a
 	// frame for as long as anything lit is on screen (world entities, the

@@ -152,6 +152,10 @@ void swapBuffers()
 	// frame's waits for it (see dsiPaceFrameBeforeFlush()).
 	dsiPaceFrameBeforeFlush();
 	dsiSampleGpuRamUsage();
+	// Fixed rendering-engine state, never changed mid-frame -- see
+	// dsiCommitRenderEngineState() (dsi/DsiEarlyInit.h) for the white flash
+	// this closes.
+	dsiCommitRenderEngineState();
 	glFlush(0);
 	// The frame is fully queued; until the vblank the CPU would only idle.
 	dsiRunVBlankSlackWork();
