@@ -1157,6 +1157,10 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
     if (debugViewDirection > 0)
         return;
 
+#if PLATFORM_PROFILE_RENDER_PHASES
+    const std::uint32_t cycHandPrep = platformProfileRenderPhaseBegin();
+#endif
+
 #if PLATFORM_FLOAT_VERTEX_MATH
     const float projectionAspect = static_cast<float>(ConsoleAspectRatio::getProjectionAspect(
         mc->displayWidth, mc->displayHeight, mc->gameSettings->widescreen));
@@ -1208,9 +1212,24 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
         !mc->gameSettings->hideGUI &&
         !mc->playerController->func_35643_e())
     {
+#if PLATFORM_PROFILE_RENDER_PHASES
+        platformProfileRenderPhaseEnd(cycHandPrep, PlatformRenderPhase::HandPrep);
+        const std::uint32_t cycHandLight = platformProfileRenderPhaseBegin();
+#endif
         enableLightmap(partialTicks);
+#if PLATFORM_PROFILE_RENDER_PHASES
+        platformProfileRenderPhaseEnd(cycHandLight, PlatformRenderPhase::HandLight);
+        const std::uint32_t cycHandItem = platformProfileRenderPhaseBegin();
+#endif
         itemRenderer->renderItemInFirstPerson(partialTicks);
+#if PLATFORM_PROFILE_RENDER_PHASES
+        platformProfileRenderPhaseEnd(cycHandItem, PlatformRenderPhase::HandItem);
+        const std::uint32_t cycHandLight2 = platformProfileRenderPhaseBegin();
+#endif
         disableLightmap(partialTicks);
+#if PLATFORM_PROFILE_RENDER_PHASES
+        platformProfileRenderPhaseEnd(cycHandLight2, PlatformRenderPhase::HandLight);
+#endif
     }
 
     renderPopMatrix();
