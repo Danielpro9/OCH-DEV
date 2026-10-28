@@ -237,6 +237,9 @@ struct PolyFormatState
 
 PolyFormatState g_poly;
 
+// Consumed by the next renderTextureBeginUpload(): see dsiRequestMedianCutPaletteForNextUpload().
+bool g_dsiNextUploadMedianCut = false;
+
 void applyPolyFormatIfDirty()
 {
 	if (!g_poly.dirty)
@@ -344,6 +347,20 @@ struct DsiTexture
 	// texture, just these two, so mob skins/gui.png/particles.png (which
 	// already fit the exact palette) are unaffected.
 	bool forceHighPrecision = false;
+	// Set (via dsiRequestMedianCutPaletteForNextUpload()) for the full-size
+	// terrain atlas: paletted GL_RGB256 like any other texture, but the 255
+	// colours come from a median cut of the atlas's real colours and pixels
+	// map to their nearest entry, instead of the uniform channel-shift
+	// quantization (61 shared colours at worst) the generic paletted path
+	// falls back to. See tryUploadMedianCut().
+	bool medianCutPalette = false;
+	// Median-cut textures only: the 8-bit index image kept between uploads (an
+	// animated-tile patch re-maps only its own rectangle and re-uploads this),
+	// a 15-bit colour -> index memo (0 = not mapped yet), and the dirty rect
+	// of the patches since the last upload (x0 > x1 = none).
+	std::vector<std::uint8_t> indexCache;
+	std::vector<std::uint8_t> nearestLut;
+	int dirtyX0 = 1, dirtyY0 = 1, dirtyX1 = 0, dirtyY1 = 0;
 	std::vector<std::uint8_t> rgba; // width*height*4, tightly packed RGBA8
 	// Established once by a genuine full-image upload (renderTextureImageRgba)
 	// and then REUSED, not rebuilt, by every later sub-image patch
@@ -854,6 +871,198 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 	return true;
 }
 
+// Median-cut palette for the full-size terrain atlas (see
+// DsiTexture::medianCutPalette). Index 0 is the reserved transparent entry
+// (GL_TEXTURE_COLOR0_TRANSPARENT), so there are 255 real colours.
+//
+// A full (re)load counts the atlas's distinct RGB555 colours; if they fit in
+// 255 the palette is exact, otherwise boxes of the colour space are split at
+// the weighted median of their widest channel until there are 255, and each
+// box becomes its weighted mean. Every colour present maps to its own box, so
+// building the index image needs no nearest-colour search. A patch (an
+// animated tile: water, lava, fire, portal) re-maps only its rectangle: a
+// colour not seen before is matched against the palette once and memoized in
+// nearestLut, so the steady state of an animation costs table lookups, and the
+// whole 64KB index image is re-uploaded (the DS cannot upload a rectangle).
+bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
+{
+	const int width = tex.width;
+	const int height = tex.height;
+	const std::size_t pixelCount = static_cast<std::size_t>(width) * height;
+	const std::uint8_t* src = tex.rgba.data();
+	auto color15At = [&](std::size_t i) -> std::uint16_t
+	{
+		return static_cast<std::uint16_t>((src[i * 4 + 0] >> 3) | ((src[i * 4 + 1] >> 3) << 5) |
+			((src[i * 4 + 2] >> 3) << 10));
+	};
+
+	const bool rebuild = forceRebuild || tex.stablePalette.empty() || tex.indexCache.size() != pixelCount;
+	if (rebuild)
+	{
+		std::vector<std::uint16_t> counts(32768, 0);
+		for (std::size_t i = 0; i < pixelCount; ++i)
+		{
+			if (src[i * 4 + 3] < 128)
+				continue;
+			std::uint16_t& n = counts[color15At(i)];
+			if (n != 0xFFFF)
+				++n;
+		}
+		struct Entry { std::uint16_t color; std::uint32_t count; };
+		std::vector<Entry> entries;
+		for (std::uint32_t c = 0; c < 32768; ++c)
+			if (counts[c] != 0)
+				entries.push_back(Entry{static_cast<std::uint16_t>(c), counts[c]});
+		counts.clear();
+		counts.shrink_to_fit();
+
+		tex.nearestLut.assign(32768, 0);
+		std::vector<std::uint16_t> palette;
+		palette.push_back(0);
+		if (entries.size() <= 255)
+		{
+			for (const Entry& e : entries)
+			{
+				tex.nearestLut[e.color] = static_cast<std::uint8_t>(palette.size());
+				palette.push_back(e.color);
+			}
+		}
+		else
+		{
+			struct Box { std::size_t begin, end; };
+			std::vector<Box> boxes;
+			boxes.push_back(Box{0, entries.size()});
+			auto channel = [](std::uint16_t c, int ch) -> int { return (c >> (5 * ch)) & 31; };
+			while (boxes.size() < 255)
+			{
+				// Split the box with the widest channel range times its weight.
+				int bestBox = -1;
+				std::uint64_t bestScore = 0;
+				int bestChannel = 0;
+				for (std::size_t b = 0; b < boxes.size(); ++b)
+				{
+					if (boxes[b].end - boxes[b].begin < 2)
+						continue;
+					int lo[3] = {31, 31, 31}, hi[3] = {0, 0, 0};
+					std::uint64_t weight = 0;
+					for (std::size_t k = boxes[b].begin; k < boxes[b].end; ++k)
+					{
+						weight += entries[k].count;
+						for (int ch = 0; ch < 3; ++ch)
+						{
+							const int v = channel(entries[k].color, ch);
+							if (v < lo[ch]) lo[ch] = v;
+							if (v > hi[ch]) hi[ch] = v;
+						}
+					}
+					for (int ch = 0; ch < 3; ++ch)
+					{
+						const std::uint64_t score = static_cast<std::uint64_t>(hi[ch] - lo[ch]) * (weight + 64);
+						if (score > bestScore)
+						{
+							bestScore = score;
+							bestBox = static_cast<int>(b);
+							bestChannel = ch;
+						}
+					}
+				}
+				if (bestBox < 0)
+					break;
+				Box box = boxes[static_cast<std::size_t>(bestBox)];
+				std::sort(entries.begin() + box.begin, entries.begin() + box.end,
+					[&](const Entry& a, const Entry& b) { return channel(a.color, bestChannel) < channel(b.color, bestChannel); });
+				std::uint64_t total = 0;
+				for (std::size_t k = box.begin; k < box.end; ++k)
+					total += entries[k].count;
+				std::uint64_t run = 0;
+				std::size_t cut = box.begin + 1;
+				for (std::size_t k = box.begin; k + 1 < box.end; ++k)
+				{
+					run += entries[k].count;
+					cut = k + 1;
+					if (run * 2 >= total)
+						break;
+				}
+				boxes[static_cast<std::size_t>(bestBox)] = Box{box.begin, cut};
+				boxes.push_back(Box{cut, box.end});
+			}
+			for (const Box& box : boxes)
+			{
+				std::uint64_t total = 0, sum[3] = {0, 0, 0};
+				for (std::size_t k = box.begin; k < box.end; ++k)
+				{
+					total += entries[k].count;
+					for (int ch = 0; ch < 3; ++ch)
+						sum[ch] += static_cast<std::uint64_t>(channel(entries[k].color, ch)) * entries[k].count;
+				}
+				const std::uint8_t index = static_cast<std::uint8_t>(palette.size());
+				std::uint16_t mean = 0;
+				for (int ch = 0; ch < 3; ++ch)
+					mean = static_cast<std::uint16_t>(mean | (((sum[ch] + total / 2) / total) << (5 * ch)));
+				palette.push_back(mean);
+				for (std::size_t k = box.begin; k < box.end; ++k)
+					tex.nearestLut[entries[k].color] = index;
+			}
+		}
+		tex.stablePalette = std::move(palette);
+		tex.stableQuantShift = 0; // exact entries/nearest mapping; see dsiAtlasPaletteIndex()
+		tex.indexCache.assign(pixelCount, 0);
+		for (std::size_t i = 0; i < pixelCount; ++i)
+			if (src[i * 4 + 3] >= 128)
+				tex.indexCache[i] = tex.nearestLut[color15At(i)];
+		MC_LOG_INFO("dsi", "median-cut palette: %dx%d, %u colours -> %u entries, id=%d\n",
+			width, height, (unsigned)entries.size(), (unsigned)tex.stablePalette.size(), name);
+	}
+	else if (tex.dirtyX0 <= tex.dirtyX1 && tex.dirtyY0 <= tex.dirtyY1)
+	{
+		for (int y = tex.dirtyY0; y <= tex.dirtyY1 && y < height; ++y)
+		{
+			for (int x = tex.dirtyX0; x <= tex.dirtyX1 && x < width; ++x)
+			{
+				const std::size_t i = static_cast<std::size_t>(y) * width + x;
+				if (src[i * 4 + 3] < 128)
+				{
+					tex.indexCache[i] = 0;
+					continue;
+				}
+				const std::uint16_t color = color15At(i);
+				std::uint8_t index = tex.nearestLut[color];
+				if (index == 0)
+				{
+					if (tex.stablePalette.size() < 256)
+					{
+						index = static_cast<std::uint8_t>(tex.stablePalette.size());
+						tex.stablePalette.push_back(color); // a free slot: exact
+					}
+					else
+					{
+						index = static_cast<std::uint8_t>(nearestPaletteIndex(tex.stablePalette, color));
+					}
+					tex.nearestLut[color] = index;
+				}
+				tex.indexCache[i] = index;
+			}
+		}
+	}
+	tex.dirtyX0 = 1; tex.dirtyY0 = 1; tex.dirtyX1 = 0; tex.dirtyY1 = 0;
+
+	glBindTexture(0, name);
+	const int uploaded = glTexImage2D(0, 0, GL_RGB256, width, height, 0,
+		param | GL_TEXTURE_COLOR0_TRANSPARENT, tex.indexCache.data());
+	if (!uploaded)
+	{
+		MC_LOG_WARN("dsi", "median-cut texture rejected: %dx%d, GPU out of texture VRAM space, id=%d\n", width, height, name);
+		return false;
+	}
+	if (!glColorTableNtr(tex.stablePalette.size(), tex.stablePalette.data()))
+	{
+		MC_LOG_WARN("dsi", "median-cut texture's colour table rejected: %dx%d, %u colours, id=%d\n",
+			width, height, (unsigned)tex.stablePalette.size(), name);
+		return false;
+	}
+	return true;
+}
+
 // Diagnostic for the VRAM-exhaustion investigation confirmed items.png/
 // inventory.png specifically overflow the exact-colour palette (256x256,
 // thousands of distinct anti-aliased shades across a large item atlas) --
@@ -877,6 +1086,8 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 // tryUploadWithStablePalette above for why.
 bool tryUploadPaletted(int name, DsiTexture& tex, int param, bool forceRebuild)
 {
+	if (tex.medianCutPalette)
+		return tryUploadMedianCut(name, tex, param, forceRebuild);
 	if (!forceRebuild && tex.stableQuantShift >= 0)
 		return tryUploadWithStablePalette(name, tex, param);
 
@@ -910,7 +1121,7 @@ bool tryUploadPaletted(int name, DsiTexture& tex, int param, bool forceRebuild)
 		}
 		if (result == PalettedUploadResult::SpaceExhausted)
 		{
-			MC_LOG_WARN("dsi", "paletted upload rejected: %dx%d, %u colours, GPU out of texture VRAM space, id=%d\n",
+			MC_LOG_INFO("dsi", "paletted upload rejected: %dx%d, %u colours, GPU out of texture VRAM space, id=%d\n",
 				tex.width, tex.height, (unsigned)colorCount, name);
 			return false;
 		}
@@ -994,7 +1205,7 @@ bool uploadTexture(int name, DsiTexture& tex, bool forceRebuildPalette)
 	// being wired into the memtrend line. This makes the next log say so
 	// directly: how full the 512KB texture-image budget was at the exact
 	// moment terrain.png's real-quality RGBA upload lost the room it needed.
-	MC_LOG_WARN("dsi", "high-precision upload failed for %dx%d, falling back to paletted; vram=%u/512KB\n",
+	MC_LOG_INFO("dsi", "high-precision upload failed for %dx%d, falling back to paletted; vram=%u/512KB\n",
 		tex.width, tex.height, (unsigned)(dsiTotalTextureVramBytes() / 1024u));
 
 	if (tryUploadPaletted(name, tex, param, forceRebuildPalette))
@@ -3869,6 +4080,22 @@ void renderTextureSubImageRgba(int level, int x, int y, int width, int height, c
 		std::memcpy(dstRow, srcRow, (std::size_t)width * 4);
 	}
 
+	if (tex->medianCutPalette)
+	{
+		// Only this rectangle needs re-mapping to palette indices.
+		if (tex->dirtyX0 > tex->dirtyX1)
+		{
+			tex->dirtyX0 = x; tex->dirtyY0 = y; tex->dirtyX1 = x + width - 1; tex->dirtyY1 = y + height - 1;
+		}
+		else
+		{
+			if (x < tex->dirtyX0) tex->dirtyX0 = x;
+			if (y < tex->dirtyY0) tex->dirtyY0 = y;
+			if (x + width - 1 > tex->dirtyX1) tex->dirtyX1 = x + width - 1;
+			if (y + height - 1 > tex->dirtyY1) tex->dirtyY1 = y + height - 1;
+		}
+	}
+
 	// Defer the expensive GPU re-upload to this texture's next real bind
 	// (renderBindTexture() below) instead of doing it here -- see
 	// DsiTexture::pendingUploadFlush's comment for the real-hardware cost
@@ -3967,7 +4194,19 @@ bool renderTextureBeginUpload(int texture, int width, int height, int, bool blur
 	tex->blur = blur;
 	tex->clamp = clamp;
 	tex->forceHighPrecision = highPrecision;
+	tex->medianCutPalette = g_dsiNextUploadMedianCut;
+	g_dsiNextUploadMedianCut = false;
+	tex->indexCache.clear();
+	tex->nearestLut.clear();
+	tex->stablePalette.clear();
+	tex->stableQuantShift = -1;
 	return true;
+}
+
+// See dsi/DsiEarlyInit.h.
+void dsiRequestMedianCutPaletteForNextUpload()
+{
+	g_dsiNextUploadMedianCut = true;
 }
 
 bool renderTextureIsValid(int texture)

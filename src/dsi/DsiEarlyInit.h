@@ -276,6 +276,12 @@ bool dsiGetTextureRgba(int name, const std::uint8_t** rgba, int* width, int* hei
 // renderDisable(): 1 on, 0 off, -1 never set. Diagnostic use (RenderLiving).
 int dsiGetTexture2DState();
 
+// The next texture upload (renderTextureBeginUpload() ... renderTextureImageRgba())
+// gets a median-cut 255-colour palette and a kept index image instead of the
+// generic paletted path's channel-shift quantization -- for the full-size
+// terrain atlas (RenderEngine.cpp, DSI_TERRAIN_FULL_RES). One-shot.
+void dsiRequestMedianCutPaletteForNextUpload();
+
 // One-line summary of the polygon/texture state the next draw would use (alpha,
 // fog, lights, cull, blend, depth, Texture2D, bound texture), for the
 // per-entity diagnostics (RenderLiving, RenderItem).

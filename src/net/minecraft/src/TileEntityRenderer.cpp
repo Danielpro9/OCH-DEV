@@ -167,7 +167,13 @@ void TileEntityRenderer::renderTileEntityAt(TileEntity *tileentity, double d, do
 
     TileEntitySpecialRenderer *renderer = getSpecialRendererForEntity(tileentity);
     if (renderer != nullptr)
+    {
+#if PLATFORM_DSI
+        // See RenderManager::renderEntityWithPosYaw(): Texture2D can be off here.
+        renderEnable(RenderCapability::Texture2D);
+#endif
         renderer->renderTileEntityAt(tileentity, d, d1, d2, f);
+    }
 }
 
 bool TileEntityRenderer::canRenderStaticPart(TileEntity *tileentity)

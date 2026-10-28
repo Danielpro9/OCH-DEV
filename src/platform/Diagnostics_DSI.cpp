@@ -3,6 +3,7 @@
 #ifdef DSI_PLATFORM
 
 #include "platform/Log.h"
+#include "platform/PlatformCompat.h"
 #include "dsi/DsiEarlyInit.h"
 
 // No last-bad-alloc capture exists yet for DSi (WiiHeap.h's equivalent tracks
@@ -18,8 +19,15 @@ void platformMemoryCheckpoint(const char* tag)
 {
 	// inUse/freeInside: see dsiGetHeapInUse() (DsiEarlyInit.h) -- committed
 	// alone cannot tell freed-but-pinned memory from memory still held.
-	MC_LOG_INFO("dsi", "heap checkpoint (%s): %u KB committed / %u KB ceiling, inUse=%u KB freeInside=%u KB in %u blocks\n",
-	            tag ? tag : "?",
+	// +N ms since the previous checkpoint: the world-load checkpoints are the
+	// only timeline a load has (log 675115d2: one tick of 66s with nothing to
+	// say where it went).
+	static unsigned long long s_lastUs = 0;
+	const unsigned long long nowUs = PlatformCompat::getMonotonicMicros();
+	const unsigned long long sinceMs = s_lastUs == 0 ? 0 : (nowUs - s_lastUs) / 1000ULL;
+	s_lastUs = nowUs;
+	MC_LOG_INFO("dsi", "heap checkpoint (%s) +%llums: %u KB committed / %u KB ceiling, inUse=%u KB freeInside=%u KB in %u blocks\n",
+	            tag ? tag : "?", sinceMs,
 	            (unsigned)(dsiGetHeapCommitted() / 1024u),
 	            (unsigned)(dsiGetHeapCeiling() / 1024u),
 	            (unsigned)(dsiGetHeapInUse() / 1024u),

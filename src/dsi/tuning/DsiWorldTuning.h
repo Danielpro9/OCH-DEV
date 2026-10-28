@@ -243,17 +243,16 @@
 // the responsiveness player edits are supposed to get.
 #undef  PLATFORM_URGENT_MESH_DISTANCE_SQ
 #define PLATFORM_URGENT_MESH_DISTANCE_SQ          256.0f
-// 8 -> 20ms, 24 -> 48 steps: real-hardware report (log 75d09a53): a placed
-// block stays invisible for half a second to a second. The lane's 8ms is ~2
-// build steps per frame at ~25 FPS, and a section needs many steps plus the
-// repack frames after them, so the edit waited several frames. An edit is a
-// one-off, and one frame of ~45ms is far less noticeable than a block that
-// is missing for 15-25 frames. The "urgent mesh published" log lines say
-// what it actually takes now.
+// Back to nearly the original 8ms / 24 steps (a trial of 20ms / 48 made a placed
+// block appear sooner but cost a visible frame drop at every edit: log
+// 675115d2 shows the lane using 10-23ms of a frame per edit). What an edit
+// waits for is now mostly made smaller by cheaper section builds (block ids read
+// once per build, DsiGreedyMesh.cpp) rather than by giving it more time per
+// frame. A little above the original to help building/mining in bursts.
 #undef  PLATFORM_URGENT_MESH_BUDGET_MS
-#define PLATFORM_URGENT_MESH_BUDGET_MS            20
+#define PLATFORM_URGENT_MESH_BUDGET_MS            10
 #undef  PLATFORM_URGENT_MESH_STEP_CAP
-#define PLATFORM_URGENT_MESH_STEP_CAP             48
+#define PLATFORM_URGENT_MESH_STEP_CAP             28
 
 // Used by WorldRendererDsi.cpp's decorative-only distance cull (grass/
 // flowers/crops -- the purely decorative crossed-quad render types) to skip
@@ -1565,31 +1564,6 @@
 // costs a little build throughput and buys back those missed vblanks.
 #define DSI_VBLANK_SLACK_GUARD_US                 7000
 
-// Terrain atlas at its real 16x16 tiles (256x256 RGBA = 128KB) instead of the
-// 8x8 halving (128x128 = 32KB). OFF: the halving exists because a log showed
-// 459-535KB of the 512KB resident when textures failed to upload, and mid-
-// session loads (mob skins, inventory) have to keep fitting in what is left
-// -- +96KB on top of the ~360KB measured in game leaves ~56KB. Turn on only
-// after the "in game" resident-texture dump in debug.log shows the real
-// headroom. Even when on, the full size is only used if no more than
-// DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB are resident when terrain.png loads
-// (it loads on world entry, after the menu textures are released); otherwise
-// it falls back to the halving instead of failing the upload.
-// GUI depth order. DepthTest cannot be turned off on this GPU (see
-// RenderAPI_DSI.cpp renderEnable), and 2D GUI geometry sits at z = 0 while a
-// 3D item cube (RenderItem::drawItemIntoGui) spans about -2..+16 around the
-// slot, so it covered everything drawn after it at z = 0: stack counts, the
-// slot highlight, tooltips. On this backend the cube is squashed in depth to
-// DSI_GUI_CUBE_Z_SCALE (a pure view-space squash: x/y are untouched) and
-// centred a little in front of the panel; what is drawn after items sits in
-// front of it: stack counts and bars at DSI_GUI_OVERLAY_Z, the slot highlight
-// above them, a tooltip above that.
-#define DSI_GUI_CUBE_Z                            3.0f
-#define DSI_GUI_CUBE_Z_SCALE                      1.0f
-#define DSI_GUI_OVERLAY_Z                         8.0f
-#define DSI_GUI_HIGHLIGHT_Z                       12.0f
-#define DSI_GUI_TOOLTIP_Z                         40.0f
-
 // Container-screen backgrounds (inventory, crafting, furnace, chest, ...) are
 // halved to 128x128 (RenderEngine.cpp, dsiIsDownscalableGuiBackground) because
 // at 256x256 paletted (64KB) they once failed to upload with 470-535KB of the
@@ -1601,8 +1575,22 @@
 // total after loading stays under this many KB, and are halved otherwise.
 #define DSI_GUI_BACKGROUND_FULL_RES_MAX_TOTAL_KB  448
 
-#define DSI_TERRAIN_FULL_RES                      0
-#define DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB      200
+// Terrain atlas at its real 16x16 tiles (256x256) instead of the 8x8 halving
+// (128x128 RGBA, 32KB). As 16-bit RGBA that is 128KB, which the ~372KB resident
+// in game cannot take; as an 8-bit texture with a 255-colour median-cut
+// palette it is 64KB (+32KB over the halved one). See tryUploadMedianCut()
+// (RenderAPI_DSI.cpp): animated tiles (water, lava, fire, portal) re-map only
+// their own rectangle and re-upload the 64KB index image. Terrain
+// pixel art has few enough colours for that to look right; if the atlas has
+// 255 or fewer distinct colours the palette is exact.
+//
+// Used only if no more than DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB are resident
+// when terrain.png loads (world entry, after the menu textures are released):
+// otherwise the halved RGBA atlas is used, as before. Costs +192KB of RAM for
+// the CPU-side copy of the atlas (also used by the bottom-screen hotbar icons).
+// Set to 0 to go back to the halved atlas.
+#define DSI_TERRAIN_FULL_RES                      1
+#define DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB      330
 #define DSI_VBLANK_SLACK_MAX_CALLS                4
 
 // 30 FPS frame pacing (dsiPaceFrameBeforeFlush(), DsiVBlankSlack.cpp): a frame

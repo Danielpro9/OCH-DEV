@@ -107,6 +107,16 @@ void drawCursorTexture(Minecraft *mc, float_t zLevel, int_t mouseX, int_t mouseY
 	renderEnable(RenderCapability::Blend);
 	renderBlendFunc(RenderBlendFactor::SrcAlpha, RenderBlendFactor::OneMinusSrcAlpha);
 	renderEnable(RenderCapability::Texture2D);
+#if PLATFORM_DSI
+	// Nothing about the pointer should depend on what the screen under it left
+	// behind: fog (still on from the world) tints a GUI quad on this GPU, and
+	// the pointer is drawn after item cubes that now sit slightly in front of
+	// z = 0 (DSI_GUI_CUBE_Z), so it goes in front of them too.
+	renderDisable(RenderCapability::Fog);
+	renderDisable(RenderCapability::Light0);
+	renderDisable(RenderCapability::Light1);
+	zLevel += 60.0f;
+#endif
 	renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 	// Cached rather than looked up fresh every frame -- shared by every screen
 	// using the base GuiScreen::drawScreen() cursor path. CachedTextureId

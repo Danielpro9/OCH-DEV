@@ -95,23 +95,6 @@ int_t roundDownToPowerOfTwo(int_t value)
 	return p;
 }
 
-// Nearest power of two (ties go up), same clamp range. For the menu-only
-// images that are drawn with a full 0..1 UV mapping into a rectangle whose
-// shape does not come from the texture's own size: rounding DOWN threw away
-// up to half of an axis (the title banner ended up 32 texels tall for a ~53
-// pixel high drawing), while the nearest power of two stays within ~30% of
-// the source on either side.
-int_t roundNearestPowerOfTwo(int_t value)
-{
-	if (value <= 8)
-		return 8;
-	int_t p = 8;
-	while (p * 2 <= value && p < 1024)
-		p *= 2;
-	// p <= value < 2p: pick whichever is closer, ties up.
-	return (p < 1024 && value - p >= p * 2 - value) ? p * 2 : p;
-}
-
 // Opposite rounding direction, same clamp range, for the small Legacy UI
 // sprites below: the checkbox art and the in-game tip panel's nine-slice
 // border are a couple dozen pixels across to begin with, so rounding DOWN
@@ -356,38 +339,11 @@ std::unique_ptr<BufferedImage> legacyPreparePanoramaForUpload(
 		// texture (unlike the six-cube-face case above), and a real log
 		// showed ~70KB of headroom at the old size even with Legacy UI's
 		// other textures resident, so this is a safe, bounded increase.
-		// Menu only: releaseWorldEntryAssets() drops it before a world loads
-		// and the menu's whole texture set was measured at 146KB of 512KB, so
-		// the height doubles again, 64 -> 128 (128KB paletted at the 1024 wide
-		// cap below, instead of 32KB).
-		const int_t boundedTargetHeight = std::min<int_t>(sourceHeight, 128);
+		const int_t boundedTargetHeight = std::min<int_t>(sourceHeight, 64);
 		const double scale = static_cast<double>(boundedTargetHeight) / static_cast<double>(sourceHeight);
 		const int_t scaledWidth = std::max<int_t>(1, static_cast<int_t>(sourceWidth * scale + 0.5));
 		targetHeight = roundDownToPowerOfTwo(boundedTargetHeight);
 		targetWidth = roundDownToPowerOfTwo(std::min<int_t>(scaledWidth, 1024));
-	}
-	else if (name == "/legacy/logo1.png" || name == "/legacy/logo2.png")
-	{
-		// StartupPresentation::drawFullscreenTexture() stretches the whole
-		// texture (UV 0..1) over the 256x192 screen whatever its own shape,
-		// so there is no aspect to preserve: the tallest valid size gives the
-		// most vertical detail (a 16:9 source used to land on 256x128 and be
-		// stretched 1.5x). 128KB each as RGBA, boot-only -- both are released
-		// on world entry and the menu's whole set was measured at 146KB.
-		targetWidth = 256;
-		targetHeight = 256;
-	}
-	else if (name == legacyUiTitleResourcePath())
-	{
-		// The banner is drawn into a rectangle fitted to the true source
-		// aspect ratio (LegacyUiAssets.cpp), with UV 0..1, so the texture's
-		// own shape is free: scale to 256 wide as before, but round the
-		// height to the NEAREST power of two instead of down (995x205 gave
-		// 256x32 for a ~53 pixel high drawing, now 256x64: 32KB RGBA).
-		const double scale = sourceWidth > 256 ? 256.0 / static_cast<double>(sourceWidth) : 1.0;
-		const int_t scaledHeight = std::max<int_t>(1, static_cast<int_t>(sourceHeight * scale + 0.5));
-		targetWidth = roundNearestPowerOfTwo(std::min<int_t>(sourceWidth, 256));
-		targetHeight = roundNearestPowerOfTwo(scaledHeight);
 	}
 	else
 	{

@@ -401,6 +401,16 @@ void RenderManager::renderEntity(Entity* entity, float f) {
 void RenderManager::renderEntityWithPosYaw(Entity* entity, double d, double d1, double d2, float f, float f1) {
     Render* render = getEntityRenderObject(entity);
     if (render != nullptr) {
+#if PLATFORM_DSI
+        // Texturing can still be off from whatever was drawn before the entity
+        // pass (the previous frame's lightmap/hand teardown disables it, and
+        // nothing in front of the first entity turns it back on): real-hardware
+        // log 675115d2 -- the first mob drawn in a frame had tex2d=0 and came
+        // out solid white (two sheep: one white, one normal; dropped items and
+        // chests the same), every later one tex2d=1. Entity renderers assume it
+        // is on, as on every other backend.
+        renderEnable(RenderCapability::Texture2D);
+#endif
         render->doRender(entity, d, d1, d2, f, f1);
         render->doRenderShadowAndFire(entity, d, d1, d2, f, f1);
     }

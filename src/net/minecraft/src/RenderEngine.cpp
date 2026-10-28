@@ -679,12 +679,17 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 		// same trade terrain.png already makes.
 		bool halveThisImage = normalizedPath == "/terrain.png" || normalizedPath == "/gui/items.png" ||
 			dsiIsDownscalableGuiBackground(normalizedPath) || dsiIsDownscalableWorldTexture(normalizedPath);
+		// See DSI_TERRAIN_FULL_RES (DsiWorldTuning.h): real 16x16 tiles, as an
+		// 8-bit median-cut paletted texture (64KB), when the VRAM resident right
+		// now leaves room for it.
+		bool terrainMedianCut = false;
 #if DSI_TERRAIN_FULL_RES
-		// See DSI_TERRAIN_FULL_RES (DsiWorldTuning.h): real 16x16 tiles when
-		// the VRAM that is resident right now leaves room for 128KB.
-		if (normalizedPath == "/terrain.png" &&
+		if (normalizedPath == "/terrain.png" && image && image->getWidth() == 256 && image->getHeight() == 256 &&
 			dsiTotalTextureVramBytes() <= static_cast<std::size_t>(DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB) * 1024u)
+		{
 			halveThisImage = false;
+			terrainMedianCut = true;
+		}
 #endif
 		// Container panels keep their real size when the VRAM left allows it
 		// (see DSI_GUI_BACKGROUND_FULL_RES_MAX_TOTAL_KB): 64KB paletted at
@@ -757,8 +762,10 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 		// picks the CHEAPER RGB5A3 format for terrain -- see setupTexture()'s own
 		// comment below -- so defaulting it on there would be a regression, not
 		// a fix).
+		if (terrainMedianCut)
+			dsiRequestMedianCutPaletteForNextUpload();
 		setupTexture(uploadImage, texture, isTileAtlasResource(s), isTerrainAlphaFixResource(s),
-			isTileAtlasResource(s) || dsiNeedsRealAlphaTransparency(s));
+			!terrainMedianCut && (isTileAtlasResource(s) || dsiNeedsRealAlphaTransparency(s)));
 		if (guiLoadedFullRes && !renderTextureIsValid(texture))
 		{
 			s_guiForceHalf.insert(normalizedPath);

@@ -845,11 +845,11 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, bool &publishedChun
 // back; now that BaseTerrain is split into ~4ms pieces (ChunkProviderGenerate
 // Lite.cpp) a flat 50ms would stretch one chunk's six terrain steps over 300ms
 // for no reason. After a call that ran for T, the next may start once
-// max(kGenerationMinGapUs, 2 * T) has passed: generation uses at most a third
+// max(kGenerationMinGapUs, 1.5 * T) has passed: generation uses at most a third
 // of the time, small steps follow each other every other frame, and a big
 // step (a cave carve) still earns itself a proportionally long pause.
 static unsigned long long s_generationNextAllowedUs = 0;
-static constexpr unsigned long long kGenerationMinGapUs = 8000;
+static constexpr unsigned long long kGenerationMinGapUs = 6000;
 
 static bool dsiGenerationGateOpen()
 {
@@ -860,7 +860,12 @@ static void dsiGenerationGateClose(unsigned long long startUs)
 {
 	const unsigned long long endUs = PlatformCompat::getMonotonicMicros();
 	const unsigned long long usedUs = endUs - startUs;
-	s_generationNextAllowedUs = endUs + (usedUs * 2 > kGenerationMinGapUs ? usedUs * 2 : kGenerationMinGapUs);
+	// 2T -> 1.5T and an 8 -> 6ms floor: log 675115d2 -- chunks still load slowly
+	// (the player waits at the edge of the loaded area) now that the steps are
+	// small enough (terrain ~4ms, caves ~6ms) not to be seen as hitches. Generation
+	// takes up to 40% of the time instead of a third.
+	const unsigned long long gapUs = usedUs * 3 / 2;
+	s_generationNextAllowedUs = endUs + (gapUs > kGenerationMinGapUs ? gapUs : kGenerationMinGapUs);
 }
 #endif
 
