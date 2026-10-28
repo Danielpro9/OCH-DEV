@@ -1,5 +1,8 @@
 #include "WorldGenMinable.h"
 
+#include <cstddef>
+#include <cstdint>
+
 #include "Block.h"
 #include "MathHelper.h"
 #include "World.h"
@@ -53,6 +56,13 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 	// Block::stone is a fixed pointer; the original re-read blockID through it on
 	// every voxel test.
 	const int_t stoneId = Block::stone->blockID;
+#if PLATFORM_DSI && PLATFORM_FLOAT_ORE_VEINS
+	// See the fast path inside the loop below.
+	ChunkLocalDecorationTarget::RawWindow window;
+	const ChunkLocalDecorationTarget *target = world->chunkLocalDecorationTarget();
+	const bool haveWindow = target != nullptr && target->rawWindow(window) &&
+		minableBlockId > 0 && minableBlockId < 256 && minableBlockId != stoneId;
+#endif
 #if PLATFORM_FLOAT_ORE_VEINS
 	const gen_real_t inverseBlockCount = GEN_R(1.0) / static_cast<gen_real_t>(numberOfBlocks);
 #endif
@@ -95,6 +105,77 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 		int_t l1 = GEN_FLOOR(d6 + r10);
 		int_t i2 = GEN_FLOOR(d7 + r11);
 		int_t j2 = GEN_FLOOR(d8 + r10);
+#if PLATFORM_DSI && PLATFORM_FLOAT_ORE_VEINS
+		// DSi fast path, while decorating into the generator's own buffer
+		// (always the case in game, PLATFORM_CHUNK_LOCAL_DECORATION). Log
+		// e7e9c666: veins were ~70 ms of a chunk's ~81 ms of decoration (coal
+		// 1.3 ms each, dirt/gravel ~5 ms) -- three soft-float operations and two
+		// out-of-line World/target calls with their range checks per voxel. The
+		// ellipsoid test is separable: the x, y and z terms only depend on their
+		// own coordinate, so each is squared once per step into a Q16 integer
+		// table, and a voxel costs two integer adds, a compare and a direct
+		// buffer access. Checked on the host against the float loop above on
+		// 300k random steps: 19 voxels differ out of 2.26M, all exactly on the
+		// ellipsoid boundary (rounding of the same test). Same RNG draws in the
+		// same order, so veins sit where the seed puts them. Falls through to
+		// the per-block path for a box touching a reserved structure.
+		if (haveWindow && l1 - i1 < 16 && i2 - j1 < 16 && j2 - k1 < 16 &&
+			!target->reservationMayIntersect(i1, j1, k1, l1, i2, j2))
+		{
+			std::int32_t squareX[16], squareY[16], squareZ[16];
+			for (int_t a = i1; a <= l1; ++a)
+			{
+				const gen_real_t t = (((gen_real_t)a + GEN_R(0.5)) - d6) * inverseR10;
+				const gen_real_t sq = t * t;
+				squareX[a - i1] = sq >= GEN_R(1.0) ? 65536 : static_cast<std::int32_t>(sq * GEN_R(65536.0) + GEN_R(0.5));
+			}
+			for (int_t a = j1; a <= i2; ++a)
+			{
+				const gen_real_t t = (((gen_real_t)a + GEN_R(0.5)) - d7) * inverseR11;
+				const gen_real_t sq = t * t;
+				squareY[a - j1] = sq >= GEN_R(1.0) ? 65536 : static_cast<std::int32_t>(sq * GEN_R(65536.0) + GEN_R(0.5));
+			}
+			for (int_t a = k1; a <= j2; ++a)
+			{
+				const gen_real_t t = (((gen_real_t)a + GEN_R(0.5)) - d8) * inverseR10;
+				const gen_real_t sq = t * t;
+				squareZ[a - k1] = sq >= GEN_R(1.0) ? 65536 : static_cast<std::int32_t>(sq * GEN_R(65536.0) + GEN_R(0.5));
+			}
+			// Clip to the chunk and to the buffer's 128 rows (the per-block
+			// path drops those writes too).
+			const int_t xFrom = i1 > window.baseX ? i1 : window.baseX;
+			const int_t xTo = l1 < window.baseX + 15 ? l1 : window.baseX + 15;
+			const int_t zFrom = k1 > window.baseZ ? k1 : window.baseZ;
+			const int_t zTo = j2 < window.baseZ + 15 ? j2 : window.baseZ + 15;
+			const int_t yFrom = j1 > 0 ? j1 : 0;
+			const int_t yTo = i2 < ChunkLocalDecorationTarget::BUFFER_HEIGHT - 1 ? i2 : ChunkLocalDecorationTarget::BUFFER_HEIGHT - 1;
+			const byte_t stone = static_cast<byte_t>(stoneId);
+			const byte_t ore = static_cast<byte_t>(minableBlockId);
+			for (int_t x = xFrom; x <= xTo; ++x)
+			{
+				const std::int32_t sx = squareX[x - i1];
+				if (sx >= 65536)
+					continue;
+				for (int_t y = yFrom; y <= yTo; ++y)
+				{
+					const std::int32_t sxy = sx + squareY[y - j1];
+					if (sxy >= 65536)
+						continue;
+					// index = localX << 11 | localZ << 7 | y (ChunkLocalDecorationTarget).
+					std::size_t at = static_cast<std::size_t>(((x - window.baseX) << 11) | ((zFrom - window.baseZ) << 7) | y);
+					for (int_t z = zFrom; z <= zTo; ++z, at += 128)
+					{
+						if (sxy + squareZ[z - k1] < 65536 && window.blocks[at] == stone)
+						{
+							window.blocks[at] = ore;
+							window.metadata[at] = 0;
+						}
+					}
+				}
+			}
+			continue;
+		}
+#endif
 		for (int_t k2 = i1; k2 <= l1; k2++)
 		{
 #if PLATFORM_FLOAT_ORE_VEINS

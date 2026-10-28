@@ -172,6 +172,12 @@ public:
 	                               const std::vector<StructureBoundingBox> *structureBounds = nullptr);
 	void endChunkLocalDecoration();
 	bool isChunkLocalDecorationActive() const { return chunkLocalDecoration.isActive(); }
+	// The bound target itself, or nullptr when none is -- see
+	// ChunkLocalDecorationTarget::rawWindow().
+	const ChunkLocalDecorationTarget *chunkLocalDecorationTarget() const
+	{
+		return chunkLocalDecoration.isActive() ? &chunkLocalDecoration : nullptr;
+	}
 	void setChunkLocalDecorationStructureAvoidance(bool enabled)
 	{
 		chunkLocalDecoration.setStructureAvoidanceEnabled(enabled);

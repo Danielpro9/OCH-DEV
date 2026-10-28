@@ -36,6 +36,20 @@ bool ChunkLocalDecorationTarget::isStructureReserved(int_t x, int_t y, int_t z) 
            StructureReservation::contains(*structureBounds, x, y, z);
 }
 
+bool ChunkLocalDecorationTarget::reservationMayIntersect(int_t minX, int_t minY, int_t minZ,
+                                                         int_t maxX, int_t maxY, int_t maxZ) const
+{
+    if (!structureAvoidanceEnabled || structureBounds == nullptr)
+        return false;
+    for (const StructureBoundingBox &box : *structureBounds)
+    {
+        if (box.maxX >= minX && box.minX <= maxX && box.maxY >= minY && box.minY <= maxY &&
+            box.maxZ >= minZ && box.minZ <= maxZ)
+            return true;
+    }
+    return false;
+}
+
 int_t ChunkLocalDecorationTarget::getBlockId(int_t x, int_t y, int_t z) const
 {
     if (y < 0 || y >= BUFFER_HEIGHT || !contains(x, z))

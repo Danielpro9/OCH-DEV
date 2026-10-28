@@ -42,6 +42,33 @@ public:
     // False when the position lies outside the chunk (write dropped).
     bool setBlock(int_t x, int_t y, int_t z, int_t blockId, int_t metadata);
 
+    // Direct access for generators hot enough that the per-block calls above
+    // dominate their cost (WorldGenMinable's ore veins: ~70 of a chunk's ~80 ms
+    // of decoration on DSi, log e7e9c666). The buffer, its layout index() and
+    // its world origin; valid only while bound. A caller writing through it
+    // must first ask reservationMayIntersect() for the box it will touch and
+    // take the per-block path when that is true.
+    struct RawWindow
+    {
+        byte_t *blocks = nullptr;
+        byte_t *metadata = nullptr;
+        int_t baseX = 0;
+        int_t baseZ = 0;
+    };
+    bool rawWindow(RawWindow &out) const
+    {
+        if (blocks == nullptr)
+            return false;
+        out.blocks = blocks;
+        out.metadata = metadata;
+        out.baseX = baseX;
+        out.baseZ = baseZ;
+        return true;
+    }
+    // True when structure avoidance is on and a reserved box overlaps the
+    // inclusive world-space box given.
+    bool reservationMayIntersect(int_t minX, int_t minY, int_t minZ, int_t maxX, int_t maxY, int_t maxZ) const;
+
     // Chunk::getHeightValue equivalent: one above the highest block with a
     // non-zero light opacity, 0 for an empty column. Outside the chunk: 0.
     int_t getHeightValue(int_t x, int_t z) const;

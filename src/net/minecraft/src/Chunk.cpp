@@ -121,6 +121,88 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 	// Order is unchanged in every way that matters. Sections are visited bottom-up
 	// and Y ascends within one, so heightMap still ends on the highest opaque
 	// block of each column, and the two imported counters are sums.
+#if PLATFORM_DSI
+	// DSi: the same walk with the per-voxel work cut down -- log e7e9c666 has
+	// this constructor ("BuildChunk") at 17.5 ms per generated chunk, one
+	// atomic step, ~70 cycles for each of the 32768 voxels. The id -> (counts
+	// for random ticks, is opaque) answers come from one 256-entry table built
+	// once instead of four lookups with their range checks, the section's block
+	// array is written through its raw pointer, and each column is read from
+	// its own 128-byte run. Same visiting order, same writes, same counters.
+	static byte_t s_importFlags[256];
+	static bool s_importFlagsReady = false;
+	if (!s_importFlagsReady)
+	{
+		for (int_t id = 1; id < 256; ++id)
+		{
+			byte_t flags = 0;
+			if (id < Block::BLOCK_REGISTRY_SIZE && Block::blocksList[id] != nullptr && Block::tickOnLoad[id])
+				flags |= 1;
+			if (validBlockId(id) && Block::lightOpacity[id] != 0)
+				flags |= 2;
+			s_importFlags[id] = flags;
+		}
+		s_importFlagsReady = true;
+	}
+	const bool wholeColumns = blockCount >= static_cast<std::size_t>(16 * 16 * 128);
+	for (int_t sectionIndex = 0; sectionIndex < SECTION_COUNT; ++sectionIndex)
+	{
+		const int_t sectionBaseY = sectionIndex << 4;
+		if (sectionBaseY >= sourceHeight)
+			break;
+		const int_t sectionTopY = std::min(sectionBaseY + 16, sourceHeight);
+		byte_t *sectionData = nullptr;
+		NibbleArray *sectionMeta = nullptr;
+		int_t blockTotal = 0;
+		int_t tickTotal = 0;
+
+		for (int_t x = 0; x < 16; ++x)
+		{
+			for (int_t z = 0; z < 16; ++z)
+			{
+				const std::size_t columnBase = static_cast<std::size_t>(x << 11 | z << 7);
+				const byte_t *column = blocks + columnBase;
+				for (int_t y = sectionBaseY; y < sectionTopY; ++y)
+				{
+					if (!wholeColumns && columnBase + static_cast<std::size_t>(y) >= blockCount)
+						continue;
+					const byte_t blockId = column[y];
+					if (blockId == 0)
+						continue;
+					const byte_t flags = s_importFlags[blockId & 0xff];
+					++blockTotal;
+					tickTotal += flags & 1;
+#if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
+					if (flags & 2)
+						heightMap[localColumnIndex(x, z)] = y + 1;
+#endif
+					if (sectionData == nullptr)
+					{
+						ExtendedBlockStorage *storage = ensureBlockStorage(sectionIndex);
+						sectionData = storage->func_48692_g().data();
+						sectionMeta = &storage->func_48697_j();
+					}
+					sectionData[((y & 15) << 8) | (z << 4) | x] = blockId;
+					if (metadata != nullptr)
+					{
+						const byte_t blockMeta = metadata[columnBase + static_cast<std::size_t>(y)] & 0xf;
+						if (blockMeta != 0)
+							sectionMeta->set(x, y & 15, z, blockMeta);
+					}
+				}
+			}
+		}
+#if PLATFORM_BULK_GENERATED_CHUNK_IMPORT
+		importedBlockCounts[sectionIndex] = blockTotal;
+		importedRandomTickCounts[sectionIndex] = tickTotal;
+#else
+		(void)blockTotal;
+		(void)tickTotal;
+#endif
+	}
+	(void)sectionBlocks;
+	(void)sectionMetadata;
+#else
 	for (int_t sectionIndex = 0; sectionIndex < SECTION_COUNT; ++sectionIndex)
 	{
 		const int_t sectionBaseY = sectionIndex << 4;
@@ -174,6 +256,8 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 			}
 		}
 	}
+
+#endif
 
 	for (int_t section = 0; section < SECTION_COUNT; ++section)
 	{
