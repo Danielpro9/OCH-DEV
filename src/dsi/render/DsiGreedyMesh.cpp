@@ -10,6 +10,7 @@
 #include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/BlockGrass.h"
 #include "net/minecraft/src/BlockLeaves.h"
+#include "net/minecraft/src/BlockMycelium.h"
 #include "net/minecraft/src/Chunk.h"
 #include "net/minecraft/src/ChunkCache.h"
 #include "net/minecraft/src/Config.h"
@@ -282,6 +283,13 @@ static const tess_coord_t kDsiGreedyUvGuard = (tess_coord_t)0.01;
 // (3.9%) until real-hardware feedback on build 7fb4fc4: the hairlines were
 // much rarer but still visible, most on distant ground.
 static const tess_coord_t kDsiGreedySeamOverlap = (tess_coord_t)0.0625f;
+
+// Atlas tiles whose top faces get the seam overlap: grass top (0), mycelium
+// top (78) and end stone (175).
+static bool isSeamOverlapTile(int_t tile)
+{
+	return tile == 0 || tile == 78 || tile == 175;
+}
 
 // edgeOverlap: how far to push each edge out (see kDsiGreedySeamOverlap) --
 // [0] -X, [1] +X, [2] -Z, [3] +Z; only ever non-null for grass top faces.
@@ -616,28 +624,29 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				// a visible grass top -- inside this slice's mask, or read
 				// from the chunk cache across the section border.
 				tess_coord_t edgeOverlap[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-				// A tiled merge (long runs, any texture) has the same T-junctions
-				// along its edges, so every top face of one takes the overlap
-				// too, towards any visible top face beside it; the single-
-				// texture rule below stays as it was for grass.
-				const bool grassTop = face == 1 && (tiled || mask[first].texture == 0);
+				// Only the top faces of grass, mycelium and end stone take the
+				// overlap, towards a visible top face of one of those beside
+				// them (hardware report: on leaves and the like it is seen as
+				// the face sticking out, and their seams are not noticeable).
+				// Merged runs of any of them -- tiled or not -- have the T-
+				// junctions the overlap hides.
+				const bool grassTop = face == 1 && isSeamOverlapTile(mask[first].texture);
 				if (grassTop)
 				{
-					const bool anyTexture = tiled || mask[first].texture != 0;
 					auto grassTopAt = [&](int_t uu, int_t vv) -> bool
 					{
 						if (uu >= 0 && uu < uCount && vv >= 0 && vv < vCount)
 						{
 							const FaceKey &k = mask[vv * 16 + uu];
-							return k.valid && (anyTexture || k.texture == 0);
+							return k.valid && isSeamOverlapTile(k.texture);
 						}
 						int_t nx, ny, nz;
 						faceCellCoordinates(face, slice, uu, vv, x0, y0, z0, nx, ny, nz);
 						if (!cc.hasResidentChunkAtBlock(nx, nz))
 							return false;
-						if (anyTexture)
-							return isOpaque(cc, nx, ny, nz) && !isOpaque(cc, nx, ny + 1, nz);
-						return cc.getBlockId(nx, ny, nz) == Block::grass->blockID && !isOpaque(cc, nx, ny + 1, nz);
+						const int_t id = cc.getBlockId(nx, ny, nz);
+						return (id == Block::grass->blockID || id == Block::mycelium->blockID ||
+							id == Block::whiteStone->blockID) && !isOpaque(cc, nx, ny + 1, nz);
 					};
 					for (int_t dv = 0; dv < height && edgeOverlap[0] == 0.0f; ++dv)
 						if (grassTopAt(u - 1, v + dv)) edgeOverlap[0] = kDsiGreedySeamOverlap;
