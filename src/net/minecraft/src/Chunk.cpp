@@ -172,36 +172,58 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 		s_importFlagsReady = true;
 	}
 	const bool wholeColumns = blockCount >= static_cast<std::size_t>(16 * 16 * 128);
+	// Log b556c8e9 (build b125825): the import loop itself is the BuildChunk
+	// cost -- fill=16.1 ms of 15.9 ms per chunk, counts and height map ~0. It is
+	// memory-bound: source index is x << 11 | z << 7 | y (a column is 128
+	// contiguous bytes), destination (y & 15) << 8 | z << 4 | x. The loop used
+	// to walk x outermost, so for every (x, z) column the 16 destination bytes
+	// landed 256 bytes apart in 16 different cache lines, over a 4 KB section
+	// array in a 4 KB data cache -- nearly every write a miss to main RAM
+	// (~65 cycles per voxel). Now z is outermost: for one z the destination
+	// touches 16 rows (one per y plane, 16 bytes each, two z rows to a 32-byte
+	// line), all of which stay cached while x runs across them, and each source
+	// column (16 aligned bytes) is read once, as four words -- an all-air
+	// column, most of the world above ground, costs four loads and a compare.
 	for (int_t sectionIndex = 0; sectionIndex < SECTION_COUNT; ++sectionIndex)
 	{
 		const int_t sectionBaseY = sectionIndex << 4;
 		if (sectionBaseY >= sourceHeight)
 			break;
 		const int_t sectionTopY = std::min(sectionBaseY + 16, sourceHeight);
+		const int_t sectionRows = sectionTopY - sectionBaseY;
 		byte_t *sectionData = nullptr;
 		NibbleArray *sectionMeta = nullptr;
 		int_t blockTotal = 0;
 		int_t tickTotal = 0;
 
-		for (int_t x = 0; x < 16; ++x)
+		for (int_t z = 0; z < 16; ++z)
 		{
-			for (int_t z = 0; z < 16; ++z)
+			for (int_t x = 0; x < 16; ++x)
 			{
 				const std::size_t columnBase = static_cast<std::size_t>(x << 11 | z << 7);
-				const byte_t *column = blocks + columnBase;
-				for (int_t y = sectionBaseY; y < sectionTopY; ++y)
+				if (!wholeColumns && columnBase + static_cast<std::size_t>(sectionBaseY) >= blockCount)
+					continue;
+				const byte_t *column = blocks + columnBase + sectionBaseY;
+				if (sectionRows == 16 && wholeColumns)
 				{
-					if (!wholeColumns && columnBase + static_cast<std::size_t>(y) >= blockCount)
-						continue;
-					const byte_t blockId = column[y];
+					std::uint32_t words[4];
+					std::memcpy(words, column, 16);
+					if ((words[0] | words[1] | words[2] | words[3]) == 0u)
+						continue; // 16 air blocks
+				}
+				for (int_t row = 0; row < sectionRows; ++row)
+				{
+					const byte_t blockId = column[row];
 					if (blockId == 0)
+						continue;
+					if (!wholeColumns && columnBase + static_cast<std::size_t>(sectionBaseY + row) >= blockCount)
 						continue;
 					const byte_t flags = s_importFlags[blockId & 0xff];
 					++blockTotal;
 					tickTotal += flags & 1;
 #if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
 					if (flags & 2)
-						heightMap[localColumnIndex(x, z)] = y + 1;
+						heightMap[localColumnIndex(x, z)] = sectionBaseY + row + 1;
 #endif
 					if (sectionData == nullptr)
 					{
@@ -209,12 +231,12 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 						sectionData = storage->func_48692_g().data();
 						sectionMeta = &storage->func_48697_j();
 					}
-					sectionData[((y & 15) << 8) | (z << 4) | x] = blockId;
+					sectionData[(row << 8) | (z << 4) | x] = blockId;
 					if (metadata != nullptr)
 					{
-						const byte_t blockMeta = metadata[columnBase + static_cast<std::size_t>(y)] & 0xf;
+						const byte_t blockMeta = metadata[columnBase + static_cast<std::size_t>(sectionBaseY + row)] & 0xf;
 						if (blockMeta != 0)
-							sectionMeta->set(x, y & 15, z, blockMeta);
+							sectionMeta->set(x, row, z, blockMeta);
 					}
 				}
 			}
