@@ -1575,6 +1575,21 @@
 // total after loading stays under this many KB, and are halved otherwise.
 #define DSI_GUI_BACKGROUND_FULL_RES_MAX_TOTAL_KB  448
 
+// GUI depth order. DepthTest cannot be turned off on this GPU (see
+// RenderAPI_DSI.cpp renderEnable), and 2D GUI geometry sits at z = 0 while a
+// 3D item cube (RenderItem::drawItemIntoGui) spans about -2..+16 around the
+// slot, so it covered everything drawn after it at z = 0: stack counts, the
+// slot highlight, tooltips. On this backend the cube is squashed in depth to
+// DSI_GUI_CUBE_Z_SCALE (a pure view-space squash: x/y are untouched) and
+// centred a little in front of the panel; what is drawn after items sits in
+// front of it: stack counts and bars at DSI_GUI_OVERLAY_Z, the slot highlight
+// above them, a tooltip above that.
+#define DSI_GUI_CUBE_Z                            3.0f
+#define DSI_GUI_CUBE_Z_SCALE                      1.0f
+#define DSI_GUI_OVERLAY_Z                         8.0f
+#define DSI_GUI_HIGHLIGHT_Z                       12.0f
+#define DSI_GUI_TOOLTIP_Z                         40.0f
+
 // Terrain atlas at its real 16x16 tiles (256x256) instead of the 8x8 halving
 // (128x128 RGBA, 32KB). As 16-bit RGBA that is 128KB, which the ~372KB resident
 // in game cannot take; as an 8-bit texture with a 255-colour median-cut
