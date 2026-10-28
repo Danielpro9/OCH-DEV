@@ -437,6 +437,7 @@ bool RenderEngine::loadTextureInto(const std::string &s, int_t texture, bool app
 
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/render/DsiGreedyMesh.h"
 #include "dsi/tuning/DsiWorldTuning.h"
 #include "platform/PlatformCompat.h"
 namespace
@@ -766,6 +767,31 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 			dsiRequestMedianCutPaletteForNextUpload();
 		setupTexture(uploadImage, texture, isTileAtlasResource(s), isTerrainAlphaFixResource(s),
 			!terrainMedianCut && (isTileAtlasResource(s) || dsiNeedsRealAlphaTransparency(s)));
+		if (terrainMedianCut && renderTextureIsValid(texture))
+		{
+			// Tiled greedy merges draw from one small repeating texture per tile
+			// (RenderAPI_DSI.cpp, DSI_GREEDY_TILED_TEXTURES). Cut the tiles the
+			// blocks the greedy pass merges will ask for now, while a loading
+			// screen is up, rather than inside the first chunk builds.
+			std::vector<int> tiles;
+			std::vector<bool> wanted(256, false);
+			for (int_t id = 1; id < 256 && id < Block::BLOCK_REGISTRY_SIZE; ++id)
+			{
+				Block *block = Block::blocksList[id];
+				if (block == nullptr || !dsi_is_greedy_cube(block))
+					continue;
+				for (int_t face = 0; face < 6; ++face)
+				{
+					const int_t tile = block->getBlockTextureFromSideAndMetadata(face, 0);
+					if (tile >= 0 && tile < 256 && !wanted[static_cast<std::size_t>(tile)])
+					{
+						wanted[static_cast<std::size_t>(tile)] = true;
+						tiles.push_back(static_cast<int>(tile));
+					}
+				}
+			}
+			dsiPrewarmTerrainTiles(static_cast<int>(texture), tiles.data(), static_cast<int>(tiles.size()));
+		}
 		if (guiLoadedFullRes && !renderTextureIsValid(texture))
 		{
 			s_guiForceHalf.insert(normalizedPath);

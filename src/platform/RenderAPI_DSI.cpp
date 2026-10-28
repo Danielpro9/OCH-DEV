@@ -1160,7 +1160,15 @@ bool uploadTexture(int name, DsiTexture& tex, bool forceRebuildPalette)
 
 	if (!tex.forceHighPrecision && tryUploadPaletted(name, tex, param, forceRebuildPalette))
 	{
-		glTexParameter(0, param); // wrap bits already set above; kept for parity with callers that only touch params later
+		// libnds's glTexParameter() keeps only bits 16-28 of the texture's format
+		// word and ORs `param` in -- it CLEARS bit 29, GL_TEXTURE_COLOR0_TRANSPARENT,
+		// that the upload just set. Without it palette index 0 is an ordinary
+		// (black) colour: every transparent texel of a paletted texture drew as an
+		// opaque black box. That is the long-standing "paletted transparency does
+		// not work on this hardware" that sent cursor.png, the logos and the font
+		// to RGBA, and what made the terrain atlas's grass, saplings and flowers
+		// black once it became paletted (log 9ff292e1).
+		glTexParameter(0, param | GL_TEXTURE_COLOR0_TRANSPARENT);
 		tex.paletted = true;
 		return true;
 	}
@@ -1210,7 +1218,7 @@ bool uploadTexture(int name, DsiTexture& tex, bool forceRebuildPalette)
 
 	if (tryUploadPaletted(name, tex, param, forceRebuildPalette))
 	{
-		glTexParameter(0, param);
+		glTexParameter(0, param | GL_TEXTURE_COLOR0_TRANSPARENT); // see the first call above
 		tex.paletted = true;
 		return true;
 	}
@@ -1601,9 +1609,14 @@ bool dsiCreateTerrainTile(const DsiTexture& atlas, int tile)
 	if (paletted)
 	{
 		std::vector<std::uint8_t> indices((std::size_t)ts * ts);
+		const bool haveIndexImage = atlas.indexCache.size() == (std::size_t)atlas.width * atlas.height;
 		for (int y = 0; y < ts; ++y)
 			for (int x = 0; x < ts; ++x)
-				indices[(std::size_t)y * ts + x] = dsiAtlasPaletteIndex(atlas, x0 + x, y0 + y);
+				// A median-cut atlas keeps its index image: the tile is a copy of
+				// its rectangle, identical to what the atlas draws.
+				indices[(std::size_t)y * ts + x] = haveIndexImage
+					? atlas.indexCache[(std::size_t)(y0 + y) * atlas.width + x0 + x]
+					: dsiAtlasPaletteIndex(atlas, x0 + x, y0 + y);
 		uploaded = glTexImage2D(0, 0, GL_RGB256, ts, ts, 0, param | GL_TEXTURE_COLOR0_TRANSPARENT, indices.data());
 	}
 	else
@@ -1786,6 +1799,25 @@ bool dsiEnsureTerrainTile(int atlasName, int tile)
 	(void)atlasName;
 	(void)tile;
 	return false;
+#endif
+}
+
+// See dsi/DsiEarlyInit.h.
+void dsiPrewarmTerrainTiles(int atlasName, const int* tiles, int count)
+{
+#if DSI_GREEDY_TILED_TEXTURES
+	for (int i = 0; i < count; ++i)
+	{
+		g_tileCache.createdThisFrame = 0; // not a frame: a loading step, no per-frame cap
+		dsiEnsureTerrainTile(atlasName, tiles[i]);
+	}
+	g_tileCache.createdThisFrame = 0;
+	MC_LOG_INFO("dsi", "terrain tile textures prewarmed: %d ready, %uB texture VRAM\n",
+		g_tileCache.readyCount, (unsigned)g_tileCache.vramBytes);
+#else
+	(void)atlasName;
+	(void)tiles;
+	(void)count;
 #endif
 }
 
@@ -4175,7 +4207,8 @@ void renderTextureParameters(bool blur, bool, bool clamp)
 			if (!tex->clamp)
 				param |= GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T;
 			glBindTexture(0, g_boundTexture);
-			glTexParameter(0, param);
+			// A paletted texture keeps its index-0 transparency (see uploadTexture()).
+			glTexParameter(0, tex->paletted ? (param | GL_TEXTURE_COLOR0_TRANSPARENT) : param);
 		}
 	}
 }

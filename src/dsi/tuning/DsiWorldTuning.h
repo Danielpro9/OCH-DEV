@@ -1520,19 +1520,16 @@
 // hardware, so large quads near the camera are fine. A tile whose texture
 // cannot be created (VRAM full) silently keeps the old 2x2 behaviour.
 //
-// 0 for now: it never ran on real hardware. Its atlas id came from
-// ConnectedTextures::getTerrainTextureId(), which returned 0 for every
-// session until Minecraft::startGame() started initialising it -- the same
-// fix that finally lets terrain sections compile to GX command lists and the
-// face/cluster culls above engage, none of which has run on hardware either.
-// Turning this on in the same build would also add something those do not:
-// tile creation is a glTexImage2D() from inside the chunk builder, i.e.
-// mid-frame or in the vblank-slack window -- the VRAM-write timing the
-// vblank-aligned texture commit (RenderAPI_DSI.cpp) exists to avoid -- plus
-// many small texture-VRAM allocations next to the large GUI textures that
-// load on demand later. Re-enable once a log confirms compiled terrain
-// ("cull drawn=" non-zero, terrain in "meshreplay fast=") on its own.
-#define DSI_GREEDY_TILED_TEXTURES                 0
+// 1: with the terrain atlas now at its real 16x16 tiles a merged quad that
+// stretches one tile over 2 blocks is an 8x8-texel texture again, so the 16x16
+// detail would be lost on every merged face; the repeating tile textures keep it.
+// Turned on once compiled terrain ran on hardware on its own ("meshreplay
+// fast=" in the thousands of vertices, log 675115d2) -- the condition this was
+// held back for. The tile textures are cut in a loading step
+// (dsiPrewarmTerrainTiles()) rather than inside the chunk builder; any tile not
+// cut then (wool colours, ...) is still created on demand, at most
+// DSI_TERRAIN_TILE_CREATES_PER_FRAME a frame. 0 goes back to 2x2 merges.
+#define DSI_GREEDY_TILED_TEXTURES                 1
 #define DSI_GREEDY_MAX_MERGE_TILED                16
 #define DSI_TERRAIN_TILE_CREATES_PER_FRAME        8
 

@@ -282,6 +282,13 @@ int dsiGetTexture2DState();
 // terrain atlas (RenderEngine.cpp, DSI_TERRAIN_FULL_RES). One-shot.
 void dsiRequestMedianCutPaletteForNextUpload();
 
+// Cuts the per-tile repeating textures (dsiEnsureTerrainTile()) for `tiles` out
+// of the terrain atlas `atlasName` right now, without the per-frame creation cap:
+// for a loading step, so the common cube textures exist before the first chunk
+// builds instead of being created inside the chunk builder (mid-frame texture
+// VRAM writes). No-op unless DSI_GREEDY_TILED_TEXTURES.
+void dsiPrewarmTerrainTiles(int atlasName, const int* tiles, int count);
+
 // One-line summary of the polygon/texture state the next draw would use (alpha,
 // fog, lights, cull, blend, depth, Texture2D, bound texture), for the
 // per-entity diagnostics (RenderLiving, RenderItem).
