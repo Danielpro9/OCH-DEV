@@ -1,4 +1,5 @@
 #include "platform/Profiler.h"
+#include "platform/WorkProfiler.h"
 
 #ifdef DSI_PLATFORM
 
@@ -194,5 +195,81 @@ void platformProfileMobSpawn(long long) {}
 void platformProfileSaveWorldInfo(long long) {}
 void platformProfileMapStorage(long long) {}
 void platformProfileChunkEvict(long long) {}
+
+// BiomeDecorator::advanceDecoration()'s per-stage timing (see WorkProfiler.h).
+namespace
+{
+struct DecorSlot
+{
+	const char *stage = nullptr;
+	unsigned long long us = 0;
+	unsigned calls = 0;
+	unsigned maxUs = 0;
+};
+constexpr int kDecorSlots = 40;
+DecorSlot s_decorSlots[kDecorSlots];
+int s_decorSlotCount = 0;
+}
+
+void platformProfileDecorWork(std::uint32_t start, const char *stage)
+{
+	// Stop the clock before the slot search so it is not charged to the stage.
+	const std::uint32_t elapsed = platformProfileRenderPhaseBegin() - start;
+	if (stage == nullptr)
+		return;
+	DecorSlot *slot = nullptr;
+	for (int i = 0; i < s_decorSlotCount; ++i)
+	{
+		if (s_decorSlots[i].stage == stage)
+		{
+			slot = &s_decorSlots[i];
+			break;
+		}
+	}
+	if (slot == nullptr)
+	{
+		if (s_decorSlotCount == kDecorSlots)
+			return;
+		slot = &s_decorSlots[s_decorSlotCount++];
+		slot->stage = stage;
+	}
+	slot->us += elapsed;
+	++slot->calls;
+	if (elapsed > slot->maxUs)
+		slot->maxUs = elapsed;
+}
+
+std::size_t platformDecorWorkTakeSummary(char *out, std::size_t capacity)
+{
+	if (out == nullptr || capacity < 2)
+		return 0;
+	std::size_t length = 0;
+	out[0] = '\0';
+	for (int rank = 0; rank < 5; ++rank)
+	{
+		int best = -1;
+		for (int i = 0; i < s_decorSlotCount; ++i)
+		{
+			if (s_decorSlots[i].calls != 0 && (best < 0 || s_decorSlots[i].us > s_decorSlots[best].us))
+				best = i;
+		}
+		if (best < 0)
+			break;
+		const DecorSlot &slot = s_decorSlots[best];
+		const int written = std::snprintf(out + length, capacity - length, "%s%s=%llu/%u(max %u)",
+			rank == 0 ? " decor: " : " ", slot.stage, slot.us, slot.calls, slot.maxUs);
+		if (written < 0 || static_cast<std::size_t>(written) >= capacity - length)
+			break;
+		length += static_cast<std::size_t>(written);
+		s_decorSlots[best].calls = 0; // taken for this summary; fully cleared below
+	}
+	for (int i = 0; i < s_decorSlotCount; ++i)
+	{
+		s_decorSlots[i].us = 0;
+		s_decorSlots[i].calls = 0;
+		s_decorSlots[i].maxUs = 0;
+	}
+	return length;
+}
 
 #endif // DSI_PLATFORM

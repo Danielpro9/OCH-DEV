@@ -1,5 +1,6 @@
 #include "platform/Log.h"
 #include "ChunkProvider.h"
+#include "platform/WorkProfiler.h"
 #include "platform/PlatformCompat.h"
 
 #include <cstdio>
@@ -1040,8 +1041,10 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 				}
 				if (++totalSteps >= 48)
 				{
-					char text[320];
+					// static: keeps ~450 bytes off the 16KB DTCM stack on this path.
+					static char text[448];
 					int len = 0;
+					text[0] = '\0';
 					for (StageTotal &entry : totals)
 					{
 						if (entry.name == nullptr || len >= static_cast<int>(sizeof(text)) - 48)
@@ -1050,6 +1053,8 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 							entry.name, entry.us, entry.steps, entry.maxUs);
 						entry = StageTotal{};
 					}
+					if (len < static_cast<int>(sizeof(text)) - 200)
+						platformDecorWorkTakeSummary(text + len, sizeof(text) - static_cast<std::size_t>(len));
 					MC_LOG_INFO("dsi", "generation stages (48 steps):%s\n", text);
 					totalSteps = 0;
 				}

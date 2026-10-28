@@ -21,6 +21,10 @@
 #include "InventoryPlayer.h"
 #include "platform/RenderAPI.h"
 #include "java/System.h"
+#ifdef DSI_PLATFORM
+#include "dsi/DsiEarlyInit.h"
+#include "dsi/minecraft/DsiCapturedMeshRepack.h"
+#endif
 
 
 
@@ -131,20 +135,12 @@ void ItemRenderer::renderItem(EntityLiving* entityliving, ItemStack* itemstack, 
     renderPopMatrix();
 }
 
-void ItemRenderer::renderItemIn2D(Tessellator* tessellator, float maxU, float minV, float minU, float maxV) {
+// The 66 quads of a held 2D item (front, back and the 16-step bevel strips on
+// each of the four sides), appended to a tessellator that is already drawing
+// quads. Shared by the immediate path and by the DSi mesh cache below.
+static void appendItemIn2D(Tessellator* tessellator, float maxU, float minV, float minU, float maxV) {
     const float size = 1.0f;
     const float thickness = 0.0625f;
-
-    // Single batch for the front/back faces and all four beveled-edge strips
-    // combined (6 draw() calls -> 1), same reasoning as RenderBlocks.cpp's
-    // renderBlockOnInventory(): draw-call count, not vertex count, is the
-    // cost on the consoles, and this is the render path for every non-block
-    // held item (tools, swords, food, ...) -- called every single frame,
-    // twice more per enchantment glint layer on top of that. Nothing but
-    // per-vertex normal/UV changes between these six pieces (no texture
-    // rebind, no blend/color change), the same condition that already makes
-    // batching safe for every multi-face case in renderBlockOnInventory.
-    tessellator->startDrawingQuads();
     tessellator->setNormal(0.0f, 0.0f, 1.0f);
     tessellator->addVertexWithUV(0.0, 0.0, 0.0, maxU, maxV);
     tessellator->addVertexWithUV(size, 0.0, 0.0, minU, maxV);
@@ -200,6 +196,106 @@ void ItemRenderer::renderItemIn2D(Tessellator* tessellator, float maxU, float mi
         tessellator->addVertexWithUV(0.0, y, -thickness, maxU, v);
         tessellator->addVertexWithUV(size, y, -thickness, minU, v);
     }
+}
+
+#ifdef DSI_PLATFORM
+// Held 2D items (tools, swords, food...) were rebuilt through the Tessellator
+// every frame: 264 vertices of soft-float position/UV math plus the capture,
+// about 3-4 ms of a frame whenever one is in the hand (log 6ee69d93: hand=
+// 3.9-4.4 ms against 1.6 ms holding a block). The geometry depends only on the
+// icon's UV rectangle, so it is compiled once per icon into a static mesh and
+// replayed -- through the same v16/t16 + GX command repack the HUD caches and
+// the mob models use (dsiAdvanceMeshRepack). Keyed by the UV rectangle, the
+// bound texture's name and its VRAM size (items.png can come back halved), so a
+// reloaded texture never replays UVs packed for another size. Four entries: the
+// player's item, a couple of mobs holding something, and the enchantment glint.
+namespace
+{
+struct HeldItemMesh
+{
+    int key = -1;
+    int texture = 0;
+    std::size_t textureBytes = 0;
+    bool valid = false;
+    RenderStaticMesh mesh;
+    DsiMeshRepackState repack;
+};
+constexpr int kHeldItemMeshes = 4;
+HeldItemMesh g_heldItemMeshes[kHeldItemMeshes];
+int g_heldItemNext = 0;
+
+bool drawCachedItemIn2D(Tessellator* tessellator, float maxU, float minV, float minU, float maxV)
+{
+    const int texture = dsiGetBoundTexture();
+    if (texture <= 0)
+        return false;
+    const std::size_t textureBytes = dsiTextureVramBytes(texture);
+    if (textureBytes == 0)
+        return false;
+    // Icon rectangles sit on the 16px grid (x/256); the glint's is 0..1, told
+    // apart by its extent.
+    const int keyU = static_cast<int>(minU * 256.0f + 0.5f) & 0xFF;
+    const int keyV = static_cast<int>(minV * 256.0f + 0.5f) & 0xFF;
+    const int key = (keyU << 8) | keyV | ((maxU - minU) > 0.5f ? 0x10000 : 0);
+
+    HeldItemMesh* entry = nullptr;
+    for (HeldItemMesh& candidate : g_heldItemMeshes)
+    {
+        if (candidate.valid && candidate.key == key && candidate.texture == texture &&
+            candidate.textureBytes == textureBytes)
+        {
+            entry = &candidate;
+            break;
+        }
+    }
+
+    bool recompiled = false;
+    if (entry == nullptr)
+    {
+        entry = &g_heldItemMeshes[g_heldItemNext];
+        g_heldItemNext = (g_heldItemNext + 1) % kHeldItemMeshes;
+        renderStaticMeshDestroy(entry->mesh);
+        entry->valid = false;
+        tessellator->startDrawingQuads();
+        appendItemIn2D(tessellator, maxU, minV, minU, maxV);
+        if (!tessellator->finishStaticMesh(entry->mesh))
+        {
+            tessellator->cancelDrawing();
+            return false;
+        }
+        entry->key = key;
+        entry->texture = texture;
+        entry->textureBytes = textureBytes;
+        entry->valid = true;
+        recompiled = true;
+    }
+
+    dsiAdvanceMeshRepack(entry->repack, entry->mesh, recompiled);
+    if (renderStaticMeshDraw(entry->mesh))
+        return true;
+    entry->valid = false;
+    return false;
+}
+}
+#endif
+
+void ItemRenderer::renderItemIn2D(Tessellator* tessellator, float maxU, float minV, float minU, float maxV) {
+#ifdef DSI_PLATFORM
+    if (drawCachedItemIn2D(tessellator, maxU, minV, minU, maxV))
+        return;
+#endif
+
+    // Single batch for the front/back faces and all four beveled-edge strips
+    // combined (6 draw() calls -> 1), same reasoning as RenderBlocks.cpp's
+    // renderBlockOnInventory(): draw-call count, not vertex count, is the
+    // cost on the consoles, and this is the render path for every non-block
+    // held item (tools, swords, food, ...) -- called every single frame,
+    // twice more per enchantment glint layer on top of that. Nothing but
+    // per-vertex normal/UV changes between these six pieces (no texture
+    // rebind, no blend/color change), the same condition that already makes
+    // batching safe for every multi-face case in renderBlockOnInventory.
+    tessellator->startDrawingQuads();
+    appendItemIn2D(tessellator, maxU, minV, minU, maxV);
     tessellator->draw();
 }
 
