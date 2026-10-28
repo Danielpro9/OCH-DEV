@@ -57,11 +57,19 @@
 // The crash handler logs at Error, which commits immediately and carries
 // every pending line with it; only a hard hang can now lose up to 63 lines,
 // and the return to the menu flushes (Minecraft::runTick()).
+//
+// DSi 64 -> 256, from log e7f71631: still 41 commits in one ~10 minute
+// session, one every ~65 lines (the perf windows alone write ~6 lines per
+// 3.4 s), each 0.31-1.04 s -- the runTick/frame spikes of 300 ms and more in
+// that log (a 0.9 s frame, 0.7 s ticks) sit next to them, and they add up
+// to ~25 s of stalls. At 256 a commit comes roughly every 50 s. A hard hang can
+// now lose up to 255 trailing lines (about one minute of play); warnings,
+// errors, the crash handler and the return to the menu still commit at once.
 #ifndef MC_LOG_COMMIT_EVERY
 #  if PLATFORM_PS2
 #    define MC_LOG_COMMIT_EVERY 16
 #  elif PLATFORM_DSI
-#    define MC_LOG_COMMIT_EVERY 64
+#    define MC_LOG_COMMIT_EVERY 256
 #  else
 #    define MC_LOG_COMMIT_EVERY 1
 #  endif

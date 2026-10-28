@@ -301,8 +301,19 @@ static void emitQuad(int_t face, const FaceKey &key,
 	// the single-block faces it covers instead -- correct, just unmerged.
 	if (tiled && (width > 1 || height > 1))
 	{
-		if (t.addAxisAlignedFaceTiledDsi(face, (tess_coord_t)x, (tess_coord_t)y, (tess_coord_t)z,
-				(tess_coord_t)width, (tess_coord_t)height, key.texture))
+		// Top faces carry the seam overlap (kDsiGreedySeamOverlap) like the
+		// atlas path below; the tile's UV span grows with the rectangle, so
+		// it stretches by under 4% of a block per overlapped edge.
+		tess_coord_t tx = (tess_coord_t)x, tz = (tess_coord_t)z;
+		tess_coord_t tw = (tess_coord_t)width, th = (tess_coord_t)height;
+		if (edgeOverlap != nullptr && face == 1)
+		{
+			tx -= edgeOverlap[0];
+			tw += edgeOverlap[0] + edgeOverlap[1];
+			tz -= edgeOverlap[2];
+			th += edgeOverlap[2] + edgeOverlap[3];
+		}
+		if (t.addAxisAlignedFaceTiledDsi(face, tx, (tess_coord_t)y, tz, tw, th, key.texture))
 		{
 			++g_dsiGreedyQuadCount;
 			++g_dsiGreedyTiledQuadCount;
@@ -603,20 +614,27 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				// a visible grass top -- inside this slice's mask, or read
 				// from the chunk cache across the section border.
 				tess_coord_t edgeOverlap[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-				const bool grassTop = face == 1 && !tiled && mask[first].texture == 0;
+				// A tiled merge (long runs, any texture) has the same T-junctions
+				// along its edges, so every top face of one takes the overlap
+				// too, towards any visible top face beside it; the single-
+				// texture rule below stays as it was for grass.
+				const bool grassTop = face == 1 && (tiled || mask[first].texture == 0);
 				if (grassTop)
 				{
+					const bool anyTexture = tiled || mask[first].texture != 0;
 					auto grassTopAt = [&](int_t uu, int_t vv) -> bool
 					{
 						if (uu >= 0 && uu < uCount && vv >= 0 && vv < vCount)
 						{
 							const FaceKey &k = mask[vv * 16 + uu];
-							return k.valid && k.texture == 0;
+							return k.valid && (anyTexture || k.texture == 0);
 						}
 						int_t nx, ny, nz;
 						faceCellCoordinates(face, slice, uu, vv, x0, y0, z0, nx, ny, nz);
 						if (!cc.hasResidentChunkAtBlock(nx, nz))
 							return false;
+						if (anyTexture)
+							return isOpaque(cc, nx, ny, nz) && !isOpaque(cc, nx, ny + 1, nz);
 						return cc.getBlockId(nx, ny, nz) == Block::grass->blockID && !isOpaque(cc, nx, ny + 1, nz);
 					};
 					for (int_t dv = 0; dv < height && edgeOverlap[0] == 0.0f; ++dv)
