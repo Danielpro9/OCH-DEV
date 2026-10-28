@@ -3426,12 +3426,32 @@ bool dsiClusterInFrustum(const DsiGroups& table, int c)
 	return true;
 }
 
+// Puts the real binding back on the hardware after compiled records switched
+// TEXIMAGE_PARAM behind libnds's back (the per-tile part of a grouped mesh).
+// libnds glBindTexture() returns early when the name is already its "active"
+// texture, and its bookkeeping never saw those raw TEX_FORMAT writes -- so a
+// plain glBindTexture(0, g_boundTexture) was a no-op and the geometry engine
+// kept the LAST TILE's texture for everything drawn after the terrain until
+// something happened to bind another name: water, held items and hotbar
+// icons showed an uncoloured grass tile (real-hardware photos of build
+// 57b7383). Binding name 0 first clears libnds's record (and TEX_FORMAT/
+// PAL_FORMAT), so the second call really writes the atlas's format and
+// palette again. Nothing is drawn in between.
+void dsiReissueBoundTexture()
+{
+	if (g_boundTexture <= 0 || g_textureSuppressed)
+		return;
+	glBindTexture(0, 0);
+	glBindTexture(0, g_boundTexture);
+}
+
 // Replays a grouped mesh (DsiCompiledGroups): every group whose cluster is
 // outside the armed frustum, or whose faces all point away from the armed
 // eye, is skipped before its DMA; contiguous kept groups go as one burst.
 // Part 0 (atlas quads) first, then part 1 (per-tile quads, which carry their
 // own TEX_FORMAT switches), after which the atlas binding is re-issued
-// directly -- renderBindTexture()'s dedup still believes the atlas is bound.
+// directly (dsiReissueBoundTexture()) -- renderBindTexture()'s dedup still
+// believes the atlas is bound.
 // Returns the number of quads sent.
 int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burst)
 {
@@ -3509,7 +3529,7 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 		if (part == 1 && burst.bursts != burstsBefore)
 		{
 			burst.end();
-			glBindTexture(0, g_boundTexture);
+			dsiReissueBoundTexture();
 		}
 	}
 	return sentQuads;
