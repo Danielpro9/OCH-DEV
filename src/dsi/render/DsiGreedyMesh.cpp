@@ -44,12 +44,6 @@ struct FaceKey
 
 static DsiGreedyProfile g_dsiGreedyProfile;
 
-void dsiTakeGreedyProfile(DsiGreedyProfile &out)
-{
-	out = g_dsiGreedyProfile;
-	g_dsiGreedyProfile = DsiGreedyProfile{};
-}
-
 static bool isOpaqueBlockId(int_t id)
 {
 	if (id <= 0 || id >= Block::BLOCK_REGISTRY_SIZE)
@@ -798,6 +792,15 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	}
 
 	return emittedAny;
+}
+
+// See DsiGreedyMesh.h. Defined out here: the profile it reads lives in this
+// file's anonymous namespace, so a definition next to it would have internal
+// linkage (the link error of the first build of this profile).
+void dsiTakeGreedyProfile(DsiGreedyProfile &out)
+{
+	out = g_dsiGreedyProfile;
+	g_dsiGreedyProfile = DsiGreedyProfile{};
 }
 
 unsigned long dsiGetTotalGreedyQuads()
