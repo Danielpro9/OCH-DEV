@@ -282,6 +282,14 @@ int dsiGetTexture2DState();
 // terrain atlas (RenderEngine.cpp, DSI_TERRAIN_FULL_RES). One-shot.
 void dsiRequestMedianCutPaletteForNextUpload();
 
+// Frees the CPU-side RGBA8 mirror (width*height*4 bytes) of an uploaded texture
+// that nothing will patch or read back: every DsiTexture keeps one so a
+// sub-image write can re-upload, which static textures (fonts, gui sheets,
+// mob skins, the particle sheet) never need. A later sub-image write to it
+// is a no-op, dsiGetTextureRgba() reports it as unavailable. Called through
+// TextureResidencyPolicy for textures RenderEngine does not treat as dynamic.
+void dsiReleaseTextureCpuCopy(int name);
+
 // Cuts the per-tile repeating textures (dsiEnsureTerrainTile()) for `tiles` out
 // of the terrain atlas `atlasName` right now, without the per-frame creation cap:
 // for a loading step, so the common cube textures exist before the first chunk

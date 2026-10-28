@@ -138,12 +138,22 @@ static bool isTileAtlasResource(const std::string &name)
 // sidesteps the palette ceiling entirely; at this texture's size (tens of
 // KB) the extra bytes-per-pixel cost is trivial next to the headroom a real
 // log already confirmed.
+//
+// UPDATE (log 9ff292e1 and the hardware tests after it): the mechanism that
+// was "not actually working" is known now -- libnds's glTexParameter() clears
+// GL_TEXTURE_COLOR0_TRANSPARENT (see uploadTexture() in RenderAPI_DSI.cpp),
+// and it is re-applied there since build 57b7383; the terrain atlas's grass,
+// saplings and flowers draw with real transparency as a paletted texture. The
+// textures that are resident the whole time a world is open -- gui/icons.png
+// (128KB as RGBA, 64KB paletted), both fonts (32KB each as RGBA, 16KB
+// paletted) and the XP orb -- go back to the paletted path to give that VRAM
+// to the full-size item atlas and the particle sheet (log e68b7599: 404 of
+// 512KB resident, particles.png refused for lack of room). The menu-only
+// textures below stay as they are: nothing else is resident with them.
 static bool dsiNeedsRealAlphaTransparency(const std::string &name)
 {
 	const std::string path = normalizedTexturePath(name);
-	return path == "/gui/icons.png" || path == "/item/xporb.png" ||
-		path == "/font/default.png" || path == "/font/alternate.png" ||
-		path == legacyUiTitleResourcePath() ||
+	return path == legacyUiTitleResourcePath() ||
 		path == "/legacy/logo1.png" || path == "/legacy/logo2.png" ||
 		path == "/cursor.png" || path == "/legacy/panorama.png" || path == "/title/mclogo.png" ||
 		// /legacy/scroll_down.png: only ever reached a real upload (paletted,
@@ -708,6 +718,22 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 			halveThisImage = false;
 			guiLoadedFullRes = true;
 		}
+		// The item atlas, same technique as the terrain one: real 16x16 icons as
+		// a 64KB median-cut paletted texture instead of a halved 128x128 RGBA
+		// one (32KB), when the VRAM resident right now leaves the 64KB. A
+		// failed upload is retried halved, through the same s_guiForceHalf the
+		// panels use.
+		bool itemsMedianCut = false;
+#if DSI_ITEMS_FULL_RES
+		if (normalizedPath == "/gui/items.png" && image && image->getWidth() == 256 && image->getHeight() == 256 &&
+			s_guiForceHalf.count(normalizedPath) == 0 &&
+			dsiTotalTextureVramBytes() + 64u * 1024u <= static_cast<std::size_t>(DSI_ITEMS_FULL_RES_MAX_TOTAL_KB) * 1024u)
+		{
+			halveThisImage = false;
+			itemsMedianCut = true;
+			guiLoadedFullRes = true;
+		}
+#endif
 		if (halveThisImage)
 			image = dsiDownscaleAtlasHalf(std::move(image));
 #endif
@@ -763,10 +789,10 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 		// picks the CHEAPER RGB5A3 format for terrain -- see setupTexture()'s own
 		// comment below -- so defaulting it on there would be a regression, not
 		// a fix).
-		if (terrainMedianCut)
+		if (terrainMedianCut || itemsMedianCut)
 			dsiRequestMedianCutPaletteForNextUpload();
 		setupTexture(uploadImage, texture, isTileAtlasResource(s), isTerrainAlphaFixResource(s),
-			!terrainMedianCut && (isTileAtlasResource(s) || dsiNeedsRealAlphaTransparency(s)));
+			!terrainMedianCut && !itemsMedianCut && (isTileAtlasResource(s) || dsiNeedsRealAlphaTransparency(s)));
 		if (terrainMedianCut && renderTextureIsValid(texture))
 		{
 			// Tiled greedy merges draw from one small repeating texture per tile

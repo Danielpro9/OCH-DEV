@@ -1722,6 +1722,18 @@ std::size_t dsiTextureVramBytes(int name)
 	return tex ? textureVramBytes(*tex) : 0;
 }
 
+// See dsi/DsiEarlyInit.h.
+void dsiReleaseTextureCpuCopy(int name)
+{
+	DsiTexture* tex = textureSlot(name);
+	// Only a texture that really is in VRAM: a failed upload keeps its pixels
+	// for the retry, and one carrying a median-cut index image needs them to
+	// re-map patches (those are the dynamic atlases, which never get here).
+	if (tex == nullptr || !tex->allocated || tex->medianCutPalette || tex->pendingUploadFlush)
+		return;
+	std::vector<std::uint8_t>().swap(tex->rgba);
+}
+
 // See dsi/DsiEarlyInit.h. Every DsiTexture keeps its RGBA8 copy for the
 // lifetime of the upload (sub-image patches are applied to it), so this is a
 // plain read of what is already in RAM -- no VRAM access.

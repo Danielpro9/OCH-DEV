@@ -1013,6 +1013,47 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 #if PLATFORM_DSI
 		{
 			const long_t dsiStepUs = (System::nanoTime() - dsiStepStartNs) / 1000;
+			// Per-stage totals, one summary line every 48 steps: which stage a
+			// chunk's generation actually spends its time in (the lines below
+			// only name the steps over 20 ms, which hides a stage made of many
+			// medium ones -- the question log e68b7599 could not answer).
+			{
+				struct StageTotal { const char *name; unsigned long long us; unsigned steps; unsigned long long maxUs; };
+				static StageTotal totals[12];
+				static unsigned totalSteps = 0;
+				StageTotal *slot = nullptr;
+				for (StageTotal &entry : totals)
+				{
+					if (entry.name == dsiStepStageName || entry.name == nullptr)
+					{
+						slot = &entry;
+						break;
+					}
+				}
+				if (slot != nullptr)
+				{
+					slot->name = dsiStepStageName;
+					slot->us += static_cast<unsigned long long>(dsiStepUs);
+					++slot->steps;
+					if (static_cast<unsigned long long>(dsiStepUs) > slot->maxUs)
+						slot->maxUs = static_cast<unsigned long long>(dsiStepUs);
+				}
+				if (++totalSteps >= 48)
+				{
+					char text[320];
+					int len = 0;
+					for (StageTotal &entry : totals)
+					{
+						if (entry.name == nullptr || len >= static_cast<int>(sizeof(text)) - 48)
+							continue;
+						len += std::snprintf(text + len, sizeof(text) - static_cast<std::size_t>(len), " %s=%lluus/%u(max %llu)",
+							entry.name, entry.us, entry.steps, entry.maxUs);
+						entry = StageTotal{};
+					}
+					MC_LOG_INFO("dsi", "generation stages (48 steps):%s\n", text);
+					totalSteps = 0;
+				}
+			}
 			if (dsiStepUs >= 20000)
 				MC_LOG_INFO("dsi", "generation step (%s) at %d,%d took %lldus\n",
 					dsiStepStageName, (int)taskX, (int)taskZ, (long long)dsiStepUs);

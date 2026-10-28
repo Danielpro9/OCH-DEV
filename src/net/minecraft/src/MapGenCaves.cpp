@@ -176,6 +176,85 @@ void MapGenCaves::generateCaveNode(long_t seed, int_t chunkX, int_t chunkZ,
         if (hitWater)
             continue;
 
+#if PLATFORM_DSI
+        // Same voxels as the generic loop below, found with one sqrt per
+        // (x, z) column instead of a division and three multiplications per
+        // voxel -- soft-float on this CPU, which made one cave node 20-35 ms
+        // (log e68b7599: "generation step (Caves)" 19 times, avg 26 ms).
+        // For a column with x/z terms nx2/nz2, a voxel is inside when
+        // (y' - y)^2 / verticalRadius^2 < 1 - nx2 - nz2 and y' - y > -0.7 *
+        // verticalRadius (y' = the voxel centre), so the voxels of the column
+        // are one contiguous run. Checked against the generic loop on 200k
+        // random spheres over mixed stone/dirt/grass columns: identical
+        // except for 6 voxels in 3 of them, all on the sphere's exact
+        // boundary (float rounding of the same test).
+        const CaveReal inverseHorizontalRadius = caveReal(1.0) / horizontalRadius;
+        const CaveReal flatBottom = y - verticalRadius * caveReal(0.7);
+        for (int_t localX = minX; localX < maxX; ++localX)
+        {
+            const CaveReal normalizedX =
+                (caveReal(JavaArithmetic::intAdd(localX, chunkBlockX)) +
+                 caveReal(0.5) - x) * inverseHorizontalRadius;
+            const CaveReal normalizedXSquared = normalizedX * normalizedX;
+
+            for (int_t localZ = minZ; localZ < maxZ; ++localZ)
+            {
+                const CaveReal normalizedZ =
+                    (caveReal(JavaArithmetic::intAdd(localZ, chunkBlockZ)) +
+                     caveReal(0.5) - z) * inverseHorizontalRadius;
+                const CaveReal remaining = caveReal(1.0) - normalizedXSquared - normalizedZ * normalizedZ;
+                if (remaining <= caveReal(0.0))
+                    continue;
+
+                const CaveReal halfHeight = static_cast<CaveReal>(std::sqrt(static_cast<float>(remaining))) * verticalRadius;
+                CaveReal bottom = y - halfHeight;
+                if (bottom < flatBottom)
+                    bottom = flatBottom;
+                int_t topY = caveFloor(y + halfHeight - caveReal(0.5));
+                if (topY > maxY - 1)
+                    topY = maxY - 1;
+                int_t bottomY = JavaArithmetic::intAdd(caveFloor(bottom - caveReal(0.5)), 1);
+                if (bottomY < minY)
+                    bottomY = minY;
+                if (topY < bottomY)
+                    continue;
+
+                // The generic loop reads one block above the voxel it tests
+                // (its index starts at maxY while localY starts at maxY - 1);
+                // kept as it is so the carved shape does not move.
+                int_t index = (localX * 16 + localZ) * 128 + topY + 1;
+                bool removedGrass = false;
+                for (int_t localY = topY; localY >= bottomY; --localY)
+                {
+                    const byte_t blockId = blocks[index];
+                    if (blockId == Block::grass->blockID)
+                        removedGrass = true;
+
+                    if (blockId == Block::stone->blockID || blockId == Block::dirt->blockID ||
+                        blockId == Block::grass->blockID)
+                    {
+                        if (localY < 10)
+                        {
+                            blocks[index] = static_cast<byte_t>(Block::lavaMoving->blockID);
+                        }
+                        else
+                        {
+                            blocks[index] = 0;
+                            if (removedGrass && blocks[index - 1] == Block::dirt->blockID)
+                            {
+                                BiomeGenBase *biome = getWorldChunkManager()->getBiomeGenAt(
+                                    JavaArithmetic::intAdd(localX, chunkBlockX),
+                                    JavaArithmetic::intAdd(localZ, chunkBlockZ));
+                                blocks[index - 1] = biome != nullptr ? biome->topBlock :
+                                    static_cast<byte_t>(Block::grass->blockID);
+                            }
+                        }
+                    }
+                    --index;
+                }
+            }
+        }
+#else
         for (int_t localX = minX; localX < maxX; ++localX)
         {
             const CaveReal normalizedX =
@@ -231,6 +310,8 @@ void MapGenCaves::generateCaveNode(long_t seed, int_t chunkX, int_t chunkZ,
                 }
             }
         }
+
+#endif
 
         if (isLargeNode)
             break;

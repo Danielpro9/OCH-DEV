@@ -277,9 +277,11 @@ static const tess_coord_t kDsiGreedyUvGuard = (tess_coord_t)0.01;
 // dsi_greedy_mesh_face()): on a side face or at a terrain edge it showed as
 // the face sticking out of its block. The overlap is coplanar, so the depth
 // test keeps whichever quad was drawn first there and nothing z-fights; UVs
-// are unchanged (the tile stretches by under 4% instead of sampling the next
-// atlas tile). 5/128 is exact in the v16 vertex format.
-static const tess_coord_t kDsiGreedySeamOverlap = (tess_coord_t)0.0390625f;
+// are unchanged (the tile stretches by under 6.25% instead of sampling the
+// next atlas tile). 1/16 is exact in the v16 vertex format. It was 5/128
+// (3.9%) until real-hardware feedback on build 7fb4fc4: the hairlines were
+// much rarer but still visible, most on distant ground.
+static const tess_coord_t kDsiGreedySeamOverlap = (tess_coord_t)0.0625f;
 
 // edgeOverlap: how far to push each edge out (see kDsiGreedySeamOverlap) --
 // [0] -X, [1] +X, [2] -Z, [3] +Z; only ever non-null for grass top faces.
@@ -303,7 +305,7 @@ static void emitQuad(int_t face, const FaceKey &key,
 	{
 		// Top faces carry the seam overlap (kDsiGreedySeamOverlap) like the
 		// atlas path below; the tile's UV span grows with the rectangle, so
-		// it stretches by under 4% of a block per overlapped edge.
+		// it stretches by under 6.25% of a block per overlapped edge.
 		tess_coord_t tx = (tess_coord_t)x, tz = (tess_coord_t)z;
 		tess_coord_t tw = (tess_coord_t)width, th = (tess_coord_t)height;
 		if (edgeOverlap != nullptr && face == 1)

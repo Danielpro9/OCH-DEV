@@ -1603,6 +1603,18 @@
 // Set to 0 to go back to the halved atlas.
 #define DSI_TERRAIN_FULL_RES                      1
 #define DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB      330
+
+// The item atlas (gui/items.png: tools, armour, food, 2D items) at its real
+// 16x16 icons, same technique as the terrain atlas above: 64KB median-cut
+// paletted instead of the halved 128x128 RGBA (32KB), whose icons came out
+// squashed to 8x8 (hardware report). +32KB of VRAM and about +290KB of RAM
+// (CPU copy 256KB instead of 64KB, plus the 64KB index image and the 32KB
+// colour memo tryUploadMedianCut() keeps). Used only if the
+// VRAM resident when it loads plus its 64KB stays within
+// DSI_ITEMS_FULL_RES_MAX_TOTAL_KB; otherwise, or if the upload fails, the
+// halved atlas is used. 0 = always halved.
+#define DSI_ITEMS_FULL_RES                        1
+#define DSI_ITEMS_FULL_RES_MAX_TOTAL_KB           420
 #define DSI_VBLANK_SLACK_MAX_CALLS                4
 
 // 30 FPS frame pacing (dsiPaceFrameBeforeFlush(), DsiVBlankSlack.cpp): a frame
