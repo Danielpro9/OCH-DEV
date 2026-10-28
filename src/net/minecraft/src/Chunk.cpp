@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "platform/Log.h"
+#include "platform/PlatformCompat.h"
 #include "platform/PlatformTuning.h"
 #include "platform/WorldLoadTrace.h"
 #include "java/Arithmetic.h"
@@ -91,6 +92,29 @@ Chunk::Chunk(World *world, const std::vector<byte_t> &abyte0, int_t i, int_t j)
 {
 }
 
+#if PLATFORM_DSI
+namespace
+{
+unsigned long long g_dsiBuildChunkFillUs = 0;
+unsigned long long g_dsiBuildChunkCountUs = 0;
+unsigned long long g_dsiBuildChunkHeightUs = 0;
+unsigned g_dsiBuildChunkCount = 0;
+}
+
+// See dsi/DsiEarlyInit.h.
+std::size_t dsiTakeChunkBuildBreakdown(char *out, std::size_t capacity)
+{
+	if (out == nullptr || capacity < 2 || g_dsiBuildChunkCount == 0)
+		return 0;
+	const int written = std::snprintf(out, capacity,
+		" build(%u chunks): fill=%lluus counts=%lluus height=%lluus",
+		g_dsiBuildChunkCount, g_dsiBuildChunkFillUs, g_dsiBuildChunkCountUs, g_dsiBuildChunkHeightUs);
+	g_dsiBuildChunkFillUs = g_dsiBuildChunkCountUs = g_dsiBuildChunkHeightUs = 0;
+	g_dsiBuildChunkCount = 0;
+	return written > 0 && static_cast<std::size_t>(written) < capacity ? static_cast<std::size_t>(written) : 0;
+}
+#endif
+
 Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i, int_t j,
              const byte_t *metadata)
 	: Chunk(world, i, j)
@@ -121,6 +145,9 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 	// Order is unchanged in every way that matters. Sections are visited bottom-up
 	// and Y ascends within one, so heightMap still ends on the highest opaque
 	// block of each column, and the two imported counters are sums.
+#if PLATFORM_DSI
+	const unsigned long long dsiFillStartUs = PlatformCompat::getMonotonicMicros();
+#endif
 #if PLATFORM_DSI
 	// DSi: the same walk with the per-voxel work cut down -- log e7e9c666 has
 	// this constructor ("BuildChunk") at 17.5 ms per generated chunk, one
@@ -202,6 +229,7 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 	}
 	(void)sectionBlocks;
 	(void)sectionMetadata;
+	const unsigned long long dsiFillEndUs = PlatformCompat::getMonotonicMicros();
 #else
 	for (int_t sectionIndex = 0; sectionIndex < SECTION_COUNT; ++sectionIndex)
 	{
@@ -271,6 +299,9 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 #endif
 	}
 
+#if PLATFORM_DSI
+	const unsigned long long dsiCountEndUs = PlatformCompat::getMonotonicMicros();
+#endif
 #if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
 	const int_t scanTop = std::min(getTopFilledSegment() + 15, WORLD_HEIGHT - 1);
 	for (int_t x = 0; x < 16; ++x)
@@ -292,6 +323,15 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 		}
 	}
 	initialHeightMapReady = true;
+#endif
+#if PLATFORM_DSI
+	{
+		const unsigned long long dsiEndUs = PlatformCompat::getMonotonicMicros();
+		g_dsiBuildChunkFillUs += dsiFillEndUs - dsiFillStartUs;
+		g_dsiBuildChunkCountUs += dsiCountEndUs - dsiFillEndUs;
+		g_dsiBuildChunkHeightUs += dsiEndUs - dsiCountEndUs;
+		++g_dsiBuildChunkCount;
+	}
 #endif
 }
 

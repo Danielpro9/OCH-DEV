@@ -290,6 +290,12 @@ void dsiRequestMedianCutPaletteForNextUpload();
 // TextureResidencyPolicy for textures RenderEngine does not treat as dynamic.
 void dsiReleaseTextureCpuCopy(int name);
 
+// Chunk.cpp: where the Chunk constructor's time went since the last call (the
+// "BuildChunk" generation stage, 16 ms per chunk in log e05ef249) -- the block
+// import loop, the per-section counts, the initial height map -- as text for
+// the "generation stages" line; clears the totals. Returns the length written.
+std::size_t dsiTakeChunkBuildBreakdown(char *out, std::size_t capacity);
+
 // Cuts the per-tile repeating textures (dsiEnsureTerrainTile()) for `tiles` out
 // of the terrain atlas `atlasName` right now, without the per-frame creation cap:
 // for a loading step, so the common cube textures exist before the first chunk

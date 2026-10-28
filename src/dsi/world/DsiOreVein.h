@@ -1,0 +1,158 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+// Ore vein carving in 16.16 fixed point, for WorldGenMinable on the DSi.
+//
+// Log e05ef249 (178 generated chunks): decoration is 55 ms of a chunk's 124 ms,
+// and the vein steps are ~43 of those -- coal 964 us per 16-block vein, iron
+// 492, dirt 2133 (see WorldGenMinable.cpp). A vein step has no voxel work worth
+// the name (a handful of cells); what it costs is ~110 soft-float operations
+// (~70 cycles each on the FPU-less ARM9): three divisions, six floors, the
+// interpolation, the sine, and three tables of squares. This does the same
+// arithmetic in integers: coordinates relative to the chunk buffer (so they
+// stay far inside 32 bits), the sine and the l/n fraction from tables built once
+// per vein size with the very same float expressions the generic loop uses,
+// one 32-bit division per step for 1/radius, and 64-bit products (SMULL on the
+// ARM9, a few cycles) for the normalised distances.
+//
+// Header-only and free of game types so the host test that checks it against
+// the float loop can include it unchanged.
+namespace DsiOreVein
+{
+using std::int32_t;
+using std::int64_t;
+using std::uint32_t;
+
+constexpr int kMaxBlocks = 40;
+
+struct SizeTables
+{
+    int blocks = 0;
+    int32_t fraction[kMaxBlocks + 1];   // l / n, Q16
+    int32_t sine[kMaxBlocks + 1];       // sin(l * pi / n), Q16
+};
+
+// One table per distinct vein size (clay 32, dirt 32, gravel 32, coal 16, iron
+// 8, gold 8, redstone 7, diamond 7, lapis 6 ... a dozen at most). Built with
+// the float expressions of the generic loop, through `sineOf` so a caller can
+// pass MathHelper::sin and get the same values.
+template <class SineFn>
+const SizeTables *tablesFor(int blocks, SineFn sineOf)
+{
+    static SizeTables cache[8];
+    static int used = 0;
+    static int next = 0;
+    for (int i = 0; i < used; ++i)
+    {
+        if (cache[i].blocks == blocks)
+            return &cache[i];
+    }
+    if (blocks <= 0 || blocks > kMaxBlocks)
+        return nullptr;
+    SizeTables &slot = cache[used < 8 ? used++ : (next = (next + 1) & 7)];
+    slot.blocks = blocks;
+    const float inverseCount = 1.0f / static_cast<float>(blocks);
+    for (int l = 0; l <= blocks; ++l)
+    {
+        slot.fraction[l] = static_cast<int32_t>(static_cast<float>(l) * inverseCount * 65536.0f + 0.5f);
+        const float sine = sineOf((static_cast<float>(l) * 3.1415927f) / static_cast<float>(blocks));
+        slot.sine[l] = static_cast<int32_t>(sine * 65536.0f + (sine < 0.0f ? -0.5f : 0.5f));
+    }
+    return &slot;
+}
+
+inline int32_t toQ16(float v)
+{
+    return static_cast<int32_t>(v * 65536.0f + (v < 0.0f ? -0.5f : 0.5f));
+}
+
+// Square of the normalised distance of cell coordinate `a` (cell centre a+0.5)
+// from `centre`, scaled by `inverseRadius` (all Q16); saturates at 1.0.
+inline int32_t squareQ16(int32_t a, int32_t centre, int32_t inverseRadius)
+{
+    const int32_t offset = a * 65536 + 32768 - centre;
+    const int32_t t = static_cast<int32_t>((static_cast<int64_t>(offset) * inverseRadius) >> 16);
+    const int64_t sq = (static_cast<int64_t>(t) * t) >> 16;
+    return sq >= 65536 ? 65536 : static_cast<int32_t>(sq);
+}
+
+// Rng must provide next26() and next27(): the two draws Random::nextDoubleFloat()
+// makes (26 then 27 bits), so the stream is consumed exactly as before.
+//
+// blocks/metadata: the chunk buffer (index = x << 11 | z << 7 | y, local x/z
+// 0..15, y 0..127). (d, d1) / (d2, d3) / (d4, d5) are the vein's end points in
+// the generic loop's own names, already relative to the buffer's origin in x/z.
+// Replaces `from` with `ore` where the buffer holds `from`; metadata cleared.
+template <class Rng, class SineFn>
+bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uint8_t from, uint8_t ore,
+           float d, float d1, float d2, float d3, int d4, int d5, SineFn sineOf)
+{
+    const SizeTables *tables = tablesFor(numberOfBlocks, sineOf);
+    if (tables == nullptr)
+        return false;
+
+    const int32_t X0 = toQ16(d), X1 = toQ16(d1);
+    const int32_t Z0 = toQ16(d2), Z1 = toQ16(d3);
+    const int32_t Y0 = d4 * 65536, Y1 = d5 * 65536;
+    const int32_t dX = X1 - X0, dY = Y1 - Y0, dZ = Z1 - Z0;
+
+    for (int l = 0; l <= numberOfBlocks; ++l)
+    {
+        const int32_t fraction = tables->fraction[l];
+        const int32_t c6 = X0 + static_cast<int32_t>((static_cast<int64_t>(dX) * fraction) >> 16);
+        const int32_t c7 = Y0 + static_cast<int32_t>((static_cast<int64_t>(dY) * fraction) >> 16);
+        const int32_t c8 = Z0 + static_cast<int32_t>((static_cast<int64_t>(dZ) * fraction) >> 16);
+
+        const uint32_t high = static_cast<uint32_t>(rng.next26());
+        (void)rng.next27();
+        // d9 = fraction * numberOfBlocks / 16, fraction = high / 2^26 -> Q16.
+        const int32_t d9 = static_cast<int32_t>((static_cast<uint32_t>(high >> 10) * static_cast<uint32_t>(numberOfBlocks)) >> 4);
+        // d10 = (sin + 1) * d9 + 1; the half extent is d10 / 2 on every axis.
+        const int32_t d10 = static_cast<int32_t>(((static_cast<int64_t>(tables->sine[l]) + 65536) * d9) >> 16) + 65536;
+        const int32_t radius = d10 >> 1;
+        const int32_t inverse = static_cast<int32_t>(0xFFFFFFFFu / static_cast<uint32_t>(radius));
+
+        const int i1 = (c6 - radius) >> 16, l1 = (c6 + radius) >> 16;
+        const int j1 = (c7 - radius) >> 16, i2 = (c7 + radius) >> 16;
+        const int k1 = (c8 - radius) >> 16, j2 = (c8 + radius) >> 16;
+        if (l1 - i1 >= 16 || i2 - j1 >= 16 || j2 - k1 >= 16)
+            continue; // not reachable for veins up to kMaxBlocks; stay safe
+
+        int32_t squareX[16], squareY[16], squareZ[16];
+        for (int a = i1; a <= l1; ++a)
+            squareX[a - i1] = squareQ16(a, c6, inverse);
+        for (int a = j1; a <= i2; ++a)
+            squareY[a - j1] = squareQ16(a, c7, inverse);
+        for (int a = k1; a <= j2; ++a)
+            squareZ[a - k1] = squareQ16(a, c8, inverse);
+
+        const int xFrom = i1 > 0 ? i1 : 0, xTo = l1 < 15 ? l1 : 15;
+        const int zFrom = k1 > 0 ? k1 : 0, zTo = j2 < 15 ? j2 : 15;
+        const int yFrom = j1 > 0 ? j1 : 0, yTo = i2 < 127 ? i2 : 127;
+        for (int x = xFrom; x <= xTo; ++x)
+        {
+            const int32_t sx = squareX[x - i1];
+            if (sx >= 65536)
+                continue;
+            for (int y = yFrom; y <= yTo; ++y)
+            {
+                const int32_t sxy = sx + squareY[y - j1];
+                if (sxy >= 65536)
+                    continue;
+                std::size_t at = static_cast<std::size_t>((x << 11) | (zFrom << 7) | y);
+                for (int z = zFrom; z <= zTo; ++z, at += 128)
+                {
+                    if (sxy + squareZ[z - k1] < 65536 && blocks[at] == from)
+                    {
+                        blocks[at] = ore;
+                        metadata[at] = 0;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+} // namespace DsiOreVein
