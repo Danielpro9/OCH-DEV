@@ -69,6 +69,23 @@ bool dsi_greedy_mesh_face(ChunkCache& cc, int face,
                           int x0, int y0, int z0,
                           int x1, int y1, int z1);
 
+// Read-only view of the block ids the greedy pass read for a section (see
+// SectionSlab, DsiGreedyMesh.cpp), for the per-block loop that follows it in
+// the same build: one byte per cell instead of a ChunkCache lookup. nullptr
+// when no slab holds that section (never built by the greedy pass, or evicted
+// by other builds): the caller falls back to ChunkCache. Only valid for the
+// build whose greedy pass just ran -- the slab is refilled when the next
+// build starts.
+struct DsiGreedySectionView
+{
+	// 18x18x18, index ((lx + 1) * 18 + (lz + 1)) * 18 + (ly + 1) for local
+	// cell (lx, ly, lz); 255 = outside any resident chunk.
+	const unsigned char* ids;
+	// Per block id: does the greedy pass handle it (dsi_is_greedy_cube)?
+	const bool* greedy;
+};
+bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedySectionView& out);
+
 // Number of face directions dsi_greedy_mesh_face accepts.
 enum { DSI_GREEDY_FACE_COUNT = 6 };
 

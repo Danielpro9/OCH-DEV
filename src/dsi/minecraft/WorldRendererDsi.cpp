@@ -779,6 +779,16 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				dsiBuildCursor = totalBlocks;
 			}
 			else
+			{
+#if PLATFORM_ENABLE_GREEDY_MESH
+			// The ids the greedy pass of THIS build just read, when it ran: the
+			// loop below walks all 4096 cells (twice, once per pass) and each
+			// used to be a ChunkCache lookup, almost all of them air or a cube
+			// the greedy pass already emitted. See DsiGreedySectionView.
+			DsiGreedySectionView dsiSectionView = {};
+			const bool dsiHaveSectionView = dsiAllowGreedyMesh &&
+				dsi_greedy_section_view((int)x0, (int)y0, (int)z0, dsiSectionView);
+#endif
 			while (dsiBuildCursor < totalBlocks && processed < blockBudget)
 			{
 				const int_t cursor = dsiBuildCursor++;
@@ -800,7 +810,29 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				const int_t z = z0 + lz;
 				++processed;
 
+#if PLATFORM_ENABLE_GREEDY_MESH
+				int_t id;
+				bool dsiGreedyCubeKnown = false;
+				if (dsiHaveSectionView)
+				{
+					const unsigned char raw = dsiSectionView.ids[((lx + 1) * 18 + (lz + 1)) * 18 + (ly + 1)];
+					if (raw != 255)
+					{
+						id = raw;
+						dsiGreedyCubeKnown = true;
+					}
+					else
+					{
+						id = chunkcache.getBlockId(x, y, z);
+					}
+				}
+				else
+				{
+					id = chunkcache.getBlockId(x, y, z);
+				}
+#else
 				const int_t id = chunkcache.getBlockId(x, y, z);
+#endif
 				if (id > 0)
 				{
 					Block *block = Block::blocksList[id];
@@ -828,7 +860,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 
 #if PLATFORM_ENABLE_GREEDY_MESH
 					// Already emitted by the greedy pass above for the opaque pass.
-					if (dsiAllowGreedyMesh && dsiBuildPass == 0 && renderTerrainIsGreedyCube(block))
+					if (dsiAllowGreedyMesh && dsiBuildPass == 0 &&
+						(dsiGreedyCubeKnown ? dsiSectionView.greedy[id] : renderTerrainIsGreedyCube(block)))
 						continue;
 #endif
 
@@ -885,6 +918,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 					if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
 						break;
 				}
+			}
 			}
 		}
 

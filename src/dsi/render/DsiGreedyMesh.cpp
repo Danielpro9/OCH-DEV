@@ -2,6 +2,8 @@
 
 #ifdef DSI_PLATFORM
 
+#include <cstdint>
+
 #include "platform/PlatformCompat.h"
 #include "platform/PlatformTuning.h"
 
@@ -70,6 +72,110 @@ static bool sameKey(const FaceKey &a, const FaceKey &b)
 	       a.red == b.red && a.green == b.green && a.blue == b.blue;
 }
 
+// A section's block ids and the answers that depend only on them, read once per
+// build instead of once per face direction per cell.
+//
+// A section build asks ChunkCache::getBlockId() for the cell itself and, for
+// every non-air cell, for its neighbour: 6 face directions x 4096 cells, so
+// ~25 000 cell reads plus ~one neighbour read per solid cell, ~50 000 virtual-
+// free but bounds-checked, multi-indirection lookups per section -- an
+// estimated 20ms+ of the ~30-40ms a section takes on this ARM9, which is also
+// what a placed or broken block waits for before it shows (log 75d09a53: half
+// a second to a second). The ids are read here into an 18x18x18 byte slab (the
+// section plus a one-block border) and everything else reads the slab.
+//
+// Built when a section's build starts (face 0, first slice -- which is also
+// where every restart begins, so an edit always refetches) and kept across the
+// calls that finish that build. Several builds can be in flight at once, so
+// there is a small pool keyed by the section's origin; a call that finds no
+// slab for its section (evicted) refills one. The border cells outside any
+// resident chunk are marked kNotResident, which counts as opaque exactly like
+// isOpaque() above treats them. The per-id tables (greedy cube? opaque?) are
+// computed with the slab so a Fancy/Better-Grass switch is seen by the next
+// build, like the per-call checks they replace.
+constexpr int kSlabSide = 18;
+constexpr std::uint8_t kNotResident = 255;
+struct SectionSlab
+{
+	bool valid = false;
+	int_t ox = 0, oy = 0, oz = 0;
+	unsigned int lastUse = 0;
+	std::uint8_t ids[kSlabSide * kSlabSide * kSlabSide];
+	bool greedy[256];
+	bool opaque[256];
+
+	inline std::uint8_t at(int_t x, int_t y, int_t z) const
+	{
+		return ids[((x - ox + 1) * kSlabSide + (z - oz + 1)) * kSlabSide + (y - oy + 1)];
+	}
+};
+SectionSlab g_slabs[4];
+unsigned int g_slabClock = 0;
+
+void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
+{
+	slab.ox = ox;
+	slab.oy = oy;
+	slab.oz = oz;
+	for (int_t lx = 0; lx < kSlabSide; ++lx)
+	{
+		for (int_t lz = 0; lz < kSlabSide; ++lz)
+		{
+			const int_t wx = ox - 1 + lx;
+			const int_t wz = oz - 1 + lz;
+			const bool resident = cc.hasResidentChunkAtBlock(wx, wz);
+			std::uint8_t *column = slab.ids + (lx * kSlabSide + lz) * kSlabSide;
+			for (int_t ly = 0; ly < kSlabSide; ++ly)
+			{
+				const int_t wy = oy - 1 + ly;
+				if (wy < 0 || wy >= Chunk::WORLD_HEIGHT)
+				{
+					column[ly] = 0; // getBlockId() answers air there; isOpaque() skips residency
+					continue;
+				}
+				if (!resident)
+				{
+					column[ly] = kNotResident;
+					continue;
+				}
+				const int_t id = cc.getBlockId(wx, wy, wz);
+				column[ly] = static_cast<std::uint8_t>(id < 0 ? 0 : (id > 254 ? 254 : id));
+			}
+		}
+	}
+	slab.greedy[0] = false;
+	slab.opaque[0] = false;
+	for (int_t id = 1; id < 256; ++id)
+	{
+		Block *block = id < Block::BLOCK_REGISTRY_SIZE ? Block::blocksList[id] : nullptr;
+		slab.greedy[id] = id != kNotResident && block != nullptr && dsi_is_greedy_cube(block);
+		slab.opaque[id] = id == kNotResident || isOpaqueBlockId(id);
+	}
+	slab.valid = true;
+}
+
+// The slab for the section at (ox, oy, oz); refilled when this call starts a
+// build (face 0, first slice) or no slab holds the section.
+SectionSlab &acquireSlab(ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool startsBuild)
+{
+	SectionSlab *victim = &g_slabs[0];
+	for (SectionSlab &slab : g_slabs)
+	{
+		if (slab.valid && slab.ox == ox && slab.oy == oy && slab.oz == oz)
+		{
+			slab.lastUse = ++g_slabClock;
+			if (startsBuild)
+				fillSlab(slab, cc, ox, oy, oz);
+			return slab;
+		}
+		if (!slab.valid || slab.lastUse < victim->lastUse)
+			victim = &slab;
+	}
+	fillSlab(*victim, cc, ox, oy, oz);
+	victim->lastUse = ++g_slabClock;
+	return *victim;
+}
+
 // Called once per candidate cell scanned while merging a section's greedy
 // mesh -- by far the hottest sub-function in this file (dsi_greedy_mesh_face()
 // itself only runs ~6 times per section build, once per face direction; this
@@ -79,16 +185,14 @@ static bool sameKey(const FaceKey &a, const FaceKey &b)
 // colorMultiplier() calls it makes still run out of main RAM like always --
 // but that's still every branch, multiply and the early-outs above, which is
 // most of this function's body for any face that doesn't reach them.
-PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, int_t face, int_t x, int_t y, int_t z)
+PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
 {
 	FaceKey key = { 0, 0, 0, 0, 0, false };
-	const int_t id = cc.getBlockId(x, y, z);
-	if (id <= 0 || id >= Block::BLOCK_REGISTRY_SIZE)
-		return key;
+	const int_t id = slab.at(x, y, z);
+	if (!slab.greedy[id])
+		return key; // air, a non-cube, an unknown id: the same early outs as before
 
 	Block *block = Block::blocksList[id];
-	if (!dsi_is_greedy_cube(block))
-		return key;
 
 	int_t nx = x;
 	int_t ny = y;
@@ -104,7 +208,7 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, int_t face, int_t 
 		default: return key;
 	}
 
-	if (isOpaque(cc, nx, ny, nz))
+	if (slab.opaque[slab.at(nx, ny, nz)])
 		return key;
 
 	const DsiBlockRenderInfo &renderInfo = dsiGetBlockRenderInfo(id);
@@ -375,6 +479,20 @@ bool dsi_is_greedy_cube(Block *block)
 	return dsiGetBlockRenderInfo(block->blockID).simpleOpaqueCube;
 }
 
+bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedySectionView &out)
+{
+	for (const SectionSlab &slab : g_slabs)
+	{
+		if (slab.valid && slab.ox == sectionX && slab.oy == sectionY && slab.oz == sectionZ)
+		{
+			out.ids = slab.ids;
+			out.greedy = slab.greedy;
+			return true;
+		}
+	}
+	return false;
+}
+
 bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	                      int x0, int y0, int z0,
 	                      int x1, int y1, int z1)
@@ -399,6 +517,14 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	static FaceKey mask[16 * 16];
 	static bool used[16 * 16];
 	bool emittedAny = false;
+
+	// The section's origin (sections are 16-aligned) and whether this call is
+	// the first of a build: face 0, first slice of its axis.
+	const int_t sectionX = (x0 >> 4) << 4;
+	const int_t sectionY = (y0 >> 4) << 4;
+	const int_t sectionZ = (z0 >> 4) << 4;
+	const bool startsBuild = face == 0 && y0 == sectionY;
+	const SectionSlab &slab = acquireSlab(cc, sectionX, sectionY, sectionZ, startsBuild);
 	const int_t configuredMerge = g_dsiGreedyMaxMergeOverride > 0 ? g_dsiGreedyMaxMergeOverride : DSI_GREEDY_MAX_MERGE;
 	const int_t maxMerge = configuredMerge < 1 ? 1 :
 	                       (configuredMerge > 16 ? 16 : configuredMerge);
@@ -423,7 +549,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 			{
 				int_t x, y, z;
 				faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
-				mask[v * 16 + u] = makeFaceKey(cc, face, x, y, z);
+				mask[v * 16 + u] = makeFaceKey(cc, slab, face, x, y, z);
 			}
 		}
 
