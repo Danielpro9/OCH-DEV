@@ -3332,80 +3332,6 @@ void World::destroyEntity(Entity *entity)
     deleteWorldOwnedEntity(entity);
 }
 
-#if PLATFORM_DSI
-// Entity tick cost by class, one line per 100 world ticks. Log c3da8e7c: entTick
-// is 3.4-3.6 ms a tick in a quiet world with 4 entities loaded (entMove, the
-// part of it that is movement, is 1.1); the phase says nothing about which class
-// of entity spends the rest. Names are typeid names (mangled), matched by
-// pointer, up to 12 classes; the line lists the costliest five.
-namespace
-{
-struct DsiEntityCost
-{
-	const char *name = nullptr;
-	long long ns = 0;
-	unsigned calls = 0;
-	long long maxNs = 0;
-};
-DsiEntityCost g_dsiEntityCost[12];
-int g_dsiEntityCostTicks = 0;
-}
-
-static void dsiNoteEntityTickCost(const char *name, long long ns)
-{
-	DsiEntityCost *slot = nullptr;
-	for (DsiEntityCost &entry : g_dsiEntityCost)
-	{
-		if (entry.name == name || entry.name == nullptr)
-		{
-			slot = &entry;
-			break;
-		}
-	}
-	if (slot == nullptr)
-		return;
-	slot->name = name;
-	slot->ns += ns;
-	++slot->calls;
-	if (ns > slot->maxNs)
-		slot->maxNs = ns;
-}
-
-static void dsiReportEntityTickCost()
-{
-	if (++g_dsiEntityCostTicks < 100)
-		return;
-	g_dsiEntityCostTicks = 0;
-	char text[320];
-	int len = 0;
-	text[0] = '\0';
-	for (int rank = 0; rank < 5; ++rank)
-	{
-		int best = -1;
-		for (int i = 0; i < 12; ++i)
-		{
-			if (g_dsiEntityCost[i].name != nullptr && g_dsiEntityCost[i].calls != 0 &&
-				(best < 0 || g_dsiEntityCost[i].ns > g_dsiEntityCost[best].ns))
-				best = i;
-		}
-		if (best < 0 || len >= static_cast<int>(sizeof(text)) - 80)
-			break;
-		len += std::snprintf(text + len, sizeof(text) - static_cast<std::size_t>(len), " %s=%lldus/%u(max %lld)",
-			g_dsiEntityCost[best].name, g_dsiEntityCost[best].ns / 1000, g_dsiEntityCost[best].calls,
-			g_dsiEntityCost[best].maxNs / 1000);
-		g_dsiEntityCost[best].calls = 0;
-	}
-	for (DsiEntityCost &entry : g_dsiEntityCost)
-	{
-		entry.ns = 0;
-		entry.calls = 0;
-		entry.maxNs = 0;
-	}
-	if (len > 0)
-		MC_LOG_INFO("dsi", "entity tick cost (100 ticks):%s\n", text);
-}
-#endif
-
 void World::updateEntities()
 {
 #if PLATFORM_BOUNDED_PATHFIND
@@ -3521,13 +3447,7 @@ void World::updateEntities()
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
             const std::uint32_t entityTickStart = platformProfileRenderPhaseBegin();
 #endif
-#if PLATFORM_DSI
-            const long_t dsiEntityStartNs = System::nanoTime();
-#endif
             updateEntity(entity);
-#if PLATFORM_DSI
-            dsiNoteEntityTickCost(typeid(*entity).name(), System::nanoTime() - dsiEntityStartNs);
-#endif
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
             platformProfileEntityTick(entityTickStart, entity);
 #endif
@@ -3559,9 +3479,6 @@ void World::updateEntities()
 #if PLATFORM_PROFILE_RENDER_PHASES
     platformProfileTickPhase("entTick", System::nanoTime() - platformPhaseStartNs);
     platformPhaseStartNs = System::nanoTime();
-#endif
-#if PLATFORM_DSI
-    dsiReportEntityTickCost();
 #endif
 
     // Update tile entities

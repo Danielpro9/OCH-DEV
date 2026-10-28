@@ -284,49 +284,7 @@ void RenderLiving::renderModel(EntityLiving* entityliving, float f, float f1, fl
     const std::string &renderTexture = baseTexture;
 #endif
     const bool bound = loadDownloadableImageTexture(entityliving->skinUrl, renderTexture);
-#if PLATFORM_DSI
-    // Diagnostic: real-hardware report of mobs (pigs, sheep) drawn solid
-    // white, some for good, with their textures loaded and no "not resident"
-    // line from RenderAPI_DSI.cpp's draw-time check. A white model is one
-    // drawn without a texture, so record, once per texture name, any mob
-    // drawn with no skin bound, texturing off, or a bound name that holds
-    // no uploaded texture -- the next log says which of the three it is.
-    {
-        static std::vector<std::string> s_reported;
-        const int boundId = dsiGetBoundTexture();
-        const int tex2d = dsiGetTexture2DState();
-        const bool resident = boundId > 0 && renderTextureIsValid(boundId);
-        if ((!bound || tex2d == 0 || !resident) && s_reported.size() < 16 &&
-            std::find(s_reported.begin(), s_reported.end(), renderTexture) == s_reported.end())
-        {
-            s_reported.push_back(renderTexture);
-            MC_LOG_WARN("dsi", "mob '%s' drawn with skinBound=%d texture2D=%d boundId=%d resident=%d\n",
-                renderTexture.c_str(), bound ? 1 : 0, tex2d, boundId, resident ? 1 : 0);
-        }
-    }
-    {
-        // Companion to the above for the case where nothing is wrong with the
-        // texture and a mob is still drawn white (two cows, one normal and one
-        // white): the draw state of the first draw of each of the first 12
-        // distinct entities, so two of the same species can be compared in
-        // one log -- distance included.
-        static int s_seenIds[12];
-        static int s_seenCount = 0;
-        bool seen = false;
-        for (int i = 0; i < s_seenCount; ++i)
-            if (s_seenIds[i] == (int)entityliving->entityId) { seen = true; break; }
-        if (!seen && s_seenCount < 12)
-        {
-            s_seenIds[s_seenCount++] = (int)entityliving->entityId;
-            char state[160];
-            dsiDescribeDrawState(state, sizeof(state));
-            MC_LOG_INFO("dsi", "mob#%d '%s' dist=%d %s\n", (int)entityliving->entityId, renderTexture.c_str(),
-                (int)entityliving->getDistanceToEntity(renderManager->livingPlayer), state);
-        }
-    }
-#else
     (void)bound;
-#endif
     mainModel->render(entityliving, f, f1, f2, f3, f4, f5);
 }
 

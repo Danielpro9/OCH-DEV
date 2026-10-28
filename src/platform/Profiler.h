@@ -64,19 +64,6 @@ enum class PlatformRenderPhase
     HudFx,
     HudHotbar,
     HudStatus,
-    // Sub-phases of Hand (log b556c8e9: Hand ~1.4 ms a frame even holding a
-    // block, geometry not being the cost). HandPrep: renderHand() up to the
-    // lightmap -- projection, hurt/view-bob transforms; HandLight: enable +
-    // disableLightmap(); HandItem: ItemRenderer::renderItemInFirstPerson().
-    HandPrep,
-    HandLight,
-    HandItem,
-    // Log c3da8e7c: HandItem (renderItemInFirstPerson) is 1.2 ms of Hand's
-    // 1.7 whatever is held. HandSetup: its start up to the item branch
-    // (standard item lighting, light probe, colour); HandDraw: the branch
-    // itself (transforms and the item/block geometry).
-    HandSetup,
-    HandDraw,
 };
 
 enum class PlatformPopulatePhase

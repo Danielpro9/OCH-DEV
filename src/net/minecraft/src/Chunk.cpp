@@ -161,13 +161,13 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 	// once instead of four lookups with their range checks, the section's block
 	// array is written through its raw pointer, and each column is read from
 	// its own 128-byte run. Same visiting order, same writes, same counters.
-	static byte_t s_importFlags[256];
+	static byte_t s_importFlags[256]; // bit 0 random tick on load, bit 1 blocks light, bit 2 non-air
 	static bool s_importFlagsReady = false;
 	if (!s_importFlagsReady)
 	{
 		for (int_t id = 1; id < 256; ++id)
 		{
-			byte_t flags = 0;
+			byte_t flags = 4; // any non-air id (the block count)
 			if (id < Block::BLOCK_REGISTRY_SIZE && Block::blocksList[id] != nullptr && Block::tickOnLoad[id])
 				flags |= 1;
 			if (validBlockId(id) && Block::lightOpacity[id] != 0)
@@ -201,6 +201,69 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 		int_t blockTotal = 0;
 		int_t tickTotal = 0;
 
+		if (wholeColumns && sectionRows == 16 && metadata == nullptr)
+		{
+			// Full section, no metadata (a freshly generated chunk): transpose
+			// 16 x-columns of this z into the section's rows in registers and
+			// store each row of 16 as four words. Log 6e7b09f1: the voxel-wise
+			// loop below is ~95 cycles per solid voxel here, one scattered
+			// byte store each; the main-RAM write path is what costs, not the
+			// instructions, so a row is now four word stores and the 16
+			// source columns of one z stay cached across the section's rows.
+			// Rows ascend, so the last opaque row of a column still wins the
+			// height map exactly as before.
+			for (int_t z = 0; z < 16; ++z)
+			{
+				const byte_t *columns[16];
+				std::uint32_t anyBlock = 0;
+				for (int_t x = 0; x < 16; ++x)
+				{
+					columns[x] = blocks + static_cast<std::size_t>(x << 11 | z << 7) + sectionBaseY;
+					std::uint32_t words[4];
+					std::memcpy(words, columns[x], 16);
+					anyBlock |= words[0] | words[1] | words[2] | words[3];
+				}
+				if (anyBlock == 0u)
+					continue; // 16 x 16 air blocks
+				if (sectionData == nullptr)
+				{
+					const unsigned long long allocStartUs = PlatformCompat::getMonotonicMicros();
+					ExtendedBlockStorage *storage = ensureBlockStorage(sectionIndex);
+					sectionData = storage->func_48692_g().data();
+					sectionMeta = &storage->func_48697_j();
+					g_dsiBuildChunkAllocUs += PlatformCompat::getMonotonicMicros() - allocStartUs;
+					++g_dsiBuildChunkAllocs;
+				}
+#if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
+				int_t columnTop[16] = {};
+#endif
+				for (int_t row = 0; row < 16; ++row)
+				{
+					std::uint32_t out[4] = {};
+					for (int_t x = 0; x < 16; ++x)
+					{
+						const byte_t blockId = columns[x][row];
+						out[x >> 2] |= static_cast<std::uint32_t>(blockId) << ((x & 3) << 3);
+						const byte_t flags = s_importFlags[blockId];
+						blockTotal += (flags >> 2) & 1;
+						tickTotal += flags & 1;
+#if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
+						if (flags & 2)
+							columnTop[x] = row + 1;
+#endif
+					}
+					if ((out[0] | out[1] | out[2] | out[3]) != 0u)
+						std::memcpy(sectionData + ((row << 8) | (z << 4)), out, 16);
+				}
+#if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
+				for (int_t x = 0; x < 16; ++x)
+					if (columnTop[x] != 0)
+						heightMap[localColumnIndex(x, z)] = sectionBaseY + columnTop[x];
+#endif
+			}
+		}
+		else
+		{
 		for (int_t z = 0; z < 16; ++z)
 		{
 			for (int_t x = 0; x < 16; ++x)
@@ -248,6 +311,7 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 					}
 				}
 			}
+		}
 		}
 #if PLATFORM_BULK_GENERATED_CHUNK_IMPORT
 		importedBlockCounts[sectionIndex] = blockTotal;

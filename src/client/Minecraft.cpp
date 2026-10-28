@@ -984,7 +984,10 @@ void Minecraft::run()
 #if PLATFORM_DSI
                     {
                         const long_t dsiTickUs = (System::nanoTime() - dsiTickStartNs) / 1000;
-                        if (dsiTickUs >= 20000)
+                        // Spikes only: the frames= line already carries the tick average
+                        // and max, and during sustained chunk generation every tick is
+                        // 30-50 ms, which wrote 1600 of these lines in one session.
+                        if (dsiTickUs >= 120000)
                             MC_LOG_INFO("dsi", "runTick %d/%d took %lldus\n",
                                 (int)j, (int)clientTicksThisFrame, (long long)dsiTickUs);
                     }
@@ -2087,90 +2090,30 @@ void Minecraft::runTick()
             static unsigned int s_memTrendTick = 0;
             if (++s_memTrendTick % 60 == 0)
             {
-                // vram= added alongside heap: newly-encountered mob skins and
-                // item icons (cow.png, pig.png, item/cart.png, ...) load
-                // lazily and are never released once seen, so the 512KB
-                // texture budget -- separate from the general heap above --
-                // also only ever grows through a session. Real-hardware
-                // reports of a brief white flash on the hotbar/hand/mobs
-                // getting worse the longer a session ran are consistent with
-                // that budget getting tighter over time, not just with
-                // exploring more chunks.
-                // rebuilds= is dsiGetTotalRendererRebuilds(): if this keeps
-                // climbing while chunks/entities/tileEntities all stay flat, the
-                // same already-loaded section(s) are being rebuilt over and over
-                // instead of replayed cheaply -- see that function's own comment.
-                // restarts= is dsiGetTotalBuildRestarts(): counts a narrower,
-                // earlier event than rebuilds= -- an ACTIVE build's progress
-                // discarded by an ordinary tick before it ever finished, not a
-                // completed section publish. If this climbs much faster than
-                // rebuilds= (sections restarting far more than they finish),
-                // that confirms the coalescing-gap hypothesis WorldRenderer.cpp's
-                // markDirty() comment and dsiGetTotalBuildRestarts()'s own
-                // comment describe -- see those for the full account.
-                // greedyQuads=/greedyFaces= (DsiGreedyMesh.h's own comment on
-                // dsiGetTotalGreedyQuads()/dsiGetTotalGreedyFacesCovered() has
-                // the full account): proof the greedy mesher is actually
-                // merging faces, not just running. greedyFaces==greedyQuads
-                // would mean every merge came out 1x1 -- the pass runs but
-                // never merges anything; greedyFaces clearly larger than
-                // greedyQuads is the real confirmation.
-                // waterMerged= (DsiWaterMerge.h's dsiGetTotalWaterQuadsMerged()):
-                // same shape of proof for the still-water top-face merge --
-                // see that header's own comment for why this was flying
-                // completely blind until now (its only prior signal was an
-                // MC_LOG_DEBUG call this platform's log level never prints).
-                // Staying at 0 for a whole session with visible still water
-                // on screen would mean the merge is never firing; climbing
-                // is the first real evidence either way.
-                // decorCulled= (dsiGetTotalDecorCulled(), DsiEarlyInit.h):
-                // same shape of proof for WorldRendererDsi.cpp's fog-distance
-                // cull of tall grass/flowers/crops -- staying at 0 while such
-                // blocks exist within render distance would mean the cull
-                // never fires (wrong gating, or simply none in range), not
-                // that it is working invisibly.
-                // greedyFarSections= (dsiGetTotalGreedyFarSections()): direct
-                // proof the fog-distance greedy-mesh LOD override actually
-                // fires, after the first build's greedyFaces/greedyQuads
-                // ratio gave no way to tell "not firing" from "firing but not
-                // visible in that aggregate".
-                // stackLow=/sinTable= and the SIN_TABLE check: see
-                // ConnectedTextures::peekTerrainTextureId() for the stack
-                // overflow into DTCM that froze the player (a corrupt sine
-                // table zeroes Entity::moveFlying()'s direction) and broke
-                // every chunk generated after it. Error level commits the log
-                // immediately. Repairing keeps the session playable if some
-                // other deep path ever does the same; the line still says so.
-                //
-                // diagUs=mallinfo/sinCheck: this block's own diagnostic cost.
-                // Real-hardware logs 07e9bd4a and b0fe6c9d: since these
-                // diagnostics were added, EVERY memtrend tick ran 50-57 ms on
-                // average (it never reached the 20 ms runTick log threshold
-                // before) -- a hitch every 3 s. The SIN_TABLE check now
-                // compares against a reference copy instead of recomputing 64
-                // soft-float sines; mallinfo() (whose cost depends on how the C
-                // library walks its heap) now runs on one memtrend in ten, the
-                // last value reported in between. Both are timed so the next
-                // log says which one it was.
+                // Trend line: heap / VRAM / world population, one line every ~3 s.
+                // The SIN_TABLE check stays because it is functional, not only
+                // diagnostic: see ConnectedTextures::peekTerrainTextureId() for the
+                // stack overflow into DTCM that froze the player (a corrupt sine
+                // table zeroes Entity::moveFlying()'s direction) and broke every
+                // chunk generated after it. Error level commits the log
+                // immediately. mallinfo() (cost depends on how the C library walks
+                // its heap) runs on one memtrend in ten, the last value reported in
+                // between. The per-feature counters this line used to carry
+                // (greedy/tiled/water/decor/far-section totals, the section tally,
+                // the resident-texture dump, the SD commit stats and the timing of
+                // this very block) were removed once nothing consumed them: they
+                // only cost cycles on the device.
                 static unsigned s_dsiMemtrendCount = 0;
                 static unsigned s_dsiInUseKb = 0;
-                const std::uint64_t dsiDiagStartUs = PlatformCompat::getMonotonicMicros();
                 if (s_dsiMemtrendCount++ % 10 == 0)
                     s_dsiInUseKb = (unsigned)(dsiGetHeapInUse() / 1024u);
-                const std::uint64_t dsiDiagMallinfoUs = PlatformCompat::getMonotonicMicros();
                 const int_t dsiSinTableBad = MathHelper::repairSinTable();
-                const std::uint64_t dsiDiagEndUs = PlatformCompat::getMonotonicMicros();
                 if (dsiSinTableBad != 0)
                     MC_LOG_ERROR("dsi", "SIN_TABLE had %d corrupt entries (stack overflow into DTCM?) stackLow=0x%08lx sinTable=0x%08lx -- rebuilt\n",
                         (int)dsiSinTableBad, dsiGetStackLowWater(),
                         static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())));
 
-                // sections=loaded/skipped/clipped/occluded/submitted, last
-                // opaque pass (RenderGlobal::dsiGetSectionCounts()).
-                int_t dsiSecLoaded = 0, dsiSecSkipped = 0, dsiSecClipped = 0, dsiSecOccluded = 0, dsiSecSubmitted = 0;
-                if (renderGlobal != nullptr)
-                    renderGlobal->dsiGetSectionCounts(dsiSecLoaded, dsiSecSkipped, dsiSecClipped, dsiSecOccluded, dsiSecSubmitted);
-                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u greedyQuads=%lu greedyTiled=%lu greedyFaces=%lu waterMerged=%lu decorCulled=%lu greedyFarSections=%lu stackLow=0x%08lx sinTable=0x%08lx sections=%d/%d/%d/%d/%d diagUs=%u/%u\n",
+                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u stackLow=0x%08lx\n",
                     (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
                     s_dsiInUseKb,
                     (unsigned)(dsiTotalTextureVramBytes() / 1024u),
@@ -2179,46 +2122,7 @@ void Minecraft::runTick()
                     (unsigned)theWorld->loadedTileEntityList.size(),
                     dsiGetTotalRendererRebuilds(),
                     dsiGetTotalBuildRestarts(),
-                    dsiGetTotalGreedyQuads(),
-                    dsiGetTotalGreedyTiledQuads(),
-                    dsiGetTotalGreedyFacesCovered(),
-                    dsiGetTotalWaterQuadsMerged(),
-                    dsiGetTotalDecorCulled(),
-                    dsiGetTotalGreedyFarSections(),
-                    dsiGetStackLowWater(),
-                    static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())),
-                    (int)dsiSecLoaded, (int)dsiSecSkipped, (int)dsiSecClipped, (int)dsiSecOccluded, (int)dsiSecSubmitted,
-                    (unsigned)(dsiDiagMallinfoUs - dsiDiagStartUs), (unsigned)(dsiDiagEndUs - dsiDiagMallinfoUs));
-                {
-                    // What the debug.log's own SD commits (close + reopen every
-                    // MC_LOG_COMMIT_EVERY lines) cost since the last memtrend:
-                    // they land inside whatever operation wrote the line that
-                    // crossed the threshold.
-                    unsigned commits = 0, commitMaxUs = 0;
-                    unsigned long long commitTotalUs = 0;
-                    McLog::takeCommitStats(commits, commitTotalUs, commitMaxUs);
-                    MC_LOG_INFO("dsi", "logcommit n=%u total=%lluus max=%uus\n", commits, commitTotalUs, commitMaxUs);
-                }
-                {
-                    // What is resident in texture VRAM while playing (the
-                    // exit-time dump only shows the menu's share): needed to
-                    // know how much room a full-resolution terrain atlas
-                    // really has. Once per ~10 memtrends -- it walks the
-                    // texture map -- and again whenever the total changes
-                    // by 32KB or more.
-                    static unsigned residentDumpCountdown = 0;
-                    static unsigned lastDumpKb = 0;
-                    const unsigned vramKb = (unsigned)(dsiTotalTextureVramBytes() / 1024u);
-                    const unsigned deltaKb = vramKb > lastDumpKb ? vramKb - lastDumpKb : lastDumpKb - vramKb;
-                    if (residentDumpCountdown == 0 || deltaKb >= 32u)
-                    {
-                        residentDumpCountdown = 10;
-                        lastDumpKb = vramKb;
-                        renderEngine->dsiLogResidentTextures("in game");
-                    }
-                    else
-                        --residentDumpCountdown;
-                }
+                    dsiGetStackLowWater());
 
                 // ClientPlatformPolicy_DSI.cpp's releaseWorldExitAssets() already
                 // proved /mob/*.png (~40 distinct skins vanilla can load across a

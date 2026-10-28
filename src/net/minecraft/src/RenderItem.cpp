@@ -176,24 +176,6 @@ void RenderItem::doRenderItem(EntityItem* entityitem, double d, double d1, doubl
     }
     renderTranslate((float)d, (float)d1 + f2, (float)d2);
     renderEnable(RenderCapability::RescaleNormal);
-#ifdef DSI_PLATFORM
-    {
-        // Diagnostic for dropped items drawn solid white: the draw state at
-        // the first draw of each of the first 6 distinct item entities.
-        static int s_seenIds[6];
-        static int s_seenCount = 0;
-        bool seen = false;
-        for (int i = 0; i < s_seenCount; ++i)
-            if (s_seenIds[i] == (int)entityitem->entityId) { seen = true; break; }
-        if (!seen && s_seenCount < 6)
-        {
-            s_seenIds[s_seenCount++] = (int)entityitem->entityId;
-            char state[160];
-            dsiDescribeDrawState(state, sizeof(state));
-            MC_LOG_INFO("dsi", "item#%d id=%d %s\n", (int)entityitem->entityId, (int)itemstack->itemID, state);
-        }
-    }
-#endif
     if (itemstack->itemID >= 0 && itemstack->itemID < 256 && Block::blocksList[itemstack->itemID] != nullptr && RenderBlocks::renderItemIn3d(Block::blocksList[itemstack->itemID]->getRenderType())) {
         renderRotate(f3, 0.0f, 1.0f, 0.0f);
         renderBindTexture(cachedTerrainTextureId.get(renderManager->renderEngine, "/terrain.png"));

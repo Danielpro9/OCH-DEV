@@ -89,47 +89,4 @@ bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedy
 // Number of face directions dsi_greedy_mesh_face accepts.
 enum { DSI_GREEDY_FACE_COUNT = 6 };
 
-// Cumulative, process-lifetime counters for verifying on real hardware that
-// this file is actually merging faces, not just running as an expensive
-// no-op pass that happens to emit one quad per block every time (which would
-// look identical to "working" from FPS alone -- the whole point of these is
-// to not have to infer correctness from frame rate). dsiGetTotalGreedyQuads()
-// is how many quads dsi_greedy_mesh_face() has emitted in total;
-// dsiGetTotalGreedyFacesCovered() is how many individual block faces those
-// quads cover (sum of each quad's width*height). Surfaced on Minecraft.cpp's
-// memtrend line as greedyQuads=/greedyFaces=: if greedyFaces stays equal to
-// greedyQuads as both climb, every merge came out 1x1 -- the pass is running
-// but never actually merging anything, which DSI_GREEDY_MESH_RUNTIME_ENABLED
-// being 1 and dsiAllowGreedyMesh being true do not by themselves rule out
-// (a FaceKey mismatch on every single adjacent cell would produce exactly
-// that). greedyFaces noticeably larger than greedyQuads is the actual proof
-// merging is happening, not just that the code path was reached.
-unsigned long dsiGetTotalGreedyQuads();
-
-// Where the greedy pass's time goes (log c3da8e7c: 84 ms per section build for
-// ~137 quads, ~600 us a quad, with the exposed-face rows already skipping the
-// empty cells). Accumulated since the last call, which also clears it:
-// acquireSlab/fillSlab, makeFaceKey() split into the tint (colorMultiplier) and
-// light (getMixedBrightnessForBlock) calls and the rest, the merge + emit loop,
-// and how many cells makeFaceKey() was asked about / how many faces it kept.
-struct DsiGreedyProfile
-{
-	unsigned long long slabUs = 0;
-	unsigned long long keyUs = 0;    // all of makeFaceKey(), tint and light included
-	unsigned long long tintUs = 0;
-	unsigned long long lightUs = 0;
-	unsigned long long emitUs = 0;   // merge search + emitQuad()
-	unsigned long keyCalls = 0;
-	unsigned long keyKept = 0;
-	unsigned long tintCalls = 0;
-	unsigned long slices = 0;
-	unsigned long slicesSkipped = 0;
-};
-void dsiTakeGreedyProfile(DsiGreedyProfile &out);
-unsigned long dsiGetTotalGreedyFacesCovered();
-// Of dsiGetTotalGreedyQuads(), how many were tiled merges (own repeating tile
-// texture, see DSI_GREEDY_TILED_TEXTURES): 0 while the faces/quads ratio
-// still rises means every tile fell back to the 2x2 path (texture VRAM full).
-unsigned long dsiGetTotalGreedyTiledQuads();
-
 #endif // DSI_PLATFORM

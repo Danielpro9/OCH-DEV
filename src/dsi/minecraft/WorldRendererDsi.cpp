@@ -176,10 +176,6 @@ namespace
 	unsigned int g_dsiTotalRendererRebuilds = 0u;
 	// See dsiGetTotalBuildRestarts()'s own comment (DsiEarlyInit.h).
 	unsigned int g_dsiTotalBuildRestarts = 0u;
-	// See dsiGetTotalDecorCulled()'s own comment (DsiEarlyInit.h).
-	unsigned long g_dsiTotalDecorCulled = 0ul;
-	// See dsiGetTotalGreedyFarSections()'s own comment (DsiEarlyInit.h).
-	unsigned long g_dsiTotalGreedyFarSections = 0ul;
 	// See dsiGetStackLowWater()'s own comment (DsiEarlyInit.h).
 	unsigned long g_dsiStackLowWater = 0ul;
 
@@ -294,21 +290,6 @@ void dsiRecordBuildRestart()
 	++g_dsiTotalBuildRestarts;
 }
 
-unsigned long dsiGetTotalDecorCulled()
-{
-	return g_dsiTotalDecorCulled;
-}
-
-void dsiRecordGreedyFarSection()
-{
-	++g_dsiTotalGreedyFarSections;
-}
-
-unsigned long dsiGetTotalGreedyFarSections()
-{
-	return g_dsiTotalGreedyFarSections;
-}
-
 // noinline so the probe is a real frame below its caller's, not folded into
 // it: the address of a local here is then at or below the caller's own SP.
 __attribute__((noinline)) void dsiNoteStackDepth()
@@ -378,13 +359,6 @@ void WorldRenderer::updateRenderer()
 			(unsigned long long)(otherUs > profile.repackUs + profile.publishUs + profile.captureUs
 				? (otherUs - profile.repackUs - profile.publishUs - profile.captureUs) / 32u : 0u),
 			(unsigned)profile.steps);
-		DsiGreedyProfile greedy;
-		dsiTakeGreedyProfile(greedy);
-		MC_LOG_INFO("dsi", "greedy detail (32 sections): slab=%llu key=%llu (tint=%llu x%lu, light=%llu) emit=%llu us/section; %lu cells asked, %lu kept, %lu/%lu slices skipped\n",
-			(unsigned long long)(greedy.slabUs / 32u), (unsigned long long)(greedy.keyUs / 32u),
-			(unsigned long long)(greedy.tintUs / 32u), greedy.tintCalls / 32u, (unsigned long long)(greedy.lightUs / 32u),
-			(unsigned long long)(greedy.emitUs / 32u), greedy.keyCalls / 32u, greedy.keyKept / 32u,
-			greedy.slicesSkipped / 32u, greedy.slices / 32u);
 		profile = DsiMeshBuildProfile{};
 	}
 }
@@ -587,9 +561,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// DSI_GREEDY_MAX_MERGE_FAR=4 should produce -- the override was never
 	// actually firing. The nearest-point form instead fires the moment ANY
 	// part of the section first crosses into the fog-hidden band, matching
-	// what dsiGetTotalGreedyFarSections() (DsiEarlyInit.h) now counts
-	// directly instead of inferring from that ratio.
-	bool dsiGreedyFarThisStep = false;
+	// what an aggregate faces/quads ratio could not show.
 	if (dsiCullDecorationByFog)
 	{
 		const float dsiSectionNearX = std::max(static_cast<float>(x0), std::min(dsiDecorEyeX, static_cast<float>(x1)));
@@ -601,7 +573,6 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		if (dx * dx + dy * dy + dz * dz > DSI_DECORATIVE_CULL_DISTANCE_SQ)
 		{
 			dsi_set_greedy_max_merge_override(DSI_GREEDY_MAX_MERGE_FAR);
-			dsiGreedyFarThisStep = true;
 		}
 		else
 		{
@@ -612,8 +583,6 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	{
 		dsi_set_greedy_max_merge_override(-1);
 	}
-	if (dsiGreedyFarThisStep)
-		dsiRecordGreedyFarSection();
 
 	const uint64_t stepStartUs = PlatformCompat::getMonotonicMicros();
 	int_t processed = 0;
@@ -964,7 +933,6 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 							const float dz = dsiDecorEyeZ - (static_cast<float>(z) + 0.5f);
 							if (dx * dx + dy * dy + dz * dz > DSI_DECORATIVE_CULL_DISTANCE_SQ)
 							{
-								++g_dsiTotalDecorCulled;
 								continue;
 							}
 						}

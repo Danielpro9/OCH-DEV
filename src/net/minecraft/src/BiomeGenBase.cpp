@@ -319,7 +319,12 @@ void BiomeGenBase::updateBiomeColorIndex()
 
 int_t BiomeGenBase::getBiomeGrassColor() const
 {
-#if PLATFORM_PS2
+    // The cached index is the same expression getGrassColor(temp, rain) evaluates
+    // (updateBiomeColorIndex() above, refreshed by setTemperatureRainfall()), so
+    // the colour is bit-identical. The per-call form ran clamp_float + five
+    // soft-float double operations on the ARM9 for every one of the nine biome
+    // samples a smooth-biomes grass/leaf tint takes.
+#if PLATFORM_PS2 || PLATFORM_DSI
     return ColorizerGrass::getGrassColorByIndex(cachedBiomeColorIndex);
 #else
     const double temp = (double)MathHelper::clamp_float(temperature, 0.0f, 1.0f);
@@ -330,7 +335,7 @@ int_t BiomeGenBase::getBiomeGrassColor() const
 
 int_t BiomeGenBase::getBiomeFoliageColor() const
 {
-#if PLATFORM_PS2
+#if PLATFORM_PS2 || PLATFORM_DSI
     return ColorizerFoliage::getFoliageColorByIndex(cachedBiomeColorIndex);
 #else
     const double temp = (double)MathHelper::clamp_float(temperature, 0.0f, 1.0f);

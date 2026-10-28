@@ -301,9 +301,6 @@ void ItemRenderer::renderItemIn2D(Tessellator* tessellator, float maxU, float mi
 }
 
 void ItemRenderer::renderItemInFirstPerson(float partialTick) {
-#if PLATFORM_PROFILE_RENDER_PHASES
-    const std::uint32_t cycHandSetup = platformProfileRenderPhaseBegin();
-#endif
     float equipped = prevEquippedProgress + (equippedProgress - prevEquippedProgress) * partialTick;
     EntityPlayerSP* player = mc->thePlayer;
     if (player == nullptr || mc->theWorld == nullptr) {
@@ -349,15 +346,6 @@ void ItemRenderer::renderItemInFirstPerson(float partialTick) {
         renderColor4f(brightness, brightness, brightness, 1.0f);
     }
 
-#if PLATFORM_PROFILE_RENDER_PHASES
-    platformProfileRenderPhaseEnd(cycHandSetup, PlatformRenderPhase::HandSetup);
-    const std::uint32_t cycHandDraw = platformProfileRenderPhaseBegin();
-    struct HandDrawScope
-    {
-        std::uint32_t start;
-        ~HandDrawScope() { platformProfileRenderPhaseEnd(start, PlatformRenderPhase::HandDraw); }
-    } handDrawScope{cycHandDraw};
-#endif
     if (itemstack != nullptr && Item::mapItem != nullptr && itemstack->itemID == Item::mapItem->shiftedIndex) {
         renderPushMatrix();
         float mapScale = 0.8f;

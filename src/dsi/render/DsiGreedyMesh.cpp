@@ -15,6 +15,7 @@
 #include "net/minecraft/src/ChunkCache.h"
 #include "net/minecraft/src/Config.h"
 #include "net/minecraft/src/ConnectedTextures.h"
+#include "net/minecraft/src/ExtendedBlockStorage.h"
 #include "net/minecraft/src/RenderBlocks.h"
 #include "net/minecraft/src/Tessellator.h"
 #include "dsi/render/DsiBlockRenderInfo.h"
@@ -22,13 +23,6 @@
 
 namespace
 {
-// See DsiGreedyMesh.h's own comment on dsiGetTotalGreedyQuads()/
-// dsiGetTotalGreedyFacesCovered() for why these exist and what they prove.
-unsigned long g_dsiGreedyQuadCount = 0ul;
-unsigned long g_dsiGreedyFacesCoveredCount = 0ul;
-// Of g_dsiGreedyQuadCount, how many went out as tiled merges (own repeating
-// tile texture, merge limit DSI_GREEDY_MAX_MERGE_TILED).
-unsigned long g_dsiGreedyTiledQuadCount = 0ul;
 // See dsi_set_greedy_max_merge_override()'s own comment (DsiGreedyMesh.h).
 int g_dsiGreedyMaxMergeOverride = -1;
 
@@ -41,8 +35,6 @@ struct FaceKey
 	unsigned char blue;
 	bool valid;
 };
-
-static DsiGreedyProfile g_dsiGreedyProfile;
 
 static bool isOpaqueBlockId(int_t id)
 {
@@ -112,6 +104,10 @@ struct SectionSlab
 	// makeFaceKey() would have rejected. Faces 0-3: [face][y][z], bit x. Faces
 	// 4-5 (the slice runs along x): [face][x][y], bit z. Local section coords.
 	std::uint16_t exposed[6][16][16];
+	// Biome tint per (x, z) column of the section (-1 = not computed yet); see
+	// makeFaceKey().
+	mutable int_t grassTint[256];
+	mutable int_t foliageTint[256];
 
 	inline std::uint8_t at(int_t x, int_t y, int_t z) const
 	{
@@ -126,6 +122,11 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 	slab.ox = ox;
 	slab.oy = oy;
 	slab.oz = oz;
+	for (int_t i = 0; i < 256; ++i)
+	{
+		slab.grassTint[i] = -1;
+		slab.foliageTint[i] = -1;
+	}
 	for (int_t lx = 0; lx < kSlabSide; ++lx)
 	{
 		for (int_t lz = 0; lz < kSlabSide; ++lz)
@@ -134,6 +135,25 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 			const int_t wz = oz - 1 + lz;
 			const bool resident = cc.hasResidentChunkAtBlock(wx, wz);
 			std::uint8_t *column = slab.ids + (lx * kSlabSide + lz) * kSlabSide;
+			// The column spans three storage sections at most (the cell below the
+			// slab, the section itself, the cell above): resolve them once and
+			// read the bytes straight from them. This used to be 5832
+			// cc.getBlockId() calls per fill, each a chain of out-of-line calls
+			// (virtual accessor, chunk lookup, bounds check, section lookup --
+			// no LTO in this build): ~15 ms a section in log 6e7b09f1.
+			const ExtendedBlockStorage *below = nullptr;
+			const ExtendedBlockStorage *middle = nullptr;
+			const ExtendedBlockStorage *above = nullptr;
+			if (resident)
+			{
+				if (oy - 1 >= 0)
+					below = cc.getResidentBlockStorageAt(wx, oy - 1, wz);
+				middle = cc.getResidentBlockStorageAt(wx, oy, wz);
+				if (oy + 16 < Chunk::WORLD_HEIGHT)
+					above = cc.getResidentBlockStorageAt(wx, oy + 16, wz);
+			}
+			const int_t bx = wx & 15;
+			const int_t bz = wz & 15;
 			for (int_t ly = 0; ly < kSlabSide; ++ly)
 			{
 				const int_t wy = oy - 1 + ly;
@@ -147,7 +167,8 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 					column[ly] = kNotResident;
 					continue;
 				}
-				const int_t id = cc.getBlockId(wx, wy, wz);
+				const ExtendedBlockStorage *storage = ly == 0 ? below : (ly == kSlabSide - 1 ? above : middle);
+				const int_t id = storage != nullptr ? storage->getExtBlockID(bx, wy & 15, bz) : 0;
 				column[ly] = static_cast<std::uint8_t>(id < 0 ? 0 : (id > 254 ? 254 : id));
 			}
 		}
@@ -262,13 +283,6 @@ SectionSlab &acquireSlab(ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool star
 PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
 {
 	FaceKey key = { 0, 0, 0, 0, 0, false };
-	const unsigned long long keyStartUs = PlatformCompat::getMonotonicMicros();
-	++g_dsiGreedyProfile.keyCalls;
-	struct KeyScope
-	{
-		unsigned long long start;
-		~KeyScope() { g_dsiGreedyProfile.keyUs += PlatformCompat::getMonotonicMicros() - start; }
-	} keyScope{keyStartUs};
 	const int_t id = slab.at(x, y, z);
 	if (!slab.greedy[id])
 		return key; // air, a non-cube, an unknown id: the same early outs as before
@@ -315,10 +329,30 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab 
 	int_t tint = 0xffffff;
 	if (tinted)
 	{
-		const unsigned long long tintStartUs = PlatformCompat::getMonotonicMicros();
-		tint = block->colorMultiplier(&cc, x, y, z);
-		g_dsiGreedyProfile.tintUs += PlatformCompat::getMonotonicMicros() - tintStartUs;
-		++g_dsiGreedyProfile.tintCalls;
+		// Grass and plain oak/jungle leaves take their colour from the biome
+		// under (x, z) only (BlockGrass/BlockLeaves::colorMultiplier average the
+		// 3x3 columns around it when smooth biomes are on: nine biome lookups per
+		// call), so one answer per column serves every face of every block of
+		// that kind in it. Log 6e7b09f1: the tint calls were 26 of the 86 ms a
+		// section build took. Pine/birch leaves read their metadata and answer a
+		// constant, so they are not cached.
+		int_t *cacheSlot = nullptr;
+		if (block == static_cast<Block *>(Block::grass))
+			cacheSlot = &slab.grassTint[(x - slab.ox) * 16 + (z - slab.oz)];
+		else if (id == Block::leaves->blockID)
+		{
+			const int_t leafKind = cc.getBlockMetadata(x, y, z) & 3;
+			if (leafKind != 1 && leafKind != 2)
+				cacheSlot = &slab.foliageTint[(x - slab.ox) * 16 + (z - slab.oz)];
+		}
+		if (cacheSlot != nullptr && *cacheSlot >= 0)
+			tint = *cacheSlot;
+		else
+		{
+			tint = block->colorMultiplier(&cc, x, y, z);
+			if (cacheSlot != nullptr)
+				*cacheSlot = tint & 0xffffff;
+		}
 	}
 	// Directional shade 0.5/1.0/0.8/0.8/0.6/0.6 as exact integer ratios: the
 	// float version converted each channel to float and back on every
@@ -331,10 +365,7 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab 
 	const int_t den = kShadeDen[face];
 
 	key.texture = texture;
-	const unsigned long long lightStartUs = PlatformCompat::getMonotonicMicros();
 	key.brightness = block->getMixedBrightnessForBlock(&cc, nx, ny, nz);
-	g_dsiGreedyProfile.lightUs += PlatformCompat::getMonotonicMicros() - lightStartUs;
-	++g_dsiGreedyProfile.keyKept;
 	key.red = static_cast<unsigned char>(((tint >> 16) & 0xff) * num / den);
 	key.green = static_cast<unsigned char>(((tint >> 8) & 0xff) * num / den);
 	key.blue = static_cast<unsigned char>((tint & 0xff) * num / den);
@@ -415,9 +446,6 @@ static void emitQuad(int_t face, const FaceKey &key,
 		}
 		if (t.addAxisAlignedFaceTiledDsi(face, tx, (tess_coord_t)y, tz, tw, th, key.texture))
 		{
-			++g_dsiGreedyQuadCount;
-			++g_dsiGreedyTiledQuadCount;
-			g_dsiGreedyFacesCoveredCount += (unsigned long)(width * height);
 			return;
 		}
 		for (int_t dv = 0; dv < height; ++dv)
@@ -433,9 +461,6 @@ static void emitQuad(int_t face, const FaceKey &key,
 		}
 		return;
 	}
-
-	++g_dsiGreedyQuadCount;
-	g_dsiGreedyFacesCoveredCount += (unsigned long)(width * height);
 
 	const tess_coord_t atlasU = (tess_coord_t)((key.texture & 0xf) << 4);
 	const tess_coord_t atlasV = (tess_coord_t)(key.texture & 0xf0);
@@ -635,9 +660,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	const int_t sectionY = (y0 >> 4) << 4;
 	const int_t sectionZ = (z0 >> 4) << 4;
 	const bool startsBuild = face == 0 && y0 == sectionY;
-	const unsigned long long slabStartUs = PlatformCompat::getMonotonicMicros();
 	const SectionSlab &slab = acquireSlab(cc, sectionX, sectionY, sectionZ, startsBuild);
-	g_dsiGreedyProfile.slabUs += PlatformCompat::getMonotonicMicros() - slabStartUs;
 	const int_t configuredMerge = g_dsiGreedyMaxMergeOverride > 0 ? g_dsiGreedyMaxMergeOverride : DSI_GREEDY_MAX_MERGE;
 	const int_t maxMerge = configuredMerge < 1 ? 1 :
 	                       (configuredMerge > 16 ? 16 : configuredMerge);
@@ -674,10 +697,8 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 			rows[v] = static_cast<std::uint16_t>(bits >> uBase);
 			anyRow |= bits;
 		}
-		++g_dsiGreedyProfile.slices;
 		if (anyRow == 0)
 		{
-			++g_dsiGreedyProfile.slicesSkipped;
 			continue; // nothing in this slice can make a face
 		}
 
@@ -700,7 +721,6 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 			}
 		}
 
-		const unsigned long long emitStartUs = PlatformCompat::getMonotonicMicros();
 		for (int_t v = 0; v < vCount; ++v)
 		{
 			for (int_t u = 0; u < uCount; ++u)
@@ -788,34 +808,9 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				emittedAny = true;
 			}
 		}
-		g_dsiGreedyProfile.emitUs += PlatformCompat::getMonotonicMicros() - emitStartUs;
 	}
 
 	return emittedAny;
-}
-
-// See DsiGreedyMesh.h. Defined out here: the profile it reads lives in this
-// file's anonymous namespace, so a definition next to it would have internal
-// linkage (the link error of the first build of this profile).
-void dsiTakeGreedyProfile(DsiGreedyProfile &out)
-{
-	out = g_dsiGreedyProfile;
-	g_dsiGreedyProfile = DsiGreedyProfile{};
-}
-
-unsigned long dsiGetTotalGreedyQuads()
-{
-	return g_dsiGreedyQuadCount;
-}
-
-unsigned long dsiGetTotalGreedyFacesCovered()
-{
-	return g_dsiGreedyFacesCoveredCount;
-}
-
-unsigned long dsiGetTotalGreedyTiledQuads()
-{
-	return g_dsiGreedyTiledQuadCount;
 }
 
 #endif // DSI_PLATFORM

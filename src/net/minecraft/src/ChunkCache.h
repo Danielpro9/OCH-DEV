@@ -29,7 +29,7 @@ public:
 
 	int_t getBlockId(int_t i, int_t j, int_t k) override;
 	bool hasResidentChunkAtBlock(int_t i, int_t k) const;
-#if PLATFORM_PC_LEGACY || defined(PS2_PLATFORM)
+#if PLATFORM_PC_LEGACY || defined(PS2_PLATFORM) || PLATFORM_DSI
 	const ExtendedBlockStorage *getResidentBlockStorageAt(int_t i, int_t j, int_t k) const;
 #endif
 	TileEntity *getBlockTileEntity(int_t i, int_t j, int_t k) override;

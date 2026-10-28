@@ -189,31 +189,6 @@ unsigned int dsiGetTotalBuildRestarts();
 // comment just above for what "a restart" means here and why.
 void dsiRecordBuildRestart();
 
-// Cumulative count of decorative blocks (tall grass/flowers/crops --
-// render types 1 and 6) skipped by WorldRendererDsi.cpp's fog-distance cull
-// instead of tessellated. Surfaced on Minecraft.cpp's memtrend line as
-// decorCulled=: the only way to confirm from a log that the cull is actually
-// removing geometry rather than never firing (DSI_DECORATIVE_CULL_DISTANCE_SQ
-// gating it off, or simply no decorative blocks existing in the 8.8-16 block
-// band of whatever world was tested, both look identical to "working" from
-// the frame rate alone -- no longer gated on Config::isFogOff(), by request,
-// so that stopped being a possible reason). Staying at 0 for a
-// whole session with tall grass/flowers visible on screen means the cull
-// never fired; a number that climbs as chunks build is the actual proof.
-unsigned long dsiGetTotalDecorCulled();
-
-// Cumulative count of dsiBuildRendererStep() calls that set the greedy-mesh
-// LOD override (dsi_set_greedy_max_merge_override(), DsiGreedyMesh.h) to
-// DSI_GREEDY_MAX_MERGE_FAR for the section being built. Surfaced on
-// Minecraft.cpp's memtrend line as greedyFarSections=: the direct way to
-// confirm the fog-distance greedy-mesh LOD is actually firing, after a
-// first build's greedyFaces/greedyQuads ratio stayed flat (never showing
-// the wider merges a working override should produce) with no way to tell
-// whether that meant "not firing" or "firing but not very visible in the
-// aggregate ratio."
-void dsiRecordGreedyFarSection();
-unsigned long dsiGetTotalGreedyFarSections();
-
 // Stack low-water mark for the chunk builder: the lowest stack address (the
 // ARM9 stack grows down) dsiNoteStackDepth() has seen, 0 before its first
 // call. Probed from the greedy mesher's per-quad emit, the deepest point of
@@ -272,10 +247,6 @@ void dsiCommitRenderEngineState();
 // re-uploaded or deleted.
 bool dsiGetTextureRgba(int name, const std::uint8_t** rgba, int* width, int* height);
 
-// RenderAPI_DSI.cpp's Texture2D enable state as last set by renderEnable()/
-// renderDisable(): 1 on, 0 off, -1 never set. Diagnostic use (RenderLiving).
-int dsiGetTexture2DState();
-
 // The next texture upload (renderTextureBeginUpload() ... renderTextureImageRgba())
 // gets a median-cut 255-colour palette and a kept index image instead of the
 // generic paletted path's channel-shift quantization -- for the full-size
@@ -302,11 +273,6 @@ std::size_t dsiTakeChunkBuildBreakdown(char *out, std::size_t capacity);
 // builds instead of being created inside the chunk builder (mid-frame texture
 // VRAM writes). No-op unless DSI_GREEDY_TILED_TEXTURES.
 void dsiPrewarmTerrainTiles(int atlasName, const int* tiles, int count);
-
-// One-line summary of the polygon/texture state the next draw would use (alpha,
-// fog, lights, cull, blend, depth, Texture2D, bound texture), for the
-// per-entity diagnostics (RenderLiving, RenderItem).
-void dsiDescribeDrawState(char* out, std::size_t size);
 
 // The interpolated eye position the opaque terrain pass is drawn from,
 // published by RenderTerrainAPI_DSI.cpp's renderTerrainSetViewerPosition()
