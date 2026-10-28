@@ -11,6 +11,7 @@
 #include <nds.h>
 #include <algorithm>
 #include <climits>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -1515,6 +1516,16 @@ bool dsiGetTextureRgba(int name, const std::uint8_t** rgba, int* width, int* hei
 int dsiGetTexture2DState()
 {
 	return g_texture2DEnabled;
+}
+
+// See dsi/DsiEarlyInit.h.
+void dsiDescribeDrawState(char* out, std::size_t size)
+{
+	std::snprintf(out, size,
+		"alpha=%d fog=%d l0=%d l1=%d cull=%d blend=%d depthMask=%d depthEq=%d tex2d=%d bound=%d suppressed=%d",
+		(int)g_poly.alpha31, g_poly.fogEnabled ? 1 : 0, g_poly.light0 ? 1 : 0, g_poly.light1 ? 1 : 0,
+		g_poly.cullEnabled ? 1 : 0, g_poly.blendEnabled ? 1 : 0, g_poly.depthMaskEnabled ? 1 : 0,
+		g_poly.depthTestEqual ? 1 : 0, g_texture2DEnabled, g_boundTexture, g_textureSuppressed ? 1 : 0);
 }
 
 // See DsiCapturedMeshRepack.h's own comment for who this is for and why.

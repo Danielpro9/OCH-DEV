@@ -2,6 +2,7 @@
 
 #ifdef DSI_PLATFORM
 
+#include "dsi/tuning/DsiWorldTuning.h"
 #include "net/minecraft/src/RenderItem.h"
 #include "net/minecraft/src/ItemStack.h"
 #include "net/minecraft/src/RenderEngine.h"
@@ -23,8 +24,10 @@ static bool dsiDrawCachedMesh(RenderItem *itemRenderer, DsiCachedGuiIcon &cache,
 		return renderStaticMeshDraw(cache.mesh);
 
 	renderPushMatrix();
-	renderTranslate((float)((int)x - 2), (float)((int)y + 3), -3.0f + itemRenderer->zLevel);
-	renderScale(10.0f, 10.0f, 10.0f);
+	// Same squashed-depth transform as RenderItem::drawItemIntoGui() -- see
+	// DSI_GUI_CUBE_Z (DsiWorldTuning.h).
+	renderTranslate((float)((int)x - 2), (float)((int)y + 3), DSI_GUI_CUBE_Z + itemRenderer->zLevel);
+	renderScale(10.0f, 10.0f, DSI_GUI_CUBE_Z_SCALE);
 	renderTranslate(1.0f, 0.5f, 1.0f);
 	renderScale(1.0f, 1.0f, -1.0f);
 	renderRotate(210.0f, 1.0f, 0.0f, 0.0f);

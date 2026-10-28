@@ -1568,6 +1568,21 @@
 // DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB are resident when terrain.png loads
 // (it loads on world entry, after the menu textures are released); otherwise
 // it falls back to the halving instead of failing the upload.
+// GUI depth order. DepthTest cannot be turned off on this GPU (see
+// RenderAPI_DSI.cpp renderEnable), and 2D GUI geometry sits at z = 0 while a
+// 3D item cube (RenderItem::drawItemIntoGui) spans about -2..+16 around the
+// slot, so it covered everything drawn after it at z = 0: stack counts, the
+// slot highlight, tooltips. On this backend the cube is squashed in depth to
+// DSI_GUI_CUBE_Z_SCALE (a pure view-space squash: x/y are untouched) and
+// centred a little in front of the panel; what is drawn after items sits in
+// front of it: stack counts and bars at DSI_GUI_OVERLAY_Z, the slot highlight
+// above them, a tooltip above that.
+#define DSI_GUI_CUBE_Z                            3.0f
+#define DSI_GUI_CUBE_Z_SCALE                      1.0f
+#define DSI_GUI_OVERLAY_Z                         8.0f
+#define DSI_GUI_HIGHLIGHT_Z                       12.0f
+#define DSI_GUI_TOOLTIP_Z                         40.0f
+
 #define DSI_TERRAIN_FULL_RES                      0
 #define DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB      200
 #define DSI_VBLANK_SLACK_MAX_CALLS                4

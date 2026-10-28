@@ -276,6 +276,11 @@ bool dsiGetTextureRgba(int name, const std::uint8_t** rgba, int* width, int* hei
 // renderDisable(): 1 on, 0 off, -1 never set. Diagnostic use (RenderLiving).
 int dsiGetTexture2DState();
 
+// One-line summary of the polygon/texture state the next draw would use (alpha,
+// fog, lights, cull, blend, depth, Texture2D, bound texture), for the
+// per-entity diagnostics (RenderLiving, RenderItem).
+void dsiDescribeDrawState(char* out, std::size_t size);
+
 // The interpolated eye position the opaque terrain pass is drawn from,
 // published by RenderTerrainAPI_DSI.cpp's renderTerrainSetViewerPosition()
 // (RenderGlobal::renderSortedRenderers() calls it before submitting any

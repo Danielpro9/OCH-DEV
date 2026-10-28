@@ -7,6 +7,7 @@
 #include "RenderEngine.h"
 #include "Minecraft.h"
 #include "StatCollector.h"
+#include "ScaledResolution.h"
 #include "platform/PlatformConfig.h"
 #include "platform/RenderAPI.h"
 
@@ -21,6 +22,13 @@ GuiChest::GuiChest(IInventory *upper, IInventory *lower)
 	field_948_f = false;
 	inventoryRows = lower->getSizeInventory() / 9;
 	ySize = 114 + inventoryRows * 18;
+#if PLATFORM_DSI
+	// The double chest's panel (222 high) does not fit the 192-pixel
+	// display. 0.8 -> a 320x240 canvas it fits in, with room; the single chest
+	// (168) keeps the normal size. Undone in onGuiClosed().
+	if (ySize > 184)
+		ScaledResolution::setGuiZoom(0.8);
+#endif
 }
 
 void GuiChest::drawGuiContainerForegroundLayer()
@@ -50,6 +58,7 @@ void GuiChest::onGuiClosed()
 	GuiContainer::onGuiClosed();
 
 #if PLATFORM_DSI
+	ScaledResolution::setGuiZoom(1.0);
 	// Same pattern as GuiContainerCreative::onGuiClosed() -- see
 	// GuiFurnace::onGuiClosed()'s comment for the full reasoning.
 	if (mc != nullptr && mc->renderEngine != nullptr)

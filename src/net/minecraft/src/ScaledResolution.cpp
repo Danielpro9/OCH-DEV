@@ -6,6 +6,16 @@
 #include "platform/ConsoleAspectRatio.h"
 #include "platform/PlatformTuning.h"
 
+namespace
+{
+double s_guiZoom = 1.0;
+}
+
+void ScaledResolution::setGuiZoom(double zoom)
+{
+	s_guiZoom = zoom > 0.0 ? zoom : 1.0;
+}
+
 ScaledResolution::ScaledResolution(GameSettings *gamesettings, int_t i, int_t j)
 {
 	const bool widescreen = gamesettings != nullptr && gamesettings->widescreen;
@@ -26,11 +36,12 @@ ScaledResolution::ScaledResolution(GameSettings *gamesettings, int_t i, int_t j)
 	// and a settings change is simply a cache miss like any other.
 	static int_t s_cachedI = 0, s_cachedJ = 0, s_cachedGuiScale = 0;
 	static bool s_cachedWidescreen = false, s_cachedLegacyUI = false, s_hasCache = false;
+	static double s_cachedZoom = 1.0;
 	static int_t s_cachedScaledWidth = 0, s_cachedScaledHeight = 0, s_cachedScaleFactor = 1;
 	static double s_cachedExactScaleFactor = 1.0, s_cachedFieldA = 0.0, s_cachedFieldB = 0.0;
 
 	if (s_hasCache && s_cachedI == i && s_cachedJ == j && s_cachedGuiScale == guiScaleForCache &&
-		s_cachedWidescreen == widescreen && s_cachedLegacyUI == legacyUIForCache)
+		s_cachedWidescreen == widescreen && s_cachedLegacyUI == legacyUIForCache && s_cachedZoom == s_guiZoom)
 	{
 		scaledWidth = s_cachedScaledWidth;
 		scaledHeight = s_cachedScaledHeight;
@@ -66,6 +77,7 @@ ScaledResolution::ScaledResolution(GameSettings *gamesettings, int_t i, int_t j)
 		exactScaleFactor = static_cast<double>(scaleFactor);
 #endif
 	}
+	exactScaleFactor *= s_guiZoom;
 	field_25121_a = (double)scaledWidth / exactScaleFactor;
 	field_25120_b = (double)scaledHeight / exactScaleFactor;
 	scaledWidth = JavaArithmetic::doubleToInt(std::ceil(field_25121_a));
@@ -76,6 +88,7 @@ ScaledResolution::ScaledResolution(GameSettings *gamesettings, int_t i, int_t j)
 	s_cachedGuiScale = guiScaleForCache;
 	s_cachedWidescreen = widescreen;
 	s_cachedLegacyUI = legacyUIForCache;
+	s_cachedZoom = s_guiZoom;
 	s_hasCache = true;
 	s_cachedScaledWidth = scaledWidth;
 	s_cachedScaledHeight = scaledHeight;

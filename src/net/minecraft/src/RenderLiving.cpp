@@ -304,6 +304,26 @@ void RenderLiving::renderModel(EntityLiving* entityliving, float f, float f1, fl
                 renderTexture.c_str(), bound ? 1 : 0, tex2d, boundId, resident ? 1 : 0);
         }
     }
+    {
+        // Companion to the above for the case where nothing is wrong with the
+        // texture and a mob is still drawn white (two cows, one normal and one
+        // white): the draw state of the first draw of each of the first 12
+        // distinct entities, so two of the same species can be compared in
+        // one log -- distance included.
+        static int s_seenIds[12];
+        static int s_seenCount = 0;
+        bool seen = false;
+        for (int i = 0; i < s_seenCount; ++i)
+            if (s_seenIds[i] == (int)entityliving->entityId) { seen = true; break; }
+        if (!seen && s_seenCount < 12)
+        {
+            s_seenIds[s_seenCount++] = (int)entityliving->entityId;
+            char state[160];
+            dsiDescribeDrawState(state, sizeof(state));
+            MC_LOG_INFO("dsi", "mob#%d '%s' dist=%d %s\n", (int)entityliving->entityId, renderTexture.c_str(),
+                (int)entityliving->getDistanceToEntity(renderManager->livingPlayer), state);
+        }
+    }
 #else
     (void)bound;
 #endif

@@ -19,6 +19,9 @@
 #include "PlayerController.h"
 #include "platform/RenderAPI.h"
 #include "platform/PlatformConfig.h"
+#ifdef DSI_PLATFORM
+#include "dsi/tuning/DsiWorldTuning.h"
+#endif
 #include "pc/lwjgl/Keyboard.h"
 #include <algorithm>
 #include <cstddef>
@@ -145,7 +148,16 @@ void GuiContainer::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 			renderDisable(RenderCapability::DepthTest);
 			int_t sx = slot->xDisplayPosition;
 			int_t sy = slot->yDisplayPosition;
+#ifdef DSI_PLATFORM
+			// In front of the slot's 3D item cube and its count -- see
+			// DSI_GUI_CUBE_Z (DsiWorldTuning.h).
+			renderPushMatrix();
+			renderTranslate(0.0f, 0.0f, DSI_GUI_HIGHLIGHT_Z);
+#endif
 			drawGradientRect(sx, sy, sx + 16, sy + 16, 0x80ffffff, 0x80ffffff);
+#ifdef DSI_PLATFORM
+			renderPopMatrix();
+#endif
 			renderEnable(RenderCapability::Lighting);
 			renderEnable(RenderCapability::DepthTest);
 		}
@@ -236,6 +248,11 @@ void GuiContainer::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 			if (information.size() > 1)
 				tooltipHeight += 2 + (static_cast<int_t>(information.size()) - 1) * 10;
 
+#ifdef DSI_PLATFORM
+			// Above every item cube, count and highlight (the matrix is
+			// popped at the end of this screen's draw).
+			renderTranslate(0.0f, 0.0f, DSI_GUI_TOOLTIP_Z);
+#endif
 			const int_t background = static_cast<int_t>(0xf0100010u);
 			drawGradientRect(tooltipX - 3, tooltipY - 4, tooltipX + tooltipWidth + 3, tooltipY - 3, background, background);
 			drawGradientRect(tooltipX - 3, tooltipY + tooltipHeight + 3, tooltipX + tooltipWidth + 3, tooltipY + tooltipHeight + 4, background, background);

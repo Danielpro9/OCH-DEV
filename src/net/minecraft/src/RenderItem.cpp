@@ -16,6 +16,10 @@
 #include "FontRenderer.h"
 #include "MathHelper.h"
 #include "platform/RenderAPI.h"
+#ifdef DSI_PLATFORM
+#include "dsi/DsiEarlyInit.h"
+#include "platform/Log.h"
+#endif
 
 namespace {
 #ifdef DSI_PLATFORM
@@ -172,6 +176,24 @@ void RenderItem::doRenderItem(EntityItem* entityitem, double d, double d1, doubl
     }
     renderTranslate((float)d, (float)d1 + f2, (float)d2);
     renderEnable(RenderCapability::RescaleNormal);
+#ifdef DSI_PLATFORM
+    {
+        // Diagnostic for dropped items drawn solid white: the draw state at
+        // the first draw of each of the first 6 distinct item entities.
+        static int s_seenIds[6];
+        static int s_seenCount = 0;
+        bool seen = false;
+        for (int i = 0; i < s_seenCount; ++i)
+            if (s_seenIds[i] == (int)entityitem->entityId) { seen = true; break; }
+        if (!seen && s_seenCount < 6)
+        {
+            s_seenIds[s_seenCount++] = (int)entityitem->entityId;
+            char state[160];
+            dsiDescribeDrawState(state, sizeof(state));
+            MC_LOG_INFO("dsi", "item#%d id=%d %s\n", (int)entityitem->entityId, (int)itemstack->itemID, state);
+        }
+    }
+#endif
     if (itemstack->itemID >= 0 && itemstack->itemID < 256 && Block::blocksList[itemstack->itemID] != nullptr && RenderBlocks::renderItemIn3d(Block::blocksList[itemstack->itemID]->getRenderType())) {
         renderRotate(f3, 0.0f, 1.0f, 0.0f);
         renderBindTexture(cachedTerrainTextureId.get(renderManager->renderEngine, "/terrain.png"));
@@ -284,8 +306,15 @@ void RenderItem::drawItemIntoGui(FontRenderer* fontrenderer, RenderEngine* rende
         renderengine->bindTexture(cachedTerrainTextureId);
         Block* block = Block::blocksList[j1];
         renderPushMatrix();
+#ifdef DSI_PLATFORM
+        // See DSI_GUI_CUBE_Z (DsiWorldTuning.h): depth squashed, kept in sync
+        // with DsiGuiItemIconCache.cpp's replay of this transform.
+        renderTranslate(l - 2, i1 + 3, DSI_GUI_CUBE_Z + zLevel);
+        renderScale(10.0f, 10.0f, DSI_GUI_CUBE_Z_SCALE);
+#else
         renderTranslate(l - 2, i1 + 3, -3.0f + zLevel);
         renderScale(10.0f, 10.0f, 10.0f);
+#endif
         renderTranslate(1.0f, 0.5f, 1.0f);
         renderScale(1.0f, 1.0f, -1.0f);
         renderRotate(210.0f, 1.0f, 0.0f, 0.0f);
@@ -467,7 +496,14 @@ void RenderItem::renderItemOverlayIntoGUI(FontRenderer* fontrenderer, RenderEngi
         }
         renderDisable(RenderCapability::Lighting);
         renderDisable(RenderCapability::DepthTest);
+#ifdef DSI_PLATFORM
+        renderPushMatrix();
+        renderTranslate(0.0f, 0.0f, DSI_GUI_OVERLAY_Z);
+#endif
         fontrenderer->drawStringWithShadow(it->second.text, (i + 19) - 2 - it->second.width, j + 6 + 3, 0xffffff);
+#ifdef DSI_PLATFORM
+        renderPopMatrix();
+#endif
         renderEnable(RenderCapability::Lighting);
         renderEnable(RenderCapability::DepthTest);
     }
@@ -477,12 +513,19 @@ void RenderItem::renderItemOverlayIntoGUI(FontRenderer* fontrenderer, RenderEngi
         renderDisable(RenderCapability::Lighting);
         renderDisable(RenderCapability::DepthTest);
         renderDisable(RenderCapability::Texture2D);
+#ifdef DSI_PLATFORM
+        renderPushMatrix();
+        renderTranslate(0.0f, 0.0f, DSI_GUI_OVERLAY_Z);
+#endif
         Tessellator* tessellator = &Tessellator::instance;
         int i1 = (255 - l) << 16 | l << 8;
         int j1 = ((255 - l) / 4) << 16 | 0x3f00;
         renderQuad(tessellator, i + 2, j + 13, 13, 2, 0);
         renderQuad(tessellator, i + 2, j + 13, 12, 1, j1);
         renderQuad(tessellator, i + 2, j + 13, k, 1, i1);
+#ifdef DSI_PLATFORM
+        renderPopMatrix();
+#endif
         renderEnable(RenderCapability::Texture2D);
         renderEnable(RenderCapability::Lighting);
         renderEnable(RenderCapability::DepthTest);
