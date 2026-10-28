@@ -70,7 +70,9 @@ private:
     int_t getOffset(int_t x, int_t z);
     void setOffset(int_t x, int_t z, int_t value);
     void setTimestamp(int_t x, int_t z, int_t value);
-    void writeSector(int_t sectorNum, const byte_t *data, int_t length);
+    // appendsToEnd: the run starts at the current end of the file (DSi only
+    // uses it, to batch such writes -- see appendBuffer).
+    void writeSector(int_t sectorNum, const byte_t *data, int_t length, bool appendsToEnd = false);
     // Shared tail of write()/writeAlreadyCompressed(): sector allocation and
     // the actual file write, given an already-compressed buffer. Caller must
     // hold mtx.
@@ -135,6 +137,24 @@ private:
     int pendingHeaderUpdates = 0;
     std::vector<std::pair<int_t, int_t>> pendingFreeSectors;
     void flushHeaderLocked();
+    // DSi: sectors that grow the file wait here and go out as ONE sequential
+    // write (flushAppendLocked()) instead of one write per chunk save.
+    // Real-hardware log 75d09a53: a 4KB append took 42 to 372ms -- in
+    // multiples of ~45ms, the cost of one SD write -- because each grow also
+    // pays for the FAT and directory updates behind it. They are contiguous
+    // by construction (a grow always starts at the end of the file, and the
+    // allocator's sectorFree/sectorOwner already count them), so eight saves
+    // cost one data write plus the header write that was already batched.
+    // Flushed before the header (data first: the header must never point
+    // past what is on disk), when it reaches kDsiAppendFlushSectors, before a
+    // read of a sector inside it, and in close(). Rewrites that land inside
+    // it are applied to the buffer. A power loss loses only the newest saves,
+    // which the header does not yet reference either.
+    std::vector<byte_t> appendBuffer;
+    int_t appendStartSector = 0;
+    int_t appendSectors = 0;
+    void flushAppendLocked();
+    void flushAppendIfOverlapsLocked(int_t sector, int_t count);
 #endif
     std::mutex mtx;
 #if PLATFORM_REGION_WHOLE_FILE_BUFFER

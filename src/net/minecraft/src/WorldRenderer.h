@@ -130,10 +130,12 @@ public:
 	// Set by RenderGlobal for a block change next to the player; the scheduler
 	// runs these ahead of streaming work and to completion.
 	bool urgentRebuild = false;
-#if PLATFORM_PS2 && MC_LOG_LEVEL >= 2
+#if (PLATFORM_PS2 && MC_LOG_LEVEL >= 2) || PLATFORM_DSI
 	// Monotonic microseconds at the edit that set urgentRebuild; the urgent lane
 	// logs the edit-to-publish latency against it.
 	uint64_t urgentMarkUs = 0;
+#endif
+#if PLATFORM_PS2 && MC_LOG_LEVEL >= 2
 	// Times an active (partial) build was discarded; the urgent-lane log reads
 	// the delta to tell a restarted build from a slow one.
 	unsigned int ps2BuildRestarts = 0;

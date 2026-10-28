@@ -55,7 +55,11 @@ void frameEnd(long long frameNs, long long tickNs, long long renderNs,
 	// minute even at the reported worst case, trading window smoothness
 	// (a shorter average is noisier) for actually getting a tick-vs-render
 	// breakdown out of a real test instead of guessing further blind.
-	if (g_dsi.frames < 20)
+	// Window: 100 frames (was 20). Real-hardware log 75d09a53: every committed
+	// debug.log write cost 0.35-0.7s on this SD card (185 commits in one
+	// session, 11% of the play time), and the perf lines were most of the log's
+	// bytes -- the profiler was stalling what it measured.
+	if (g_dsi.frames < 100)
 		return;
 
 	// Tenths of a millisecond, to match the renderphase/tickphase lines.

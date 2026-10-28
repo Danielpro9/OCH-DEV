@@ -243,10 +243,17 @@
 // the responsiveness player edits are supposed to get.
 #undef  PLATFORM_URGENT_MESH_DISTANCE_SQ
 #define PLATFORM_URGENT_MESH_DISTANCE_SQ          256.0f
+// 8 -> 20ms, 24 -> 48 steps: real-hardware report (log 75d09a53): a placed
+// block stays invisible for half a second to a second. The lane's 8ms is ~2
+// build steps per frame at ~25 FPS, and a section needs many steps plus the
+// repack frames after them, so the edit waited several frames. An edit is a
+// one-off, and one frame of ~45ms is far less noticeable than a block that
+// is missing for 15-25 frames. The "urgent mesh published" log lines say
+// what it actually takes now.
 #undef  PLATFORM_URGENT_MESH_BUDGET_MS
-#define PLATFORM_URGENT_MESH_BUDGET_MS            8
+#define PLATFORM_URGENT_MESH_BUDGET_MS            20
 #undef  PLATFORM_URGENT_MESH_STEP_CAP
-#define PLATFORM_URGENT_MESH_STEP_CAP             24
+#define PLATFORM_URGENT_MESH_STEP_CAP             48
 
 // Used by WorldRendererDsi.cpp's decorative-only distance cull (grass/
 // flowers/crops -- the purely decorative crossed-quad render types) to skip
@@ -1582,6 +1589,17 @@
 #define DSI_GUI_OVERLAY_Z                         8.0f
 #define DSI_GUI_HIGHLIGHT_Z                       12.0f
 #define DSI_GUI_TOOLTIP_Z                         40.0f
+
+// Container-screen backgrounds (inventory, crafting, furnace, chest, ...) are
+// halved to 128x128 (RenderEngine.cpp, dsiIsDownscalableGuiBackground) because
+// at 256x256 paletted (64KB) they once failed to upload with 470-535KB of the
+// 512KB resident. Halving averages 2x2 texels, which wrecks the 1-pixel slot
+// borders into a grid of X-shaped artefacts, and the halved inventory.png
+// then needs colour quantization to fit a 256-colour palette (log 75d09a53:
+// "128x128 texture exceeds 255 distinct opaque colours"). Measured in-game
+// residency is ~372-376KB, so these load at their real size whenever the
+// total after loading stays under this many KB, and are halved otherwise.
+#define DSI_GUI_BACKGROUND_FULL_RES_MAX_TOTAL_KB  448
 
 #define DSI_TERRAIN_FULL_RES                      0
 #define DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB      200

@@ -56,6 +56,14 @@ enum class PlatformRenderPhase
     FogColor,   // EntityRenderer::updateFogColor()
     Camera,     // setupCameraTransform() + ActiveRenderInfo::updateRenderInfo()
     FogSetup,   // every setupFog() call of the frame, summed
+    // Sub-phases of Hud (log 75d09a53: Hud ran 5.9ms a frame, of which only
+    // HudHints=1.2 was attributed). HudFx: everything before the hotbar
+    // (vignette, pumpkin, portal overlay, state resets); HudHotbar:
+    // dsiBottomHotbarFrame(); HudStatus: crosshair, boss bar and the
+    // hearts/food/armour/xp row.
+    HudFx,
+    HudHotbar,
+    HudStatus,
 };
 
 enum class PlatformPopulatePhase

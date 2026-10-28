@@ -76,7 +76,7 @@ long dsiMicrosSinceVBlankStart()
 
 void dsiReportVBlankSlackIfDue()
 {
-	if (++g_dsiSlackFrames < 60)
+	if (++g_dsiSlackFrames < 300)
 		return;
 	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d paced30=%d\n",
 		(long)(g_dsiSlackUsedUs / g_dsiSlackFrames), g_dsiSlackWorkCalls, g_dsiSlackFrames, g_dsiSlackOverruns,

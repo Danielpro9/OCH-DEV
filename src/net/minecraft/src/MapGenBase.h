@@ -35,6 +35,14 @@ public:
     bool generateRange(World *world, int_t chunkX, int_t chunkZ, byte_t blocks[],
                        int_t &cursor, int_t sourceBudget);
 
+    // generateRange() for a caller that also has a time budget. A generator
+    // whose single source column can cost tens of milliseconds (caves) overrides
+    // this to stop inside a column after about budgetUs of carving and resume
+    // there on the next call; the blocks written are identical to a full sweep.
+    // Default: generateRange(), budgetUs ignored. Same cursor contract.
+    virtual bool generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, byte_t blocks[],
+                                    int_t &cursor, int_t sourceBudget, long long budgetUs);
+
     // One source walk shared by several generators with the same sourceRange.
     //
     // The per-source seed is a function of the world seed and the source column

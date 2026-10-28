@@ -429,8 +429,16 @@ bool ChunkProviderGenerate::generateCavesStep(int_t chunkX, int_t chunkZ, byte_t
 {
 #if !PLATFORM_SKIP_CAVE_GENERATION
 	WorldLoadTrace::step("caves");
+#if PLATFORM_DSI
+	// A cave tunnel is a few milliseconds; a step used to carve every tunnel of
+	// four source columns at once (25-146ms in real-hardware log 75d09a53).
+	// Carve for about 6ms at a time instead -- the same blocks come out.
+	return caveGenerator->generateRangeTimed(worldObj, chunkX, chunkZ, blocks, cursor,
+		PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP, 6000);
+#else
 	return caveGenerator->generateRange(worldObj, chunkX, chunkZ, blocks, cursor,
 		PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP);
+#endif
 #else
 	(void)chunkX;
 	(void)chunkZ;

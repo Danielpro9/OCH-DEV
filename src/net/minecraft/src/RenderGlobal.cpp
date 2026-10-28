@@ -2817,6 +2817,22 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 #endif
 			if (!candidate->needsUpdate)
 			{
+#if PLATFORM_DSI
+				// How long a block the player placed or broke stayed stale on
+				// screen: edit to published mesh, and what the lane spent this
+				// frame. User report: ~0.5-1s before a placed block shows.
+				{
+					static int s_urgentLogged = 0;
+					if (s_urgentLogged < 60)
+					{
+						++s_urgentLogged;
+						const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+						MC_LOG_INFO("dsi", "urgent mesh published %lldus after the edit (lane %lldus, %d steps)\n",
+							(long long)(nowUs > candidate->urgentMarkUs ? nowUs - candidate->urgentMarkUs : 0),
+							(long long)urgentSpentUs, (int)urgentSteps);
+					}
+				}
+#endif
 				candidate->urgentRebuild = false;
 				completed++;
 			}
@@ -3272,8 +3288,11 @@ void RenderGlobal::markRenderersInRange(int_t i, int_t j, int_t k, int_t l, int_
 					    playerEdit &&
 					    worldrenderer->distanceToEntitySquared(mc->renderViewEntity) <= PLATFORM_URGENT_MESH_DISTANCE_SQ)
 					{
-#if PLATFORM_PS2 && MC_LOG_LEVEL >= 2
-						worldrenderer->urgentMarkUs = PlatformCompat::getMonotonicMicros();
+#if (PLATFORM_PS2 && MC_LOG_LEVEL >= 2) || PLATFORM_DSI
+						// Keep the first edit's time while a rebuild is still pending:
+						// the latency that matters is from the oldest unseen change.
+						if (!worldrenderer->urgentRebuild)
+							worldrenderer->urgentMarkUs = PlatformCompat::getMonotonicMicros();
 #endif
 						worldrenderer->urgentRebuild = true;
 					}

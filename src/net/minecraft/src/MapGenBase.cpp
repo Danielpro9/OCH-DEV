@@ -86,6 +86,12 @@ bool MapGenBase::generateRange(World *world, int_t chunkX, int_t chunkZ, byte_t 
     return cursor >= columnCount;
 }
 
+bool MapGenBase::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, byte_t blocks[],
+                                    int_t &cursor, int_t sourceBudget, long long)
+{
+    return generateRange(world, chunkX, chunkZ, blocks, cursor, sourceBudget);
+}
+
 bool MapGenBase::generateRangeShared(World *world, int_t chunkX, int_t chunkZ, byte_t blocks[],
                                      int_t &cursor, int_t sourceBudget,
                                      MapGenBase *const *generators, int_t generatorCount)

@@ -1,6 +1,7 @@
 #include "platform/WorkProfiler.h"
 #include "platform/ExtendedProfiler.h"
 #include "RenderEngine.h"
+#include <unordered_set>
 #include "platform/Log.h"
 #include "platform/PlatformConfig.h"
 #include "platform/TextureResidencyPolicy.h"
@@ -685,6 +686,22 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 			dsiTotalTextureVramBytes() <= static_cast<std::size_t>(DSI_TERRAIN_FULL_RES_MAX_RESIDENT_KB) * 1024u)
 			halveThisImage = false;
 #endif
+		// Container panels keep their real size when the VRAM left allows it
+		// (see DSI_GUI_BACKGROUND_FULL_RES_MAX_TOTAL_KB): 64KB paletted at
+		// 256x256, no halving, no extra colours from averaging.
+		// A panel whose full-size upload failed (fragmented VRAM) is halved from
+		// then on: the retry the texture cache makes comes back through here.
+		static std::unordered_set<std::string> s_guiForceHalf;
+		bool guiLoadedFullRes = false;
+		if (halveThisImage && image && dsiIsDownscalableGuiBackground(normalizedPath) &&
+			image->getWidth() == 256 && image->getHeight() == 256 &&
+			s_guiForceHalf.count(normalizedPath) == 0 &&
+			dsiTotalTextureVramBytes() + 64u * 1024u <=
+				static_cast<std::size_t>(DSI_GUI_BACKGROUND_FULL_RES_MAX_TOTAL_KB) * 1024u)
+		{
+			halveThisImage = false;
+			guiLoadedFullRes = true;
+		}
 		if (halveThisImage)
 			image = dsiDownscaleAtlasHalf(std::move(image));
 #endif
@@ -742,6 +759,12 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 		// a fix).
 		setupTexture(uploadImage, texture, isTileAtlasResource(s), isTerrainAlphaFixResource(s),
 			isTileAtlasResource(s) || dsiNeedsRealAlphaTransparency(s));
+		if (guiLoadedFullRes && !renderTextureIsValid(texture))
+		{
+			s_guiForceHalf.insert(normalizedPath);
+			MC_LOG_INFO("dsi", "%s: full-size upload failed; halved from now on\n", normalizedPath.c_str());
+			loaded = false;
+		}
 #else
 		setupTexture(uploadImage, texture, isTileAtlasResource(s), isTerrainAlphaFixResource(s));
 #endif

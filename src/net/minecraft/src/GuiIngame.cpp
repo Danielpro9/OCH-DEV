@@ -975,6 +975,9 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	int_t sh = sr.getScaledHeight();
 	FontRenderer *fr = mc->fontRenderer;
 
+#if PLATFORM_PROFILE_RENDER_PHASES && defined(DSI_PLATFORM) && DSI_BOTTOM_SCREEN_HOTBAR
+	const std::uint32_t cycHudFx = platformProfileRenderPhaseBegin();
+#endif
 	mc->entityRenderer->setupOverlayRendering(sr);
 	resetOverlayGLState();
 
@@ -1014,7 +1017,15 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 #if DSI_BOTTOM_SCREEN_HOTBAR
 	// Drawn on the bottom screen instead -- see DsiBottomHotbar.h.
 	(void)inv;
+#if PLATFORM_PROFILE_RENDER_PHASES
+	platformProfileRenderPhaseEnd(cycHudFx, PlatformRenderPhase::HudFx);
+	const std::uint32_t cycHudHotbar = platformProfileRenderPhaseBegin();
+#endif
 	dsiBottomHotbarFrame(mc);
+#if PLATFORM_PROFILE_RENDER_PHASES
+	platformProfileRenderPhaseEnd(cycHudHotbar, PlatformRenderPhase::HudHotbar);
+	const std::uint32_t cycHudStatus = platformProfileRenderPhaseBegin();
+#endif
 #else
 	dsiRenderHotbarFrame(sw, hudHeight, inv->currentItem);
 #endif
@@ -1064,6 +1075,9 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	}
 
 	renderDisable(RenderCapability::Blend);
+#if PLATFORM_PROFILE_RENDER_PHASES && defined(DSI_PLATFORM) && DSI_BOTTOM_SCREEN_HOTBAR
+	platformProfileRenderPhaseEnd(cycHudStatus, PlatformRenderPhase::HudStatus);
+#endif
 	renderEnable(RenderCapability::RescaleNormal);
 #if PLATFORM_PROFILE_RENDER_PHASES
 	const std::uint32_t cycHudItems = platformProfileRenderPhaseBegin();

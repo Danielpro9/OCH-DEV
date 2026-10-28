@@ -31,12 +31,13 @@ namespace
 // than Sky: EntityRenderer.cpp only brackets Sky when renderDistance < 2,
 // which DSi's default of 3 never satisfies, while Frustum's bracket
 // (clipRenderersByFrustrum) is unconditional every frame.
-constexpr int kRenderPhaseSlots = 25; // PlatformRenderPhase's enum count
+constexpr int kRenderPhaseSlots = 28; // PlatformRenderPhase's enum count
 constexpr const char* const kRenderPhaseNames[kRenderPhaseSlots] = {
 	"sky", "frustum", "build", "opaque", "ents", "transl", "hand", "hud",
 	"entDraw", "tileDraw", "hudItems", "hudText", "hudHints", "screen",
 	"setup", "particles", "select", "weather",
-	"frameGen", "mouseOver", "lightmap", "capSleep", "fogColor", "camera", "fogSetup"
+	"frameGen", "mouseOver", "lightmap", "capSleep", "fogColor", "camera", "fogSetup",
+	"hudFx", "hudHotbar", "hudStatus"
 };
 long long g_renderPhaseSumUs[kRenderPhaseSlots] = {};
 long long g_renderPhaseMaxUs[kRenderPhaseSlots] = {};
@@ -44,11 +45,12 @@ int g_renderFrameCount = 0;
 
 void reportRenderPhasesIfDue()
 {
-	if (g_renderFrameCount < 20)
+	// Window: 100 frames, see ClientProfilerBackend_DSI.cpp.
+	if (g_renderFrameCount < 100)
 		return;
 
 	// 22 phases at up to ~20 chars each; 256 would cut the tail off.
-	char line[720];
+	char line[860];
 	int len = 0;
 	for (int i = 0; i < kRenderPhaseSlots && len < (int)sizeof(line) - 32; ++i)
 	{
@@ -142,7 +144,8 @@ void recordTickPhaseSample(const char* name, long long ns)
 
 void reportTickPhasesIfDue()
 {
-	if (g_tickCount < 20)
+	// Window: 100 ticks, see ClientProfilerBackend_DSI.cpp.
+	if (g_tickCount < 100)
 		return;
 
 	// Below McLog::write()'s 768-byte message buffer, so the line is never

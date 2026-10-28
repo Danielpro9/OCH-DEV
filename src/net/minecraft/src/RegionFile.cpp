@@ -354,6 +354,8 @@ void RegionFile::setOffset(int_t x, int_t z, int_t value)
 // offset table is now written whole, once per kDsiHeaderFlushEvery saves.
 void RegionFile::flushHeaderLocked()
 {
+    // Data before the header that points at it -- see appendBuffer.
+    flushAppendLocked();
     if (pendingHeaderUpdates == 0 && pendingFreeSectors.empty())
         return;
     byte_t table[4096];
@@ -446,6 +448,10 @@ bool RegionFile::getChunkData(int_t x, int_t z, std::vector<byte_t> &out,
         if (sectorOwner[sectorStart + s] != entryIndex)
             return fail(ReadStatus::InvalidSector);
     }
+#if PLATFORM_DSI
+    // Sectors saved moments ago may still be only in memory -- see appendBuffer.
+    flushAppendIfOverlapsLocked(sectorStart, sectorLength);
+#endif
 
     try
     {
@@ -570,6 +576,10 @@ bool RegionFile::readCompressedChunkSector(int_t x, int_t z, std::vector<byte_t>
         if (sectorOwner[sectorStart + s] != entryIndex)
             return fail(ReadStatus::InvalidSector);
     }
+#if PLATFORM_DSI
+    // Sectors saved moments ago may still be only in memory -- see appendBuffer.
+    flushAppendIfOverlapsLocked(sectorStart, sectorLength);
+#endif
 
     try
     {
@@ -816,7 +826,7 @@ void RegionFile::writeCompressedSectorsLocked(int_t x, int_t z, const byte_t *co
             }
 
             // Write the replacement before changing the on-disk header.
-            writeSector(runStart, compressedData, (int_t)compressedBytes);
+            writeSector(runStart, compressedData, (int_t)compressedBytes, runLen < sectorNeeded);
             if (!dataFile)
             {
                 // The old allocation is still untouched/published.  For a grown
@@ -900,16 +910,14 @@ void RegionFile::writeCompressedSectorsLocked(int_t x, int_t z, const byte_t *co
     }
 }
 
-void RegionFile::writeSector(int_t sectorNum, const byte_t *data, int_t length)
+void RegionFile::writeSector(int_t sectorNum, const byte_t *data, int_t length, bool appendsToEnd)
 {
-    dataFile.clear();
-    dataFile.seekp(static_cast<long_t>(JavaArithmetic::intMul(sectorNum, 4096)));
 #if PLATFORM_DSI
     // One write of whole 4 KiB sectors -- the 5-byte chunk header, the data
     // and the zero padding to the end of the last sector -- instead of three
-    // writes ending mid-sector. Real-hardware logs 54293f98/83c6c902: "anvil
-    // save write" took 320-420ms for 1.7-3KB of compressed chunk. A write
-    // that covers whole card sectors needs no read-modify-write of a
+    // writes ending mid-sector. Real-hardware logs 54293f98/83c6c902:
+    // "anvil save write" took 320-420ms for 1.7-3KB of compressed chunk. A
+    // write that covers whole card sectors needs no read-modify-write of a
     // partially written one, and growing the file this way allocates its
     // clusters once (the grow path no longer zero-fills first). The padding
     // is what the zero fill used to leave there, so the file is identical.
@@ -924,13 +932,73 @@ void RegionFile::writeSector(int_t sectorNum, const byte_t *data, int_t length)
     sectorScratch[3] = static_cast<byte_t>((length + 1) & 0xff);
     sectorScratch[4] = 2; // version 2 = zlib deflate
     std::memcpy(sectorScratch.data() + 5, data, static_cast<std::size_t>(length));
+
+    // See appendBuffer (RegionFile.h): runs that grow the file are batched.
+    constexpr int_t kDsiAppendFlushSectors = 24;
+    const int_t sectors = static_cast<int_t>(total / 4096u);
+    if (appendsToEnd)
+    {
+        if (appendSectors > 0 && sectorNum != appendStartSector + appendSectors)
+            flushAppendLocked(); // not contiguous (cannot happen; stay correct anyway)
+        if (appendSectors == 0)
+            appendStartSector = sectorNum;
+        appendBuffer.insert(appendBuffer.end(), sectorScratch.begin(), sectorScratch.end());
+        appendSectors += sectors;
+        if (appendSectors >= kDsiAppendFlushSectors)
+            flushAppendLocked();
+        return;
+    }
+    if (appendSectors > 0)
+    {
+        if (sectorNum >= appendStartSector && sectorNum + sectors <= appendStartSector + appendSectors)
+        {
+            // A rewrite of a chunk saved moments ago: still only in memory.
+            std::memcpy(appendBuffer.data() + static_cast<std::size_t>(sectorNum - appendStartSector) * 4096u,
+                sectorScratch.data(), total);
+            return;
+        }
+        flushAppendIfOverlapsLocked(sectorNum, sectors);
+    }
+    dataFile.clear();
+    dataFile.seekp(static_cast<long_t>(JavaArithmetic::intMul(sectorNum, 4096)));
     dataFile.write(reinterpret_cast<const char *>(sectorScratch.data()), static_cast<std::streamsize>(total));
 #else
+    (void)appendsToEnd;
+    dataFile.clear();
+    dataFile.seekp(static_cast<long_t>(JavaArithmetic::intMul(sectorNum, 4096)));
     writeInt32BE(dataFile, length + 1);
     writeByte(dataFile, 2); // version 2 = zlib deflate
     dataFile.write((char*)data, length);
 #endif
 }
+
+#if PLATFORM_DSI
+// See appendBuffer (RegionFile.h). Caller holds mtx (or is close()).
+void RegionFile::flushAppendLocked()
+{
+    if (appendSectors == 0)
+        return;
+    const long_t startNs = System::nanoTime();
+    dataFile.clear();
+    dataFile.seekp(static_cast<long_t>(JavaArithmetic::intMul(appendStartSector, 4096)));
+    dataFile.write(reinterpret_cast<const char *>(appendBuffer.data()), static_cast<std::streamsize>(appendBuffer.size()));
+    const bool ok = static_cast<bool>(dataFile);
+    const long_t us = (System::nanoTime() - startNs) / 1000;
+    if (us >= 20000 || !ok)
+        MC_LOG_INFO("dsi", "region append flush: %d sectors from %d took %lldus%s\n", (int)appendSectors,
+            (int)appendStartSector, (long long)us, ok ? "" : " (FAILED)");
+    appendBuffer.clear();
+    appendSectors = 0;
+}
+
+void RegionFile::flushAppendIfOverlapsLocked(int_t sector, int_t count)
+{
+    if (appendSectors == 0)
+        return;
+    if (sector < appendStartSector + appendSectors && sector + count > appendStartSector)
+        flushAppendLocked();
+}
+#endif
 
 void RegionFile::close()
 {
@@ -966,7 +1034,10 @@ void RegionFile::close()
     {
 #if PLATFORM_DSI
         if (!readOnly)
+        {
+            flushAppendLocked();
             flushHeaderLocked();
+        }
         // See timestampsDirty (RegionFile.h): the deferred timestamp table.
         if (!readOnly && timestampsDirty)
         {

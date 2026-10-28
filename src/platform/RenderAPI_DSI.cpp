@@ -99,7 +99,7 @@ void dsiRecordDmaWait(long long elapsedUs)
 // Called once per frame from renderSubmitFrame() below.
 void dsiReportDmaWaitIfDue()
 {
-	if (++g_dsiDmaWaitFrames < 20)
+	if (++g_dsiDmaWaitFrames < 100) // window: see ClientProfilerBackend_DSI.cpp
 		return;
 	MC_LOG_INFO("dsi.perf", "dmawait avgUsPerFrame=%ld maxSingleCallUs=%ld n=%d\n",
 		(long)(g_dsiDmaWaitSumUs / g_dsiDmaWaitFrames), (long)g_dsiDmaWaitMaxUs, g_dsiDmaWaitFrames);
@@ -172,7 +172,7 @@ std::size_t dsiTileVramBytes();
 // dsiReportDmaWaitIfDue() above.
 void dsiReportCapturedMeshReplayIfDue()
 {
-	if (++g_dsiMeshReplayFrames < 20)
+	if (++g_dsiMeshReplayFrames < 100)
 		return;
 	MC_LOG_INFO("dsi.perf", "meshreplay fast=%lld/%lldv slow=%lld/%lldv n=%d\n",
 		g_dsiFastMeshReplays, g_dsiFastMeshVertices,

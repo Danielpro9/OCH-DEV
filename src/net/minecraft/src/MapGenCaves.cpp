@@ -7,6 +7,7 @@
 #include "World.h"
 #include "WorldChunkManager.h"
 #include "java/Arithmetic.h"
+#include "platform/PlatformCompat.h"
 #include "platform/PlatformTuning.h"
 
 #include <cmath>
@@ -255,7 +256,18 @@ void MapGenCaves::generateChunk(World *, int_t sourceChunkX, int_t sourceChunkZ,
         if (rand.nextInt(4) == 0)
         {
             const long_t largeSeed = rand.nextLong();
-            generateLargeCaveNode(largeSeed, targetChunkX, targetChunkZ, blocks, x, y, z);
+            if (planOnly)
+            {
+                // generateLargeCaveNode()'s own argument draw, taken here in
+                // the same place in the sequence.
+                const float largeWidth = 1.0f + rand.nextFloat() * 6.0f;
+                pendingJobs.push_back(CaveJob{largeSeed, x, y, z, largeWidth, 0.0f, 0.0f,
+                                              -1, -1, caveReal(0.5)});
+            }
+            else
+            {
+                generateLargeCaveNode(largeSeed, targetChunkX, targetChunkZ, blocks, x, y, z);
+            }
             nodeCount += rand.nextInt(4);
         }
 
@@ -269,8 +281,72 @@ void MapGenCaves::generateChunk(World *, int_t sourceChunkX, int_t sourceChunkZ,
                 width *= rand.nextFloat() * rand.nextFloat() * 3.0f + 1.0f;
 
             const long_t seed = rand.nextLong();
+            if (planOnly)
+            {
+                pendingJobs.push_back(CaveJob{seed, x, y, z, width, yaw, pitch, 0, 0, caveReal(1.0)});
+                continue;
+            }
             generateCaveNode(seed, targetChunkX, targetChunkZ, blocks, x, y, z,
                              width, yaw, pitch, 0, 0, caveReal(1.0));
         }
     }
+}
+
+bool MapGenCaves::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, byte_t blocks[],
+                                     int_t &cursor, int_t sourceBudget, long long budgetUs)
+{
+    const long_t worldSeed = prepareSourceSeeding(world);
+    const int_t axis = JavaArithmetic::intAdd(JavaArithmetic::intMul(sourceRange, 2), 1);
+    const int_t columnCount = JavaArithmetic::intMul(axis, axis);
+    const int_t minSourceX = JavaArithmetic::intSub(chunkX, sourceRange);
+    const int_t minSourceZ = JavaArithmetic::intSub(chunkZ, sourceRange);
+
+    if (cursor <= 0)
+    {
+        // A fresh sweep (also a restarted one): drop any jobs of an abandoned one.
+        cursor = 0;
+        pendingJobs.clear();
+        nextJob = 0;
+    }
+
+    // Plan source columns until there is something to carve. Planning is only
+    // the random draws -- microseconds -- so a column without caves (most of
+    // them) costs nothing worth yielding for.
+    while (nextJob >= pendingJobs.size() && cursor < columnCount)
+    {
+        pendingJobs.clear();
+        nextJob = 0;
+        planOnly = true;
+        int_t planned = 0;
+        while (cursor < columnCount && (sourceBudget <= 0 || planned < sourceBudget))
+        {
+            const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursor / axis);
+            const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursor % axis);
+            rand.setSeed(sourceSeed(sourceX, sourceZ, worldSeed));
+            generateChunk(world, sourceX, sourceZ, chunkX, chunkZ, blocks);
+            cursor = JavaArithmetic::intAdd(cursor, 1);
+            planned = JavaArithmetic::intAdd(planned, 1);
+        }
+        planOnly = false;
+    }
+
+    // Carve jobs in order until the budget is spent; always at least one.
+    const unsigned long long startUs = PlatformCompat::getMonotonicMicros();
+    while (nextJob < pendingJobs.size())
+    {
+        const CaveJob &job = pendingJobs[nextJob++];
+        generateCaveNode(job.seed, chunkX, chunkZ, blocks, job.x, job.y, job.z, job.width,
+                         job.yaw, job.pitch, job.startStep, job.endStep, job.verticalScale);
+        if (budgetUs > 0 &&
+            static_cast<long long>(PlatformCompat::getMonotonicMicros() - startUs) >= budgetUs)
+            break;
+    }
+
+    const bool done = cursor >= columnCount && nextJob >= pendingJobs.size();
+    if (done)
+    {
+        pendingJobs.clear();
+        nextJob = 0;
+    }
+    return done;
 }
