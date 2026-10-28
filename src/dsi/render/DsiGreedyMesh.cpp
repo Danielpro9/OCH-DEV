@@ -42,6 +42,14 @@ struct FaceKey
 	bool valid;
 };
 
+static DsiGreedyProfile g_dsiGreedyProfile;
+
+void dsiTakeGreedyProfile(DsiGreedyProfile &out)
+{
+	out = g_dsiGreedyProfile;
+	g_dsiGreedyProfile = DsiGreedyProfile{};
+}
+
 static bool isOpaqueBlockId(int_t id)
 {
 	if (id <= 0 || id >= Block::BLOCK_REGISTRY_SIZE)
@@ -260,6 +268,13 @@ SectionSlab &acquireSlab(ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool star
 PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
 {
 	FaceKey key = { 0, 0, 0, 0, 0, false };
+	const unsigned long long keyStartUs = PlatformCompat::getMonotonicMicros();
+	++g_dsiGreedyProfile.keyCalls;
+	struct KeyScope
+	{
+		unsigned long long start;
+		~KeyScope() { g_dsiGreedyProfile.keyUs += PlatformCompat::getMonotonicMicros() - start; }
+	} keyScope{keyStartUs};
 	const int_t id = slab.at(x, y, z);
 	if (!slab.greedy[id])
 		return key; // air, a non-cube, an unknown id: the same early outs as before
@@ -303,7 +318,14 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab 
 	// grass in -- draws no tinted side overlay on top of them.
 	const bool tinted = !renderInfo.defaultWhiteColorMultiplier &&
 		(face == 1 || block != static_cast<Block *>(Block::grass));
-	const int_t tint = tinted ? block->colorMultiplier(&cc, x, y, z) : 0xffffff;
+	int_t tint = 0xffffff;
+	if (tinted)
+	{
+		const unsigned long long tintStartUs = PlatformCompat::getMonotonicMicros();
+		tint = block->colorMultiplier(&cc, x, y, z);
+		g_dsiGreedyProfile.tintUs += PlatformCompat::getMonotonicMicros() - tintStartUs;
+		++g_dsiGreedyProfile.tintCalls;
+	}
 	// Directional shade 0.5/1.0/0.8/0.8/0.6/0.6 as exact integer ratios: the
 	// float version converted each channel to float and back on every
 	// scanned cell, soft-float on this FPU-less ARM9, and truncated to the
@@ -315,7 +337,10 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab 
 	const int_t den = kShadeDen[face];
 
 	key.texture = texture;
+	const unsigned long long lightStartUs = PlatformCompat::getMonotonicMicros();
 	key.brightness = block->getMixedBrightnessForBlock(&cc, nx, ny, nz);
+	g_dsiGreedyProfile.lightUs += PlatformCompat::getMonotonicMicros() - lightStartUs;
+	++g_dsiGreedyProfile.keyKept;
 	key.red = static_cast<unsigned char>(((tint >> 16) & 0xff) * num / den);
 	key.green = static_cast<unsigned char>(((tint >> 8) & 0xff) * num / den);
 	key.blue = static_cast<unsigned char>((tint & 0xff) * num / den);
@@ -616,7 +641,9 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	const int_t sectionY = (y0 >> 4) << 4;
 	const int_t sectionZ = (z0 >> 4) << 4;
 	const bool startsBuild = face == 0 && y0 == sectionY;
+	const unsigned long long slabStartUs = PlatformCompat::getMonotonicMicros();
 	const SectionSlab &slab = acquireSlab(cc, sectionX, sectionY, sectionZ, startsBuild);
+	g_dsiGreedyProfile.slabUs += PlatformCompat::getMonotonicMicros() - slabStartUs;
 	const int_t configuredMerge = g_dsiGreedyMaxMergeOverride > 0 ? g_dsiGreedyMaxMergeOverride : DSI_GREEDY_MAX_MERGE;
 	const int_t maxMerge = configuredMerge < 1 ? 1 :
 	                       (configuredMerge > 16 ? 16 : configuredMerge);
@@ -653,8 +680,12 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 			rows[v] = static_cast<std::uint16_t>(bits >> uBase);
 			anyRow |= bits;
 		}
+		++g_dsiGreedyProfile.slices;
 		if (anyRow == 0)
+		{
+			++g_dsiGreedyProfile.slicesSkipped;
 			continue; // nothing in this slice can make a face
+		}
 
 		for (int_t index = 0; index < 16 * 16; ++index)
 		{
@@ -675,6 +706,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 			}
 		}
 
+		const unsigned long long emitStartUs = PlatformCompat::getMonotonicMicros();
 		for (int_t v = 0; v < vCount; ++v)
 		{
 			for (int_t u = 0; u < uCount; ++u)
@@ -762,6 +794,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				emittedAny = true;
 			}
 		}
+		g_dsiGreedyProfile.emitUs += PlatformCompat::getMonotonicMicros() - emitStartUs;
 	}
 
 	return emittedAny;

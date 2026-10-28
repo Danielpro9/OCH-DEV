@@ -98,6 +98,8 @@ namespace
 unsigned long long g_dsiBuildChunkFillUs = 0;
 unsigned long long g_dsiBuildChunkCountUs = 0;
 unsigned long long g_dsiBuildChunkHeightUs = 0;
+unsigned long long g_dsiBuildChunkAllocUs = 0; // ensureBlockStorage(): the section's vectors
+unsigned g_dsiBuildChunkAllocs = 0;
 unsigned g_dsiBuildChunkCount = 0;
 }
 
@@ -107,9 +109,12 @@ std::size_t dsiTakeChunkBuildBreakdown(char *out, std::size_t capacity)
 	if (out == nullptr || capacity < 2 || g_dsiBuildChunkCount == 0)
 		return 0;
 	const int written = std::snprintf(out, capacity,
-		" build(%u chunks): fill=%lluus counts=%lluus height=%lluus",
-		g_dsiBuildChunkCount, g_dsiBuildChunkFillUs, g_dsiBuildChunkCountUs, g_dsiBuildChunkHeightUs);
+		" build(%u chunks): fill=%lluus (of which alloc=%lluus x%u) counts=%lluus height=%lluus",
+		g_dsiBuildChunkCount, g_dsiBuildChunkFillUs, g_dsiBuildChunkAllocUs, g_dsiBuildChunkAllocs,
+		g_dsiBuildChunkCountUs, g_dsiBuildChunkHeightUs);
 	g_dsiBuildChunkFillUs = g_dsiBuildChunkCountUs = g_dsiBuildChunkHeightUs = 0;
+	g_dsiBuildChunkAllocUs = 0;
+	g_dsiBuildChunkAllocs = 0;
 	g_dsiBuildChunkCount = 0;
 	return written > 0 && static_cast<std::size_t>(written) < capacity ? static_cast<std::size_t>(written) : 0;
 }
@@ -227,9 +232,12 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 #endif
 					if (sectionData == nullptr)
 					{
+						const unsigned long long allocStartUs = PlatformCompat::getMonotonicMicros();
 						ExtendedBlockStorage *storage = ensureBlockStorage(sectionIndex);
 						sectionData = storage->func_48692_g().data();
 						sectionMeta = &storage->func_48697_j();
+						g_dsiBuildChunkAllocUs += PlatformCompat::getMonotonicMicros() - allocStartUs;
+						++g_dsiBuildChunkAllocs;
 					}
 					sectionData[(row << 8) | (z << 4) | x] = blockId;
 					if (metadata != nullptr)

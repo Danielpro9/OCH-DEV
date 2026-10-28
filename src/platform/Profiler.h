@@ -71,6 +71,12 @@ enum class PlatformRenderPhase
     HandPrep,
     HandLight,
     HandItem,
+    // Log c3da8e7c: HandItem (renderItemInFirstPerson) is 1.2 ms of Hand's
+    // 1.7 whatever is held. HandSetup: its start up to the item branch
+    // (standard item lighting, light probe, colour); HandDraw: the branch
+    // itself (transforms and the item/block geometry).
+    HandSetup,
+    HandDraw,
 };
 
 enum class PlatformPopulatePhase

@@ -105,6 +105,27 @@ enum { DSI_GREEDY_FACE_COUNT = 6 };
 // that). greedyFaces noticeably larger than greedyQuads is the actual proof
 // merging is happening, not just that the code path was reached.
 unsigned long dsiGetTotalGreedyQuads();
+
+// Where the greedy pass's time goes (log c3da8e7c: 84 ms per section build for
+// ~137 quads, ~600 us a quad, with the exposed-face rows already skipping the
+// empty cells). Accumulated since the last call, which also clears it:
+// acquireSlab/fillSlab, makeFaceKey() split into the tint (colorMultiplier) and
+// light (getMixedBrightnessForBlock) calls and the rest, the merge + emit loop,
+// and how many cells makeFaceKey() was asked about / how many faces it kept.
+struct DsiGreedyProfile
+{
+	unsigned long long slabUs = 0;
+	unsigned long long keyUs = 0;    // all of makeFaceKey(), tint and light included
+	unsigned long long tintUs = 0;
+	unsigned long long lightUs = 0;
+	unsigned long long emitUs = 0;   // merge search + emitQuad()
+	unsigned long keyCalls = 0;
+	unsigned long keyKept = 0;
+	unsigned long tintCalls = 0;
+	unsigned long slices = 0;
+	unsigned long slicesSkipped = 0;
+};
+void dsiTakeGreedyProfile(DsiGreedyProfile &out);
 unsigned long dsiGetTotalGreedyFacesCovered();
 // Of dsiGetTotalGreedyQuads(), how many were tiled merges (own repeating tile
 // texture, see DSI_GREEDY_TILED_TEXTURES): 0 while the faces/quads ratio

@@ -337,11 +337,24 @@ struct DsiMeshBuildProfile
 	std::uint64_t greedyUs = 0;
 	std::uint64_t blocksUs = 0;
 	std::uint64_t totalUs = 0;
+	std::uint64_t repackUs = 0;   // dsiRepackCapturedMeshStep(): v16/t16 + GX command compile
+	std::uint64_t publishUs = 0;  // tile-entity lists, mesh swap/release, visibility, bookkeeping
+	std::uint64_t captureUs = 0;  // Tessellator captures + staging compile after each pass
 	std::uint32_t steps = 0;
 	std::uint32_t published = 0;
 	std::uint32_t greedyFacesBefore = 0;
 };
 DsiMeshBuildProfile g_dsiMeshBuildProfile;
+
+// Adds the scope's elapsed time to `accumulator` on every exit path (the build
+// step has several early returns).
+struct DsiProfileScope
+{
+	std::uint64_t &accumulator;
+	std::uint64_t start;
+	explicit DsiProfileScope(std::uint64_t &acc) : accumulator(acc), start(PlatformCompat::getMonotonicMicros()) {}
+	~DsiProfileScope() { accumulator += PlatformCompat::getMonotonicMicros() - start; }
+};
 }
 
 void WorldRenderer::updateRenderer()
@@ -358,9 +371,20 @@ void WorldRenderer::updateRenderer()
 	{
 		const std::uint64_t otherUs = profile.totalUs > profile.greedyUs + profile.blocksUs
 			? profile.totalUs - profile.greedyUs - profile.blocksUs : 0;
-		MC_LOG_INFO("dsi", "section builds (32): %lluus per section -- greedy=%llu blocks=%llu other=%llu us, %u steps\n",
+		MC_LOG_INFO("dsi", "section builds (32): %lluus per section -- greedy=%llu blocks=%llu repack=%llu publish=%llu capture=%llu other=%llu us, %u steps\n",
 			(unsigned long long)(profile.totalUs / 32u), (unsigned long long)(profile.greedyUs / 32u),
-			(unsigned long long)(profile.blocksUs / 32u), (unsigned long long)(otherUs / 32u), (unsigned)profile.steps);
+			(unsigned long long)(profile.blocksUs / 32u), (unsigned long long)(profile.repackUs / 32u),
+			(unsigned long long)(profile.publishUs / 32u), (unsigned long long)(profile.captureUs / 32u),
+			(unsigned long long)(otherUs > profile.repackUs + profile.publishUs + profile.captureUs
+				? (otherUs - profile.repackUs - profile.publishUs - profile.captureUs) / 32u : 0u),
+			(unsigned)profile.steps);
+		DsiGreedyProfile greedy;
+		dsiTakeGreedyProfile(greedy);
+		MC_LOG_INFO("dsi", "greedy detail (32 sections): slab=%llu key=%llu (tint=%llu x%lu, light=%llu) emit=%llu us/section; %lu cells asked, %lu kept, %lu/%lu slices skipped\n",
+			(unsigned long long)(greedy.slabUs / 32u), (unsigned long long)(greedy.keyUs / 32u),
+			(unsigned long long)(greedy.tintUs / 32u), greedy.tintCalls / 32u, (unsigned long long)(greedy.lightUs / 32u),
+			(unsigned long long)(greedy.emitUs / 32u), greedy.keyCalls / 32u, greedy.keyKept / 32u,
+			greedy.slicesSkipped / 32u, greedy.slices / 32u);
 		profile = DsiMeshBuildProfile{};
 	}
 }
@@ -966,6 +990,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			else
 				g_dsiMeshBuildProfile.blocksUs += dsiPhaseUs;
 		}
+		DsiProfileScope captureScope(g_dsiMeshBuildProfile.captureUs);
 		tessellator->captureTextureGroups(dsiBuildExtraTextureMeshes[dsiBuildPass], true);
 		dsiBuildDrew[dsiBuildPass] = dsiBuildDrew[dsiBuildPass] || stepDrew;
 		// RenderBlocks is reconstructed fresh every call to this function (see
@@ -1168,6 +1193,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	{
 		if (dsiRepackStage[p] >= 2)
 			continue;
+		DsiProfileScope repackScope(g_dsiMeshBuildProfile.repackUs);
 		// This call always does real, budgeted conversion work (up to
 		// DSI_MESH_REPACK_VERTICES_PER_STEP vertices, or a command-compile
 		// pass) whether or not it finishes the stage -- same real CPU cost
@@ -1191,6 +1217,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	{
 		if (dsiRepackStageFast[p] >= 2)
 			continue;
+		DsiProfileScope repackFastScope(g_dsiMeshBuildProfile.repackUs);
 		// Same budgeted call as above, for dsiStagingMeshFast[p]. Starts at
 		// stage 1 (see the publish block's own comment), so this is almost
 		// always just the FIFO-compile pass -- stage 0 was already done at
@@ -1202,6 +1229,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			return false;
 	}
 
+	DsiProfileScope publishScope(g_dsiMeshBuildProfile.publishUs);
 	// Linear scans instead of hash sets -- see the PS2/Wii build paths in
 	// net/minecraft/src/WorldRenderer.cpp for why (small lists, called rarely
 	// relative to the per-block loop above).
