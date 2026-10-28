@@ -104,6 +104,12 @@ struct SectionSlab
 	std::uint8_t ids[kSlabSide * kSlabSide * kSlabSide];
 	bool greedy[256];
 	bool opaque[256];
+	// Which cells can produce a face, per direction, as bit rows: a greedy cube
+	// whose neighbour on that side is not opaque -- exactly makeFaceKey()'s
+	// two early outs, from the same tables, so a cell outside these bits is one
+	// makeFaceKey() would have rejected. Faces 0-3: [face][y][z], bit x. Faces
+	// 4-5 (the slice runs along x): [face][x][y], bit z. Local section coords.
+	std::uint16_t exposed[6][16][16];
 
 	inline std::uint8_t at(int_t x, int_t y, int_t z) const
 	{
@@ -151,6 +157,71 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 		Block *block = id < Block::BLOCK_REGISTRY_SIZE ? Block::blocksList[id] : nullptr;
 		slab.greedy[id] = id != kNotResident && block != nullptr && dsi_is_greedy_cube(block);
 		slab.opaque[id] = id == kNotResident || isOpaqueBlockId(id);
+	}
+
+	// Exposed-face rows (see SectionSlab::exposed). The greedy pass used to ask
+	// makeFaceKey() about every cell of every slice of every direction --
+	// 6 x 4096 = 24 576 calls per section -- to find the few hundred faces that
+	// are actually visible; underground and in the air nearly every one was an
+	// early out. Here the same answer comes from 16-bit row operations over the
+	// slab: one pass to build the rows, then each direction is an AND-NOT of a
+	// row with its neighbour row, and the face pass skips empty slices and rows
+	// outright and visits only the set bits.
+	static std::uint32_t opaqueRow[kSlabSide][kSlabSide]; // [ly][lz], bit lx (0..17)
+	static std::uint16_t greedyRow[16][16];               // [y][z],   bit x  (0..15)
+	for (int_t ly = 0; ly < kSlabSide; ++ly)
+		for (int_t lz = 0; lz < kSlabSide; ++lz)
+			opaqueRow[ly][lz] = 0;
+	for (int_t y = 0; y < 16; ++y)
+		for (int_t z = 0; z < 16; ++z)
+			greedyRow[y][z] = 0;
+	for (int_t lx = 0; lx < kSlabSide; ++lx)
+	{
+		for (int_t lz = 0; lz < kSlabSide; ++lz)
+		{
+			const std::uint8_t *column = slab.ids + (lx * kSlabSide + lz) * kSlabSide;
+			const bool insideXZ = lx >= 1 && lx <= 16 && lz >= 1 && lz <= 16;
+			for (int_t ly = 0; ly < kSlabSide; ++ly)
+			{
+				const std::uint8_t id = column[ly];
+				if (slab.opaque[id])
+					opaqueRow[ly][lz] |= 1u << lx;
+				if (insideXZ && ly >= 1 && ly <= 16 && slab.greedy[id])
+					greedyRow[ly - 1][lz - 1] = static_cast<std::uint16_t>(greedyRow[ly - 1][lz - 1] | (1u << (lx - 1)));
+			}
+		}
+	}
+	for (int_t y = 0; y < 16; ++y)
+	{
+		for (int_t z = 0; z < 16; ++z)
+		{
+			const std::uint32_t cubes = greedyRow[y][z];
+			// opaqueRow bit lx is cell x = lx - 1: >> 1 aligns the same x,
+			// no shift reads x - 1, >> 2 reads x + 1.
+			slab.exposed[0][y][z] = static_cast<std::uint16_t>(cubes & ~(opaqueRow[y][z + 1] >> 1));
+			slab.exposed[1][y][z] = static_cast<std::uint16_t>(cubes & ~(opaqueRow[y + 2][z + 1] >> 1));
+			slab.exposed[2][y][z] = static_cast<std::uint16_t>(cubes & ~(opaqueRow[y + 1][z] >> 1));
+			slab.exposed[3][y][z] = static_cast<std::uint16_t>(cubes & ~(opaqueRow[y + 1][z + 2] >> 1));
+		}
+	}
+	for (int_t x = 0; x < 16; ++x)
+		for (int_t y = 0; y < 16; ++y)
+			slab.exposed[4][x][y] = slab.exposed[5][x][y] = 0;
+	for (int_t y = 0; y < 16; ++y)
+	{
+		for (int_t z = 0; z < 16; ++z)
+		{
+			const std::uint32_t cubes = greedyRow[y][z];
+			const std::uint32_t towardMinusX = cubes & ~opaqueRow[y + 1][z + 1];
+			const std::uint32_t towardPlusX = cubes & ~(opaqueRow[y + 1][z + 1] >> 2);
+			for (int_t x = 0; x < 16; ++x)
+			{
+				if (towardMinusX & (1u << x))
+					slab.exposed[4][x][y] = static_cast<std::uint16_t>(slab.exposed[4][x][y] | (1u << z));
+				if (towardPlusX & (1u << x))
+					slab.exposed[5][x][y] = static_cast<std::uint16_t>(slab.exposed[5][x][y] | (1u << z));
+			}
+		}
 	}
 	slab.valid = true;
 }
@@ -556,8 +627,35 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	                         (DSI_GREEDY_MAX_MERGE_TILED > 16 ? 16 : DSI_GREEDY_MAX_MERGE_TILED);
 	const int atlasTextureId = DSI_GREEDY_TILED_TEXTURES ? ConnectedTextures::peekTerrainTextureId() : 0;
 
+	// Local (section-relative) origin of this call's u/v/slice ranges, to read
+	// the slab's exposed-face rows.
+	const int_t sliceBase = face <= 1 ? y0 - sectionY : (face <= 3 ? z0 - sectionZ : x0 - sectionX);
+	const int_t uBase = face <= 3 ? x0 - sectionX : z0 - sectionZ;
+	const int_t vBase = face <= 1 ? z0 - sectionZ : y0 - sectionY;
+	const std::uint32_t uWindow = (uCount >= 16 ? 0xFFFFu : ((1u << uCount) - 1u)) << uBase;
+
 	for (int_t slice = 0; slice < sliceCount; ++slice)
 	{
+		const int_t localSlice = sliceBase + slice;
+		std::uint16_t rows[16];
+		std::uint32_t anyRow = 0;
+		for (int_t v = 0; v < vCount; ++v)
+		{
+			const int_t localV = vBase + v;
+			std::uint32_t bits;
+			if (face <= 1)
+				bits = slab.exposed[face][localSlice][localV];
+			else if (face <= 3)
+				bits = slab.exposed[face][localV][localSlice];
+			else
+				bits = slab.exposed[face][localSlice][localV];
+			bits &= uWindow;
+			rows[v] = static_cast<std::uint16_t>(bits >> uBase);
+			anyRow |= bits;
+		}
+		if (anyRow == 0)
+			continue; // nothing in this slice can make a face
+
 		for (int_t index = 0; index < 16 * 16; ++index)
 		{
 			mask[index].valid = false;
@@ -566,8 +664,11 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 
 		for (int_t v = 0; v < vCount; ++v)
 		{
-			for (int_t u = 0; u < uCount; ++u)
+			std::uint32_t bits = rows[v];
+			while (bits != 0)
 			{
+				const int_t u = __builtin_ctz(bits);
+				bits &= bits - 1u;
 				int_t x, y, z;
 				faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
 				mask[v * 16 + u] = makeFaceKey(cc, slab, face, x, y, z);

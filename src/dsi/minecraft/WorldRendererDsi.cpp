@@ -89,6 +89,7 @@
 #include "platform/RenderAPI.h"
 #include "platform/PlatformTuning.h"
 #include "platform/PlatformCompat.h"
+#include "platform/Log.h"
 #include "net/minecraft/src/World.h"
 #include "net/minecraft/src/ConnectedTextures.h"
 #include "net/minecraft/src/Block.h"
@@ -323,12 +324,45 @@ unsigned long dsiGetStackLowWater()
 	return g_dsiStackLowWater;
 }
 
+// Section build profile: where a section's build time goes, one line per 32
+// published sections -- the greedy face passes, the per-block loop (plants,
+// water, non-cube blocks), and the rest of the steps (capture, compile, the
+// v16/t16 repack, publish). Log e05ef249 puts the build phase at ~3.2 ms a
+// frame for ~1236 sections over the session, tens of ms per section, with no
+// breakdown to optimise against.
+namespace
+{
+struct DsiMeshBuildProfile
+{
+	std::uint64_t greedyUs = 0;
+	std::uint64_t blocksUs = 0;
+	std::uint64_t totalUs = 0;
+	std::uint32_t steps = 0;
+	std::uint32_t published = 0;
+	std::uint32_t greedyFacesBefore = 0;
+};
+DsiMeshBuildProfile g_dsiMeshBuildProfile;
+}
+
 void WorldRenderer::updateRenderer()
 {
 	if (!needsUpdate)
 		return;
 
-	dsiBuildRendererStep(PLATFORM_CHUNK_BUILD_BLOCKS_PER_STEP);
+	const std::uint64_t startUs = PlatformCompat::getMonotonicMicros();
+	const bool published = dsiBuildRendererStep(PLATFORM_CHUNK_BUILD_BLOCKS_PER_STEP);
+	DsiMeshBuildProfile &profile = g_dsiMeshBuildProfile;
+	profile.totalUs += PlatformCompat::getMonotonicMicros() - startUs;
+	++profile.steps;
+	if (published && ++profile.published >= 32)
+	{
+		const std::uint64_t otherUs = profile.totalUs > profile.greedyUs + profile.blocksUs
+			? profile.totalUs - profile.greedyUs - profile.blocksUs : 0;
+		MC_LOG_INFO("dsi", "section builds (32): %lluus per section -- greedy=%llu blocks=%llu other=%llu us, %u steps\n",
+			(unsigned long long)(profile.totalUs / 32u), (unsigned long long)(profile.greedyUs / 32u),
+			(unsigned long long)(profile.blocksUs / 32u), (unsigned long long)(otherUs / 32u), (unsigned)profile.steps);
+		profile = DsiMeshBuildProfile{};
+	}
 }
 
 void WorldRenderer::dsiResetBuildState()
@@ -581,6 +615,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		tessellator->dsiTerrainFastEmit = true;
 
 		bool stepDrew = false;
+		const std::uint64_t dsiPhaseStartUs = PlatformCompat::getMonotonicMicros();
+		bool dsiPhaseGreedy = false;
 #if PLATFORM_ENABLE_GREEDY_MESH
 		// Greedy pass: a bounded run of independent planes from one face
 		// direction per build step, not all six directions at once -- mirrors
@@ -732,6 +768,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			// gives the scheduler, so the existing 6ms/10-update caps apply
 			// to greedy calls too.
 			processed += dsiGreedyBatchesThisCall;
+			dsiPhaseGreedy = true;
 		}
 		else
 #endif
@@ -922,6 +959,13 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			}
 		}
 
+		{
+			const std::uint64_t dsiPhaseUs = PlatformCompat::getMonotonicMicros() - dsiPhaseStartUs;
+			if (dsiPhaseGreedy)
+				g_dsiMeshBuildProfile.greedyUs += dsiPhaseUs;
+			else
+				g_dsiMeshBuildProfile.blocksUs += dsiPhaseUs;
+		}
 		tessellator->captureTextureGroups(dsiBuildExtraTextureMeshes[dsiBuildPass], true);
 		dsiBuildDrew[dsiBuildPass] = dsiBuildDrew[dsiBuildPass] || stepDrew;
 		// RenderBlocks is reconstructed fresh every call to this function (see
