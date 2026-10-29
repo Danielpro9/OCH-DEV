@@ -137,7 +137,7 @@ bool Block::tickOnLoad[Block::BLOCK_REGISTRY_SIZE] = {false};
 // on top of the usual per-face render/culling checks -- 256 bytes each,
 // small enough to both fit in DTCM alongside MathHelper::SIN_TABLE.
 PLATFORM_FAST_RODATA bool Block::opaqueCubeLookup[Block::BLOCK_REGISTRY_SIZE] = {false};
-#if PLATFORM_DSI
+#ifdef DSI_PLATFORM
 namespace
 {
 // Reference copies for Block::repairOpaqueLookups(), deliberately outside DTCM
@@ -1036,7 +1036,7 @@ void Block::initialize()
 		}
 	}
 
-#if PLATFORM_DSI
+#ifdef DSI_PLATFORM
 	std::memcpy(s_opaqueCubeLookupReference, opaqueCubeLookup, sizeof(opaqueCubeLookup));
 	std::memcpy(s_staticOpaqueLookupReference, staticOpaqueCubeLookupSafe, sizeof(staticOpaqueCubeLookupSafe));
 #endif
