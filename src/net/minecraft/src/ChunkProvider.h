@@ -82,6 +82,10 @@ public:
 	std::vector<SpawnListEntry> *getPossibleCreatures(const EnumCreatureType &type, int_t x, int_t y, int_t z) override;
 	ChunkPosition *findClosestStructure(World *world, const jstring &name, int_t x, int_t y, int_t z) override;
 	int_t   getLoadedChunkCount() const override { return (int_t)chunkMap.size(); }
+#if PLATFORM_DSI
+	// Container sizes for the memtrend log line (heap-growth diagnosis).
+	void    formatMemDiag(char *out, std::size_t size) const;
+#endif
 	std::uint32_t getChunkTopologyVersion() const override { return chunkTopologyVersion; }
 	bool isChunkPopulationPending(int_t i, int_t j) const override;
 	std::vector<Chunk *> getLoadedChunksSnapshot() const override { return chunkList; }
@@ -201,6 +205,14 @@ private:
 	Chunk                                *lastChunk;
 	int_t                                 lastChunkX;
 	int_t                                 lastChunkZ;
+	// canChunkExist() depends on the player's chunk and the radii only (the
+	// other terms are constant per world, entity retention is off on the DSi),
+	// so a lookup of the same chunk as last time can skip it while neither has
+	// changed: windowEpoch counts those changes, lastChunkWindowEpoch is the
+	// epoch under which lastChunk passed the check (0 = not checked).
+	std::uint32_t                         windowEpoch = 1;
+	std::uint32_t                         lastChunkWindowEpoch = 0;
+	std::uint32_t chunkWindowCheckedEpoch() const;
 	// Sixteen-entry direct-mapped front for chunkMap: the one-entry cache above
 	// misses whenever a loop reads across a chunk seam (a mesh build's 3x3
 	// neighbourhood, lighting, an entity near a border), and each miss is a

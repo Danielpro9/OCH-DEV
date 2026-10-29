@@ -297,6 +297,12 @@ protected:
 	Random rand;
 public:
 	int_t ticksExisted;
+#if PLATFORM_DSI
+	// handleLavaMovement() answer for the box it was last asked about.
+	int_t lavaMemoTick = -1;
+	bool lavaMemoResult = false;
+	double lavaMemoBox[6] = {};
+#endif
 	int_t fireResistance;
 	int_t fire;
 protected:

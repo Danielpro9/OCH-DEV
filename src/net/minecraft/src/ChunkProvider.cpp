@@ -202,6 +202,15 @@ void ChunkProvider::markChunkTopologyChanged()
 		++chunkTopologyVersion;
 }
 
+std::uint32_t ChunkProvider::chunkWindowCheckedEpoch() const
+{
+#if PLATFORM_BOUNDED_WORLD && !PLATFORM_ENTITY_CHUNK_RETENTION
+	return (worldObj != nullptr && !worldObj->findingSpawnPoint) ? windowEpoch : 0u;
+#else
+	return 0u;
+#endif
+}
+
 Chunk *ChunkProvider::frontLookup(int_t i, int_t j)
 {
 	if (frontCacheVersion != chunkTopologyVersion)
@@ -251,6 +260,8 @@ void ChunkProvider::setCurrentChunkOver(int_t i, int_t j)
 		generationCenterInitialized = true;
 	}
 #endif
+	if (curChunkX != i || curChunkZ != j)
+		++windowEpoch;
 	curChunkX = i;
 	curChunkZ = j;
 
@@ -303,13 +314,16 @@ void ChunkProvider::setChunkLoadRadius(int_t radius)
 		ChunkMemoryPolicy::retentionPolicy(saveHandler != nullptr && saveHandler->isReadOnly());
 	chunkLoadRadius = policy.loadRadius;
 	chunkUnloadRadius = policy.unloadRadius;
+	++windowEpoch;
 #elif PLATFORM_PC_LEGACY
 	(void)radius;
 	chunkLoadRadius = PLATFORM_CHUNK_CACHE_RADIUS;
 	chunkUnloadRadius = PLATFORM_CHUNK_UNLOAD_RADIUS;
+	++windowEpoch;
 #else
 	chunkLoadRadius = clampInt(radius, 2, 15);
 	chunkUnloadRadius = clampInt(chunkLoadRadius + CACHE_RADIUS_MARGIN, chunkLoadRadius, 15);
+	++windowEpoch;
 #endif
 }
 
@@ -426,6 +440,7 @@ Chunk *ChunkProvider::getChunkIfExists(int_t i, int_t j)
 	if (chunk != nullptr && chunk != blankChunk)
 	{
 		lastChunk = chunk;
+		lastChunkWindowEpoch = chunkWindowCheckedEpoch();
 		lastChunkX = i;
 		lastChunkZ = j;
 	}
@@ -1145,6 +1160,12 @@ bool ChunkProvider::isChunkGenerationPending(int_t i, int_t j) const
 
 Chunk *ChunkProvider::provideChunk(int_t i, int_t j)
 {
+#if PLATFORM_BOUNDED_WORLD && !PLATFORM_ENTITY_CHUNK_RETENTION
+	// Same chunk as last time and nothing canChunkExist() reads has changed since
+	// it passed: skip the check (this runs for every block read an entity makes).
+	if (lastChunk != nullptr && i == lastChunkX && j == lastChunkZ && lastChunkWindowEpoch == windowEpoch)
+		return lastChunk;
+#endif
 #if PLATFORM_BOUNDED_WORLD
 	if (worldObj != nullptr && !worldObj->findingSpawnPoint && !canChunkExist(i, j))
 		return blankChunk;
@@ -1164,6 +1185,7 @@ Chunk *ChunkProvider::provideChunk(int_t i, int_t j)
 		if (front != blankChunk)
 		{
 			lastChunk  = front;
+			lastChunkWindowEpoch = chunkWindowCheckedEpoch();
 			lastChunkX = i;
 			lastChunkZ = j;
 		}
@@ -1282,6 +1304,7 @@ Chunk *ChunkProvider::provideChunk(int_t i, int_t j)
 	if (it->second != nullptr && it->second != blankChunk)
 	{
 		lastChunk  = it->second;
+		lastChunkWindowEpoch = chunkWindowCheckedEpoch();
 		lastChunkX = i;
 		lastChunkZ = j;
 	}
@@ -1390,6 +1413,7 @@ void ChunkProvider::unloadChunk(std::uint64_t key, Chunk *chunk)
 		// cancels the now-unnecessary deferred save by construction (the
 		// reclaimed chunk simply unloads and re-queues normally, next time,
 		// if it is still dirty then).
+		chunk->pendingSaveQueuedTick = currentWorldTime();
 		pendingSaveQueue.push_back(chunk);
 		// Absolute cap, not expected to matter in practice (see
 		// drainPendingSaves()'s own per-tick rate vs. how rarely a dirty
@@ -1444,6 +1468,14 @@ void ChunkProvider::unloadChunk(std::uint64_t key, Chunk *chunk)
 }
 
 #if PLATFORM_DSI
+void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
+{
+	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u",
+		(unsigned)chunkMap.size(), (unsigned)chunkList.size(), (unsigned)pendingSaveQueue.size(),
+		(unsigned)loadQueue.size(), (unsigned)populateQueue.size(), (unsigned)generationQueue.size(),
+		(unsigned)droppedChunksSet.size());
+}
+
 // Writes out at most `budget` queued chunks (same 1/tick this platform
 // already ran unload-saves at before they were deferred -- see
 // PLATFORM_MAX_CHUNK_UNLOADS_PER_TICK -- so this does not raise the SD
@@ -1493,6 +1525,16 @@ void ChunkProvider::drainPendingSaves(int_t budget)
 		if (pendingSaveQueue.empty())
 			return;
 		Chunk *chunk = pendingSaveQueue.front();
+		// A chunk that has just left the loaded set is often wanted again within
+		// a second or two (the edge of the loaded area while exploring, villagers
+		// walking across a chunk border), and beginSlicedSave() builds the whole
+		// NBT tree in one piece -- ~24 ms for a village chunk -- only for
+		// reclaimPendingSave() to throw the work away. Give a short queue a couple
+		// of seconds before starting; a long one drains at once.
+		constexpr long_t kSaveStartDelayTicks = 40;
+		if (pendingSaveQueue.size() <= 4 &&
+			JavaArithmetic::longSub(currentWorldTime(), chunk->pendingSaveQueuedTick) < kSaveStartDelayTicks)
+			return;
 		pendingSaveQueue.pop_front();
 		if (!mcLoader->beginSlicedSave(worldObj, chunk))
 		{
@@ -1714,6 +1756,11 @@ Chunk *ChunkProvider::reclaimPendingSave(std::uint64_t key)
 			if (chunkKey(active->xPosition, active->zPosition) == key)
 			{
 				mcLoader->cancelSlicedSave();
+				// Wanted again right after being unloaded: count it as used now, or
+				// the unload pass (same chunk, still outside the radius, last access
+				// long ago) sends it straight back to the queue and the save starts
+				// over -- a 53 KB village chunk re-serialised every few ticks.
+				active->lastAccessTick = currentWorldTime();
 				chunkMap[key] = active;
 				chunkList.push_back(active);
 				markChunkTopologyChanged();
@@ -1727,6 +1774,7 @@ Chunk *ChunkProvider::reclaimPendingSave(std::uint64_t key)
 		if (chunk == nullptr || chunkKey(chunk->xPosition, chunk->zPosition) != key)
 			continue;
 		pendingSaveQueue.erase(it);
+		chunk->lastAccessTick = currentWorldTime();
 		chunkMap[key] = chunk;
 		chunkList.push_back(chunk);
 		markChunkTopologyChanged();

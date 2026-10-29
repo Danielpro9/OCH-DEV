@@ -83,6 +83,9 @@ Chunk::Chunk(World *world, int_t i, int_t j)
 	std::fill(heightMap, heightMap + 256, 0);
 	std::fill(populationSkylightDirty, populationSkylightDirty + 8, 0u);
 	std::fill(blockSectionRevision, blockSectionRevision + SECTION_COUNT, 0u);
+#if PLATFORM_DSI
+	std::fill(entityValidEpoch, entityValidEpoch + SECTION_COUNT, 0xffffffffu);
+#endif
 #if PLATFORM_ENTITY_QUERY_CACHE
 	std::fill(entitySectionRevision, entitySectionRevision + SECTION_COUNT, 0u);
 	std::fill(entityQueryCaches, entityQueryCaches + SECTION_COUNT, nullptr);
@@ -1333,6 +1336,9 @@ void Chunk::addEntity(Entity *entity)
 	entity->chunkCoordY = section;
 	entity->chunkCoordZ = zPosition;
 	entities[section].push_back(entity);
+#if PLATFORM_DSI
+	entityValidEpoch[section] = 0xffffffffu;
+#endif
 #if PLATFORM_ENTITY_QUERY_CACHE
 	++entitySectionRevision[section];
 #endif
@@ -1575,7 +1581,7 @@ bool Chunk::isRuntimeSaveRequired() const
 
 void Chunk::getEntitiesWithinAABBForEntity(Entity *entity, AxisAlignedBB *axisalignedbb, std::vector<Entity *> &list)
 {
-	if (axisalignedbb == nullptr)
+	if (axisalignedbb == nullptr || !hasAnyEntity())
 		return;
 	int_t minSection = MathHelper::floor_double((axisalignedbb->minY - 2.0) / 16.0);
 	int_t maxSection = MathHelper::floor_double((axisalignedbb->maxY + 2.0) / 16.0);
@@ -1586,6 +1592,12 @@ void Chunk::getEntitiesWithinAABBForEntity(Entity *entity, AxisAlignedBB *axisal
 	for (int_t section = minSection; section <= maxSection; ++section)
 	{
 		auto &sectionEntities = entities[section];
+#if PLATFORM_DSI
+		const std::uint32_t worldEpoch = worldObj != nullptr ? worldObj->getLoadedEntityEpoch() : 0xffffffffu;
+		const bool bucketTrusted = entityValidEpoch[section] == worldEpoch;
+#else
+		const bool bucketTrusted = false;
+#endif
 		for (auto it = sectionEntities.begin(); it != sectionEntities.end();)
 		{
 			Entity *candidate = *it;
@@ -1593,7 +1605,7 @@ void Chunk::getEntitiesWithinAABBForEntity(Entity *entity, AxisAlignedBB *axisal
 			// Chunk buckets are non-owning. If World no longer tracks this raw
 			// address, dereferencing it can be a use-after-free during collision
 			// queries. Purge the stale index entry before touching candidate.
-			if (candidate == nullptr || worldObj == nullptr || !worldObj->isLoadedEntityPointer(candidate))
+			if (candidate == nullptr || worldObj == nullptr || (!bucketTrusted && !worldObj->isLoadedEntityPointer(candidate)))
 			{
 				if (candidate != nullptr)
 				{
@@ -1623,12 +1635,15 @@ void Chunk::getEntitiesWithinAABBForEntity(Entity *entity, AxisAlignedBB *axisal
 				}
 			}
 		}
+#if PLATFORM_DSI
+		entityValidEpoch[section] = worldEpoch;
+#endif
 	}
 }
 
 void Chunk::getEntitiesOfTypeWithinAAAB(const std::type_info &type, AxisAlignedBB *axisalignedbb, std::vector<Entity *> &list)
 {
-	if (axisalignedbb == nullptr)
+	if (axisalignedbb == nullptr || !hasAnyEntity())
 		return;
 	int_t minSection = clampSectionIndex(MathHelper::floor_double((axisalignedbb->minY - 2.0) / 16.0));
 	int_t maxSection = clampSectionIndex(MathHelper::floor_double((axisalignedbb->maxY + 2.0) / 16.0));
@@ -1691,10 +1706,16 @@ void Chunk::getEntitiesOfTypeWithinAAAB(const std::type_info &type, AxisAlignedB
 				list.push_back(candidate);
 		}
 #else
+#if PLATFORM_DSI
+		const std::uint32_t worldEpoch = worldObj != nullptr ? worldObj->getLoadedEntityEpoch() : 0xffffffffu;
+		const bool bucketTrusted = entityValidEpoch[section] == worldEpoch;
+#else
+		const bool bucketTrusted = false;
+#endif
 		for (auto it = sectionEntities.begin(); it != sectionEntities.end();)
 		{
 			Entity *candidate = *it;
-			if (candidate == nullptr || worldObj == nullptr || !worldObj->isLoadedEntityPointer(candidate))
+			if (candidate == nullptr || worldObj == nullptr || (!bucketTrusted && !worldObj->isLoadedEntityPointer(candidate)))
 			{
 				if (candidate != nullptr)
 				{
@@ -1713,6 +1734,9 @@ void Chunk::getEntitiesOfTypeWithinAAAB(const std::type_info &type, AxisAlignedB
 				list.push_back(candidate);
 			}
 		}
+#if PLATFORM_DSI
+		entityValidEpoch[section] = worldEpoch;
+#endif
 #endif
 	}
 }

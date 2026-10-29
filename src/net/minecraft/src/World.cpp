@@ -284,6 +284,9 @@ World::World(ISaveHandler* saveHandler, const jstring& name, WorldProvider* worl
     scheduledUpdatesAreImmediate = false;
     lightingToUpdate.clear();
     loadedEntityList.clear();
+#if PLATFORM_DSI
+    ++loadedEntityEpoch;
+#endif
     entityCountsDirty = true;
     unloadedEntityList.clear();
     scheduledTickTreeSet.clear();
@@ -328,6 +331,9 @@ World::World(World* world, WorldProvider* worldProvider)
     scheduledUpdatesAreImmediate = false;
     lightingToUpdate.clear();
     loadedEntityList.clear();
+#if PLATFORM_DSI
+    ++loadedEntityEpoch;
+#endif
     entityCountsDirty = true;
     unloadedEntityList.clear();
     scheduledTickTreeSet.clear();
@@ -391,6 +397,9 @@ World::World(ISaveHandler* saveHandler, const jstring& name, WorldSettings* sett
     scheduledUpdatesAreImmediate = false;
     lightingToUpdate.clear();
     loadedEntityList.clear();
+#if PLATFORM_DSI
+    ++loadedEntityEpoch;
+#endif
     entityCountsDirty = true;
     unloadedEntityList.clear();
     scheduledTickTreeSet.clear();
@@ -480,6 +489,9 @@ World::World(ISaveHandler* saveHandler, const jstring& name, long_t seed, WorldP
     scheduledUpdatesAreImmediate = false;
     lightingToUpdate.clear();
     loadedEntityList.clear();
+#if PLATFORM_DSI
+    ++loadedEntityEpoch;
+#endif
     entityCountsDirty = true;
     unloadedEntityList.clear();
     scheduledTickTreeSet.clear();
@@ -3248,6 +3260,9 @@ void World::trackLoadedEntityPointer(Entity *entity)
 #elif PLATFORM_PS2
     if (entity != nullptr && !loadedEntityPointerIndexOverflow && !loadedEntityPointerIndex.insert(entity))
         loadedEntityPointerIndexOverflow = true;
+#elif PLATFORM_DSI
+    (void)entity;
+    ++loadedEntityEpoch;
 #else
     (void)entity;
 #endif
@@ -3261,6 +3276,9 @@ void World::untrackLoadedEntityPointer(Entity *entity)
 #elif PLATFORM_PS2
     if (entity != nullptr && !loadedEntityPointerIndexOverflow)
         loadedEntityPointerIndex.erase(entity);
+#elif PLATFORM_DSI
+    (void)entity;
+    ++loadedEntityEpoch;
 #else
     (void)entity;
 #endif
@@ -3308,6 +3326,17 @@ bool World::isLoadedEntityPointer(const Entity *entity) const
             return std::find(loadedEntityList.begin(), loadedEntityList.end(), entity) != loadedEntityList.end();
     }
     return loadedEntityPointerIndex.contains(entity);
+#elif PLATFORM_DSI
+    const std::size_t count = loadedEntityList.size();
+    if (count <= 8)
+        return std::find(loadedEntityList.begin(), loadedEntityList.end(), entity) != loadedEntityList.end();
+    if (loadedEntitySortedEpoch != loadedEntityEpoch || loadedEntitySorted.size() != count)
+    {
+        loadedEntitySorted.assign(loadedEntityList.begin(), loadedEntityList.end());
+        std::sort(loadedEntitySorted.begin(), loadedEntitySorted.end());
+        loadedEntitySortedEpoch = loadedEntityEpoch;
+    }
+    return std::binary_search(loadedEntitySorted.begin(), loadedEntitySorted.end(), entity);
 #else
     return std::find(loadedEntityList.begin(), loadedEntityList.end(), entity) != loadedEntityList.end();
 #endif
@@ -3395,6 +3424,9 @@ void World::updateEntities()
                     return unloadedSet.find(entity) != unloadedSet.end();
                 }),
             loadedEntityList.end());
+#endif
+#if PLATFORM_DSI
+        ++loadedEntityEpoch;
 #endif
         entityCountsDirty = true;
     }
@@ -3881,7 +3913,11 @@ bool World::handleMaterialAcceleration(AxisAlignedBB* aabb, Material* material, 
     int maxY = MathHelper::floor_double(aabb->maxY + 1.0);
     int minZ = MathHelper::floor_double(aabb->minZ);
     int maxZ = MathHelper::floor_double(aabb->maxZ + 1.0);
-    
+    return handleMaterialAccelerationBlocks(minX, minY, minZ, maxX, maxY, maxZ, material, entity);
+}
+
+bool World::handleMaterialAccelerationBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Material* material, Entity* entity)
+{
     if (!checkChunksExist(minX, minY, minZ, maxX, maxY, maxZ))
     {
         return false;
@@ -3942,7 +3978,11 @@ bool World::isMaterialInBB(AxisAlignedBB* aabb, Material* material)
     int maxY = MathHelper::floor_double(aabb->maxY + 1.0);
     int minZ = MathHelper::floor_double(aabb->minZ);
     int maxZ = MathHelper::floor_double(aabb->maxZ + 1.0);
-    
+    return isMaterialInBlocks(minX, minY, minZ, maxX, maxY, maxZ, material);
+}
+
+bool World::isMaterialInBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Material* material)
+{
     for (int x = minX; x < maxX; x++)
     {
         for (int y = minY; y < maxY; y++)
@@ -4118,6 +4158,17 @@ std::string World::getChunkProviderStats()
 {
     return chunkProvider->makeString();
 }
+
+#if PLATFORM_DSI
+void World::formatMemDiag(char *out, std::size_t size) const
+{
+    char providerDiag[128] = "";
+    if (const ChunkProvider *provider = dynamic_cast<const ChunkProvider *>(chunkProvider))
+        provider->formatMemDiag(providerDiag, sizeof(providerDiag));
+    std::snprintf(out, size, "%s lighting=%u scheduledTicks=%u loadedEntities=%u", providerDiag,
+        (unsigned)lightingToUpdate.size(), (unsigned)scheduledTickSet.size(), (unsigned)loadedEntityList.size());
+}
+#endif
 
 int_t World::getLoadedChunkCount() const
 {

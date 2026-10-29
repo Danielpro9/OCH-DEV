@@ -1,9 +1,16 @@
 #include "VillageCollection.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
 #include <limits>
 
 #include "Block.h"
+#include "Chunk.h"
+#include "ExtendedBlockStorage.h"
+#include "WorldHeight.h"
 #include "BlockDoor.h"
 #include "Entity.h"
 #include "Village.h"
@@ -121,18 +128,80 @@ void VillageCollection::addUnassignedWoodenDoorsAroundToNewDoorsList(const Chunk
 	const int_t maxY = JavaArithmetic::intAdd(position.y, 4);
 	const int_t minZ = JavaArithmetic::intSub(position.z, 16);
 	const int_t maxZ = JavaArithmetic::intAdd(position.z, 16);
-	for (int_t x = minX; x < maxX; ++x)
-		for (int_t y = minY; y < maxY; ++y)
-			for (int_t z = minZ; z < maxZ; ++z)
+	// One 32x8x32 volume per call, every tick a village has queued positions.
+	// Door blocks are rare, so find them by scanning the section id bytes a word
+	// at a time and then visit the hits in the original x, y, z order.
+	if (worldObj == nullptr || Block::doorWood == nullptr)
+		return;
+	const int_t doorId = Block::doorWood->blockID;
+	struct DoorHit
+	{
+		int_t x, y, z;
+	};
+	std::vector<DoorHit> hits;
+	for (int_t chunkX = minX >> 4; chunkX <= ((maxX - 1) >> 4); ++chunkX)
+	{
+		for (int_t chunkZ = minZ >> 4; chunkZ <= ((maxZ - 1) >> 4); ++chunkZ)
+		{
+			Chunk *chunk = worldObj->getChunkFromChunkCoords(chunkX, chunkZ);
+			if (chunk == nullptr)
+				continue;
+			const int_t baseX = chunkX << 4;
+			const int_t baseZ = chunkZ << 4;
+			for (int_t y = std::max(minY, 0); y < maxY && y < WorldHeight::HEIGHT; ++y)
 			{
-				if (!isWoodenDoorAt(x, y, z))
+				const ExtendedBlockStorage *section = chunk->getBlockStorage(y >> 4);
+				if (section == nullptr)
 					continue;
-				VillageDoorInfo *door = getVillageDoorAt(x, y, z);
-				if (door == nullptr)
-					addDoorToNewListIfAppropriate(x, y, z);
-				else
-					door->lastActivityTimestamp = tickCounter;
+				const byte_t *ids = section->plainBlockIds();
+				if (ids == nullptr)
+				{
+					// Ids above 255 in this section: use the generic reader.
+					for (int_t z = std::max(minZ, baseZ); z < maxZ && z < baseZ + 16; ++z)
+						for (int_t x = std::max(minX, baseX); x < maxX && x < baseX + 16; ++x)
+							if (section->getExtBlockID(x & 15, y & 15, z & 15) == doorId)
+								hits.push_back({x, y, z});
+					continue;
+				}
+				for (int_t z = std::max(minZ, baseZ); z < maxZ && z < baseZ + 16; ++z)
+				{
+					const byte_t *row = ids + (((y & 15) << 8) | ((z & 15) << 4));
+					std::uint32_t words[4];
+					std::memcpy(words, row, 16);
+					const std::uint32_t pattern = 0x01010101u * static_cast<std::uint32_t>(doorId & 0xff);
+					bool any = false;
+					for (int_t w = 0; w < 4; ++w)
+					{
+						const std::uint32_t v = words[w] ^ pattern;
+						any |= ((v - 0x01010101u) & ~v & 0x80808080u) != 0;
+					}
+					if (!any)
+						continue;
+					for (int_t x = std::max(minX, baseX); x < maxX && x < baseX + 16; ++x)
+						if (row[x & 15] == doorId)
+							hits.push_back({x, y, z});
+				}
 			}
+		}
+	}
+	std::sort(hits.begin(), hits.end(), [](const DoorHit &a, const DoorHit &b) {
+		if (a.x != b.x)
+			return a.x < b.x;
+		if (a.y != b.y)
+			return a.y < b.y;
+		return a.z < b.z;
+	});
+	for (const DoorHit &hit : hits)
+	{
+		const int_t x = hit.x;
+		const int_t y = hit.y;
+		const int_t z = hit.z;
+		VillageDoorInfo *door = getVillageDoorAt(x, y, z);
+		if (door == nullptr)
+			addDoorToNewListIfAppropriate(x, y, z);
+		else
+			door->lastActivityTimestamp = tickCounter;
+	}
 }
 
 VillageDoorInfo *VillageCollection::getVillageDoorAt(int_t x, int_t y, int_t z) const

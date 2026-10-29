@@ -158,6 +158,21 @@ public:
 	std::unordered_map<ChunkPosition, TileEntity *, ChunkPositionHash, ChunkPositionEqual> chunkTileEntityMap;
 	JavaHashSet<ChunkPosition, ChunkPositionHash, ChunkPositionEqual> chunkTileEntityOrder;
 	std::vector<Entity *> entities[SECTION_COUNT];
+	// Entity queries visit every chunk around the query box; most hold nothing.
+	bool hasAnyEntity() const
+	{
+		for (int_t i = 0; i < SECTION_COUNT; ++i)
+			if (!entities[i].empty())
+				return true;
+		return false;
+	}
+#if PLATFORM_DSI
+	// World::loadedEntityEpoch at which every pointer in entities[section] was
+	// last confirmed to be in the loaded list; ~0u when unverified (addEntity()).
+	// Buckets only gain entries through addEntity(), so while the epoch is
+	// unchanged the per-candidate isLoadedEntityPointer() check can be skipped.
+	std::uint32_t entityValidEpoch[SECTION_COUNT];
+#endif
 #if PLATFORM_ENTITY_QUERY_CACHE
 	std::uint32_t entitySectionRevision[SECTION_COUNT];
 	PlatformEntityQueryCache<Entity> *entityQueryCaches[SECTION_COUNT];
@@ -176,6 +191,8 @@ public:
 	bool hasEntities;
 	long_t lastSaveTime;
 	long_t lastAccessTick;
+	// World time at which the chunk entered ChunkProvider's pending-save queue.
+	long_t pendingSaveQueuedTick = 0;
 	std::uint32_t blockSectionRevision[SECTION_COUNT];
 
 private:

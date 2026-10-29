@@ -2126,6 +2126,14 @@ void Minecraft::runTick()
                     dsiGetTotalRendererRebuilds(),
                     dsiGetTotalBuildRestarts(),
                     dsiGetStackLowWater(), dsiGetStackLowSite());
+                if (s_dsiMemtrendCount % 10 == 1)
+                {
+                    // Container sizes that could grow without bound, so a log
+                    // that shows inUse climbing says which of them climbs too.
+                    char diag[192];
+                    theWorld->formatMemDiag(diag, sizeof(diag));
+                    MC_LOG_INFO("dsi", "memdiag %s\n", diag);
+                }
 
                 // ClientPlatformPolicy_DSI.cpp's releaseWorldExitAssets() already
                 // proved /mob/*.png (~40 distinct skins vanilla can load across a

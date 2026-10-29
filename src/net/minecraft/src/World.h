@@ -304,6 +304,9 @@ public:
 	// before every `delete entity`. No-op in base World.
 	virtual void onEntityRemoved(Entity *entity);
 	bool isLoadedEntityPointer(const Entity *entity) const;
+#if PLATFORM_DSI
+	std::uint32_t getLoadedEntityEpoch() const { return loadedEntityEpoch; }
+#endif
 	bool isLoadedTileEntityPointer(const TileEntity *tileEntity) const;
 	void detachEntityForWorldChange(Entity *entity);
 	void addWorldAccess(IWorldAccess *iworldaccess);
@@ -347,6 +350,9 @@ public:
 	bool isBoundingBoxBurning(AxisAlignedBB *axisalignedbb);
 	bool handleMaterialAcceleration(AxisAlignedBB *axisalignedbb, Material *material, Entity *entity);
 	bool isMaterialInBB(AxisAlignedBB *axisalignedbb, Material *material);
+	// Same tests with the block bounds already floored (maxX/Y/Z exclusive).
+	bool handleMaterialAccelerationBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Material *material, Entity *entity);
+	bool isMaterialInBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Material *material);
 	bool isAABBInMaterial(AxisAlignedBB *axisalignedbb, Material *material);
 	Explosion *createExplosion(Entity *entity, double d, double d1, double d2, float f);
 	Explosion *newExplosion(Entity *entity, double d, double d1, double d2, float f, bool flag);
@@ -513,6 +519,14 @@ private:
 #elif PLATFORM_PS2
 	mutable Ps2EntityPointerIndex loadedEntityPointerIndex;
 	mutable bool loadedEntityPointerIndexOverflow = false;
+#elif PLATFORM_DSI
+	// Sorted copy of loadedEntityList rebuilt lazily after the list changes
+	// (epoch bumped by track/untrack and the clear/bulk-erase sites), so the
+	// hundreds of per-tick collision/AI queries validating bucket pointers do
+	// a binary search instead of an O(n) scan each.
+	mutable std::vector<const Entity *> loadedEntitySorted;
+	mutable std::uint32_t loadedEntitySortedEpoch = 0xffffffffu;
+	std::uint32_t loadedEntityEpoch = 0;
 #endif
 	std::vector<Entity *> unloadedEntityList;
 	std::set<NextTickListEntry *, NextTickListEntryComparator> scheduledTickTreeSet;
@@ -643,6 +657,10 @@ public:
 	std::string getLoadedEntityStats();
 	std::string getChunkProviderStats();
 	int_t getLoadedChunkCount() const;
+#if PLATFORM_DSI
+	// Container sizes for the memtrend log line (heap-growth diagnosis).
+	void formatMemDiag(char *out, std::size_t size) const;
+#endif
 	void unloadAllChunks();
 	void initializeWeatherStrengths();
 

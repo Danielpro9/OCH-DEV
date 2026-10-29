@@ -2,6 +2,7 @@
 #include "java/Arithmetic.h"
 
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -1119,8 +1120,71 @@ bool Entity::isInWater()
 	return inWater;
 }
 
+#if PLATFORM_DSI
+namespace
+{
+constexpr std::int64_t q32(double c)
+{
+	return static_cast<std::int64_t>(c * 4294967296.0 + (c < 0.0 ? -0.5 : 0.5));
+}
+
+// floor(x + c) from the raw double bits, without any soft-float arithmetic.
+// c is a Q32 constant. Succeeds only when the exact answer cannot depend on
+// double rounding (|x| < 2^20 and the sum is not within ~2^-28 of an integer);
+// callers fall back to the original double arithmetic otherwise, so the result
+// is always identical to MathHelper::floor_double(x + c).
+inline bool floorOfSum(double x, std::int64_t cQ32, int &out)
+{
+	std::uint64_t bits;
+	std::memcpy(&bits, &x, sizeof(bits));
+	const std::uint32_t hi = static_cast<std::uint32_t>(bits >> 32);
+	const int e = static_cast<int>((hi >> 20) & 0x7ff);
+	if (e < 1023 - 8 || e > 1042)
+		return false;
+	const std::uint64_t mant = (bits & 0xfffffffffffffULL) | 0x10000000000000ULL;
+	std::int64_t q = static_cast<std::int64_t>(mant >> (1043 - e));
+	if (hi >> 31)
+		q = -q;
+	q += cQ32;
+	const std::uint32_t fraction = static_cast<std::uint32_t>(q);
+	if (fraction < 16u || fraction > 0xffffffffu - 16u)
+		return false;
+	out = static_cast<int>(q >> 32);
+	return true;
+}
+
+struct BlockBounds
+{
+	int minX, minY, minZ, maxX, maxY, maxZ;
+};
+
+// Block range of boundingBox shrunk/grown the way the fluid tests do:
+// min' = min + cMin, max' = max + cMax, then floor(min') / floor(max' + 1).
+inline bool fluidBlockBounds(const AxisAlignedBB *bb, std::int64_t minXZ, std::int64_t maxXZ,
+                             std::int64_t minY, std::int64_t maxY, BlockBounds &out)
+{
+	constexpr std::int64_t one = static_cast<std::int64_t>(1) << 32;
+	return floorOfSum(bb->minX, minXZ, out.minX) && floorOfSum(bb->minZ, minXZ, out.minZ) &&
+	       floorOfSum(bb->minY, minY, out.minY) && floorOfSum(bb->maxX, maxXZ + one, out.maxX) &&
+	       floorOfSum(bb->maxZ, maxXZ + one, out.maxZ) && floorOfSum(bb->maxY, maxY + one, out.maxY);
+}
+} // namespace
+#endif
+
 bool Entity::handleWaterMovement()
 {
+#if PLATFORM_DSI
+	{
+		// expand(0, -0.4f, 0).contract(0.001, 0.001, 0.001)
+		BlockBounds b;
+		if (fluidBlockBounds(boundingBox, q32(0.001), q32(-0.001), q32(0.4000000059604645 + 0.001),
+		                     q32(-0.4000000059604645 - 0.001), b))
+		{
+			return worldObj->handleMaterialAccelerationBlocks(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ,
+			                                                  Material::water, this);
+		}
+	}
+#endif
 	return worldObj->handleMaterialAcceleration(boundingBox->expand(0.0, static_cast<double>(-0.4f), 0.0)->contract(0.001, 0.001, 0.001), Material::water, this);
 }
 
@@ -1147,7 +1211,34 @@ float Entity::getEyeHeight()
 
 bool Entity::handleLavaMovement()
 {
+#if PLATFORM_DSI
+	// Called three or four times per entity per tick (update, living update,
+	// movement, swim AI) with an unchanged box: answer repeats from the first.
+	const double box[6] = {boundingBox->minX, boundingBox->minY, boundingBox->minZ,
+	                       boundingBox->maxX, boundingBox->maxY, boundingBox->maxZ};
+	if (lavaMemoTick == ticksExisted && std::memcmp(box, lavaMemoBox, sizeof(box)) == 0)
+		return lavaMemoResult;
+	bool result;
+	{
+		// expand(-0.1f, -0.4f, -0.1f)
+		BlockBounds b;
+		if (fluidBlockBounds(boundingBox, q32(0.10000000149011612), q32(-0.10000000149011612),
+		                     q32(0.40000000596046448), q32(-0.40000000596046448), b))
+		{
+			result = worldObj->isMaterialInBlocks(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ, Material::lava);
+		}
+		else
+		{
+			result = worldObj->isMaterialInBB(boundingBox->expand(-0.10000000149011612, -0.40000000596046448, -0.10000000149011612), Material::lava);
+		}
+	}
+	lavaMemoTick = ticksExisted;
+	std::memcpy(lavaMemoBox, box, sizeof(box));
+	lavaMemoResult = result;
+	return result;
+#else
 	return worldObj->isMaterialInBB(boundingBox->expand(-0.10000000149011612, -0.40000000596046448, -0.10000000149011612), Material::lava);
+#endif
 }
 
 void Entity::moveFlying(float f, float f1, float f2)

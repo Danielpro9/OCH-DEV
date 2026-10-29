@@ -1739,7 +1739,14 @@ float EntityLiving::getCachedNearestPlayerDistanceSq()
 #if PLATFORM_THROTTLE_ENTITY_AI
 bool EntityLiving::shouldRunEntityDecisionAI()
 {
+#if PLATFORM_DSI
+	// Vanilla evaluates new AI work only every third tick; running the search
+	// for new tasks at every tick for mobs next to the player (villages) costs
+	// far more than it is worth on the ARM9. Running tasks still update each tick.
+	int_t aiTickDivisor = 2;
+#else
 	int_t aiTickDivisor = 1;
+#endif
 	EntityPlayer *nearestPlayer = getCachedNearestPlayer();
 	if (nearestPlayer != nullptr)
 	{
