@@ -358,6 +358,8 @@ $(BUILDDIR)/audio/ogg/%.c.o : CFLAGS += -marm
 # Not files holding ITCM_CODE functions (ARM code is larger; ITCM is 32 KB).
 DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/MapGenCaves.cpp \
+		   ../net/minecraft/src/MapGenBase.cpp \
+		   ../net/minecraft/src/MapGenStructure.cpp \
 		   ../net/minecraft/src/WorldGenMinable.cpp \
 		   ../net/minecraft/src/ChunkProviderGenerateLite.cpp \
 		   ../net/minecraft/src/Chunk.cpp \

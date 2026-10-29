@@ -102,14 +102,19 @@ void MapGenStructure::cacheNegativeSource(ulong_t key)
 bool MapGenStructure::sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChunkZ)
 {
 	const ulong_t key = ChunkCoordIntPair::chunkXZ2Long(sourceChunkX, sourceChunkZ);
-	return coordMap.find(key) == coordMap.end() && !isNegativeSourceCached(key);
+	// Negative cache first: a key is in at most one of the two, nearly every
+	// column of a sweep is a cached negative, and the set lookup is a few word
+	// compares while the hash map lookup hashes and divides by the bucket count
+	// (a library division on the ARM9). A shared sweep asks this for all three
+	// generators of 17x17 source columns per generated chunk.
+	return !isNegativeSourceCached(key) && coordMap.find(key) == coordMap.end();
 }
 
 void MapGenStructure::generateChunk(World *world, int_t sourceChunkX, int_t sourceChunkZ,
                                     int_t, int_t, byte_t *)
 {
 	const ulong_t key = ChunkCoordIntPair::chunkXZ2Long(sourceChunkX, sourceChunkZ);
-	if (coordMap.find(key) != coordMap.end() || isNegativeSourceCached(key))
+	if (isNegativeSourceCached(key) || coordMap.find(key) != coordMap.end())
 		return;
 
 	rand.nextInt();
