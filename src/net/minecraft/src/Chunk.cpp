@@ -1,5 +1,6 @@
 #include "Chunk.h"
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/world/DsiChunkImport.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -166,6 +167,9 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 	// array is written through its raw pointer, and each column is read from
 	// its own 128-byte run. Same visiting order, same writes, same counters.
 	static byte_t s_importFlags[256]; // bit 0 random tick on load, bit 1 blocks light, bit 2 non-air
+	// Per id: 1 (a block) + (random tick on load) << 16, so one add counts
+	// both, and four of them a whole word.
+	static std::uint32_t s_importCounts[256];
 	static bool s_importFlagsReady = false;
 	if (!s_importFlagsReady)
 	{
@@ -177,10 +181,16 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 			if (validBlockId(id) && Block::lightOpacity[id] != 0)
 				flags |= 2;
 			s_importFlags[id] = flags;
+			s_importCounts[id] = 1u | (static_cast<std::uint32_t>(flags & 1) << 16);
 		}
 		s_importFlagsReady = true;
 	}
 	const bool wholeColumns = blockCount >= static_cast<std::size_t>(16 * 16 * 128);
+	// The word path below loads 16-byte column runs as words: whole columns and
+	// 4-aligned buffers (the generator's are heap vectors).
+	const bool wordAligned = wholeColumns &&
+		(reinterpret_cast<std::uintptr_t>(blocks) & 3u) == 0u &&
+		(metadata == nullptr || (reinterpret_cast<std::uintptr_t>(metadata) & 3u) == 0u);
 	// Log b556c8e9 (build b125825): the import loop itself is the BuildChunk
 	// cost -- fill=16.1 ms of 15.9 ms per chunk, counts and height map ~0. It is
 	// memory-bound: source index is x << 11 | z << 7 | y (a column is 128
@@ -208,95 +218,26 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 		// Freshly allocated sections (ensureBlockStorage()) keep their metadata
 		// as NIBBLE_DEPTH_BITS = 4 nibbles, index y << 8 | z << 4 | x.
 		static_assert(ExtendedBlockStorage::NIBBLE_DEPTH_BITS == 4, "metadata row layout");
-		if (wholeColumns && sectionRows == 16)
+		if (wordAligned && sectionRows == 16)
 		{
-			// Full section (a freshly generated chunk): transpose
-			// 16 x-columns of this z into the section's rows in registers and
-			// store each row of 16 as four words. Log 6e7b09f1: the voxel-wise
-			// loop below is ~95 cycles per solid voxel here, one scattered
-			// byte store each; the main-RAM write path is what costs, not the
-			// instructions, so a row is now four word stores and the 16
-			// source columns of one z stay cached across the section's rows.
-			// Rows ascend, so the last opaque row of a column still wins the
-			// height map exactly as before. Metadata goes the same way, two
-			// nibbles to a byte, and only where the block is not air, as the
-			// voxel loop only set it there. (The first version of this path
-			// required metadata == nullptr, but the generator always passes its
-			// metadata buffer, so it never ran: log 4eaaaf12 still has
-			// BuildChunk at 15.5 ms.)
-			for (int_t z = 0; z < 16; ++z)
-			{
-				std::uint32_t anyBlock = 0;
-				for (int_t x = 0; x < 16; ++x)
-				{
-					std::uint32_t words[4];
-					std::memcpy(words, blocks + static_cast<std::size_t>(x << 11 | z << 7) + sectionBaseY, 16);
-					anyBlock |= words[0] | words[1] | words[2] | words[3];
-				}
-				if (anyBlock == 0u)
-					continue; // 16 x 16 air blocks
-				if (sectionData == nullptr)
+			// See dsi/world/DsiChunkImport.h.
+			const std::uint32_t acc = DsiChunkImport::importSection(
+				reinterpret_cast<const std::uint8_t *>(blocks), reinterpret_cast<const std::uint8_t *>(metadata),
+				sectionBaseY, s_importCounts,
+				[&](std::uint8_t *&ids, std::uint8_t *&nibbles)
 				{
 					const unsigned long long allocStartUs = PlatformCompat::getMonotonicMicros();
 					ExtendedBlockStorage *storage = ensureBlockStorage(sectionIndex);
 					sectionData = storage->func_48692_g().data();
 					sectionMeta = &storage->func_48697_j();
+					ids = reinterpret_cast<std::uint8_t *>(sectionData);
+					nibbles = reinterpret_cast<std::uint8_t *>(sectionMeta->data.data());
 					g_dsiBuildChunkAllocUs += PlatformCompat::getMonotonicMicros() - allocStartUs;
 					++g_dsiBuildChunkAllocs;
-				}
-#if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
-				int_t columnTop[16] = {};
-#endif
-				// One source column (16 aligned bytes) at a time, spread over the
-				// 16 destination rows. The first version of this path read row
-				// by row across the 16 columns, which sit exactly 2 KB apart:
-				// all 16 map to the same sets of the 4 KB, 4-way data cache, so
-				// every read missed (log ed893918: 37 ms a chunk, up from 15).
-				std::uint32_t rowOut[16][4] = {};
-				std::uint32_t rowMeta[16][2] = {};
-				for (int_t x = 0; x < 16; ++x)
-				{
-					const std::size_t columnBase = static_cast<std::size_t>(x << 11 | z << 7) + sectionBaseY;
-					std::uint32_t words[4];
-					std::memcpy(words, blocks + columnBase, 16);
-					if ((words[0] | words[1] | words[2] | words[3]) == 0u)
-						continue;
-					std::uint32_t metaWords[4] = {};
-					if (metadata != nullptr)
-						std::memcpy(metaWords, metadata + columnBase, 16);
-					const int_t shiftX = (x & 3) << 3;
-					const int_t shiftMeta = (x & 7) << 2;
-					for (int_t row = 0; row < 16; ++row)
-					{
-						const std::uint32_t blockId = (words[row >> 2] >> ((row & 3) << 3)) & 0xffu;
-						if (blockId == 0u)
-							continue;
-						rowOut[row][x >> 2] |= blockId << shiftX;
-						if (metadata != nullptr)
-							rowMeta[row][x >> 3] |= ((metaWords[row >> 2] >> ((row & 3) << 3)) & 0xfu) << shiftMeta;
-						const byte_t flags = s_importFlags[blockId];
-						blockTotal += (flags >> 2) & 1;
-						tickTotal += flags & 1;
-#if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
-						if (flags & 2)
-							columnTop[x] = row + 1;
-#endif
-					}
-				}
-				for (int_t row = 0; row < 16; ++row)
-				{
-					std::uint32_t *out = rowOut[row];
-					if ((out[0] | out[1] | out[2] | out[3]) != 0u)
-						std::memcpy(sectionData + ((row << 8) | (z << 4)), out, 16);
-					if ((rowMeta[row][0] | rowMeta[row][1]) != 0u)
-						std::memcpy(sectionMeta->data.data() + ((row << 7) | (z << 3)), rowMeta[row], 8);
-				}
-#if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
-				for (int_t x = 0; x < 16; ++x)
-					if (columnTop[x] != 0)
-						heightMap[localColumnIndex(x, z)] = sectionBaseY + columnTop[x];
-#endif
-			}
+					return true;
+				});
+			blockTotal = static_cast<int_t>(acc & 0xffffu);
+			tickTotal = static_cast<int_t>(acc >> 16);
 		}
 		else
 		{
@@ -357,6 +298,23 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 		(void)tickTotal;
 #endif
 	}
+#if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
+	if (wordAligned)
+	{
+		// The word path does not track heights; see topLightBlocker().
+		for (int_t z = 0; z < 16; ++z)
+		{
+			for (int_t x = 0; x < 16; ++x)
+			{
+				const int top = DsiChunkImport::topLightBlocker(
+					reinterpret_cast<const std::uint8_t *>(blocks) + static_cast<std::size_t>(x << 11 | z << 7),
+					sourceHeight, reinterpret_cast<const std::uint8_t *>(s_importFlags));
+				if (top >= 0)
+					heightMap[localColumnIndex(x, z)] = top + 1;
+			}
+		}
+	}
+#endif
 	(void)sectionBlocks;
 	(void)sectionMetadata;
 	const unsigned long long dsiFillEndUs = PlatformCompat::getMonotonicMicros();
