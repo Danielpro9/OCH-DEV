@@ -161,6 +161,11 @@ unsigned int dsiGetTotalRendererRebuilds();
 bool dsiPackFastTerrainVertex(int terrainTextureId, float x, float y, float z, float u, float v,
 	std::int32_t outPosV16[3], std::int32_t outUvT16[2]);
 
+// The size dsiPackFastTerrainVertex() scales texture coordinates by, under the
+// same residency test (false when it would fail); for callers that cache what
+// it returns per texture.
+bool dsiResidentTextureSize(int textureId, int& width, int& height);
+
 // Cumulative count of every time WorldRenderer::markDirty() discarded an
 // ACTIVE build's progress (WorldRenderer.cpp's DSI branch: dsiBuildActive
 // true and isChunkPopulationPendingForRendering() false, so it calls

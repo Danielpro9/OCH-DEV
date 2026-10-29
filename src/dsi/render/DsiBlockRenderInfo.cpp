@@ -27,7 +27,12 @@ namespace
             std::fabs(static_cast<float>(block->maxZ) - 1.0f) <= epsilon;
     }
 
-    void buildRenderInfo()
+    // Out of line: dsiGetBlockRenderInfo() runs once per cell of every
+    // section build, and with this inlined into it every call paid this
+    // function's register saves and stack frame (an ARM-emulated profile:
+    // ~18 instructions a call, 310k calls a 72-section build) for a table
+    // that is built once.
+    __attribute__((noinline)) void buildRenderInfo()
     {
         if (s_renderInfoReady)
             return;
@@ -82,7 +87,8 @@ const DsiBlockRenderInfo &dsiGetBlockRenderInfo(int_t blockId)
     if (blockId < 0 || blockId >= Block::BLOCK_REGISTRY_SIZE)
         return emptyInfo;
 
-    buildRenderInfo();
+    if (!s_renderInfoReady)
+        buildRenderInfo();
     return s_renderInfo[static_cast<std::size_t>(blockId)];
 }
 

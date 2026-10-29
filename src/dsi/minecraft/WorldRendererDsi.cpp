@@ -830,6 +830,58 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 #endif
 			while (dsiBuildCursor < totalBlocks && processed < blockBudget)
 			{
+#if PLATFORM_ENABLE_GREEDY_MESH
+				// A whole row (x = 0..15 at one y, z) with nothing for this pass
+				// to draw -- air, cubes the greedy pass already emitted (pass 0),
+				// blocks of the other pass -- is settled at once from the section
+				// view: the only thing its cells do below is pass 0's opaque-cell
+				// bookkeeping, done here as one row of bits. Same outcome as the
+				// cell-by-cell walk, which was ~230k instructions a section in an
+				// ARM-emulated profile, nearly all of it on such cells.
+				if (dsiHaveSectionView && (dsiBuildCursor & 15) == 0 && dsiBuildCursor + 16 <= totalBlocks)
+				{
+					const int_t rowZ = (dsiBuildCursor >> 4) & 15;
+					const int_t rowY = dsiBuildCursor >> 8;
+					std::uint32_t drawable = 0;
+					std::uint32_t opaqueRow = 0;
+					for (int_t cellX = 0; cellX < 16; ++cellX)
+					{
+						const unsigned char flags = dsiSectionView.cellFlags[
+							dsiSectionView.ids[((cellX + 1) * 18 + (rowZ + 1)) * 18 + (rowY + 1)]];
+						if (flags & DSI_CELL_NOT_RESIDENT)
+						{
+							drawable |= 1u << cellX;
+						}
+						else if (flags & DSI_CELL_BLOCK)
+						{
+							if (dsiBuildPass == 0 ? (flags & DSI_CELL_GREEDY) == 0 : (flags & DSI_CELL_PASS1) != 0)
+								drawable |= 1u << cellX;
+							if (flags & DSI_CELL_SIMPLE_OPAQUE)
+								opaqueRow |= 1u << cellX;
+						}
+					}
+					if (drawable == 0)
+					{
+#if DSI_CPU_SECTION_OCCLUSION
+						if (dsiBuildPass == 0 && opaqueRow != 0)
+						{
+							dsiBuildOpaqueBits[static_cast<std::size_t>(dsiBuildCursor >> 6)] |=
+								static_cast<std::uint64_t>(opaqueRow) << (dsiBuildCursor & 63);
+							dsiBuildOpaqueCount += __builtin_popcount(opaqueRow);
+						}
+#endif
+						dsiBuildCursor += 16;
+						processed += 16;
+						if ((processed & 15) == 0 && PLATFORM_CHUNK_BUILD_STEP_US > 0)
+						{
+							const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+							if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
+								break;
+						}
+						continue;
+					}
+				}
+#endif
 				const int_t cursor = dsiBuildCursor++;
 				// sizeWidth/sizeDepth are always exactly 16: RenderGlobal.cpp's
 				// only WorldRenderer constructor call hardcodes size=16, and

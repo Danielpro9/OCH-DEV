@@ -83,6 +83,17 @@ struct DsiGreedySectionView
 	const unsigned char* ids;
 	// Per block id: does the greedy pass handle it (dsi_is_greedy_cube)?
 	const bool* greedy;
+	// Per block id, DSI_CELL_* bits: what the per-block loop does with such a
+	// cell, so it can settle a whole row of them at once.
+	const unsigned char* cellFlags;
+};
+enum
+{
+	DSI_CELL_BLOCK = 1,         // a registered block (not air, not the 255 marker)
+	DSI_CELL_NOT_RESIDENT = 2,  // the 255 marker: the loop reads ChunkCache there
+	DSI_CELL_SIMPLE_OPAQUE = 4, // dsiGetBlockRenderInfo(id).simpleOpaqueCube
+	DSI_CELL_PASS1 = 8,         // getRenderBlockPass() != 0
+	DSI_CELL_GREEDY = 16        // the greedy pass emits it (dsi_is_greedy_cube)
 };
 bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedySectionView& out);
 

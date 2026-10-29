@@ -88,6 +88,18 @@ public:
 	// is ready and this batch matches the fast path's own eligibility.
 	bool addAxisAlignedFaceTiledDsi(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,
 		tess_coord_t width, tess_coord_t height, int_t tile);
+	// Integer twin of addAxisAlignedFaceWithUVFast() for a face whose corners
+	// all sit on 1/16-block steps (DsiGreedyMesh.cpp's merged faces): x/y/z and
+	// width/height in sixteenths of a block, before the translation, and the
+	// texture coordinates already in t16 (what dsiPackFastTerrainVertex()
+	// makes of u0/u1/v0/v1). Writes the same words into the pre-converted
+	// stream as the float path, whose position conversions are exact for such
+	// corners (every step is a multiple of 1/16 well inside a float's 24 bits:
+	// the sums, the 1/256 vertex scale and the 4096 v16 scale), without its
+	// soft-float work. False, nothing written, wherever that path would not
+	// take the face either, or the corners are outside the range that holds.
+	bool addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
+		std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1);
 	// Only WorldRendererDsi.cpp's chunk builder drains the pre-converted
 	// stream (captureFastPreconverted()). Every other RenderBlocks user that
 	// meets the fast-face eligibility -- renderBlockFallingSand() (brightness
@@ -158,6 +170,11 @@ private:
 	// stream that did not exist before.
 	std::vector<int_t> fastPreconvertedBuffer;
 	int_t fastPreconvertedVertexCount = 0;
+	// The translation in sixteenths of a block, for the float offsets it was
+	// worked out from (bit patterns), when it is a whole number of them.
+	std::uint32_t dsiSixteenthsOffsetBits[3] = {0u, 0u, 0u};
+	int_t dsiSixteenthsOffset[3] = {0, 0, 0};
+	bool dsiSixteenthsOffsetExact = true;
 #endif
 
 	int_t vertexCount;

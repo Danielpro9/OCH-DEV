@@ -98,6 +98,7 @@ struct SectionSlab
 	std::uint8_t ids[kSlabSide * kSlabSide * kSlabSide];
 	bool greedy[256];
 	bool opaque[256];
+	unsigned char cellFlags[256]; // DSI_CELL_* (DsiGreedyMesh.h)
 	// Which cells can produce a face, per direction, as bit rows: a greedy cube
 	// whose neighbour on that side is not opaque -- exactly makeFaceKey()'s
 	// two early outs, from the same tables, so a cell outside these bits is one
@@ -117,6 +118,39 @@ struct SectionSlab
 SectionSlab g_slabs[4];
 unsigned int g_slabClock = 0;
 
+// a[i] bit j -> a[j] bit i, for a 16x16 bit matrix (row i = a[i], column j =
+// bit j): the usual block-swap transpose (8x8 blocks down to 1x1), with rows
+// i and i + 8 sharing a 32-bit word so every step works on two rows at once.
+static void transposeBits16(std::uint16_t a[16])
+{
+	std::uint32_t w[8];
+	for (int_t i = 0; i < 8; ++i)
+		w[i] = static_cast<std::uint32_t>(a[i]) | static_cast<std::uint32_t>(a[i + 8]) << 16;
+	// 8x8 blocks: row i's high byte <-> row i + 8's low byte (bits 8-15 <-> 16-23).
+	for (int_t i = 0; i < 8; ++i)
+	{
+		const std::uint32_t t = (w[i] ^ (w[i] >> 8)) & 0x0000FF00u;
+		w[i] ^= t | (t << 8);
+	}
+	// 4x4, 2x2, 1x1 blocks: between words i and i + width (rows i/i + width
+	// and their + 8 twins), bits shifted by width.
+	std::uint32_t mask = 0x0F0F0F0Fu;
+	for (int_t width = 4; width != 0; width >>= 1, mask ^= mask << width)
+	{
+		for (int_t k = 0; k < 8; k = (k + width + 1) & ~width)
+		{
+			const std::uint32_t t = ((w[k] >> width) ^ w[k + width]) & mask;
+			w[k + width] ^= t;
+			w[k] ^= t << width;
+		}
+	}
+	for (int_t i = 0; i < 8; ++i)
+	{
+		a[i] = static_cast<std::uint16_t>(w[i]);
+		a[i + 8] = static_cast<std::uint16_t>(w[i] >> 16);
+	}
+}
+
 void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 {
 	slab.ox = ox;
@@ -127,6 +161,41 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 		slab.grassTint[i] = -1;
 		slab.foliageTint[i] = -1;
 	}
+	slab.greedy[0] = false;
+	slab.opaque[0] = false;
+	slab.cellFlags[0] = 0;
+	for (int_t id = 1; id < 256; ++id)
+	{
+		Block *block = id < Block::BLOCK_REGISTRY_SIZE ? Block::blocksList[id] : nullptr;
+		slab.greedy[id] = id != kNotResident && block != nullptr && dsi_is_greedy_cube(block);
+		slab.opaque[id] = id == kNotResident || isOpaqueBlockId(id);
+		unsigned char flags = 0;
+		if (id == kNotResident)
+			flags = DSI_CELL_NOT_RESIDENT;
+		else if (block != nullptr)
+		{
+			flags = DSI_CELL_BLOCK;
+			if (dsiGetBlockRenderInfo(id).simpleOpaqueCube)
+				flags |= DSI_CELL_SIMPLE_OPAQUE;
+			if (block->getRenderBlockPass() != 0)
+				flags |= DSI_CELL_PASS1;
+			if (slab.greedy[id])
+				flags |= DSI_CELL_GREEDY;
+		}
+		slab.cellFlags[id] = flags;
+	}
+
+	// Per column of the slab, its opaque cells as a bit mask over ly (0..17),
+	// and per column of the section its greedy cubes over y (0..15), built
+	// while the ids are read. An ARM-emulated profile of section builds had
+	// this function at ~60% of a build, nearly all of it in the per-cell row
+	// updates and the bit-by-bit transpose that used to follow the reads.
+	static std::uint8_t idFlags[256]; // bit 0 opaque, bit 1 greedy cube
+	for (int_t id = 0; id < 256; ++id)
+		idFlags[id] = static_cast<std::uint8_t>((slab.opaque[id] ? 1u : 0u) | (slab.greedy[id] ? 2u : 0u));
+	static std::uint32_t columnOpaque[kSlabSide][kSlabSide]; // [lx][lz], bit ly
+	static std::uint16_t columnCubes[16][16];                 // [x][z], bit y
+	const bool wholeSection = oy >= 0 && oy + 16 <= Chunk::WORLD_HEIGHT;
 	for (int_t lx = 0; lx < kSlabSide; ++lx)
 	{
 		for (int_t lz = 0; lz < kSlabSide; ++lz)
@@ -154,96 +223,99 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 			}
 			const int_t bx = wx & 15;
 			const int_t bz = wz & 15;
+			// The section's own 16 cells straight from its id bytes when they
+			// are plain bytes (getExtBlockID() is then that byte, and a byte is
+			// never above 255): same values, without the per-cell call.
+			const byte_t *middleIds = resident && wholeSection && middle != nullptr ? middle->plainBlockIds() : nullptr;
+			std::uint32_t opaqueBits = 0; // bit ly
+			std::uint32_t cubeBits = 0;   // bit ly
+			auto store = [&](int_t ly, std::uint8_t id)
+			{
+				column[ly] = id;
+				const std::uint32_t flags = idFlags[id];
+				opaqueBits |= (flags & 1u) << ly;
+				cubeBits |= (flags >> 1) << ly;
+			};
 			for (int_t ly = 0; ly < kSlabSide; ++ly)
 			{
 				const int_t wy = oy - 1 + ly;
 				if (wy < 0 || wy >= Chunk::WORLD_HEIGHT)
 				{
-					column[ly] = 0; // getBlockId() answers air there; isOpaque() skips residency
+					store(ly, 0); // getBlockId() answers air there; isOpaque() skips residency
 					continue;
 				}
 				if (!resident)
 				{
-					column[ly] = kNotResident;
+					store(ly, kNotResident);
+					continue;
+				}
+				if (middleIds != nullptr && ly == 1)
+				{
+					const byte_t *cell = middleIds + (bz << 4 | bx);
+					for (int_t y = 0; y < 16; ++y)
+					{
+						const std::uint8_t id = static_cast<std::uint8_t>(cell[y << 8]);
+						store(y + 1, id > 254 ? 254 : id);
+					}
+					ly = 16;
 					continue;
 				}
 				const ExtendedBlockStorage *storage = ly == 0 ? below : (ly == kSlabSide - 1 ? above : middle);
 				const int_t id = storage != nullptr ? storage->getExtBlockID(bx, wy & 15, bz) : 0;
-				column[ly] = static_cast<std::uint8_t>(id < 0 ? 0 : (id > 254 ? 254 : id));
+				store(ly, static_cast<std::uint8_t>(id < 0 ? 0 : (id > 254 ? 254 : id)));
 			}
+			columnOpaque[lx][lz] = opaqueBits;
+			if (lx >= 1 && lx <= 16 && lz >= 1 && lz <= 16)
+				columnCubes[lx - 1][lz - 1] = static_cast<std::uint16_t>(cubeBits >> 1);
 		}
-	}
-	slab.greedy[0] = false;
-	slab.opaque[0] = false;
-	for (int_t id = 1; id < 256; ++id)
-	{
-		Block *block = id < Block::BLOCK_REGISTRY_SIZE ? Block::blocksList[id] : nullptr;
-		slab.greedy[id] = id != kNotResident && block != nullptr && dsi_is_greedy_cube(block);
-		slab.opaque[id] = id == kNotResident || isOpaqueBlockId(id);
 	}
 
 	// Exposed-face rows (see SectionSlab::exposed). The greedy pass used to ask
 	// makeFaceKey() about every cell of every slice of every direction --
 	// 6 x 4096 = 24 576 calls per section -- to find the few hundred faces that
 	// are actually visible; underground and in the air nearly every one was an
-	// early out. Here the same answer comes from 16-bit row operations over the
-	// slab: one pass to build the rows, then each direction is an AND-NOT of a
-	// row with its neighbour row, and the face pass skips empty slices and rows
-	// outright and visits only the set bits.
-	static std::uint32_t opaqueRow[kSlabSide][kSlabSide]; // [ly][lz], bit lx (0..17)
-	static std::uint16_t greedyRow[16][16];               // [y][z],   bit x  (0..15)
-	for (int_t ly = 0; ly < kSlabSide; ++ly)
-		for (int_t lz = 0; lz < kSlabSide; ++lz)
-			opaqueRow[ly][lz] = 0;
-	for (int_t y = 0; y < 16; ++y)
-		for (int_t z = 0; z < 16; ++z)
-			greedyRow[y][z] = 0;
-	for (int_t lx = 0; lx < kSlabSide; ++lx)
-	{
-		for (int_t lz = 0; lz < kSlabSide; ++lz)
-		{
-			const std::uint8_t *column = slab.ids + (lx * kSlabSide + lz) * kSlabSide;
-			const bool insideXZ = lx >= 1 && lx <= 16 && lz >= 1 && lz <= 16;
-			for (int_t ly = 0; ly < kSlabSide; ++ly)
-			{
-				const std::uint8_t id = column[ly];
-				if (slab.opaque[id])
-					opaqueRow[ly][lz] |= 1u << lx;
-				if (insideXZ && ly >= 1 && ly <= 16 && slab.greedy[id])
-					greedyRow[ly - 1][lz - 1] = static_cast<std::uint16_t>(greedyRow[ly - 1][lz - 1] | (1u << (lx - 1)));
-			}
-		}
-	}
-	for (int_t y = 0; y < 16; ++y)
-	{
-		for (int_t z = 0; z < 16; ++z)
-		{
-			const std::uint32_t cubes = greedyRow[y][z];
-			// opaqueRow bit lx is cell x = lx - 1: >> 1 aligns the same x,
-			// no shift reads x - 1, >> 2 reads x + 1.
-			slab.exposed[0][y][z] = static_cast<std::uint16_t>(cubes & ~(opaqueRow[y][z + 1] >> 1));
-			slab.exposed[1][y][z] = static_cast<std::uint16_t>(cubes & ~(opaqueRow[y + 2][z + 1] >> 1));
-			slab.exposed[2][y][z] = static_cast<std::uint16_t>(cubes & ~(opaqueRow[y + 1][z] >> 1));
-			slab.exposed[3][y][z] = static_cast<std::uint16_t>(cubes & ~(opaqueRow[y + 1][z + 2] >> 1));
-		}
-	}
+	// early out. Here the same answer is a column operation per direction (a
+	// cube whose neighbour on that side is not opaque: the neighbour's column
+	// shifted onto the cube's y), and each direction's columns are then turned
+	// into the rows the face pass reads with 16x16 bit transposes.
+	static std::uint16_t faceColumns[6][16][16]; // [face][x][z], bit y
 	for (int_t x = 0; x < 16; ++x)
-		for (int_t y = 0; y < 16; ++y)
-			slab.exposed[4][x][y] = slab.exposed[5][x][y] = 0;
-	for (int_t y = 0; y < 16; ++y)
 	{
 		for (int_t z = 0; z < 16; ++z)
 		{
-			const std::uint32_t cubes = greedyRow[y][z];
-			const std::uint32_t towardMinusX = cubes & ~opaqueRow[y + 1][z + 1];
-			const std::uint32_t towardPlusX = cubes & ~(opaqueRow[y + 1][z + 1] >> 2);
+			const std::uint32_t cubes = columnCubes[x][z];
+			const std::uint32_t self = columnOpaque[x + 1][z + 1]; // bit ly = cell y - 1
+			faceColumns[0][x][z] = static_cast<std::uint16_t>(cubes & ~self);        // cell y - 1
+			faceColumns[1][x][z] = static_cast<std::uint16_t>(cubes & ~(self >> 2)); // cell y + 1
+			faceColumns[2][x][z] = static_cast<std::uint16_t>(cubes & ~(columnOpaque[x + 1][z] >> 1));
+			faceColumns[3][x][z] = static_cast<std::uint16_t>(cubes & ~(columnOpaque[x + 1][z + 2] >> 1));
+			faceColumns[4][x][z] = static_cast<std::uint16_t>(cubes & ~(columnOpaque[x][z + 1] >> 1));
+			faceColumns[5][x][z] = static_cast<std::uint16_t>(cubes & ~(columnOpaque[x + 2][z + 1] >> 1));
+		}
+	}
+	std::uint16_t matrix[16];
+	for (int_t face = 0; face < 4; ++face)
+	{
+		// Faces 0-3 read [y][z], bit x: per z, rows x of bits y, transposed.
+		for (int_t z = 0; z < 16; ++z)
+		{
 			for (int_t x = 0; x < 16; ++x)
-			{
-				if (towardMinusX & (1u << x))
-					slab.exposed[4][x][y] = static_cast<std::uint16_t>(slab.exposed[4][x][y] | (1u << z));
-				if (towardPlusX & (1u << x))
-					slab.exposed[5][x][y] = static_cast<std::uint16_t>(slab.exposed[5][x][y] | (1u << z));
-			}
+				matrix[x] = faceColumns[face][x][z];
+			transposeBits16(matrix);
+			for (int_t y = 0; y < 16; ++y)
+				slab.exposed[face][y][z] = matrix[y];
+		}
+	}
+	for (int_t face = 4; face < 6; ++face)
+	{
+		// Faces 4-5 read [x][y], bit z: per x, rows z of bits y, transposed.
+		for (int_t x = 0; x < 16; ++x)
+		{
+			for (int_t z = 0; z < 16; ++z)
+				matrix[z] = faceColumns[face][x][z];
+			transposeBits16(matrix);
+			for (int_t y = 0; y < 16; ++y)
+				slab.exposed[face][x][y] = matrix[y];
 		}
 	}
 	slab.valid = true;
@@ -280,6 +352,9 @@ SectionSlab &acquireSlab(ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool star
 // colorMultiplier() calls it makes still run out of main RAM like always --
 // but that's still every branch, multiply and the early-outs above, which is
 // most of this function's body for any face that doesn't reach them.
+// (Static with one call site, GCC inlines it into dsi_greedy_mesh_face(), so
+// PLATFORM_FAST_CODE places no copy of it in ITCM -- nor did it in Thumb
+// builds before this file moved to ARM mode.)
 PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
 {
 	FaceKey key = { 0, 0, 0, 0, 0, false };
@@ -412,6 +487,54 @@ static bool isSeamOverlapTile(int_t tile)
 	return tile == 0 || tile == 78 || tile == 175;
 }
 
+// Per atlas tile, the t16 texture coordinates emitQuad()'s float path gets for
+// its corners (dsiPackFastTerrainVertex() of u0/v0 and u1/v1 below), worked out
+// the first time a tile is meshed and kept while the atlas id and size stay the
+// same: they depend on nothing else.
+struct TileUvT16
+{
+	std::int32_t u0, u1, v0, v1;
+};
+TileUvT16 g_tileUv[256];
+bool g_tileUvReady[256];
+int g_tileUvTexture = 0;
+int g_tileUvWidth = 0;
+int g_tileUvHeight = 0;
+
+static void tileAtlasUv(int_t texture, tess_coord_t &u0, tess_coord_t &u1, tess_coord_t &v0, tess_coord_t &v1);
+
+static bool tileUvT16(int textureId, int_t texture, TileUvT16 &out)
+{
+	int width = 0;
+	int height = 0;
+	if (textureId <= 0 || !dsiResidentTextureSize(textureId, width, height))
+		return false;
+	if (textureId != g_tileUvTexture || width != g_tileUvWidth || height != g_tileUvHeight)
+	{
+		for (bool &ready : g_tileUvReady)
+			ready = false;
+		g_tileUvTexture = textureId;
+		g_tileUvWidth = width;
+		g_tileUvHeight = height;
+	}
+	const int_t tile = texture & 0xff; // the only bits the atlas UV reads
+	if (!g_tileUvReady[tile])
+	{
+		tess_coord_t u0, u1, v0, v1;
+		tileAtlasUv(tile, u0, u1, v0, v1);
+		std::int32_t position[3];
+		std::int32_t low[2];
+		std::int32_t high[2];
+		if (!dsiPackFastTerrainVertex(textureId, 0.0f, 0.0f, 0.0f, (float)u0, (float)v0, position, low) ||
+			!dsiPackFastTerrainVertex(textureId, 0.0f, 0.0f, 0.0f, (float)u1, (float)v1, position, high))
+			return false;
+		g_tileUv[tile] = TileUvT16{low[0], high[0], low[1], high[1]};
+		g_tileUvReady[tile] = true;
+	}
+	out = g_tileUv[tile];
+	return true;
+}
+
 // edgeOverlap: how far to push each edge out (see kDsiGreedySeamOverlap) --
 // [0] -X, [1] +X, [2] -Z, [3] +Z; only ever non-null for grass top faces.
 static void emitQuad(int_t face, const FaceKey &key,
@@ -462,12 +585,28 @@ static void emitQuad(int_t face, const FaceKey &key,
 		return;
 	}
 
-	const tess_coord_t atlasU = (tess_coord_t)((key.texture & 0xf) << 4);
-	const tess_coord_t atlasV = (tess_coord_t)(key.texture & 0xf0);
-	const tess_coord_t u0 = atlasU / 256.0f;
-	const tess_coord_t v0 = atlasV / 256.0f;
-	const tess_coord_t u1 = (atlasU + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
-	const tess_coord_t v1 = (atlasV + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
+	// The same face from integers: corners in sixteenths of a block (the seam
+	// overlap is exactly one), texture coordinates from the tile's cached t16
+	// values -- the words the float path below writes, without its ~60 soft-
+	// float operations per face (an ARM-emulated profile of section builds:
+	// dsiPackFastTerrainVertex()'s multiplies and conversions were ~8% of it).
+	TileUvT16 tileUv;
+	if (tileUvT16(ConnectedTextures::peekTerrainTextureId(), key.texture, tileUv))
+	{
+		int_t overlap[4] = {0, 0, 0, 0};
+		if (edgeOverlap != nullptr && face == 1)
+		{
+			for (int_t edge = 0; edge < 4; ++edge)
+				overlap[edge] = edgeOverlap[edge] != (tess_coord_t)0.0f ? 1 : 0;
+		}
+		if (t.addAxisAlignedFaceSixteenthsDsi(face, x * 16 - overlap[0], y * 16, z * 16 - overlap[2],
+				width * 16 + overlap[0] + overlap[1], height * 16 + overlap[2] + overlap[3],
+				tileUv.u0, tileUv.u1, tileUv.v0, tileUv.v1))
+			return;
+	}
+
+	tess_coord_t u0, u1, v0, v1;
+	tileAtlasUv(key.texture, u0, u1, v0, v1);
 
 	// See kDsiGreedySeamOverlap: grass top faces only, and only towards the
 	// neighbouring grass tops (edgeOverlap, worked out by the caller), so
@@ -539,6 +678,17 @@ static void emitQuad(int_t face, const FaceKey &key,
 				break;
 		}
 	}
+}
+
+// Same atlas-tile math RenderBlocks.cpp uses (see kDsiGreedyUvGuard above).
+static void tileAtlasUv(int_t texture, tess_coord_t &u0, tess_coord_t &u1, tess_coord_t &v0, tess_coord_t &v1)
+{
+	const tess_coord_t atlasU = (tess_coord_t)((texture & 0xf) << 4);
+	const tess_coord_t atlasV = (tess_coord_t)(texture & 0xf0);
+	u0 = atlasU / 256.0f;
+	v0 = atlasV / 256.0f;
+	u1 = (atlasU + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
+	v1 = (atlasV + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
 }
 
 static void faceCellCoordinates(int_t face, int_t slice, int_t u, int_t v,
@@ -623,6 +773,7 @@ bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedy
 		{
 			out.ids = slab.ids;
 			out.greedy = slab.greedy;
+			out.cellFlags = slab.cellFlags;
 			return true;
 		}
 	}
@@ -643,15 +794,14 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	    vCount <= 0 || vCount > 16)
 		return false;
 
-	// static, not locals: ~3.3 KB that sat on the ARM9's 16 KB DTCM stack on
+	// static, not a local: ~4 KB that sat on the ARM9's 16 KB DTCM stack on
 	// top of the caller's ChunkCache (~4.4 KB), on the deepest call chain in
 	// the game -- see ConnectedTextures::peekTerrainTextureId() for what
 	// overflowing that stack corrupted. Safe because this is never re-entered:
 	// it only runs from WorldRendererDsi's build step on the main thread, and
-	// nothing it calls builds a mesh. Both arrays are fully reset per slice
-	// below, so no state carries over between calls.
+	// nothing it calls builds a mesh. A slice only reads the entries it wrote
+	// itself (validRows below), so no state carries over between calls.
 	static FaceKey mask[16 * 16];
-	static bool used[16 * 16];
 	bool emittedAny = false;
 
 	// The section's origin (sections are 16-aligned) and whether this call is
@@ -702,12 +852,20 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 			continue; // nothing in this slice can make a face
 		}
 
-		for (int_t index = 0; index < 16 * 16; ++index)
+		// Which cells of this slice hold a face (validRows: makeFaceKey() gave
+		// a valid key) and which an emitted quad already covers (usedRows), as
+		// bit rows. The merge walks the set bits in the order the cell scan
+		// did (v, then u ascending) and reads mask[] only where validRows has
+		// the bit, so mask[] needs no clearing: this used to clear and scan
+		// all 256 cells of every non-empty slice -- the hottest lines of
+		// this function in an ARM-emulated profile.
+		std::uint32_t validRows[16];
+		std::uint32_t usedRows[16];
+		for (int_t v = 0; v < 16; ++v)
 		{
-			mask[index].valid = false;
-			used[index] = false;
+			validRows[v] = 0;
+			usedRows[v] = 0;
 		}
-
 		for (int_t v = 0; v < vCount; ++v)
 		{
 			std::uint32_t bits = rows[v];
@@ -718,16 +876,21 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				int_t x, y, z;
 				faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
 				mask[v * 16 + u] = makeFaceKey(cc, slab, face, x, y, z);
+				if (mask[v * 16 + u].valid)
+					validRows[v] |= 1u << u;
 			}
 		}
+		auto openCell = [&](int_t uu, int_t vv) -> bool
+		{
+			return ((validRows[vv] & ~usedRows[vv]) >> uu & 1u) != 0u;
+		};
 
 		for (int_t v = 0; v < vCount; ++v)
 		{
-			for (int_t u = 0; u < uCount; ++u)
+			for (std::uint32_t open = validRows[v] & ~usedRows[v]; open != 0;)
 			{
+				const int_t u = __builtin_ctz(open);
 				const int_t first = v * 16 + u;
-				if (used[first] || !mask[first].valid)
-					continue;
 
 				const bool tiled = atlasTextureId > 0 && tiledMerge > maxMerge &&
 					dsiEnsureTerrainTile(atlasTextureId, (int)mask[first].texture);
@@ -736,8 +899,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				int_t width = 1;
 				while (width < runMerge && u + width < uCount)
 				{
-					const int_t candidate = v * 16 + u + width;
-					if (used[candidate] || !sameKey(mask[first], mask[candidate]))
+					if (!openCell(u + width, v) || !sameKey(mask[first], mask[first + width]))
 						break;
 					++width;
 				}
@@ -748,8 +910,8 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					bool rowMatches = true;
 					for (int_t du = 0; du < width; ++du)
 					{
-						const int_t candidate = (v + height) * 16 + u + du;
-						if (used[candidate] || !sameKey(mask[first], mask[candidate]))
+						if (!openCell(u + du, v + height) ||
+							!sameKey(mask[first], mask[(v + height) * 16 + u + du]))
 						{
 							rowMatches = false;
 							break;
@@ -760,9 +922,11 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					++height;
 				}
 
+				const std::uint32_t runBits = ((1u << width) - 1u) << u;
 				for (int_t dv = 0; dv < height; ++dv)
-					for (int_t du = 0; du < width; ++du)
-						used[(v + dv) * 16 + u + du] = true;
+					usedRows[v + dv] |= runBits;
+				// The cells after this run in row v, as the scan would reach them.
+				open = validRows[v] & ~usedRows[v] & ~((2u << u) - 1u);
 
 				int_t x, y, z;
 				faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
@@ -784,8 +948,8 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					{
 						if (uu >= 0 && uu < uCount && vv >= 0 && vv < vCount)
 						{
-							const FaceKey &k = mask[vv * 16 + uu];
-							return k.valid && isSeamOverlapTile(k.texture);
+							return (validRows[vv] >> uu & 1u) != 0u &&
+								isSeamOverlapTile(mask[vv * 16 + uu].texture);
 						}
 						int_t nx, ny, nz;
 						faceCellCoordinates(face, slice, uu, vv, x0, y0, z0, nx, ny, nz);

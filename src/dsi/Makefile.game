@@ -356,6 +356,8 @@ $(BUILDDIR)/audio/ogg/%.c.o : CFLAGS += -marm
 # instructions per voxel/vertex than they would in ARM; the rest of the game
 # stays Thumb for code size. Interworking is free on the ARMv5TE (BLX).
 # Not files holding ITCM_CODE functions (ARM code is larger; ITCM is 32 KB).
+# DsiGreedyMesh.cpp's makeFaceKey() is marked ITCM_CODE but inlined into its
+# only caller, so no copy of it is in ITCM either way.
 DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/MapGenCaves.cpp \
 		   ../net/minecraft/src/MapGenBase.cpp \
@@ -367,7 +369,8 @@ DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/RenderBlocks.cpp \
 		   ../net/minecraft/src/Tessellator.cpp \
 		   ../platform/RenderAPI_DSI.cpp \
-		   minecraft/WorldRendererDsi.cpp
+		   minecraft/WorldRendererDsi.cpp \
+		   render/DsiGreedyMesh.cpp
 $(addsuffix .o,$(addprefix $(BUILDDIR)/,$(DSI_ARM_MODE_CPP))) : CXXFLAGS += -marm
 
 $(BUILDDIR)/%.c.o : %.c

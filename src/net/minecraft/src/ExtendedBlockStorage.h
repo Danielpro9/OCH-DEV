@@ -21,6 +21,13 @@ public:
 	// The per-block readers and light writers are inline: lighting jobs,
 	// collision and mesh building call them for every cell they touch, and as
 	// out-of-line functions each was a call around a single nibble or byte load.
+	// The id bytes, indexed [y << 8 | z << 4 | x], when every id fits in one
+	// byte (no MSB nibbles), so that getExtBlockID() is just that byte; null
+	// otherwise. For readers that walk many cells of one section.
+	const byte_t *plainBlockIds() const
+	{
+		return blockMSBArray == nullptr ? blockLSBArray.data() : nullptr;
+	}
 	int_t getExtBlockID(int_t x, int_t y, int_t z) const
 	{
 		int_t blockId = blockLSBArray[(size_t)getStorageIndex(x, y, z)] & 0xff;

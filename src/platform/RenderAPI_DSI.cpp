@@ -1237,6 +1237,9 @@ int g_lightmapUnit = -1; // OpenGL's GL_TEXTURE1_ARB-style enum for the lightmap
 // there. 0 means "not a perfect square" (lightmapColorAt() no-ops on that),
 // matching the old inline check's behaviour.
 int g_lightmapSide = 0;
+// Bumped by every renderSetLightmapColors(), so a value derived from the
+// table (dsiCompiledVertexColor()'s memo) knows when it went stale.
+unsigned int g_lightmapGeneration = 0;
 
 // Looks up the baked lightmap colour at (u, v) without touching GL state.
 // Split out of applyLightmapColorAt() so a caller that ALSO has a per-vertex
@@ -2571,6 +2574,16 @@ bool renderCaptureInterleaved(const RenderInterleavedMesh& mesh, RenderCapturedM
 // written already-converted, skipping stage 0 -- and the one scheduler
 // call it still costs even when every per-vertex branch inside it is a
 // no-op -- entirely for that quad's vertices.
+bool dsiResidentTextureSize(int textureId, int& width, int& height)
+{
+	const DsiTexture* tex = textureSlot(textureId);
+	if (!tex || !tex->allocated || tex->width <= 0 || tex->height <= 0)
+		return false;
+	width = tex->width;
+	height = tex->height;
+	return true;
+}
+
 bool dsiPackFastTerrainVertex(int terrainTextureId, float x, float y, float z, float u, float v,
 	std::int32_t outPosV16[3], std::int32_t outUvT16[2])
 {
@@ -2663,7 +2676,64 @@ int dsiClassifyQuadFace(const std::int32_t p[4][3], std::int32_t& outPlane)
 // that loop's comments for why each branch exists), shared by both compile
 // formats so they cannot drift apart. A vertex with neither colour nor
 // lightmap compiles to explicit white, never to "whatever GFX_COLOR held".
+// count words of a captured vertex. The buffer is std::int32_t-backed and the
+// stride and field offsets are word multiples, so these are aligned loads --
+// std::memcpy from a byte pointer is a libgcc memcpy call on this ARMv5 (no
+// unaligned access to inline it with): ~850k calls, 12% of the instructions of
+// a 72-section build in an ARM-emulated profile. memcpy stays the fallback for
+// a pointer that is not word-aligned after all.
+inline void dsiLoadVertexWords(std::int32_t* out, const std::uint8_t* field, int count)
+{
+	if ((reinterpret_cast<std::uintptr_t>(field) & 3u) == 0u)
+	{
+		const std::int32_t* words = static_cast<const std::int32_t*>(__builtin_assume_aligned(field, 4));
+		for (int i = 0; i < count; ++i)
+			out[i] = words[i];
+	}
+	else
+	{
+		std::memcpy(out, field, static_cast<std::size_t>(count) * sizeof(std::int32_t));
+	}
+}
+
+std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, const std::uint8_t* vertex);
+
+// The colour word a compiled vertex gets is a function of its brightness word,
+// its colour word and the lightmap table, and consecutive vertices nearly
+// always share both words (every vertex of a terrain quad does): the last
+// answer is kept, keyed on those words, the mesh's field layout and the
+// lightmap generation, instead of redoing the soft-float lightmap lookup and
+// three divisions per vertex.
 std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
+{
+	static struct
+	{
+		bool valid = false;
+		bool hasBrightness = false, hasColor = false;
+		std::int32_t brightness = 0, color = 0;
+		unsigned int generation = 0;
+		std::uint32_t result = 0;
+	} memo;
+	std::int32_t brightness = 0;
+	std::int32_t color = 0;
+	if (mesh.hasBrightness)
+		dsiLoadVertexWords(&brightness, vertex + mesh.brightnessOffset, 1);
+	if (mesh.hasColor)
+		dsiLoadVertexWords(&color, vertex + mesh.colorOffset, 1);
+	if (memo.valid && memo.hasBrightness == mesh.hasBrightness && memo.hasColor == mesh.hasColor &&
+		memo.brightness == brightness && memo.color == color && memo.generation == g_lightmapGeneration)
+		return memo.result;
+	memo.result = dsiCompiledVertexColorUncached(mesh, vertex);
+	memo.valid = true;
+	memo.hasBrightness = mesh.hasBrightness;
+	memo.hasColor = mesh.hasColor;
+	memo.brightness = brightness;
+	memo.color = color;
+	memo.generation = g_lightmapGeneration;
+	return memo.result;
+}
+
+std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
 {
 	std::uint8_t r = 255, g = 255, b = 255;
 	bool haveLightmapColor = false;
@@ -2713,17 +2783,20 @@ std::uint8_t dsiCompiledMeshAlpha31(const RenderCapturedMesh& mesh)
 }
 
 // Where one quad goes in the compact layout.
+// No member initializers: one is declared per quad in both compile sweeps,
+// and with them every declaration was a library memset call; dsiInspectQuad()
+// sets every field.
 struct DsiQuadInfo
 {
-	int group = 0;               // DsiCompiledGroups group index
-	int cell = 0;                // face * kClusterCount + cluster
-	int face = kDsiFaceOther;
-	int cluster = 0;
-	std::int32_t plane = 0;
-	std::int32_t lo[3] = {}, hi[3] = {};
-	std::uint16_t tileTag = 0;   // tile + 1 for a per-tile textured quad (part 1), else 0
-	std::uint32_t tileFormat = 0;
-	bool drop = false;
+	int group;               // DsiCompiledGroups group index
+	int cell;                // face * kClusterCount + cluster
+	int face;
+	int cluster;
+	std::int32_t plane;
+	std::int32_t lo[3], hi[3];
+	std::uint16_t tileTag;   // tile + 1 for a per-tile textured quad (part 1), else 0
+	std::uint32_t tileFormat;
+	bool drop;
 };
 
 // Word 6 of a tile-tagged vertex (RenderCapturedMesh::tileTagged):
@@ -2734,9 +2807,15 @@ constexpr int kDsiTileTagOffset = 24;
 void dsiInspectQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, bool cullable, std::uint16_t tileEpoch,
 	DsiQuadInfo& info)
 {
+	info.face = kDsiFaceOther;
+	info.cluster = 0;
+	info.plane = 0;
+	info.tileTag = 0;
+	info.tileFormat = 0;
+	info.drop = false;
 	std::int32_t p[4][3];
 	for (int corner = 0; corner < 4; ++corner)
-		std::memcpy(p[corner], quad + (std::size_t)corner * mesh.stride, sizeof(p[corner]));
+		dsiLoadVertexWords(p[corner], quad + (std::size_t)corner * mesh.stride, 3);
 	for (int axis = 0; axis < 3; ++axis)
 	{
 		info.lo[axis] = std::min(std::min(p[0][axis], p[1][axis]), std::min(p[2][axis], p[3][axis]));
@@ -2754,8 +2833,9 @@ void dsiInspectQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, bo
 
 	if (mesh.tileTagged)
 	{
-		std::uint32_t tag = 0;
-		std::memcpy(&tag, quad + kDsiTileTagOffset, sizeof(tag));
+		std::int32_t tagWord = 0;
+		dsiLoadVertexWords(&tagWord, quad + kDsiTileTagOffset, 1);
+		const std::uint32_t tag = static_cast<std::uint32_t>(tagWord);
 		if (tag != 0)
 		{
 			// Depends only on the tag and the epoch the compile snapshotted,
@@ -2823,11 +2903,11 @@ std::uint32_t dsiEmitCompactQuad(const RenderCapturedMesh& mesh, const std::uint
 			push(FIFO_COLOR, 1, color, 0);
 
 		std::int32_t uvT16[2];
-		std::memcpy(uvT16, vertex + mesh.texCoordOffset, sizeof(uvT16));
+		dsiLoadVertexWords(uvT16, vertex + mesh.texCoordOffset, 2);
 		push(FIFO_TEX_COORD, 1, static_cast<std::uint32_t>(TEXTURE_PACK(static_cast<t16>(uvT16[0]), static_cast<t16>(uvT16[1]))), 0);
 
 		std::int32_t pos[3];
-		std::memcpy(pos, vertex, sizeof(pos));
+		dsiLoadVertexWords(pos, vertex, 3);
 		const std::uint32_t x = static_cast<std::uint16_t>(pos[0]);
 		const std::uint32_t y = static_cast<std::uint16_t>(pos[1]);
 		const std::uint32_t z = static_cast<std::uint16_t>(pos[2]);
@@ -2846,6 +2926,9 @@ std::uint32_t dsiEmitCompactQuad(const RenderCapturedMesh& mesh, const std::uint
 		prevColor = color;
 	}
 
+	// One header word per four commands, plus every parameter word.
+	if (!out)
+		return static_cast<std::uint32_t>((cmdCount + 3) / 4 + paramCount);
 	std::uint32_t words = 0;
 	int param = 0;
 	for (int first = 0; first < cmdCount; first += 4)
@@ -2854,18 +2937,16 @@ std::uint32_t dsiEmitCompactQuad(const RenderCapturedMesh& mesh, const std::uint
 		std::uint32_t header = 0;
 		for (int k = 0; k < inHeader; ++k)
 			header |= static_cast<std::uint32_t>(cmd[first + k]) << (8 * k);
-		if (out)
-			out[words] = header;
-		++words;
+		out[words++] = header;
 		for (int k = 0; k < inHeader; ++k)
 		{
-			for (int j = 0; j < cmdParams[first + k]; ++j)
-			{
-				if (out)
-					out[words] = params[param];
-				++words;
-				++param;
-			}
+			// 0, 1 or 2 words, spelled out: as a loop GCC turns this into a
+			// library memcpy call per command.
+			const int count = cmdParams[first + k];
+			if (count > 0)
+				out[words++] = params[param++];
+			if (count > 1)
+				out[words++] = params[param++];
 		}
 	}
 	return words;
@@ -3973,6 +4054,7 @@ void renderSetMultiTextureCoord(int textureUnit, float u, float v)
 
 void renderSetLightmapColors(const std::uint32_t* colors, int count)
 {
+	++g_lightmapGeneration;
 	if (!colors || count <= 0)
 	{
 		g_lightmapColors.clear();

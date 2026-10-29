@@ -583,6 +583,103 @@ bool Tessellator::tryAddAxisAlignedFaceFastPreconverted(int_t side,
 	return true;
 }
 
+bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
+	std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1)
+{
+	// tryAddAxisAlignedFaceFastPreconverted()'s eligibility, plus the positive
+	// extent addAxisAlignedFaceWithUVFast() asks for.
+	if (!dsiTerrainFastEmit || !isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
+		side < 0 || side > 5 || convertQuadsToTriangles || width <= 0 || height <= 0)
+		return false;
+
+	// The translation, in sixteenths, re-derived only when the float offsets
+	// change (once per section build).
+	const float offsets[3] = {(float)xOffset, (float)yOffset, (float)zOffset};
+	std::uint32_t offsetBits[3];
+	std::memcpy(offsetBits, offsets, sizeof(offsetBits));
+	if (offsetBits[0] != dsiSixteenthsOffsetBits[0] || offsetBits[1] != dsiSixteenthsOffsetBits[1] ||
+		offsetBits[2] != dsiSixteenthsOffsetBits[2])
+	{
+		dsiSixteenthsOffsetExact = true;
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			dsiSixteenthsOffsetBits[axis] = offsetBits[axis];
+			const float scaled = offsets[axis] * 16.0f;
+			if (!(scaled > -4194304.0f && scaled < 4194304.0f)) // |.| < 2^22
+			{
+				dsiSixteenthsOffsetExact = false;
+				continue;
+			}
+			dsiSixteenthsOffset[axis] = (int_t)scaled;
+			if ((float)dsiSixteenthsOffset[axis] != scaled)
+				dsiSixteenthsOffsetExact = false;
+		}
+	}
+	if (!dsiSixteenthsOffsetExact)
+		return false;
+
+	// Same extents addAxisAlignedFaceWithUVFast() derives from width/height.
+	constexpr int_t kLimit = 1 << 22;
+	if (x <= -kLimit || x >= kLimit || y <= -kLimit || y >= kLimit || z <= -kLimit || z >= kLimit ||
+		width >= kLimit || height >= kLimit)
+		return false;
+	const int_t x0 = x + dsiSixteenthsOffset[0];
+	const int_t y0 = y + dsiSixteenthsOffset[1];
+	const int_t z0 = z + dsiSixteenthsOffset[2];
+	const int_t x1 = x0 + (side <= 3 ? width : 16);
+	const int_t y1 = y0 + (side >= 2 ? height : 16);
+	const int_t z1 = z0 + (side <= 1 ? height : (side >= 4 ? width : 16));
+	// v16 is 16-bit: outside that the float path's narrowing is not one this
+	// has to match.
+	auto inV16 = [](int_t value) { return value >= -32768 && value <= 32767; };
+	if (!inV16(x0) || !inV16(x1) || !inV16(y0) || !inV16(y1) || !inV16(z0) || !inV16(z1))
+		return false;
+
+	// dsiFastFaceLayout()'s six layouts, on the integer corners.
+	struct Corner { std::int32_t x, y, z, u, v; };
+	Corner c[4];
+	switch (side)
+	{
+	case 0:
+		c[0] = {x0, y0, z1, u0, v1}; c[1] = {x0, y0, z0, u0, v0};
+		c[2] = {x1, y0, z0, u1, v0}; c[3] = {x1, y0, z1, u1, v1};
+		break;
+	case 1:
+		c[0] = {x1, y1, z1, u1, v1}; c[1] = {x1, y1, z0, u1, v0};
+		c[2] = {x0, y1, z0, u0, v0}; c[3] = {x0, y1, z1, u0, v1};
+		break;
+	case 2:
+		c[0] = {x0, y1, z0, u1, v0}; c[1] = {x1, y1, z0, u0, v0};
+		c[2] = {x1, y0, z0, u0, v1}; c[3] = {x0, y0, z0, u1, v1};
+		break;
+	case 3:
+		c[0] = {x0, y1, z1, u0, v0}; c[1] = {x0, y0, z1, u0, v1};
+		c[2] = {x1, y0, z1, u1, v1}; c[3] = {x1, y1, z1, u1, v0};
+		break;
+	case 4:
+		c[0] = {x0, y1, z1, u1, v0}; c[1] = {x0, y1, z0, u0, v0};
+		c[2] = {x0, y0, z0, u0, v1}; c[3] = {x0, y0, z1, u1, v1};
+		break;
+	default:
+		c[0] = {x1, y0, z1, u0, v1}; c[1] = {x1, y0, z0, u1, v1};
+		c[2] = {x1, y1, z0, u1, v0}; c[3] = {x1, y1, z1, u0, v0};
+		break;
+	}
+
+	const std::size_t base = fastPreconvertedBuffer.size();
+	fastPreconvertedBuffer.resize(base + 32);
+	int_t *dst = fastPreconvertedBuffer.data() + base;
+	for (int i = 0; i < 4; ++i)
+	{
+		writeFastTerrainVertex(dst, c[i].x, c[i].y, c[i].z, c[i].u, c[i].v, color, brightness);
+		dst += 8;
+	}
+	addedVertices += 4;
+	fastPreconvertedVertexCount += 4;
+	hasTexture = true;
+	return true;
+}
+
 bool Tessellator::addAxisAlignedFaceTiledDsi(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,
 	tess_coord_t width, tess_coord_t height, int_t tile)
 {

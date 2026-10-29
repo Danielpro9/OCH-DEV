@@ -98,7 +98,20 @@ inline uint64_t getMonotonicMicros()
     // (nds/system_counter.h's own formula) on the full 64-bit tick count
     // instead avoids that for a value this function promises is monotonic
     // for as long as the game runs.
-    return (systemCounterGetTicks() * 1000000ULL) / (BUS_CLOCK / 64);
+    //
+    // ticks * 1000000 / (BUS_CLOCK / 64) as ticks + ticks * 0.9096...: the
+    // 64-bit division was a libgcc __aeabi_uldivmod call (~170 instructions
+    // in an ARM-emulated profile, ~10% of a section build, whose budget checks
+    // read this clock a dozen times a step). The fraction is in 0.32 fixed
+    // point, split over the tick count's two halves so nothing overflows:
+    // within 2 us of the division over the first hours, 1e-11 relative after,
+    // and still monotonic.
+    static_assert(BUS_CLOCK / 64 == 523655, "tick rate the factor below is for");
+    constexpr uint64_t kFractionQ32 = 3906935285ULL; // (1000000 / 523655 - 1) * 2^32
+    const uint64_t ticks = systemCounterGetTicks();
+    const uint64_t high = ticks >> 32;
+    const uint64_t low = ticks & 0xffffffffULL;
+    return ticks + high * kFractionQ32 + ((low * kFractionQ32) >> 32);
 #else
     using namespace std::chrono;
     return static_cast<uint64_t>(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
