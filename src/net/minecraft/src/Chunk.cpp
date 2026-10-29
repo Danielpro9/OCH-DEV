@@ -1,4 +1,5 @@
 #include "Chunk.h"
+#include "dsi/DsiEarlyInit.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -125,6 +126,9 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 	: Chunk(world, i, j)
 {
 	WORLD_LOAD_STAGE("Chunk fill");
+#if PLATFORM_DSI
+	dsiNoteStackDepth("chunk");
+#endif
 	const int_t sourceHeight = std::min<int_t>((int_t)(blockCount / 256u), WORLD_HEIGHT);
 	std::vector<byte_t> *sectionBlocks[SECTION_COUNT] = {};
 	NibbleArray *sectionMetadata[SECTION_COUNT] = {};
@@ -222,15 +226,11 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 			// BuildChunk at 15.5 ms.)
 			for (int_t z = 0; z < 16; ++z)
 			{
-				const byte_t *columns[16];
-				const byte_t *metaColumns[16];
 				std::uint32_t anyBlock = 0;
 				for (int_t x = 0; x < 16; ++x)
 				{
-					columns[x] = blocks + static_cast<std::size_t>(x << 11 | z << 7) + sectionBaseY;
-					metaColumns[x] = metadata != nullptr ? metadata + static_cast<std::size_t>(x << 11 | z << 7) + sectionBaseY : nullptr;
 					std::uint32_t words[4];
-					std::memcpy(words, columns[x], 16);
+					std::memcpy(words, blocks + static_cast<std::size_t>(x << 11 | z << 7) + sectionBaseY, 16);
 					anyBlock |= words[0] | words[1] | words[2] | words[3];
 				}
 				if (anyBlock == 0u)
@@ -247,16 +247,33 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 #if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
 				int_t columnTop[16] = {};
 #endif
-				for (int_t row = 0; row < 16; ++row)
+				// One source column (16 aligned bytes) at a time, spread over the
+				// 16 destination rows. The first version of this path read row
+				// by row across the 16 columns, which sit exactly 2 KB apart:
+				// all 16 map to the same sets of the 4 KB, 4-way data cache, so
+				// every read missed (log ed893918: 37 ms a chunk, up from 15).
+				std::uint32_t rowOut[16][4] = {};
+				std::uint32_t rowMeta[16][2] = {};
+				for (int_t x = 0; x < 16; ++x)
 				{
-					std::uint32_t out[4] = {};
-					std::uint32_t metaOut[2] = {};
-					for (int_t x = 0; x < 16; ++x)
+					const std::size_t columnBase = static_cast<std::size_t>(x << 11 | z << 7) + sectionBaseY;
+					std::uint32_t words[4];
+					std::memcpy(words, blocks + columnBase, 16);
+					if ((words[0] | words[1] | words[2] | words[3]) == 0u)
+						continue;
+					std::uint32_t metaWords[4] = {};
+					if (metadata != nullptr)
+						std::memcpy(metaWords, metadata + columnBase, 16);
+					const int_t shiftX = (x & 3) << 3;
+					const int_t shiftMeta = (x & 7) << 2;
+					for (int_t row = 0; row < 16; ++row)
 					{
-						const byte_t blockId = columns[x][row];
-						out[x >> 2] |= static_cast<std::uint32_t>(blockId) << ((x & 3) << 3);
-						if (metadata != nullptr && blockId != 0)
-							metaOut[x >> 3] |= static_cast<std::uint32_t>(metaColumns[x][row] & 0xf) << ((x & 7) << 2);
+						const std::uint32_t blockId = (words[row >> 2] >> ((row & 3) << 3)) & 0xffu;
+						if (blockId == 0u)
+							continue;
+						rowOut[row][x >> 2] |= blockId << shiftX;
+						if (metadata != nullptr)
+							rowMeta[row][x >> 3] |= ((metaWords[row >> 2] >> ((row & 3) << 3)) & 0xfu) << shiftMeta;
 						const byte_t flags = s_importFlags[blockId];
 						blockTotal += (flags >> 2) & 1;
 						tickTotal += flags & 1;
@@ -265,10 +282,14 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 							columnTop[x] = row + 1;
 #endif
 					}
+				}
+				for (int_t row = 0; row < 16; ++row)
+				{
+					std::uint32_t *out = rowOut[row];
 					if ((out[0] | out[1] | out[2] | out[3]) != 0u)
 						std::memcpy(sectionData + ((row << 8) | (z << 4)), out, 16);
-					if ((metaOut[0] | metaOut[1]) != 0u)
-						std::memcpy(sectionMeta->data.data() + ((row << 7) | (z << 3)), metaOut, 8);
+					if ((rowMeta[row][0] | rowMeta[row][1]) != 0u)
+						std::memcpy(sectionMeta->data.data() + ((row << 7) | (z << 3)), rowMeta[row], 8);
 				}
 #if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
 				for (int_t x = 0; x < 16; ++x)

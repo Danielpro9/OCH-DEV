@@ -70,7 +70,17 @@ private:
 	// correctness fallback only: it is used if some future caller asks for a
 	// span wider than kInlineDim, and chunkArray always points at whichever
 	// storage is live.
+#if PLATFORM_DSI
+	// Six, not eight: this object lives on the 16 KB DTCM stack (every section
+	// mesh build and every pathfind), and with the fast section bases it was
+	// 4.5 KB at eight (64 cells x 16 section pointers) although a mesh build
+	// uses 3x3 cells and the common pathfind 5x5. Six is 2.4 KB; a wider span
+	// takes the heap fallback below and stays correct. Log ed893918 had a stack
+	// overflow into DTCM.
+	static const int_t kInlineDim = 6;
+#else
 	static const int_t kInlineDim = 8;
+#endif
 
 #if PLATFORM_FAST_CHUNK_BLOCK_READS
 	// Raw array bases of the resident chunks, one entry per chunkArray cell,

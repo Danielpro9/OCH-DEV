@@ -178,6 +178,7 @@ namespace
 	unsigned int g_dsiTotalBuildRestarts = 0u;
 	// See dsiGetStackLowWater()'s own comment (DsiEarlyInit.h).
 	unsigned long g_dsiStackLowWater = 0ul;
+	const char *g_dsiStackLowSite = nullptr;
 
 	// renderStaticMeshDestroy() only clear()s, which keeps every vector's
 	// capacity: after a publish the staging slot is left holding the
@@ -292,12 +293,20 @@ void dsiRecordBuildRestart()
 
 // noinline so the probe is a real frame below its caller's, not folded into
 // it: the address of a local here is then at or below the caller's own SP.
-__attribute__((noinline)) void dsiNoteStackDepth()
+__attribute__((noinline)) void dsiNoteStackDepth(const char *site)
 {
 	volatile unsigned char probe = 0;
 	const unsigned long sp = static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(&probe));
 	if (g_dsiStackLowWater == 0ul || sp < g_dsiStackLowWater)
+	{
 		g_dsiStackLowWater = sp;
+		g_dsiStackLowSite = site;
+	}
+}
+
+const char *dsiGetStackLowSite()
+{
+	return g_dsiStackLowSite != nullptr ? g_dsiStackLowSite : "greedy";
 }
 
 unsigned long dsiGetStackLowWater()

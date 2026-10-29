@@ -196,6 +196,11 @@ public:
 	static Block *blocksList[BLOCK_REGISTRY_SIZE];
 	static bool tickOnLoad[BLOCK_REGISTRY_SIZE];
 	static bool opaqueCubeLookup[BLOCK_REGISTRY_SIZE];
+#if PLATFORM_DSI
+	// Restores opaqueCubeLookup/staticOpaqueCubeLookupSafe from copies kept outside DTCM;
+	// returns how many entries were wrong. See Block.cpp.
+	static int_t repairOpaqueLookups();
+#endif
 	static bool treeReplaceableLookup[BLOCK_REGISTRY_SIZE];
 	static bool vineAttachableLookup[BLOCK_REGISTRY_SIZE];
 	static bool staticOpaqueCubeLookupSafe[BLOCK_REGISTRY_SIZE];

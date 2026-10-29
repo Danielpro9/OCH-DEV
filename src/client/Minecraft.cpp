@@ -2108,12 +2108,15 @@ void Minecraft::runTick()
                 if (s_dsiMemtrendCount++ % 10 == 0)
                     s_dsiInUseKb = (unsigned)(dsiGetHeapInUse() / 1024u);
                 const int_t dsiSinTableBad = MathHelper::repairSinTable();
+                const int_t dsiOpaqueLookupBad = Block::repairOpaqueLookups();
+                if (dsiOpaqueLookupBad != 0)
+                    MC_LOG_ERROR("dsi", "Block opaque lookups had %d wrong entries (same DTCM overflow) -- restored\n", (int)dsiOpaqueLookupBad);
                 if (dsiSinTableBad != 0)
                     MC_LOG_ERROR("dsi", "SIN_TABLE had %d corrupt entries (stack overflow into DTCM?) stackLow=0x%08lx sinTable=0x%08lx -- rebuilt\n",
                         (int)dsiSinTableBad, dsiGetStackLowWater(),
                         static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())));
 
-                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u stackLow=0x%08lx\n",
+                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u stackLow=0x%08lx(%s)\n",
                     (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
                     s_dsiInUseKb,
                     (unsigned)(dsiTotalTextureVramBytes() / 1024u),
@@ -2122,7 +2125,7 @@ void Minecraft::runTick()
                     (unsigned)theWorld->loadedTileEntityList.size(),
                     dsiGetTotalRendererRebuilds(),
                     dsiGetTotalBuildRestarts(),
-                    dsiGetStackLowWater());
+                    dsiGetStackLowWater(), dsiGetStackLowSite());
 
                 // ClientPlatformPolicy_DSI.cpp's releaseWorldExitAssets() already
                 // proved /mob/*.png (~40 distinct skins vanilla can load across a

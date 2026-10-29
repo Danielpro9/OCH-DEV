@@ -766,17 +766,7 @@ void EntityLiving::onUpdate()
 	// traced back to how much this investigation's own logging had grown by
 	// this round: 488 of 663 lines in one session's log were diagnostic
 	// warnings).
-#if PLATFORM_PROFILE_RENDER_PHASES && PLATFORM_DSI
-	// entTick minus entAI/entMove/entPush was ~3.8 ms a tick in logs
-	// 6e7b09f1/4eaaaf12 with nothing naming it: the base update (water/lava,
-	// air, potions, sounds -- onEntityUpdate()) and the yaw/limb bookkeeping
-	// after onLivingUpdate().
-	const long_t dsiBaseStartNs = System::nanoTime();
-#endif
 	Entity::onUpdate();
-#if PLATFORM_PROFILE_RENDER_PHASES && PLATFORM_DSI
-	platformProfileTickPhase("entBase", System::nanoTime() - dsiBaseStartNs);
-#endif
 	if (arrowHitTempCounter > 0)
 	{
 		if (arrowHitTimer <= 0)
@@ -787,13 +777,6 @@ void EntityLiving::onUpdate()
 	}
 
 	onLivingUpdate();
-#if PLATFORM_PROFILE_RENDER_PHASES && PLATFORM_DSI
-	struct DsiPostScope
-	{
-		long_t start;
-		~DsiPostScope() { platformProfileTickPhase("entPost", System::nanoTime() - start); }
-	} dsiPostScope{System::nanoTime()};
-#endif
 #if PLATFORM_FLOAT_ENTITY_AI_MATH
 	const float d = (float)(posX - prevPosX);
 	const float d1 = (float)(posZ - prevPosZ);

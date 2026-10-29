@@ -1,5 +1,6 @@
 #include <typeinfo>
 #include "World.h"
+#include "dsi/DsiEarlyInit.h"
 #include "platform/Log.h"
 #include "platform/WorldLoadTrace.h"
 #include "platform/Diagnostics.h"
@@ -5854,6 +5855,9 @@ PathEntity* World::getPathToEntity(Entity* entity, Entity* target, float maxRang
     int maxZ = startZ + range;
     
     ChunkCache chunkCache(this, minX, minY, minZ, maxX, maxY, maxZ);
+#if PLATFORM_DSI
+    dsiNoteStackDepth("pathfind");
+#endif
 #if PLATFORM_REUSE_PATHFINDER
     return getReusablePathfinder(&chunkCache, openDoors, breakDoors, avoidWater, canSwim)
         ->createEntityPathTo(entity, target, maxRange);
@@ -5893,6 +5897,9 @@ PathEntity* World::getEntityPathToXYZ(Entity* entity, int x, int y, int z, float
     int maxZ = startZ + range;
     
     ChunkCache chunkCache(this, minX, minY, minZ, maxX, maxY, maxZ);
+#if PLATFORM_DSI
+    dsiNoteStackDepth("pathfind");
+#endif
 #if PLATFORM_REUSE_PATHFINDER
     return getReusablePathfinder(&chunkCache, openDoors, breakDoors, avoidWater, canSwim)
         ->createEntityPathTo(entity, x, y, z, maxRange);

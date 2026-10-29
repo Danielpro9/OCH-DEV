@@ -197,7 +197,11 @@ void dsiRecordBuildRestart();
 // sinTable=, the address of the DTCM table a stack overflow corrupted (see
 // ConnectedTextures::peekTerrainTextureId()), so a real-hardware log shows
 // how much headroom is actually left instead of an estimate.
-void dsiNoteStackDepth();
+// `site` names the probe that set the current low-water mark (memtrend's
+// stackSite=): the greedy emit is the deepest mesh path, the pathfinder and the
+// chunk constructor are the other deep ones.
+void dsiNoteStackDepth(const char *site = nullptr);
+const char *dsiGetStackLowSite();
 unsigned long dsiGetStackLowWater();
 
 // Per-section translate for the terrain draw hot path (WorldRendererDsi.cpp's

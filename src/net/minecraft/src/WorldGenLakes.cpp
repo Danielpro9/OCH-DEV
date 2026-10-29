@@ -1,4 +1,6 @@
 #include "WorldGenLakes.h"
+#include <algorithm>
+#include "dsi/DsiEarlyInit.h"
 
 #include "Block.h"
 #include "BlockGrass.h"
@@ -34,7 +36,15 @@ bool WorldGenLakes::generate(World *world, Random &random, int_t i, int_t j, int
 	if (j <= 4)
 		return false;
 	j = JavaArithmetic::intSub(j, 4);
+#if PLATFORM_DSI
+	// 2 KB off the 16 KB DTCM stack (log ed893918: stack overflow into DTCM);
+	// generate() is not re-entered, so one static buffer is enough.
+	dsiNoteStackDepth("lake");
+	static bool aflag[2048];
+	std::fill(aflag, aflag + 2048, false);
+#else
 	bool aflag[2048] = {};
+#endif
 	int_t l = random.nextInt(4) + 4;
 #if PLATFORM_FLOAT_FEATURE_GENERATION
 	auto nextLakeReal = [&random]() -> LakeGenReal { return random.nextDoubleFloat(); };

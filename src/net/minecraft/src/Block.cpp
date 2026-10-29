@@ -1,4 +1,5 @@
 #include "Block.h"
+#include <cstring>
 
 #include "AxisAlignedBB.h"
 #include "BlockBed.h"
@@ -136,6 +137,40 @@ bool Block::tickOnLoad[Block::BLOCK_REGISTRY_SIZE] = {false};
 // on top of the usual per-face render/culling checks -- 256 bytes each,
 // small enough to both fit in DTCM alongside MathHelper::SIN_TABLE.
 PLATFORM_FAST_RODATA bool Block::opaqueCubeLookup[Block::BLOCK_REGISTRY_SIZE] = {false};
+#if PLATFORM_DSI
+namespace
+{
+// Reference copies for Block::repairOpaqueLookups(), deliberately outside DTCM
+// (see MathHelper's s_sinTableReference).
+bool s_opaqueCubeLookupReference[Block::BLOCK_REGISTRY_SIZE];
+bool s_staticOpaqueLookupReference[Block::BLOCK_REGISTRY_SIZE];
+}
+
+// Log ed893918: a stack overflow into DTCM rewrote MathHelper::SIN_TABLE (caught
+// and rebuilt) and, with it, the two lookups above that sit in the same DTCM
+// -- opaqueCubeLookup, which WorldGenTrees reads to decide where a leaf may go
+// (`!opaqueCubeLookup[blockAt]`). Nothing noticed, so every tree generated
+// afterwards had a trunk and no leaves for the rest of the session.
+int_t Block::repairOpaqueLookups()
+{
+	int_t bad = 0;
+	for (int_t i = 0; i < BLOCK_REGISTRY_SIZE; ++i)
+	{
+		if (opaqueCubeLookup[i] != s_opaqueCubeLookupReference[i])
+		{
+			opaqueCubeLookup[i] = s_opaqueCubeLookupReference[i];
+			++bad;
+		}
+		if (staticOpaqueCubeLookupSafe[i] != s_staticOpaqueLookupReference[i])
+		{
+			staticOpaqueCubeLookupSafe[i] = s_staticOpaqueLookupReference[i];
+			++bad;
+		}
+	}
+	return bad;
+}
+#endif
+
 bool Block::treeReplaceableLookup[Block::BLOCK_REGISTRY_SIZE] = {false};
 bool Block::vineAttachableLookup[Block::BLOCK_REGISTRY_SIZE] = {false};
 PLATFORM_FAST_RODATA bool Block::staticOpaqueCubeLookupSafe[Block::BLOCK_REGISTRY_SIZE] = {false};
@@ -1000,6 +1035,11 @@ void Block::initialize()
 			useNeighborBrightness[i] = neighborBrightness;
 		}
 	}
+
+#if PLATFORM_DSI
+	std::memcpy(s_opaqueCubeLookupReference, opaqueCubeLookup, sizeof(opaqueCubeLookup));
+	std::memcpy(s_staticOpaqueLookupReference, staticOpaqueCubeLookupSafe, sizeof(staticOpaqueCubeLookupSafe));
+#endif
 
 	treeReplaceableLookup[0] = true;
 	if (leaves != nullptr)
