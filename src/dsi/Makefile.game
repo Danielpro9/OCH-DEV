@@ -349,6 +349,25 @@ $(BUILDDIR)/%.s.o : %.s
 $(BUILDDIR)/audio/tremor/%.c.o : CFLAGS += -marm -D_ARM_ASSEM_ -DVAR_ARRAYS -Wno-unused -Wno-sign-compare
 $(BUILDDIR)/audio/ogg/%.c.o : CFLAGS += -marm
 
+# The hottest chunk generation, meshing and draw-submission code in ARM mode
+# too. Thumb-1 has no long multiply (Random::next()'s 48-bit LCG step, the
+# Q16 ore-vein and heightmap math become __aeabi_lmul calls), no conditional
+# execution and only eight low registers, so these tight loops run more
+# instructions per voxel/vertex than they would in ARM; the rest of the game
+# stays Thumb for code size. Interworking is free on the ARMv5TE (BLX).
+# Not files holding ITCM_CODE functions (ARM code is larger; ITCM is 32 KB).
+DSI_ARM_MODE_CPP := ../java/Random.cpp \
+		   ../net/minecraft/src/MapGenCaves.cpp \
+		   ../net/minecraft/src/WorldGenMinable.cpp \
+		   ../net/minecraft/src/ChunkProviderGenerateLite.cpp \
+		   ../net/minecraft/src/Chunk.cpp \
+		   ../net/minecraft/src/ChunkCache.cpp \
+		   ../net/minecraft/src/RenderBlocks.cpp \
+		   ../net/minecraft/src/Tessellator.cpp \
+		   ../platform/RenderAPI_DSI.cpp \
+		   minecraft/WorldRendererDsi.cpp
+$(addsuffix .o,$(addprefix $(BUILDDIR)/,$(DSI_ARM_MODE_CPP))) : CXXFLAGS += -marm
+
 $(BUILDDIR)/%.c.o : %.c
 	@echo "  CC      $<"
 	@$(MKDIR) -p $(@D)
