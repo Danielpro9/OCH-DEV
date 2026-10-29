@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "MapGenBase.h"
@@ -46,6 +47,75 @@ private:
     bool planOnly = false;
     std::vector<CaveJob> pendingJobs;
     std::size_t nextJob = 0;
+
+    bool carveCaveNode(int_t chunkX, int_t chunkZ, byte_t blocks[], MapGenCaveReal x, MapGenCaveReal y,
+                       MapGenCaveReal z, MapGenCaveReal horizontalRadius, MapGenCaveReal verticalRadius);
+
+#if PLATFORM_DSI
+    // Recorded tunnels. A tunnel's path (positions, radii, branches) depends
+    // only on its own Random(seed) and starting values, never on the chunk it
+    // is carved into: generateCaveNode() reads the target only to stop early
+    // (the "cannot reach this chunk any more" test), to skip nodes outside it
+    // and to carve. Every target chunk used to walk the whole path of every
+    // tunnel of all (2 * sourceRange + 1)^2 source columns around it again --
+    // the soft-float sin/cos/velocity steps and three Random draws per node,
+    // the bulk of the ~23 ms "Caves" costs per chunk in log 4eaaaf12 -- although
+    // neighbouring targets share almost all of their source columns. Each
+    // source column's tunnels are now walked once, kept as node records, and
+    // replayed per target with exactly the same per-node tests, in the same
+    // order, on the same values: the carved blocks are identical.
+    struct CaveNodeRecord
+    {
+        MapGenCaveReal x, y, z;
+        MapGenCaveReal horizontalRadius, verticalRadius;
+        int_t remaining; // endStep - step, for the reach test
+    };
+    // One generateCaveNode() call: its non-skipped nodes, then (if it reached
+    // its branch step) its two children, stored right after it in pre-order.
+    struct CaveSegmentRecord
+    {
+        float width;
+        bool largeNode;
+        bool hasChildren;
+        std::uint32_t firstNode;
+        std::uint32_t nodeCount;
+        std::uint32_t subtreeEnd; // one past the last segment of this subtree
+        // Where any node of the subtree could carve: x/z +- 2 * radius, plus
+        // a margin, so a target outside it skips the whole subtree.
+        MapGenCaveReal minX, maxX, minZ, maxZ;
+    };
+    struct CaveSourceRecord
+    {
+        int_t sourceX = 0;
+        int_t sourceZ = 0;
+        bool valid = false;
+        unsigned lastUse = 0;
+        unsigned sweep = 0;
+        std::vector<CaveSegmentRecord> segments;
+        std::vector<CaveNodeRecord> nodes;
+        std::vector<std::uint32_t> roots;
+    };
+    struct CaveReplayJob
+    {
+        std::uint16_t source;
+        std::uint32_t root;
+    };
+    static constexpr int kCaveSourceRecords = 64;
+    CaveSourceRecord sourceRecords[kCaveSourceRecords];
+    unsigned recordClock = 0;
+    unsigned sweepId = 0;
+    bool recordsSeedValid = false;
+    long_t recordsSeed = 0;
+    std::vector<CaveReplayJob> replayJobs;
+
+    int sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, long_t worldSeed);
+    std::uint32_t recordCaveNode(CaveSourceRecord &record, long_t seed,
+                                 MapGenCaveReal x, MapGenCaveReal y, MapGenCaveReal z,
+                                 float width, float yaw, float pitch, int_t startStep,
+                                 int_t endStep, MapGenCaveReal verticalScale);
+    void replayCaveSegment(const CaveSourceRecord &record, std::uint32_t segment,
+                           int_t chunkX, int_t chunkZ, byte_t blocks[]);
+#endif
 
     void generateLargeCaveNode(long_t seed, int_t chunkX, int_t chunkZ, byte_t blocks[],
                                MapGenCaveReal x, MapGenCaveReal y, MapGenCaveReal z);
