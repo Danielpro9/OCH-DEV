@@ -1155,11 +1155,52 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 		const int_t color = 0x80ff20;
 		const int_t x = (sw - cachedLevelWidth) / 2;
 		const int_t y = hudHeight - 35;
+#ifdef DSI_PLATFORM
+		// The five outline passes were five separate text batches every frame
+		// (string conversion, glyph math and a draw each). Captured once per
+		// level/position into one mesh and compiled into the packed command
+		// stream like the control hints (LegacyControlTooltipHud.cpp).
+		static RenderCapturedMesh levelMesh;
+		static bool levelMeshValid = false;
+		static int_t levelMeshLevel = -1;
+		static int_t levelMeshX = 0;
+		static int_t levelMeshY = 0;
+		static int_t levelMeshFont = 0;
+		static unsigned int levelMeshEpoch = 0;
+		static int levelRepackStage = 0;
+		static int levelRepackCursor = 0;
+		static int levelRepackRetries = 0;
+		if (!levelMeshValid || levelMeshLevel != cachedLevel || levelMeshX != x || levelMeshY != y ||
+		    levelMeshFont != fr->fontTextureName || levelMeshEpoch != RenderEngine::textureEpoch())
+		{
+			fr->beginTextBatch();
+			fr->drawString(level, x + 1, y, 0);
+			fr->drawString(level, x - 1, y, 0);
+			fr->drawString(level, x, y + 1, 0);
+			fr->drawString(level, x, y - 1, 0);
+			fr->drawString(level, x, y, color);
+			levelMeshValid = fr->captureTextBatch(levelMesh);
+			levelMeshLevel = cachedLevel;
+			levelMeshX = x;
+			levelMeshY = y;
+			levelMeshFont = fr->fontTextureName;
+			levelMeshEpoch = RenderEngine::textureEpoch();
+			levelRepackStage = 0;
+			levelRepackCursor = 0;
+			levelRepackRetries = 0;
+		}
+		if (levelMeshValid && levelRepackStage < 2)
+			(void)dsiRepackCapturedMeshStep(levelMesh, static_cast<int>(fr->fontTextureName), 256,
+			                                levelRepackStage, levelRepackCursor, levelRepackRetries);
+		if (!(levelMeshValid && fr->drawCapturedText(levelMesh)))
+#endif
+		{
 		fr->drawString(level, x + 1, y, 0);
 		fr->drawString(level, x - 1, y, 0);
 		fr->drawString(level, x, y + 1, 0);
 		fr->drawString(level, x, y - 1, 0);
 		fr->drawString(level, x, y, color);
+		}
 	}
 
 	if (mc->gameSettings->showFps && !mc->gameSettings->showDebugInfo)
