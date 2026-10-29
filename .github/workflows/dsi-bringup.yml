@@ -255,7 +255,7 @@ jobs:
             -v "$PWD:/repo" \
             -w /repo/src/dsi \
             skylyrac/blocksds:slim-latest \
-            bash -lc "make -f Makefile.game NAME=OptiCraftDsiInventory EXTRA_DEFINES=-DDSI_BOTTOM_SCREEN_INVENTORY=1 -k VERBOSE=1; \
+            bash -lc "make -f Makefile.game VARIANT_NAME=OptiCraftDsiInventory EXTRA_DEFINES=-DDSI_BOTTOM_SCREEN_INVENTORY=1 -k VERBOSE=1; \
               if [ -f build/OptiCraftDsiInventory.elf ]; then \
                 /opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-nm -n -C build/OptiCraftDsiInventory.elf | gzip -9 > OptiCraftDsiInventory.sym.gz; \
               fi"

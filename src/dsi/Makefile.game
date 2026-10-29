@@ -20,10 +20,16 @@ export BLOCKSDSEXT		?= /opt/blocksds/external
 export WONDERFUL_TOOLCHAIN	?= /opt/wonderful
 ARM_NONE_EABI_PATH	?= $(WONDERFUL_TOOLCHAIN)/toolchain/gcc-arm-none-eabi/bin/
 
-NAME		?= OptiCraftDsi
-# Extra compiler defines for build variants, e.g. the one with the container
-# screens on the bottom screen: make -f Makefile.game NAME=OptiCraftDsiInventory
-# EXTRA_DEFINES=-DDSI_BOTTOM_SCREEN_INVENTORY=1 (each NAME has its own build dir).
+NAME		:= OptiCraftDsi
+# Build variants, e.g. the one with the container screens on the bottom screen:
+#   make -f Makefile.game VARIANT_NAME=OptiCraftDsiInventory \
+#        EXTRA_DEFINES=-DDSI_BOTTOM_SCREEN_INVENTORY=1
+# (each name has its own build directory and ROM). Deliberately not a NAME=
+# override: command-line variables reach the sub-make that builds the ARM7
+# binary, whose own NAME would then be replaced and its ELF land elsewhere.
+ifneq ($(VARIANT_NAME),)
+NAME		:= $(VARIANT_NAME)
+endif
 EXTRA_DEFINES	?=
 
 # DSi/TWiLight Menu++ home-menu banner. icon.bmp is a hand-built 32x32, 4bpp
