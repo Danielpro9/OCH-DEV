@@ -14,6 +14,62 @@ static constexpr ulong_t RANDOM_MUL = 0x5DEECE66DULL;
 static constexpr ulong_t RANDOM_ADD = 0xBULL;
 static constexpr ulong_t RANDOM_AND = (1ULL << 48) - 1ULL;
 
+#if defined(DSI_PLATFORM)
+namespace
+{
+	// next(24) / 2^24 and the sums, differences and products of such values,
+	// built straight from the integers. Each of those floats is a 24-bit integer
+	// times a power of two, so a difference is exact and a product is a 48-bit
+	// integer product rounded once to nearest-even -- the single rounding the
+	// float multiply would do -- instead of an int->float conversion, a divide
+	// and a soft-float subtract and multiply per value on a core without an FPU.
+	// Checked against the float expressions on random and edge inputs.
+
+	// +/- m * 2^exp2 as a float, rounded to nearest even; the result must be a
+	// normal number (it always is here: 2^-48 .. 2^0).
+	inline std::uint32_t roundedFloatBits(std::uint64_t m, int exp2, bool negative, std::uint32_t *mantissaOut = nullptr)
+	{
+		const std::uint32_t sign = negative ? 0x80000000u : 0u;
+		if (m == 0u)
+			return sign;
+		const std::uint32_t high = static_cast<std::uint32_t>(m >> 32);
+		const int lead = high != 0u ? 63 - __builtin_clz(high) : 31 - __builtin_clz(static_cast<std::uint32_t>(m));
+		std::uint32_t q;
+		int exponent = lead + exp2 + 127;
+		if (lead < 24)
+		{
+			q = static_cast<std::uint32_t>(m) << (23 - lead);
+		}
+		else
+		{
+			const int shift = lead - 23;
+			q = static_cast<std::uint32_t>(m >> shift);
+			const std::uint64_t remainder = m & ((1ULL << shift) - 1ULL);
+			const std::uint64_t half = 1ULL << (shift - 1);
+			if (remainder > half || (remainder == half && (q & 1u) != 0u))
+			{
+				++q;
+				if (q == (1u << 24))
+				{
+					q >>= 1;
+					++exponent;
+				}
+			}
+		}
+		if (mantissaOut != nullptr)
+			*mantissaOut = q;
+		return sign | (static_cast<std::uint32_t>(exponent) << 23) | (q & 0x7FFFFFu);
+	}
+
+	inline float bitsToFloat(std::uint32_t bits)
+	{
+		float result;
+		std::memcpy(&result, &bits, sizeof(result));
+		return result;
+	}
+}
+#endif
+
 namespace
 {
 	int_t highestSetBit32(uint_t value)
@@ -173,7 +229,11 @@ long_t Random::nextLong()
 
 float Random::nextFloat()
 {
+#if defined(DSI_PLATFORM)
+	return bitsToFloat(roundedFloatBits(static_cast<std::uint32_t>(next(24)), -24, false));
+#else
 	return next(24) / static_cast<float>(1LL << 24);
+#endif
 }
 
 double Random::nextDouble()
@@ -273,32 +333,67 @@ int_t Random::nextIntSum(int_t bound)
 
 float Random::nextFloatDifference()
 {
+#if defined(DSI_PLATFORM)
+	const std::int32_t a = next(24);
+	const std::int32_t b = next(24);
+	const std::int32_t d = a - b;
+	return bitsToFloat(roundedFloatBits(static_cast<std::uint32_t>(d < 0 ? -d : d), -24, d < 0));
+#else
 	const float first = nextFloat();
 	const float second = nextFloat();
 	return first - second;
+#endif
 }
 
 float Random::nextFloatProduct()
 {
+#if defined(DSI_PLATFORM)
+	const std::uint64_t a = static_cast<std::uint32_t>(next(24));
+	const std::uint64_t b = static_cast<std::uint32_t>(next(24));
+	return bitsToFloat(roundedFloatBits(a * b, -48, false));
+#else
 	const float first = nextFloat();
 	const float second = nextFloat();
 	return first * second;
+#endif
 }
 
 float Random::nextFloatProduct3()
 {
+#if defined(DSI_PLATFORM)
+	const std::uint64_t a = static_cast<std::uint32_t>(next(24));
+	const std::uint64_t b = static_cast<std::uint32_t>(next(24));
+	const std::uint64_t c = static_cast<std::uint32_t>(next(24));
+	// (a * b) rounded to a float, then that float times c, rounded again.
+	std::uint32_t mantissa = 0u;
+	const std::uint32_t first = roundedFloatBits(a * b, -48, false, &mantissa);
+	if (mantissa == 0u)
+		return 0.0f;
+	const int exponent2 = static_cast<int>((first >> 23) & 0xFFu) - 127 - 23; // first = mantissa * 2^exponent2
+	return bitsToFloat(roundedFloatBits(static_cast<std::uint64_t>(mantissa) * c, exponent2 - 24, false));
+#else
 	const float first = nextFloat();
 	const float second = nextFloat();
 	const float third = nextFloat();
 	return (first * second) * third;
+#endif
 }
 
 float Random::nextFloatDifferenceTimesNextFloat()
 {
+#if defined(DSI_PLATFORM)
+	const std::int32_t a = next(24);
+	const std::int32_t b = next(24);
+	const std::uint64_t c = static_cast<std::uint32_t>(next(24));
+	const std::int32_t d = a - b;
+	const std::uint64_t magnitude = static_cast<std::uint32_t>(d < 0 ? -d : d);
+	return bitsToFloat(roundedFloatBits(magnitude * c, -48, d < 0));
+#else
 	const float first = nextFloat();
 	const float second = nextFloat();
 	const float third = nextFloat();
 	return (first - second) * third;
+#endif
 }
 
 double Random::nextDoubleDifference()
