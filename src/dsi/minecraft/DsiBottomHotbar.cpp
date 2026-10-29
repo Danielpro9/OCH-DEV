@@ -10,6 +10,8 @@
 
 #include "client/Minecraft.h"
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#include "dsi/minecraft/DsiBottomIcons.h"
 #include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/BlockGrass.h"
 #include "net/minecraft/src/EntityPlayerSP.h"
@@ -163,23 +165,6 @@ void frameRect(int x, int y, int w, int h, int thickness, std::uint8_t c)
 	fillRect(x + w - thickness, y, thickness, h, c);
 }
 
-struct Atlas
-{
-	const std::uint8_t *rgba = nullptr;
-	int width = 0;
-	int height = 0;
-	int tile = 0; // texels per tile (width / 16)
-};
-
-bool loadAtlas(RenderEngine *engine, CachedTextureId &cached, const char *path, Atlas &out)
-{
-	const int id = static_cast<int>(cached.get(engine, path));
-	if (id <= 0 || !dsiGetTextureRgba(id, &out.rgba, &out.width, &out.height))
-		return false;
-	out.tile = out.width / 16;
-	return out.tile > 0 && out.height / 16 == out.tile;
-}
-
 // One icon as 15-bit colour, bit 15 set = opaque. Rebuilt only when that
 // slot's item changes; composing the strip from these is integer-only, so a
 // selection change (the common case: every slot tap) costs a palette map and
@@ -192,144 +177,6 @@ struct IconSignature
 	unsigned int epoch = ~0u;
 };
 IconSignature g_iconSig[kSlots];
-
-// Isometric cube layout, computed once: which face covers each icon pixel and
-// where in that face (0-255 across each axis). Corners in icon space: top T,
-// left L, right R, centre C; the side faces hang kCubeSide pixels below.
-struct CubeTexel
-{
-	std::int8_t face = -1; // 0 top, 1 left, 2 right
-	std::uint8_t s = 0;
-	std::uint8_t t = 0;
-};
-CubeTexel g_cube[kIconSize][kIconSize];
-bool g_cubeReady = false;
-
-void buildCubeMap()
-{
-	const float Tx = 12.0f, Ty = 0.5f;
-	const float Lx = 1.0f, Ly = 6.0f;
-	const float Rx = 23.0f, Ry = 6.0f;
-	const float Cx = 12.0f, Cy = 11.5f;
-	const float kCubeSide = 12.0f;
-	for (int y = 0; y < kIconSize; ++y)
-	{
-		for (int x = 0; x < kIconSize; ++x)
-		{
-			const float px = x + 0.5f, py = y + 0.5f;
-			CubeTexel &out = g_cube[y][x];
-			// Top: p = L + s*(T-L) + t*(C-L).
-			const float ax = Tx - Lx, ay = Ty - Ly, bx = Cx - Lx, by = Cy - Ly;
-			const float det = ax * by - ay * bx;
-			const float dx = px - Lx, dy = py - Ly;
-			float s = (dx * by - dy * bx) / det;
-			float t = (ax * dy - ay * dx) / det;
-			if (s >= 0.0f && s < 1.0f && t >= 0.0f && t < 1.0f)
-			{
-				out.face = 0;
-				out.s = static_cast<std::uint8_t>(s * 256.0f);
-				out.t = static_cast<std::uint8_t>((1.0f - t) * 255.0f);
-				continue;
-			}
-			// Left: p = L + s*(C-L) + t*(0, side). Right: p = C + s*(R-C) + t*(0, side).
-			const bool left = px < Cx;
-			const float ox = left ? Lx : Cx, oy = left ? Ly : Cy;
-			const float ex = left ? Cx : Rx, ey = left ? Cy : Ry;
-			s = (px - ox) / (ex - ox);
-			t = (py - (oy + s * (ey - oy))) / kCubeSide;
-			if (s >= 0.0f && s < 1.0f && t >= 0.0f && t < 1.0f)
-			{
-				out.face = left ? 1 : 2;
-				out.s = static_cast<std::uint8_t>(s * 256.0f);
-				out.t = static_cast<std::uint8_t>(t * 256.0f);
-			}
-		}
-	}
-	g_cubeReady = true;
-}
-
-// Tile texel at (s, t) in 0-255, tinted and shaded (shade 0-256), as an
-// opaque 15-bit colour, or 0 if transparent.
-std::uint16_t sampleTile(const Atlas &atlas, int index, int s, int t, int tint, int shade)
-{
-	const int tx = (s * atlas.tile) >> 8;
-	const int ty = (t * atlas.tile) >> 8;
-	const int px = (index & 15) * atlas.tile + tx;
-	const int py = ((index >> 4) & 15) * atlas.tile + ty;
-	const std::uint8_t *p = atlas.rgba + (static_cast<std::size_t>(py) * atlas.width + px) * 4;
-	if (p[3] < 128)
-		return 0;
-	const int r = (p[0] * ((tint >> 16) & 0xff) / 255 * shade) >> 8;
-	const int g = (p[1] * ((tint >> 8) & 0xff) / 255 * shade) >> 8;
-	const int b = (p[2] * (tint & 0xff) / 255 * shade) >> 8;
-	return static_cast<std::uint16_t>(0x8000 | RGB15(r >> 3, g >> 3, b >> 3));
-}
-
-void flatIcon(std::uint16_t *icon, const Atlas &atlas, int index, int tint)
-{
-	for (int y = 0; y < kIconSize; ++y)
-		for (int x = 0; x < kIconSize; ++x)
-		{
-			const std::uint16_t c = sampleTile(atlas, index, (x * 256 + 128) / kIconSize, (y * 256 + 128) / kIconSize, tint, 256);
-			if (c != 0)
-				icon[y * kIconSize + x] = c;
-		}
-}
-
-// Full cube the way the inventory shows blocks: top, then the two sides with
-// the inventory's lighting (left lighter than right).
-void cubeIcon(std::uint16_t *icon, const Atlas &atlas, Block *block, int meta)
-{
-	if (!g_cubeReady)
-		buildCubeMap();
-	const int tint = block->getRenderColor(meta) & 0xffffff;
-	const int sideTint = block->blockID == Block::grass->blockID ? 0xffffff : tint;
-	const int tex[3] = {
-		block->getBlockTextureFromSideAndMetadata(1, meta),
-		block->getBlockTextureFromSideAndMetadata(2, meta),
-		block->getBlockTextureFromSideAndMetadata(5, meta),
-	};
-	const int faceTint[3] = {tint, sideTint, sideTint};
-	const int faceShade[3] = {256, 205, 154};
-	for (int y = 0; y < kIconSize; ++y)
-		for (int x = 0; x < kIconSize; ++x)
-		{
-			const CubeTexel &c = g_cube[y][x];
-			if (c.face < 0)
-				continue;
-			icon[y * kIconSize + x] = sampleTile(atlas, tex[c.face], c.s, c.t, faceTint[c.face], faceShade[c.face]);
-		}
-}
-
-void buildIcon(std::uint16_t *icon, ItemStack *stack, const Atlas *terrain, const Atlas *items)
-{
-	std::memset(icon, 0, sizeof(std::uint16_t) * kIconSize * kIconSize);
-	if (stack == nullptr || !ItemStack::isValidItemID(stack->itemID))
-		return;
-	const int id = stack->itemID;
-	const int damage = stack->getItemDamage();
-	Item *item = Item::itemsList[id];
-	if (item == nullptr)
-		return;
-
-	if (id < 256 && Block::blocksList[id] != nullptr && RenderBlocks::renderItemIn3d(Block::blocksList[id]->getRenderType()))
-	{
-		if (terrain != nullptr)
-			cubeIcon(icon, *terrain, Block::blocksList[id], damage);
-	}
-	else if (item->func_46058_c())
-	{
-		if (items != nullptr)
-			for (int pass = 0; pass <= 1; ++pass)
-				flatIcon(icon, *items, item->func_46057_a(damage, pass), item->getColorFromDamage(damage, pass));
-	}
-	else
-	{
-		const Atlas *atlas = id < 256 ? terrain : items;
-		if (atlas != nullptr)
-			flatIcon(icon, *atlas, stack->getIconIndex(), item->getColorFromDamage(damage, 0));
-	}
-}
 
 void drawDigit(int digit, int x, int y, std::uint8_t c)
 {
@@ -449,8 +296,21 @@ void setVisible(bool visible)
 }
 } // namespace
 
+void dsiBottomHotbarReset()
+{
+	g_ready = false;
+	g_visible = false;
+	g_bg = -1;
+	g_drawnValid = false;
+	for (int i = 0; i < kSlots; ++i)
+		g_iconSig[i].itemID = -2;
+}
+
 void dsiBottomHotbarFrame(Minecraft *mc)
 {
+	// A container screen has the sub engine; the hotbar comes back when it closes.
+	if (dsiBottomCanvasOwnsDisplay())
+		return;
 	if (mc == nullptr || mc->thePlayer == nullptr || mc->thePlayer->inventory == nullptr || !ensureReady())
 		return;
 	g_framesSinceHud = 0;
@@ -464,7 +324,7 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 	// Icons whose item changed (or whose atlas was reloaded) are rebuilt; the
 	// strip is recomposed if anything visible changed.
 	bool changed = !g_drawnValid || g_drawnSelected != inv->currentItem;
-	Atlas terrain, items;
+	DsiIconAtlas terrain, items;
 	bool atlasesLoaded = false, haveTerrain = false, haveItems = false;
 	for (int i = 0; i < kSlots; ++i)
 	{
@@ -485,11 +345,11 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 		{
 			static CachedTextureId cachedTerrain;
 			static CachedTextureId cachedItems;
-			haveTerrain = loadAtlas(mc->renderEngine, cachedTerrain, "/terrain.png", terrain);
-			haveItems = loadAtlas(mc->renderEngine, cachedItems, "/gui/items.png", items);
+			haveTerrain = dsiLoadIconAtlas(mc->renderEngine, cachedTerrain, "/terrain.png", terrain);
+			haveItems = dsiLoadIconAtlas(mc->renderEngine, cachedItems, "/gui/items.png", items);
 			atlasesLoaded = true;
 		}
-		buildIcon(g_icons[i], stack, haveTerrain ? &terrain : nullptr, haveItems ? &items : nullptr);
+		dsiBuildItemIcon(g_icons[i], kIconSize, stack, haveTerrain ? &terrain : nullptr, haveItems ? &items : nullptr);
 		sig.itemID = itemID;
 		sig.damage = damage;
 		sig.epoch = epoch;

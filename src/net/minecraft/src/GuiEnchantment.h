@@ -14,6 +14,8 @@ class World;
 class GuiEnchantment : public GuiContainer
 {
 public:
+	// The book is a 3D model: this screen stays on the top screen.
+	bool supportsBottomCanvas() const override { return false; }
     GuiEnchantment(InventoryPlayer *inventory, World *world, int_t x, int_t y, int_t z);
     ~GuiEnchantment() override;
 

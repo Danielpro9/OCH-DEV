@@ -38,6 +38,11 @@ void dsiBottomHotbarFrame(Minecraft *mc);
 // screen -- so it never shows a stale hotbar outside a world.
 void dsiBottomHotbarAfterSwap();
 
+// Forgets everything drawn so far and sets the sub engine up again at the
+// next dsiBottomHotbarFrame(): for when something else (DsiBottomCanvas.cpp)
+// has used the sub engine's video memory in the meantime.
+void dsiBottomHotbarReset();
+
 // Touch handler (InputBackend_DSI.cpp), gameplay only: a touch at (px, py)
 // on the bottom screen that lands on the strip selects that slot. Returns
 // true if the touch was the hotbar's, so the camera-drag handler ignores it.

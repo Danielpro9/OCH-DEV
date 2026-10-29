@@ -31,6 +31,7 @@
 
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/minecraft/DsiBottomHotbar.h"
+#include "dsi/minecraft/DsiBottomCanvas.h"
 #include "dsi/audio/DsiAudio.h"
 #include "platform/Log.h"
 
@@ -164,6 +165,7 @@ void swapBuffers()
 	swiWaitForVBlank();
 	dsiNoteVBlank();
 	dsiBottomHotbarAfterSwap();
+	dsiBottomCanvasAfterSwap();
 	// Music refill and background sound conversion -- see dsi/audio/DsiAudio.h.
 	dsiAudioFrame();
 	heartbeat();

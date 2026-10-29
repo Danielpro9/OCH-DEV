@@ -53,6 +53,9 @@ public:
 	bool doesGuiPauseGame() override;
 	void updateScreen() override;
 	bool allowsPlatformPointerInput() const override { return true; }
+	// False for screens that draw something the bottom-screen canvas cannot
+	// (DsiBottomCanvas.h): they stay on the top screen.
+	virtual bool supportsBottomCanvas() const { return true; }
 
 private:
 	static RenderItem *itemRenderer;

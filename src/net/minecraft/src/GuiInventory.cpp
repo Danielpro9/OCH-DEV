@@ -16,6 +16,9 @@
 #include "GuiContainerCreative.h"
 #include "Minecraft.h"
 #include "platform/RenderAPI.h"
+#ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#endif
 #include <cmath>
 #include <unordered_map>
 
@@ -105,6 +108,11 @@ void GuiInventory::drawGuiContainerBackgroundLayer(float_t partialTick)
 	int_t guiY = guiTop;
 	drawTexturedModalRect(guiX, guiY, 0, 0, xSize, ySize);
 	displayDebuffEffects();
+#ifdef DSI_PLATFORM
+	// The 3D player preview is GL; the bottom-screen canvas has no equivalent.
+	if (dsiBottomCanvasActive())
+		return;
+#endif
 
 	renderEnable(RenderCapability::RescaleNormal);
 	renderEnable(RenderCapability::ColorMaterial);

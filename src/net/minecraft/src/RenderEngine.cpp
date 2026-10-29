@@ -2607,6 +2607,23 @@ void RenderEngine::bindTexture(int_t i)
 	renderBindTexture(i);
 }
 
+#if PLATFORM_DSI
+std::unique_ptr<BufferedImage> RenderEngine::dsiDecodeTextureById(int_t texture)
+{
+	for (const auto &entry : textureMap)
+	{
+		if (entry.second != texture)
+			continue;
+		// Plain resource paths only: the prefixed names (unwrapped columns,
+		// clamped or blurred variants) are not GUI sheets.
+		if (entry.first.empty() || entry.first[0] != '/')
+			return nullptr;
+		return readTextureImage(getResourceAsStream(entry.first));
+	}
+	return nullptr;
+}
+#endif
+
 std::unique_ptr<BufferedImage> RenderEngine::readTextureImage(std::istream *inputstream)
 {
 	if (inputstream == nullptr || !*inputstream)

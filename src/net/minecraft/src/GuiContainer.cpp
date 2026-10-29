@@ -21,6 +21,7 @@
 #include "platform/PlatformConfig.h"
 #ifdef DSI_PLATFORM
 #include "dsi/tuning/DsiWorldTuning.h"
+#include "dsi/minecraft/DsiBottomCanvas.h"
 #endif
 #include "pc/lwjgl/Keyboard.h"
 #include <algorithm>
@@ -70,6 +71,15 @@ void GuiContainer::initGui()
 
 void GuiContainer::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 {
+#ifdef DSI_PLATFORM
+	// On the bottom screen (DsiBottomCanvas.h) the Gui/font/item primitives
+	// below record into a bitmap instead of drawing, so the top screen keeps
+	// showing the world. The pointer is the touch screen, in these same
+	// coordinates, so input is untouched.
+	const bool bottomCanvas = supportsBottomCanvas() && dsiBottomCanvasBegin(mc, width, height);
+#else
+	const bool bottomCanvas = false;
+#endif
 	drawDefaultBackground();
 	int_t guiX = guiLeft;
 	int_t guiY = guiTop;
@@ -125,6 +135,10 @@ void GuiContainer::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 
 	renderPushMatrix();
 	renderTranslate((float_t)guiX, (float_t)guiY, 0.0f);
+#ifdef DSI_PLATFORM
+	if (bottomCanvas)
+		dsiBottomCanvasSetOrigin(guiX, guiY);
+#endif
 	renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 	renderEnable(RenderCapability::RescaleNormal);
 	OpenGlHelper::setLightmapTextureCoords(OpenGlHelper::lightmapTexUnit, 240.0f, 240.0f);
@@ -153,9 +167,11 @@ void GuiContainer::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 			// DSI_GUI_CUBE_Z (DsiWorldTuning.h).
 			renderPushMatrix();
 			renderTranslate(0.0f, 0.0f, DSI_GUI_HIGHLIGHT_Z);
+			dsiBottomCanvasLayer(1);
 #endif
 			drawGradientRect(sx, sy, sx + 16, sy + 16, 0x80ffffff, 0x80ffffff);
 #ifdef DSI_PLATFORM
+			dsiBottomCanvasLayer(0);
 			renderPopMatrix();
 #endif
 			renderEnable(RenderCapability::Lighting);
@@ -164,6 +180,10 @@ void GuiContainer::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 	}
 
 	InventoryPlayer *inv = mc->thePlayer->inventory;
+#ifdef DSI_PLATFORM
+	// Everything from here on moves with the pointer or the selection.
+	dsiBottomCanvasLayer(1);
+#endif
 	if (inv->getItemStack() != nullptr)
 	{
 		int_t carriedX = mouseX - guiX - 8;
@@ -185,7 +205,20 @@ void GuiContainer::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 	{
 		renderDisable(RenderCapability::Lighting);
 		renderDisable(RenderCapability::DepthTest);
-		legacyDrawSlotCursor(mc, controllerSlot, zLevel + 128.0f);
+#ifdef DSI_PLATFORM
+		if (bottomCanvas)
+		{
+			// The 20x20 selection frame around the slot (legacyDrawSlotCursor).
+			const int_t fx = controllerSlot->xDisplayPosition - 2;
+			const int_t fy = controllerSlot->yDisplayPosition - 2;
+			dsiBottomCanvasFill(fx, fy, fx + 20, fy + 1, 0xffffffffu);
+			dsiBottomCanvasFill(fx, fy + 19, fx + 20, fy + 20, 0xffffffffu);
+			dsiBottomCanvasFill(fx, fy + 1, fx + 1, fy + 19, 0xffffffffu);
+			dsiBottomCanvasFill(fx + 19, fy + 1, fx + 20, fy + 19, 0xffffffffu);
+		}
+		else
+#endif
+			legacyDrawSlotCursor(mc, controllerSlot, zLevel + 128.0f);
 		renderEnable(RenderCapability::DepthTest);
 		renderEnable(RenderCapability::Lighting);
 	}
@@ -290,6 +323,23 @@ void GuiContainer::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 	}
 
 	renderPopMatrix();
+#ifdef DSI_PLATFORM
+	if (bottomCanvas)
+	{
+		dsiBottomCanvasSetOrigin(0, 0);
+		// A small cross where the pointer is, for a stylus (GuiScreen::
+		// drawScreen's cursor texture is a GL quad).
+		if (platformMenuPointerActive())
+		{
+			dsiBottomCanvasFill(mouseX - 3, mouseY, mouseX + 4, mouseY + 1, 0xffffffffu);
+			dsiBottomCanvasFill(mouseX, mouseY - 3, mouseX + 1, mouseY + 4, 0xffffffffu);
+		}
+		dsiBottomCanvasEnd();
+		renderEnable(RenderCapability::Lighting);
+		renderEnable(RenderCapability::DepthTest);
+		return;
+	}
+#endif
 	GuiScreen::drawScreen(mouseX, mouseY, partialTick);
 	renderEnable(RenderCapability::Lighting);
 	renderEnable(RenderCapability::DepthTest);
@@ -320,11 +370,18 @@ void GuiContainer::drawSlotInventory(Slot *slot)
 #ifdef DSI_PLATFORM
 	if (stack != nullptr)
 	{
-		if ((std::size_t)slot->slotNumber >= dsiSlotIconCache.size())
-			dsiSlotIconCache.resize(inventorySlots->slots.size());
-		if (!dsiDrawCachedItemIcon(itemRenderer, fontRenderer, mc->renderEngine, stack, x, y,
-			dsiSlotIconCache[slot->slotNumber]))
+		if (dsiBottomCanvasActive())
+		{
 			itemRenderer->renderItemIntoGUI(fontRenderer, mc->renderEngine, stack, x, y);
+		}
+		else
+		{
+			if ((std::size_t)slot->slotNumber >= dsiSlotIconCache.size())
+				dsiSlotIconCache.resize(inventorySlots->slots.size());
+			if (!dsiDrawCachedItemIcon(itemRenderer, fontRenderer, mc->renderEngine, stack, x, y,
+				dsiSlotIconCache[slot->slotNumber]))
+				itemRenderer->renderItemIntoGUI(fontRenderer, mc->renderEngine, stack, x, y);
+		}
 	}
 #else
 	itemRenderer->renderItemIntoGUI(fontRenderer, mc->renderEngine, stack, x, y);

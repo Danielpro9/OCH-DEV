@@ -18,6 +18,9 @@
 #include "RenderEngine.h"
 #include "Tessellator.h"
 #include "platform/RenderAPI.h"
+#ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#endif
 
 
 FontRenderer::FontRenderer(GameSettings *gamesettings, const std::string &s, RenderEngine *renderengine)
@@ -305,10 +308,89 @@ int_t FontRenderer::renderString(const std::string &s, int_t i, int_t j, int_t k
 	return JavaArithmetic::floatToInt(renderStringScaled(s, (float_t)i, (float_t)j, k, flag, 1.0f));
 }
 
+#ifdef DSI_PLATFORM
+float_t FontRenderer::dsiRenderStringToCanvas(const std::string &s, float_t x, float_t y, int_t k, bool shadow)
+{
+	auto shaded = [shadow](int_t colour)
+	{
+		if (!shadow)
+			return colour;
+		const int_t alpha = colour & static_cast<int_t>(0xff000000u);
+		return static_cast<int_t>(((colour & 0xfcfcfc) >> 2) + alpha);
+	};
+	const int_t baseColour = shaded(k);
+	int_t colour = baseColour;
+	bool bold = false;
+	bool strikethrough = false;
+	bool underline = false;
+	const std::vector<char_t> units = String::toUtf16(jstring(s));
+	const std::string formatCodes = "0123456789abcdefklmnor";
+	int_t cursor = 0;
+	const int_t originX = JavaArithmetic::floatToInt(x);
+	const int_t originY = JavaArithmetic::floatToInt(y);
+	for (std::size_t i = 0; i < units.size(); ++i)
+	{
+		if (units[i] == 0x00a7u && i + 1 < units.size())
+		{
+			const char_t codeUnit = units[++i];
+			const char code = codeUnit <= 0x7fu ? static_cast<char>(std::tolower(static_cast<unsigned char>(codeUnit))) : '\0';
+			const std::size_t found = formatCodes.find(code);
+			if (found < 16)
+			{
+				bold = strikethrough = underline = false;
+				int_t i2 = (static_cast<int_t>(found) >> 3 & 1) * 85;
+				int_t red = (static_cast<int_t>(found) >> 2 & 1) * 170 + i2;
+				int_t green = (static_cast<int_t>(found) >> 1 & 1) * 170 + i2;
+				int_t blue = (static_cast<int_t>(found) >> 0 & 1) * 170 + i2;
+				if (found == 6)
+					red += 85;
+				if (shadow)
+				{
+					red /= 4;
+					green /= 4;
+					blue /= 4;
+				}
+				colour = static_cast<int_t>((baseColour & 0xff000000u) | (red << 16) | (green << 8) | blue);
+			}
+			else if (found == 17)
+				bold = true;
+			else if (found == 18)
+				strikethrough = true;
+			else if (found == 19)
+				underline = true;
+			else if (found == 21)
+			{
+				bold = strikethrough = underline = false;
+				colour = baseColour;
+			}
+			continue;
+		}
+		const int_t charIndex = getCharIndex(units[i]);
+		if (charIndex < 0)
+			continue;
+		const int_t glyph = charIndex + 32;
+		const int_t advance = static_cast<int_t>(charWidth[glyph]) + (bold ? 1 : 0);
+		dsiBottomCanvasGlyph(fontTextureName, glyph, originX + cursor, originY, static_cast<unsigned int>(colour));
+		if (bold)
+			dsiBottomCanvasGlyph(fontTextureName, glyph, originX + cursor + 1, originY, static_cast<unsigned int>(colour));
+		if (strikethrough)
+			dsiBottomCanvasFill(originX + cursor, originY + 4, originX + cursor + advance, originY + 5, static_cast<unsigned int>(colour) | 0xff000000u);
+		if (underline)
+			dsiBottomCanvasFill(originX + cursor - 1, originY + 8, originX + cursor + advance, originY + 9, static_cast<unsigned int>(colour) | 0xff000000u);
+		cursor += advance;
+	}
+	return x + static_cast<float_t>(cursor);
+}
+#endif
+
 float_t FontRenderer::renderStringScaled(const std::string &s, float_t x, float_t y, int_t k, bool flag, float_t scale)
 {
 	if (s.empty())
 		return x;
+#ifdef DSI_PLATFORM
+	if (dsiBottomCanvasActive() && scale == 1.0f)
+		return dsiRenderStringToCanvas(s, x, y, k, flag);
+#endif
 
 	if (flag)
 	{

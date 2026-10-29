@@ -18,6 +18,7 @@
 #include "platform/RenderAPI.h"
 #ifdef DSI_PLATFORM
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/minecraft/DsiBottomCanvas.h"
 #include "platform/Log.h"
 #endif
 
@@ -370,6 +371,12 @@ void RenderItem::renderItemIntoGUI(FontRenderer* fontrenderer, RenderEngine* ren
     if (itemstack == nullptr || !itemstack->isValid()) {
         return;
     }
+#ifdef DSI_PLATFORM
+    if (dsiBottomCanvasActive()) {
+        dsiBottomCanvasItem(itemstack, i, j);
+        return;
+    }
+#endif
 
     drawItemIntoGui(fontrenderer, renderengine, itemstack->itemID, itemstack->getItemDamage(), itemstack->getIconIndex(), i, j,
         captureOut, captureAppend);
@@ -516,6 +523,12 @@ void RenderItem::renderItemOverlayIntoGUI(FontRenderer* fontrenderer, RenderEngi
 }
 
 void RenderItem::renderQuad(Tessellator* tessellator, int i, int j, int k, int l, int i1) {
+#ifdef DSI_PLATFORM
+    if (dsiBottomCanvasActive()) {
+        dsiBottomCanvasFill(i, j, i + k, j + l, 0xff000000u | static_cast<unsigned int>(i1));
+        return;
+    }
+#endif
     tessellator->startDrawingQuads();
     tessellator->setColorOpaque_I(i1);
     tessellator->addVertex(i + 0, j + 0, 0.0f);

@@ -85,6 +85,12 @@ public:
 	bool isDefaultTexturePack() const;
 	std::vector<std::string> listResources(const std::string &prefix, const std::string &suffix) const;
 	bool getTextureDimensions(int_t texture, int_t *width, int_t *height) const;
+#if PLATFORM_DSI
+	// The pixels of the texture `texture` was loaded from, decoded again from
+	// the resource pack (null if it cannot be). For the bottom-screen canvas
+	// (DsiBottomCanvas.cpp): GUI sheets keep no CPU copy once uploaded.
+	std::unique_ptr<BufferedImage> dsiDecodeTextureById(int_t texture);
+#endif
 
 	// Allocation-free census for platform diagnostics. These containers
 	// retain CPU-side image data and are otherwise invisible in allocator stats.

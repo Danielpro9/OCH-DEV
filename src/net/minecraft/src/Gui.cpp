@@ -2,6 +2,9 @@
 #include "Tessellator.h"
 #include "FontRenderer.h"
 #include "platform/RenderAPI.h"
+#ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#endif
 
 Gui::Gui()
 	: zLevel(0.0f)
@@ -32,6 +35,13 @@ void Gui::drawVerticalLine(int_t x, int_t y1, int_t y2, int_t color)
 
 void Gui::drawRect(int_t x1, int_t y1, int_t x2, int_t y2, int_t color)
 {
+#ifdef DSI_PLATFORM
+	if (dsiBottomCanvasActive())
+	{
+		dsiBottomCanvasFill(x1, y1, x2, y2, static_cast<unsigned int>(color));
+		return;
+	}
+#endif
 	if (x1 < x2)
 	{
 		int_t tmp = x1;
@@ -90,6 +100,13 @@ void Gui::drawRect(int_t x1, int_t y1, int_t x2, int_t y2, int_t color)
 
 void Gui::drawGradientRect(int_t x1, int_t y1, int_t x2, int_t y2, int_t colorTop, int_t colorBottom)
 {
+#ifdef DSI_PLATFORM
+	if (dsiBottomCanvasActive())
+	{
+		dsiBottomCanvasGradient(x1, y1, x2, y2, static_cast<unsigned int>(colorTop), static_cast<unsigned int>(colorBottom));
+		return;
+	}
+#endif
 	float_t aT = (float_t)((colorTop    >> 24) & 0xff) / 255.0f;
 	float_t rT = (float_t)((colorTop    >> 16) & 0xff) / 255.0f;
 	float_t gT = (float_t)((colorTop    >> 8)  & 0xff) / 255.0f;
@@ -130,6 +147,13 @@ void Gui::drawString(FontRenderer *fontrenderer, const std::string &s, int_t x, 
 
 void Gui::drawTexturedModalRect(int_t x, int_t y, int_t texX, int_t texY, int_t w, int_t h)
 {
+#ifdef DSI_PLATFORM
+	if (dsiBottomCanvasActive())
+	{
+		dsiBottomCanvasTexRect(x, y, texX, texY, w, h);
+		return;
+	}
+#endif
 	float_t f  = 0.00390625f; // 1/256
 	float_t f1 = 0.00390625f;
 	Tessellator *tess = &Tessellator::instance;

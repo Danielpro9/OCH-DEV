@@ -20,7 +20,11 @@ export BLOCKSDSEXT		?= /opt/blocksds/external
 export WONDERFUL_TOOLCHAIN	?= /opt/wonderful
 ARM_NONE_EABI_PATH	?= $(WONDERFUL_TOOLCHAIN)/toolchain/gcc-arm-none-eabi/bin/
 
-NAME		:= OptiCraftDsi
+NAME		?= OptiCraftDsi
+# Extra compiler defines for build variants, e.g. the one with the container
+# screens on the bottom screen: make -f Makefile.game NAME=OptiCraftDsiInventory
+# EXTRA_DEFINES=-DDSI_BOTTOM_SCREEN_INVENTORY=1 (each NAME has its own build dir).
+EXTRA_DEFINES	?=
 
 # DSi/TWiLight Menu++ home-menu banner. icon.bmp is a hand-built 32x32, 4bpp
 # (16-colour indexed) BMP -- the format ndstool's -b flag expects (see
@@ -196,7 +200,7 @@ SOURCES_CPP	+= main_dsi.cpp
 # exactly the ambiguity this exists to remove. Revisit once level 1's output
 # says which area needs level-2 detail.
 DEFINES		+= -D__NDS__ -D__BLOCKSDS__ -DARM9 -DNO_SOUND -DMC_LOG_LEVEL=1 \
-		   -DPLATFORM_LOCAL_RESOURCES_ONLY=1
+		   -DPLATFORM_LOCAL_RESOURCES_ONLY=1 $(EXTRA_DEFINES)
 
 ARCH		:= -mthumb -mcpu=arm946e-s+nofp
 
