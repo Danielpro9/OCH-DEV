@@ -3,6 +3,7 @@
 #include "java/Type.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -136,8 +137,96 @@ inline long_t longUshr(long_t value, int_t distance)
 	return longFromBits(static_cast<ulong_t>(value) >> shift);
 }
 
+#if defined(DSI_PLATFORM)
+// DSi: the JLS narrowing conversions from the IEEE-754 fields with integer
+// arithmetic. The comparison forms below are four or five libgcc soft-float
+// calls each on the ARM9 (NaN test, two clamps, the conversion) -- and
+// MathHelper::sin/cos/floor_float, every cave and tree step, every model angle
+// and camera transform goes through one. An ARM-emulated profile of a cave sweep
+// had float compares and conversions at ~25% of all instructions. Same result
+// for every input: floatToIntBits()/floorFloatBits() were checked against the
+// comparison forms on all 2^32 float bit patterns, doubleToIntBits() on 2e8
+// random doubles plus the saturation, NaN, infinity and denormal edges.
+inline int_t floatToIntBits(float value)
+{
+	std::uint32_t bits;
+	std::memcpy(&bits, &value, sizeof(bits));
+	const std::uint32_t exponent = (bits >> 23) & 0xffu;
+	if (exponent < 127u)
+		return 0; // |value| < 1, zeros, denormals
+	if (exponent >= 158u)
+	{
+		// |value| >= 2^31, infinities, NaN
+		if (exponent == 255u && (bits & 0x7fffffu) != 0u)
+			return 0;
+		return (bits >> 31) != 0u ? std::numeric_limits<int_t>::min() : std::numeric_limits<int_t>::max();
+	}
+	const std::uint32_t mantissa = (bits & 0x7fffffu) | 0x800000u;
+	const std::uint32_t magnitude = exponent >= 150u ? mantissa << (exponent - 150u) : mantissa >> (150u - exponent);
+	return (bits >> 31) != 0u ? static_cast<int_t>(0u - magnitude) : static_cast<int_t>(magnitude);
+}
+
+// MathHelper::floor_float()'s `i = (int)f; f < i ? i - 1 : i` with Java's
+// wrap: below -2^31 the clamp to INT_MIN minus one is INT_MAX.
+inline int_t floorFloatBits(float value)
+{
+	std::uint32_t bits;
+	std::memcpy(&bits, &value, sizeof(bits));
+	const std::uint32_t exponent = (bits >> 23) & 0xffu;
+	const bool negative = (bits >> 31) != 0u;
+	if (exponent < 127u)
+		return (negative && (bits & 0x7fffffffu) != 0u) ? -1 : 0;
+	if (exponent >= 158u)
+	{
+		if (exponent == 255u && (bits & 0x7fffffu) != 0u)
+			return 0;
+		if (!negative)
+			return std::numeric_limits<int_t>::max();
+		return bits == 0xcf000000u ? std::numeric_limits<int_t>::min() : std::numeric_limits<int_t>::max();
+	}
+	const std::uint32_t mantissa = (bits & 0x7fffffu) | 0x800000u;
+	std::uint32_t magnitude;
+	bool fraction = false;
+	if (exponent >= 150u)
+	{
+		magnitude = mantissa << (exponent - 150u);
+	}
+	else
+	{
+		const std::uint32_t shift = 150u - exponent;
+		magnitude = mantissa >> shift;
+		fraction = (mantissa & ((1u << shift) - 1u)) != 0u;
+	}
+	if (!negative)
+		return static_cast<int_t>(magnitude);
+	return static_cast<int_t>(0u - magnitude - (fraction ? 1u : 0u));
+}
+
+inline int_t doubleToIntBits(double value)
+{
+	std::uint64_t bits;
+	std::memcpy(&bits, &value, sizeof(bits));
+	const std::uint32_t high = static_cast<std::uint32_t>(bits >> 32);
+	const std::uint32_t exponent = (high >> 20) & 0x7ffu;
+	if (exponent < 1023u)
+		return 0;
+	if (exponent >= 1054u)
+	{
+		if (exponent == 2047u && (bits & 0xfffffffffffffull) != 0u)
+			return 0;
+		return (high >> 31) != 0u ? std::numeric_limits<int_t>::min() : std::numeric_limits<int_t>::max();
+	}
+	const std::uint64_t mantissa = (bits & 0xfffffffffffffull) | 0x10000000000000ull;
+	const std::uint32_t magnitude = static_cast<std::uint32_t>(mantissa >> (1075u - exponent));
+	return (high >> 31) != 0u ? static_cast<int_t>(0u - magnitude) : static_cast<int_t>(magnitude);
+}
+#endif
+
 inline int_t doubleToInt(double value)
 {
+#if defined(DSI_PLATFORM)
+	return doubleToIntBits(value);
+#endif
 	if (std::isnan(value))
 		return 0;
 	if (value >= static_cast<double>(std::numeric_limits<int_t>::max()))
@@ -165,6 +254,9 @@ inline int_t doubleToInt(double value)
 // term for term. NaN is still mapped to 0 by the same rule.
 inline int_t floatToInt(float value)
 {
+#if defined(DSI_PLATFORM)
+	return floatToIntBits(value);
+#endif
 	if (std::isnan(value))
 		return 0;
 	// Written as literals, not as (float)INT_MAX: that cast rounds up to 2^31

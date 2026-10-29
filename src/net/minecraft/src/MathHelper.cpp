@@ -174,6 +174,9 @@ PLATFORM_FAST_CODE float MathHelper::sqrt_double(double d)
 
 int_t MathHelper::floor_float(float f)
 {
+#if defined(DSI_PLATFORM)
+	return JavaArithmetic::floorFloatBits(f);
+#endif
 	int_t i = JavaArithmetic::floatToInt(f);
 	return f < (float)i ? JavaArithmetic::intSub(i, 1) : i;
 }

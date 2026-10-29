@@ -69,6 +69,10 @@ private:
         MapGenCaveReal x, y, z;
         MapGenCaveReal horizontalRadius, verticalRadius;
         int_t remaining; // endStep - step, for the reach test
+        // floor(x), floor(z), floor(2 * horizontalRadius): integer bounds that
+        // settle the reach and box tests without float work unless a node is
+        // within a block of either threshold (see replayCaveSegment()).
+        int_t blockX, blockZ, twiceRadius;
     };
     // One generateCaveNode() call: its non-skipped nodes, then (if it reached
     // its branch step) its two children, stored right after it in pre-order.
@@ -82,7 +86,7 @@ private:
         std::uint32_t subtreeEnd; // one past the last segment of this subtree
         // Where any node of the subtree could carve: x/z +- 2 * radius, plus
         // a margin, so a target outside it skips the whole subtree.
-        MapGenCaveReal minX, maxX, minZ, maxZ;
+        int_t minX, maxX, minZ, maxZ;
     };
     struct CaveSourceRecord
     {
@@ -113,8 +117,25 @@ private:
                                  MapGenCaveReal x, MapGenCaveReal y, MapGenCaveReal z,
                                  float width, float yaw, float pitch, int_t startStep,
                                  int_t endStep, MapGenCaveReal verticalScale);
-    void replayCaveSegment(const CaveSourceRecord &record, std::uint32_t segment,
-                           int_t chunkX, int_t chunkZ, byte_t blocks[]);
+    // How a segment's replay ended: all its nodes went through (its children,
+    // stored right after it, come next), it stopped early or was skipped (its
+    // subtree is skipped), or the budget ran out after a node.
+    enum class CaveSegmentReplay
+    {
+        Finished,
+        Stopped,
+        Paused
+    };
+    // Replays the segment from its node firstNode on; when Paused, firstNode
+    // is where to resume.
+    template <class OverBudget>
+    CaveSegmentReplay replayCaveSegment(const CaveSourceRecord &record, std::uint32_t segment,
+                                        std::uint32_t &firstNode, int_t chunkX, int_t chunkZ,
+                                        byte_t blocks[], const OverBudget &overBudget);
+    // Where the job replayJobs[nextJob] stopped, when replayJobActive.
+    bool replayJobActive = false;
+    std::uint32_t replaySegment = 0;
+    std::uint32_t replayNode = 0;
 #endif
 
     void generateLargeCaveNode(long_t seed, int_t chunkX, int_t chunkZ, byte_t blocks[],
