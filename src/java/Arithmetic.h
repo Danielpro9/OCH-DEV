@@ -147,10 +147,8 @@ inline long_t longUshr(long_t value, int_t distance)
 // for every input: floatToIntBits()/floorFloatBits() were checked against the
 // comparison forms on all 2^32 float bit patterns, doubleToIntBits() on 2e8
 // random doubles plus the saturation, NaN, infinity and denormal edges.
-inline int_t floatToIntBits(float value)
+inline int_t floatBitsToIntBits(std::uint32_t bits)
 {
-	std::uint32_t bits;
-	std::memcpy(&bits, &value, sizeof(bits));
 	const std::uint32_t exponent = (bits >> 23) & 0xffu;
 	if (exponent < 127u)
 		return 0; // |value| < 1, zeros, denormals
@@ -164,6 +162,31 @@ inline int_t floatToIntBits(float value)
 	const std::uint32_t mantissa = (bits & 0x7fffffu) | 0x800000u;
 	const std::uint32_t magnitude = exponent >= 150u ? mantissa << (exponent - 150u) : mantissa >> (150u - exponent);
 	return (bits >> 31) != 0u ? static_cast<int_t>(0u - magnitude) : static_cast<int_t>(magnitude);
+}
+
+inline int_t floatToIntBits(float value)
+{
+	std::uint32_t bits;
+	std::memcpy(&bits, &value, sizeof(bits));
+	return floatBitsToIntBits(bits);
+}
+
+// (int)(value * 16.0f) without the multiply: scaling by a power of two only
+// moves the exponent, so for a normal value well inside the range that is an
+// add on the bit pattern (zero and denormals stay below 1 either way; the
+// rest -- huge, infinite, NaN -- take the multiply).
+inline int_t floatTimes16ToIntBits(std::uint32_t bits)
+{
+	const std::uint32_t exponent = (bits >> 23) & 0xffu;
+	if (exponent == 0u)
+		return 0;
+	if (exponent >= 250u)
+	{
+		float value;
+		std::memcpy(&value, &bits, sizeof(value));
+		return floatToIntBits(value * 16.0f);
+	}
+	return floatBitsToIntBits(bits + (4u << 23));
 }
 
 // MathHelper::floor_float()'s `i = (int)f; f < i ? i - 1 : i` with Java's

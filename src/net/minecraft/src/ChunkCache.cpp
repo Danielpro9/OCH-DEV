@@ -219,6 +219,37 @@ int_t ChunkCache::getLightBrightnessForSkyBlocks(int_t i, int_t j, int_t k, int_
 	}
 	else
 	{
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+		// The common cell -- inside the cache, in a real section, of a block that
+		// does not borrow its neighbours' light -- is the id and the two light
+		// nibbles of one storage section: find that section once and read all
+		// three, instead of an id lookup and two accessor chains that each find
+		// the chunk again.
+		if (fastBasesValid)
+		{
+			const int_t localX = JavaArithmetic::intSub(JavaArithmetic::intShr(i, 4), chunkX);
+			const int_t localZ = JavaArithmetic::intSub(JavaArithmetic::intShr(k, 4), chunkZ);
+			if (localX >= 0 && localX < chunkArrayWidth && localZ >= 0 && localZ < chunkArrayDepth)
+			{
+				const ExtendedBlockStorage *section =
+					sectionBase[cellIndex(localX, localZ) * WorldHeight::SECTION_COUNT + (clampedJ >> 4)];
+				if (section != nullptr)
+				{
+					const int_t sx = i & 0xf, sy = clampedJ & 0xf, sz = k & 0xf;
+					const int_t fastBlockId = section->getExtBlockID(sx, sy, sz);
+					if (!(fastBlockId >= 0 && fastBlockId < Block::BLOCK_REGISTRY_SIZE &&
+						Block::useNeighborBrightness[fastBlockId]))
+					{
+						skyLight = section->getExtSkylightValue(sx, sy, sz);
+						blockLight = section->getExtBlocklightValue(sx, sy, sz);
+						if (blockLight < minimumBlockLight)
+							blockLight = minimumBlockLight;
+						return (skyLight << 20) | (blockLight << 4);
+					}
+				}
+			}
+		}
+#endif
 		const int_t blockId = getBlockId(i, clampedJ, k);
 		skyLight = getSkyBlockTypeBrightnessForBlockId(EnumSkyBlock::Sky, blockId, i, clampedJ, k);
 		blockLight = getSkyBlockTypeBrightnessForBlockId(EnumSkyBlock::Block, blockId, i, clampedJ, k);

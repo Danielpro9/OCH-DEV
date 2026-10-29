@@ -291,6 +291,7 @@ struct RenderCapturedMesh
     std::vector<std::uint32_t> compileRecords;
     std::vector<std::uint16_t> compileQuadMeta;
     std::uint32_t compileRecordPos = 0;
+    std::uint32_t compileRecordEnd = 0;
 
     // Word 6 of each vertex (the normal slot, unused by terrain) carries a
     // per-tile texture tag: 0 = textured from the bound atlas, t+1 = UVs are

@@ -1,6 +1,7 @@
 #ifdef DSI_PLATFORM
 
 #include "platform/RenderAPI.h"
+#include "java/Arithmetic.h"
 #include "platform/Log.h"
 #include "platform/PlatformCompat.h"
 #include "platform/PlatformTuning.h"
@@ -3092,11 +3093,13 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 	if (cursor == 0)
 	{
 		mesh.compiledCommands.clear();
-		mesh.compileRecords.clear();
 		mesh.compileQuadMeta.clear();
 		mesh.compileRecordPos = 0;
-		// A quad record is 13 words when flat-lit and axis aligned.
-		mesh.compileRecords.reserve((std::size_t)(vertexCount >> 2) * 13u);
+		mesh.compileRecordEnd = 0;
+		// A quad record is 13 words when flat-lit and axis aligned; the sweep
+		// writes straight into this and grows it only when a run of dearer
+		// quads outgrows the guess.
+		mesh.compileRecords.assign((std::size_t)(vertexCount >> 2) * 13u + kDsiMaxQuadRecordWords, 0u);
 		mesh.compileQuadMeta.reserve((std::size_t)(vertexCount >> 2));
 		mesh.dsiGroups.assign(1, DsiGroups{});
 		DsiGroups& init = mesh.dsiGroups[0];
@@ -3139,9 +3142,11 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 			table.droppedTiles |= info.drop;
 			if (!info.drop)
 			{
-				std::uint32_t record[kDsiMaxQuadRecordWords];
-				const std::uint32_t words = dsiEmitCompactQuad(mesh, quad, dsiTileSwitch(table, info), record);
-				mesh.compileRecords.insert(mesh.compileRecords.end(), record, record + words);
+				if (mesh.compileRecords.size() < (std::size_t)mesh.compileRecordEnd + kDsiMaxQuadRecordWords)
+					mesh.compileRecords.resize(mesh.compileRecords.size() * 2u + kDsiMaxQuadRecordWords, 0u);
+				const std::uint32_t words = dsiEmitCompactQuad(mesh, quad, dsiTileSwitch(table, info),
+					mesh.compileRecords.data() + mesh.compileRecordEnd);
+				mesh.compileRecordEnd += words;
 				mesh.compileQuadMeta.push_back(static_cast<std::uint16_t>((info.group << 8) | words));
 				table.endWord[info.group] += words;
 				++table.quadCount[info.group];
@@ -3273,6 +3278,8 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 		const bool texResident = terrainTex && terrainTex->allocated && terrainTex->width > 0 && terrainTex->height > 0;
 		const float texW = texResident ? static_cast<float>(terrainTex->width) : 0.0f;
 		const float texH = texResident ? static_cast<float>(terrainTex->height) : 0.0f;
+		const float texW16 = texW * 16.0f;
+		const float texH16 = texH * 16.0f;
 
 		const int endVertex = std::min(mesh.vertexCount, cursor + vertexBudget);
 		// Elapsed-time early exit, same shape and granularity as the per-block
@@ -3290,27 +3297,61 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 		{
 			std::uint8_t* vertex = raw + (std::size_t)i * mesh.stride;
 
+			// floattov16(p * kInvVertexScale) is (v16)(p * 16): both scalings are
+			// powers of two, so the result is the truncation of p * 16, taken
+			// here from the exponent instead of two soft-float multiplies and a
+			// conversion per component. The vertex is word aligned (stride and
+			// offsets are word multiples), so plain word accesses replace the
+			// memcpy calls.
+			std::uint32_t* words = reinterpret_cast<std::uint32_t*>(vertex);
+			const bool aligned = (reinterpret_cast<std::uintptr_t>(vertex) & 3u) == 0u &&
+				(static_cast<unsigned>(mesh.texCoordOffset) & 3u) == 0u;
 			if (!mesh.positionIsV16)
 			{
-				float position[3];
-				std::memcpy(position, vertex, sizeof(position));
-				const std::int32_t posV16[3] = {
-					floattov16(position[0] * kInvVertexScale),
-					floattov16(position[1] * kInvVertexScale),
-					floattov16(position[2] * kInvVertexScale),
-				};
-				std::memcpy(vertex, posV16, sizeof(posV16));
+				if (aligned)
+				{
+					for (int axis = 0; axis < 3; ++axis)
+						words[axis] = static_cast<std::uint32_t>(static_cast<std::int32_t>(
+							static_cast<v16>(JavaArithmetic::floatTimes16ToIntBits(words[axis]))));
+				}
+				else
+				{
+					float position[3];
+					std::memcpy(position, vertex, sizeof(position));
+					const std::int32_t posV16[3] = {
+						floattov16(position[0] * kInvVertexScale),
+						floattov16(position[1] * kInvVertexScale),
+						floattov16(position[2] * kInvVertexScale),
+					};
+					std::memcpy(vertex, posV16, sizeof(posV16));
+				}
 			}
 
 			if (mesh.hasTexture && texResident && !mesh.texCoordIsT16)
 			{
-				float uv[2];
-				std::memcpy(uv, vertex + mesh.texCoordOffset, sizeof(uv));
-				const std::int32_t uvT16[2] = {
-					floattot16(uv[0] * texW),
-					floattot16(uv[1] * texH),
-				};
-				std::memcpy(vertex + mesh.texCoordOffset, uvT16, sizeof(uvT16));
+				if (aligned)
+				{
+					// (uv * texW) * 16 == uv * (texW * 16): power-of-two scaling
+					// commutes with the rounding of the multiply.
+					std::uint32_t* uvWords = words + (static_cast<unsigned>(mesh.texCoordOffset) >> 2);
+					float u, v;
+					std::memcpy(&u, &uvWords[0], sizeof(u));
+					std::memcpy(&v, &uvWords[1], sizeof(v));
+					uvWords[0] = static_cast<std::uint32_t>(static_cast<std::int32_t>(
+						static_cast<t16>(JavaArithmetic::floatToIntBits(u * texW16))));
+					uvWords[1] = static_cast<std::uint32_t>(static_cast<std::int32_t>(
+						static_cast<t16>(JavaArithmetic::floatToIntBits(v * texH16))));
+				}
+				else
+				{
+					float uv[2];
+					std::memcpy(uv, vertex + mesh.texCoordOffset, sizeof(uv));
+					const std::int32_t uvT16[2] = {
+						floattot16(uv[0] * texW),
+						floattot16(uv[1] * texH),
+					};
+					std::memcpy(vertex + mesh.texCoordOffset, uvT16, sizeof(uvT16));
+				}
 			}
 
 			if (PLATFORM_CHUNK_BUILD_STEP_US > 0 && ((++checked) & 15) == 0)
