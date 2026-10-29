@@ -434,16 +434,26 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab 
 	// scanned cell, soft-float on this FPU-less ARM9, and truncated to the
 	// same values these produce (the shade floats sit at or a hair above the
 	// exact ratio, so their truncated products match the floored ones here).
+	// channel * num / den per face, from a table: with den read from a table
+	// the three divisions were libgcc __divsi3 calls on every face.
 	static const unsigned char kShadeNum[6] = { 1, 1, 4, 4, 3, 3 };
 	static const unsigned char kShadeDen[6] = { 2, 1, 5, 5, 5, 5 };
-	const int_t num = kShadeNum[face];
-	const int_t den = kShadeDen[face];
+	static unsigned char shaded[6][256];
+	static bool shadedReady = false;
+	if (!shadedReady)
+	{
+		for (int_t side = 0; side < 6; ++side)
+			for (int_t channel = 0; channel < 256; ++channel)
+				shaded[side][channel] = static_cast<unsigned char>(channel * kShadeNum[side] / kShadeDen[side]);
+		shadedReady = true;
+	}
+	const unsigned char *shade = shaded[face];
 
 	key.texture = texture;
 	key.brightness = block->getMixedBrightnessForBlock(&cc, nx, ny, nz);
-	key.red = static_cast<unsigned char>(((tint >> 16) & 0xff) * num / den);
-	key.green = static_cast<unsigned char>(((tint >> 8) & 0xff) * num / den);
-	key.blue = static_cast<unsigned char>((tint & 0xff) * num / den);
+	key.red = shade[(tint >> 16) & 0xff];
+	key.green = shade[(tint >> 8) & 0xff];
+	key.blue = shade[tint & 0xff];
 	key.valid = true;
 	return key;
 }
