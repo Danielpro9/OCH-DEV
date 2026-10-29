@@ -653,9 +653,12 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
     }
 
     CaveSourceRecord &record = sourceRecords[victim];
-    record.segments.clear();
-    record.nodes.clear();
-    record.roots.clear();
+    // Release the slot's storage instead of clear(): a slot that once held a
+    // large cave system would keep that capacity for the rest of the session
+    // (64 slots at their historical peak was ~2.5 MB of a 12.6 MB heap).
+    std::vector<CaveSegmentRecord>().swap(record.segments);
+    std::vector<CaveNodeRecord>().swap(record.nodes);
+    std::vector<std::uint32_t>().swap(record.roots);
     record.sourceX = sourceX;
     record.sourceZ = sourceZ;
     record.valid = true;
@@ -714,6 +717,10 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
         segment.minZ = minZ;
         segment.maxZ = maxZ;
     }
+    // Vectors grow by doubling; the record is complete now.
+    record.segments.shrink_to_fit();
+    record.nodes.shrink_to_fit();
+    record.roots.shrink_to_fit();
     return victim;
 }
 

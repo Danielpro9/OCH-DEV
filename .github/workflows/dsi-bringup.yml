@@ -131,7 +131,10 @@ jobs:
             -v "$PWD:/repo" \
             -w /repo/src/dsi \
             skylyrac/blocksds:slim-latest \
-            bash -lc "make -f Makefile.game -k VERBOSE=1"
+            bash -lc "make -f Makefile.game -k VERBOSE=1; \
+              if [ -f build/OptiCraftDsi.elf ]; then \
+                /opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-nm -n -C build/OptiCraftDsi.elf | gzip -9 > OptiCraftDsi.sym.gz; \
+              fi"
 
       - name: Upload OptiCraftDsi build log
         if: always()
@@ -162,9 +165,15 @@ jobs:
           fi
           mkdir -p dist/dsi
           cp src/dsi/OptiCraftDsi.nds dist/dsi/OptiCraftDsi.nds
+          # Function addresses of this exact ROM, to resolve the heapsite
+          # lines of a debug.log offline (src/dsi/system/DsiHeapProfile.h).
+          if [ -f src/dsi/OptiCraftDsi.sym.gz ]; then
+            cp src/dsi/OptiCraftDsi.sym.gz dist/dsi/OptiCraftDsi.sym.gz
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add dist/dsi/OptiCraftDsi.nds
+          if [ -f dist/dsi/OptiCraftDsi.sym.gz ]; then git add dist/dsi/OptiCraftDsi.sym.gz; fi
           if git diff --cached --quiet; then
             echo "Built ROM unchanged; nothing to commit."
             exit 0
@@ -202,6 +211,10 @@ jobs:
             git reset --hard "origin/$GITHUB_REF_NAME"
             cp src/dsi/OptiCraftDsi.nds dist/dsi/OptiCraftDsi.nds
             git add dist/dsi/OptiCraftDsi.nds
+            if [ -f src/dsi/OptiCraftDsi.sym.gz ]; then
+              cp src/dsi/OptiCraftDsi.sym.gz dist/dsi/OptiCraftDsi.sym.gz
+              git add dist/dsi/OptiCraftDsi.sym.gz
+            fi
             if git diff --cached --quiet; then
               echo "Built ROM matches the latest push; nothing to commit."
               exit 0

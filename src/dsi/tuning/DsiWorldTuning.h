@@ -141,6 +141,14 @@
 #undef  PLATFORM_CHUNK_MAP_RESERVE
 #define PLATFORM_CHUNK_MAP_RESERVE               16
 
+// Initial vertex buffer of the global Tessellator (and of every per-texture
+// sub-tessellator, which copies its parent's size), in ints. The PS2 value was
+// 256 KB each, resident for the whole session; the buffer doubles on demand
+// (Tessellator::ensureRawBufferCapacity()), and terrain meshes are built in
+// the chunk builder's own buffers, so 64 KB is plenty for GUI and item draws.
+#undef  PLATFORM_TESSELLATOR_BUFFER_INTS
+#define PLATFORM_TESSELLATOR_BUFFER_INTS         0x4000
+
 // EntityLiving::shouldRunEntityDecisionAI() (EntityLiving.cpp) throttles a
 // mob's expensive per-tick AI/pathfinding decisions based on distance from
 // the nearest player: full rate inside PLATFORM_ENTITY_AI_NEAR_RADIUS_BLOCKS,
