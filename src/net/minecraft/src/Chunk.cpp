@@ -201,9 +201,12 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 		int_t blockTotal = 0;
 		int_t tickTotal = 0;
 
-		if (wholeColumns && sectionRows == 16 && metadata == nullptr)
+		// Freshly allocated sections (ensureBlockStorage()) keep their metadata
+		// as NIBBLE_DEPTH_BITS = 4 nibbles, index y << 8 | z << 4 | x.
+		static_assert(ExtendedBlockStorage::NIBBLE_DEPTH_BITS == 4, "metadata row layout");
+		if (wholeColumns && sectionRows == 16)
 		{
-			// Full section, no metadata (a freshly generated chunk): transpose
+			// Full section (a freshly generated chunk): transpose
 			// 16 x-columns of this z into the section's rows in registers and
 			// store each row of 16 as four words. Log 6e7b09f1: the voxel-wise
 			// loop below is ~95 cycles per solid voxel here, one scattered
@@ -211,14 +214,21 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 			// instructions, so a row is now four word stores and the 16
 			// source columns of one z stay cached across the section's rows.
 			// Rows ascend, so the last opaque row of a column still wins the
-			// height map exactly as before.
+			// height map exactly as before. Metadata goes the same way, two
+			// nibbles to a byte, and only where the block is not air, as the
+			// voxel loop only set it there. (The first version of this path
+			// required metadata == nullptr, but the generator always passes its
+			// metadata buffer, so it never ran: log 4eaaaf12 still has
+			// BuildChunk at 15.5 ms.)
 			for (int_t z = 0; z < 16; ++z)
 			{
 				const byte_t *columns[16];
+				const byte_t *metaColumns[16];
 				std::uint32_t anyBlock = 0;
 				for (int_t x = 0; x < 16; ++x)
 				{
 					columns[x] = blocks + static_cast<std::size_t>(x << 11 | z << 7) + sectionBaseY;
+					metaColumns[x] = metadata != nullptr ? metadata + static_cast<std::size_t>(x << 11 | z << 7) + sectionBaseY : nullptr;
 					std::uint32_t words[4];
 					std::memcpy(words, columns[x], 16);
 					anyBlock |= words[0] | words[1] | words[2] | words[3];
@@ -240,10 +250,13 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 				for (int_t row = 0; row < 16; ++row)
 				{
 					std::uint32_t out[4] = {};
+					std::uint32_t metaOut[2] = {};
 					for (int_t x = 0; x < 16; ++x)
 					{
 						const byte_t blockId = columns[x][row];
 						out[x >> 2] |= static_cast<std::uint32_t>(blockId) << ((x & 3) << 3);
+						if (metadata != nullptr && blockId != 0)
+							metaOut[x >> 3] |= static_cast<std::uint32_t>(metaColumns[x][row] & 0xf) << ((x & 7) << 2);
 						const byte_t flags = s_importFlags[blockId];
 						blockTotal += (flags >> 2) & 1;
 						tickTotal += flags & 1;
@@ -254,6 +267,8 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 					}
 					if ((out[0] | out[1] | out[2] | out[3]) != 0u)
 						std::memcpy(sectionData + ((row << 8) | (z << 4)), out, 16);
+					if ((metaOut[0] | metaOut[1]) != 0u)
+						std::memcpy(sectionMeta->data.data() + ((row << 7) | (z << 3)), metaOut, 8);
 				}
 #if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
 				for (int_t x = 0; x < 16; ++x)
