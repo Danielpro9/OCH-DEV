@@ -465,6 +465,24 @@ bool ChunkCache::isAirBlock(int_t i, int_t j, int_t k)
 
 BiomeGenBase *ChunkCache::getBiomeGenForCoords(int_t i, int_t k)
 {
+#if PLATFORM_DSI
+	// A chunk this cache already holds answers the same way World's lookup
+	// does (World::getBiomeGenForCoords(): blockExists() -> the same loaded
+	// chunk -> func_48490_a() with the world's chunk manager), without its
+	// two chunk-provider lookups. Smooth-biome grass and leaf tints take nine
+	// of these per block face while a section is meshed.
+	if (worldObj != nullptr)
+	{
+		const int_t localX = JavaArithmetic::intSub(JavaArithmetic::intShr(i, 4), chunkX);
+		const int_t localZ = JavaArithmetic::intSub(JavaArithmetic::intShr(k, 4), chunkZ);
+		if (localX >= 0 && localX < chunkArrayWidth && localZ >= 0 && localZ < chunkArrayDepth)
+		{
+			Chunk *chunk = chunkArray[cellIndex(localX, localZ)];
+			if (chunk != nullptr && !chunk->isEmptyChunk())
+				return chunk->func_48490_a(i & 15, k & 15, worldObj->getWorldChunkManager());
+		}
+	}
+#endif
 	return worldObj != nullptr ? worldObj->getBiomeGenForCoords(i, k) : nullptr;
 }
 

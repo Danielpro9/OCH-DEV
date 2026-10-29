@@ -4,6 +4,7 @@
 #include "Item.h"
 #include "Block.h"
 #include "BlockFire.h"
+#include "BlockGrass.h"
 #include "Material.h"
 #include "MathHelper.h"
 #include "RenderBlocks.h"
@@ -50,6 +51,13 @@ ItemRenderer::~ItemRenderer() {
     delete field_28131_f;
 }
 
+#ifdef DSI_PLATFORM
+namespace
+{
+bool drawCachedHeldBlock(RenderBlocks* renderBlocks, Block* block, int damage);
+}
+#endif
+
 void ItemRenderer::renderItem(EntityLiving* entityliving, ItemStack* itemstack) {
     renderItem(entityliving, itemstack, 0);
 }
@@ -74,6 +82,9 @@ void ItemRenderer::renderItem(EntityLiving* entityliving, ItemStack* itemstack, 
     static CachedTextureId cachedItemsTextureId;
     if (itemstack->itemID >= 0 && itemstack->itemID < 256 && Block::blocksList[itemstack->itemID] != nullptr && RenderBlocks::renderItemIn3d(Block::blocksList[itemstack->itemID]->getRenderType())) {
         renderBindTexture(cachedTerrainTextureId.get(mc->renderEngine, "/terrain.png"));
+#ifdef DSI_PLATFORM
+        if (!drawCachedHeldBlock(renderBlocksInstance, Block::blocksList[itemstack->itemID], itemstack->getItemDamage()))
+#endif
         renderBlocksInstance->renderBlockAsItem(Block::blocksList[itemstack->itemID], itemstack->getItemDamage(), 1.0f);
     } else {
         renderBindTexture(itemstack->itemID < 256
@@ -276,6 +287,90 @@ bool drawCachedItemIn2D(Tessellator* tessellator, float maxU, float minV, float 
         return true;
     entry->valid = false;
     return false;
+}
+
+// Held (or mob-held) full-cube blocks: RenderBlocks::renderBlockOnInventory()
+// rebuilt the 24 vertices every frame through the per-face double-precision
+// emitters. Render types 0 and 16 are exactly the branch that already supports
+// capture (the hotbar icon cache uses it), so the captured cube is compiled once
+// per (block, damage, texture) and replayed with the same colour, bounds reset
+// and +-0.5 translate the immediate path issues around its draw.
+struct HeldBlockMesh
+{
+    int blockID = -1;
+    int damage = -1;
+    int texture = 0;
+    std::size_t textureBytes = 0;
+    bool valid = false;
+    RenderStaticMesh mesh;
+    DsiMeshRepackState repack;
+};
+constexpr int kHeldBlockMeshes = 2;
+HeldBlockMesh g_heldBlockMeshes[kHeldBlockMeshes];
+int g_heldBlockNext = 0;
+
+bool drawCachedHeldBlock(RenderBlocks* renderBlocks, Block* block, int damage)
+{
+    const int renderType = block->getRenderType();
+    if (renderType != 0 && renderType != 16)
+        return false;
+    const int texture = dsiGetBoundTexture();
+    if (texture <= 0)
+        return false;
+    const std::size_t textureBytes = dsiTextureVramBytes(texture);
+    if (textureBytes == 0)
+        return false;
+
+    HeldBlockMesh* entry = nullptr;
+    for (HeldBlockMesh& candidate : g_heldBlockMeshes)
+    {
+        if (candidate.valid && candidate.blockID == block->blockID && candidate.damage == damage &&
+            candidate.texture == texture && candidate.textureBytes == textureBytes)
+        {
+            entry = &candidate;
+            break;
+        }
+    }
+
+    bool recompiled = false;
+    if (entry == nullptr)
+    {
+        entry = &g_heldBlockMeshes[g_heldBlockNext];
+        g_heldBlockNext = (g_heldBlockNext + 1) % kHeldBlockMeshes;
+        renderStaticMeshDestroy(entry->mesh);
+        entry->valid = false;
+        entry->mesh.captured.clear();
+        // Sets the colour and leaves the matrix as it found it; captures
+        // instead of drawing.
+        renderBlocks->renderBlockOnInventory(block, damage, 1.0f, &entry->mesh.captured, false);
+        if (entry->mesh.captured.empty())
+            return false;
+        entry->blockID = block->blockID;
+        entry->damage = damage;
+        entry->texture = texture;
+        entry->textureBytes = textureBytes;
+        entry->valid = true;
+        recompiled = true;
+    }
+    else if (renderBlocks->field_31088_b)
+    {
+        // renderBlockOnInventory()'s colour, brightness 1.0.
+        int color = block->getRenderColor(damage);
+        if (block->blockID == Block::grass->blockID)
+            color = 0xffffff;
+        renderColor4f(static_cast<float>(color >> 16 & 0xff) * (1.0f / 255.0f),
+                      static_cast<float>(color >> 8 & 0xff) * (1.0f / 255.0f),
+                      static_cast<float>(color & 0xff) * (1.0f / 255.0f), 1.0f);
+    }
+
+    block->setBlockBoundsForItemRender();
+    dsiAdvanceMeshRepack(entry->repack, entry->mesh, recompiled);
+    renderTranslate(-0.5f, -0.5f, -0.5f);
+    const bool drew = renderStaticMeshDraw(entry->mesh);
+    renderTranslate(0.5f, 0.5f, 0.5f);
+    if (!drew)
+        entry->valid = false;
+    return drew;
 }
 }
 #endif
