@@ -182,6 +182,14 @@ void end()
     const long ms = (long)((System::nanoTime() - entry.startNs) / 1000000LL);
     const long freeKb = platformHeapFreeKb();
 
+#ifdef DSI_PLATFORM
+    // The load is ~9 s on the console (logs 97705aae, 045ddbb2) and the
+    // checkpoint timeline alone cannot say which stage owns the long gaps:
+    // stages of 10 ms or more are logged at Info with their nesting path.
+    if (ms >= 10)
+        MC_LOG_INFO("worldload", "%s%-22s %5ldms\n", indent(s_depth),
+                    entry.name != nullptr ? entry.name : "?", ms);
+#endif
     if (freeKb >= 0 && entry.freeKb >= 0)
     {
         MC_LOG_DEBUG("worldload", "%s%-22s %5ldms free=%ldKB (%+ldKB)\n",

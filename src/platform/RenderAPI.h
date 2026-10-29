@@ -283,6 +283,15 @@ struct RenderCapturedMesh
     // what lets a published terrain mesh drop raw altogether.
     std::uint8_t compiledAlpha31 = 31;
 
+    // dsiCompileCompactStep()'s working set between its two sweeps: every
+    // quad's finished record in quad order, and per quad (group << 8 | words)
+    // or kDsiQuadDropped. The sweep that measures the groups writes the
+    // records once; the second only moves them into group order. Both are
+    // released when the compile ends.
+    std::vector<std::uint32_t> compileRecords;
+    std::vector<std::uint16_t> compileQuadMeta;
+    std::uint32_t compileRecordPos = 0;
+
     // Word 6 of each vertex (the normal slot, unused by terrain) carries a
     // per-tile texture tag: 0 = textured from the bound atlas, t+1 = UVs are
     // relative to atlas tile t's own repeating texture (tiled greedy merges,
@@ -331,6 +340,8 @@ struct RenderCapturedMesh
         dsiGroups.clear();
         compiledAlpha31 = 31;
         tileTagged = false;
+        std::vector<std::uint32_t>().swap(compileRecords);
+        std::vector<std::uint16_t>().swap(compileQuadMeta);
 #endif
     }
 };

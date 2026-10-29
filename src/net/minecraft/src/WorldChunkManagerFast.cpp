@@ -142,9 +142,13 @@ void WorldChunkManager::initFastBiomeSource(long_t worldSeed)
 const std::vector<int_t> &WorldChunkManager::fastBiomeIdArea(int_t x, int_t z,
                                                              int_t width, int_t height)
 {
+	if (fastMemoValid && x == fastMemoX && z == fastMemoZ && width == fastMemoWidth && height == fastMemoHeight)
+		return fastBiomeIds;
+
 	const int_t count = checkedBiomeAreaCount(width, height);
 	if (fastBiomeIds.size() < static_cast<std::size_t>(count))
 		fastBiomeIds.resize(static_cast<std::size_t>(count));
+	fastMemoValid = false;
 
 	if (!fastContinentNoise || !fastTemperatureNoise || !fastHumidityNoise)
 	{
@@ -205,6 +209,11 @@ const std::vector<int_t> &WorldChunkManager::fastBiomeIdArea(int_t x, int_t z,
 				fastCoarseBiomeIds[static_cast<std::size_t>(sampleX * sampleHeight + sampleZ)];
 		}
 	}
+	fastMemoX = x;
+	fastMemoZ = z;
+	fastMemoWidth = width;
+	fastMemoHeight = height;
+	fastMemoValid = true;
 	return fastBiomeIds;
 }
 

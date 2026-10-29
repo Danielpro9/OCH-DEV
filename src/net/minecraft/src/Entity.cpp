@@ -1563,17 +1563,40 @@ bool Entity::isEntityAlive()
 
 bool Entity::isEntityInsideOpaqueBlock()
 {
-	for (int_t i = 0; i < 8; i++)
+	// The eight corners of the eye box differ per axis in one bit only, so
+	// there are two block coordinates per axis, not eight: they are worked out
+	// once (6 floors and sums instead of 24 -- this was ~15% of an entity's
+	// tick in an ARM-emulated profile) and a corner whose block is the same as
+	// the one just checked on the axis is not asked again. The corners are
+	// still visited in the original order (x fastest) and isBlockNormalCube()
+	// is a pure lookup, so the answer is the same.
+	const float eyeHeight = getEyeHeight();
+	int_t blockX[2];
+	int_t blockY[2];
+	int_t blockZ[2];
+	for (int_t bit = 0; bit < 2; bit++)
 	{
-		float f  = ((float)((i >> 0) % 2) - 0.5f) * width * 0.8f;
-		float f1 = ((float)((i >> 1) % 2) - 0.5f) * 0.1f;
-		float f2 = ((float)((i >> 2) % 2) - 0.5f) * width * 0.8f;
-		int_t j = MathHelper::floor_double(posX + (double)f);
-		int_t k = MathHelper::floor_double(posY + (double)getEyeHeight() + (double)f1);
-		int_t l = MathHelper::floor_double(posZ + (double)f2);
-		if (worldObj->isBlockNormalCube(j, k, l))
+		const float f  = ((float)bit - 0.5f) * width * 0.8f;
+		const float f1 = ((float)bit - 0.5f) * 0.1f;
+		const float f2 = ((float)bit - 0.5f) * width * 0.8f;
+		blockX[bit] = MathHelper::floor_double(posX + (double)f);
+		blockY[bit] = MathHelper::floor_double(posY + (double)eyeHeight + (double)f1);
+		blockZ[bit] = MathHelper::floor_double(posZ + (double)f2);
+	}
+	const int_t zCount = blockZ[0] == blockZ[1] ? 1 : 2;
+	const int_t yCount = blockY[0] == blockY[1] ? 1 : 2;
+	const int_t xCount = blockX[0] == blockX[1] ? 1 : 2;
+	for (int_t iz = 0; iz < zCount; iz++)
+	{
+		for (int_t iy = 0; iy < yCount; iy++)
 		{
-			return true;
+			for (int_t ix = 0; ix < xCount; ix++)
+			{
+				if (worldObj->isBlockNormalCube(blockX[ix], blockY[iy], blockZ[iz]))
+				{
+					return true;
+				}
+			}
 		}
 	}
 	return false;

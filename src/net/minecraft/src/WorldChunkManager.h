@@ -85,6 +85,11 @@ protected:
     TerrainNoiseBuffer fastHumidityField;
     std::vector<int_t> fastBiomeIds;
     std::vector<int_t> fastCoarseBiomeIds;
+    // The area fastBiomeIds currently holds. A biome cache block asks for the same
+    // 16x16 three times (temperature, rainfall, biomes), and the generator asks
+    // for it again just before; the field is a pure function of the seed.
+    int_t fastMemoX = 0, fastMemoZ = 0, fastMemoWidth = 0, fastMemoHeight = 0;
+    bool fastMemoValid = false;
 #endif
 
     std::shared_ptr<GenLayer> genBiomes;

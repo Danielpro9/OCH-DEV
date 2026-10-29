@@ -201,6 +201,21 @@ private:
 	Chunk                                *lastChunk;
 	int_t                                 lastChunkX;
 	int_t                                 lastChunkZ;
+	// Sixteen-entry direct-mapped front for chunkMap: the one-entry cache above
+	// misses whenever a loop reads across a chunk seam (a mesh build's 3x3
+	// neighbourhood, lighting, an entity near a border), and each miss is a
+	// software-divided hash lookup. Valid only for the topology version it
+	// was filled under, so any load/unload empties it.
+	struct FrontEntry
+	{
+		Chunk *chunk;
+		int_t  x;
+		int_t  z;
+	};
+	FrontEntry                            frontCache[16];
+	std::uint32_t                         frontCacheVersion;
+	Chunk                                *frontLookup(int_t i, int_t j);
+	void                                  frontStore(int_t i, int_t j, Chunk *chunk);
 	World                                *worldObj;         // field_28066_g
 	int_t                                 curChunkX;
 	int_t                                 curChunkZ;

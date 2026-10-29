@@ -435,10 +435,10 @@ private:
 	// starts repack at stage 1, not 0.
 	RenderStaticMesh dsiLiveMeshFast[2];
 	RenderStaticMesh dsiStagingMeshFast[2];
-	std::vector<int_t> dsiBuildRawBufferFast[2];
+	std::vector<std::int32_t> dsiBuildRawBufferFast[2];
 	int_t dsiBuildVertexCountFast[2];
 
-	std::vector<int_t> dsiBuildRawBuffer[2];
+	std::vector<std::int32_t> dsiBuildRawBuffer[2];
 	std::vector<TessellatorTextureMesh> dsiBuildExtraTextureMeshes[2];
 	int_t dsiBuildVertexCount[2];
 	bool dsiBuildHasTexture[2];

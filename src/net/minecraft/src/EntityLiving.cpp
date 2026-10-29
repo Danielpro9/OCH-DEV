@@ -1478,15 +1478,6 @@ void EntityLiving::onLivingUpdate()
 	}
 	else if (isClientWorld())
 	{
-#if PLATFORM_PROFILE_RENDER_PHASES && PLATFORM_DSI
-		// Per-entity split of World::tick's "entTick", summed over every
-		// living entity in the tick. Real-hardware log b0fe6c9d: entTick
-		// averaged 1.4 ms with only the player loaded and ~0.9 ms more per
-		// extra mob (8.5 ms at 9 entities) -- a quarter of a 30 fps frame --
-		// with nothing saying whether it is the AI, the collision sweep in
-		// moveEntityWithHeading(), or the push scan below.
-		const long_t dsiAiStartNs = System::nanoTime();
-#endif
 		if (isAIEnabled())
 		{
 			updateAITasks();
@@ -1496,9 +1487,6 @@ void EntityLiving::onLivingUpdate()
 			updatePlayerActionState();
 			rotationYawHead = rotationYaw;
 		}
-#if PLATFORM_PROFILE_RENDER_PHASES && PLATFORM_DSI
-		platformProfileTickPhase("entAI", System::nanoTime() - dsiAiStartNs);
-#endif
 	}
 	bool flag  = isInWater();
 	bool flag1 = handleLavaMovement();
@@ -1527,22 +1515,13 @@ void EntityLiving::onLivingUpdate()
 	randomYawVelocity *= 0.9f;
 	const float previousLandMovementFactor = landMovementFactor;
 	landMovementFactor *= getSpeedModifier();
-#if PLATFORM_PROFILE_RENDER_PHASES && PLATFORM_DSI
-	const long_t dsiMoveStartNs = System::nanoTime();
-#endif
 	moveEntityWithHeading(moveStrafing, moveForward);
-#if PLATFORM_PROFILE_RENDER_PHASES && PLATFORM_DSI
-	platformProfileTickPhase("entMove", System::nanoTime() - dsiMoveStartNs);
-#endif
 	landMovementFactor = previousLandMovementFactor;
 #if PLATFORM_LIMIT_ENTITY_PUSH_COLLISIONS
 	if (!isEntityPushCollisionRelevant(this))
 	{
 		return;
 	}
-#endif
-#if PLATFORM_PROFILE_RENDER_PHASES && PLATFORM_DSI
-	const long_t dsiPushStartNs = System::nanoTime();
 #endif
 	const auto& list = worldObj->getEntitiesWithinAABBExcludingEntity(this, boundingBox->expand(0.20000000298023224, 0.0, 0.20000000298023224));
 	if (list.size() > 0)
@@ -1556,9 +1535,6 @@ void EntityLiving::onLivingUpdate()
 			}
 		}
 	}
-#if PLATFORM_PROFILE_RENDER_PHASES && PLATFORM_DSI
-	platformProfileTickPhase("entPush", System::nanoTime() - dsiPushStartNs);
-#endif
 	// This end-of-function check is retired along with the rest of
 	// onLivingUpdate()/moveEntityWithHeading()'s checks: it stayed clean
 	// across every real-hardware run once moveFlying()'s own finer-grained

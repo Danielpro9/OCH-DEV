@@ -2654,19 +2654,27 @@ constexpr std::int32_t kDsiClusterSplitV16 = 8 * 16;
 // principle even though section-local terrain never gets close.
 int dsiClassifyQuadFace(const std::int32_t p[4][3], std::int32_t& outPlane)
 {
-	const std::int64_t ax = p[1][0] - p[0][0], ay = p[1][1] - p[0][1], az = p[1][2] - p[0][2];
-	const std::int64_t bx = p[2][0] - p[0][0], by = p[2][1] - p[0][1], bz = p[2][2] - p[0][2];
-	const std::int64_t n[3] = { ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx };
-
+	// A face needs all four corners on one plane coordinate; for those the
+	// other two components of the normal are zero by construction and the
+	// remaining one is the 2D cross product of the first two edges -- the
+	// same answer as the full cross product, from two 32x32->64 products
+	// instead of six. A quad that shares a coordinate on no axis is "other".
 	for (int axis = 0; axis < 3; ++axis)
 	{
-		if (n[axis] == 0 || n[(axis + 1) % 3] != 0 || n[(axis + 2) % 3] != 0)
-			continue;
 		const std::int32_t plane = p[0][axis];
 		if (p[1][axis] != plane || p[2][axis] != plane || p[3][axis] != plane)
+			continue;
+		// The other two axes, in cyclic order (x: y z, y: z x, z: x y), so the
+		// sign matches the (p1-p0)x(p2-p0) component along this axis.
+		const int u = axis == 2 ? 0 : axis + 1;
+		const int v = u == 2 ? 0 : u + 1;
+		const std::int64_t normal =
+			static_cast<std::int64_t>(p[1][u] - p[0][u]) * static_cast<std::int64_t>(p[2][v] - p[0][v]) -
+			static_cast<std::int64_t>(p[1][v] - p[0][v]) * static_cast<std::int64_t>(p[2][u] - p[0][u]);
+		if (normal == 0)
 			return kDsiFaceOther;
 		outPlane = plane;
-		return axis * 2 + (n[axis] > 0 ? 0 : 1);
+		return axis * 2 + (normal > 0 ? 0 : 1);
 	}
 	return kDsiFaceOther;
 }
@@ -2850,6 +2858,11 @@ void dsiInspectQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, bo
 	info.group = (info.tileTag != 0 ? DsiGroups::kCellCount : 0) + info.cell;
 }
 
+// Longest record dsiEmitCompactQuad() can write: TEX_FORMAT and BEGIN, then per
+// corner COLOR, TEX_COORD and a two-word VERTEX16 -- 14 commands (4 headers)
+// and 2 + 4 * 4 parameter words, 22 in all.
+constexpr std::uint32_t kDsiMaxQuadRecordWords = 24;
+
 // One quad as a self-contained, packed GX command record:
 //   [TEX_FORMAT tile, BEGIN_VTXS quads]  only when texFormat != 0
 //   COLOR, TEX_COORD, VTX_16              vertex 0 -- full state, so a DMA
@@ -2864,9 +2877,96 @@ void dsiInspectQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, bo
 //
 // out == nullptr only measures, which is how the classification sweep sizes
 // every group exactly before the compile writes it.
+// The record dsiEmitCompactQuad() writes for the shape nearly every merged
+// terrain quad has -- no texture switch, one colour on all four corners, and
+// each corner after the first sharing a coordinate with the one before it --
+// without building the command list and packing it back out:
+//   COLOR TEX_COORD VTX_16 TEX_COORD | VTX TEX_COORD VTX TEX_COORD | VTX
+// in three header words, 13 words in all. False for anything else (the
+// general encoder then writes it, to the same words).
+bool dsiEmitFlatQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, std::uint32_t* out)
+{
+	if (((reinterpret_cast<std::uintptr_t>(quad) | static_cast<std::uintptr_t>(mesh.stride) |
+		static_cast<std::uintptr_t>(mesh.texCoordOffset) | static_cast<std::uintptr_t>(mesh.brightnessOffset) |
+		static_cast<std::uintptr_t>(mesh.colorOffset)) & 3u) != 0u)
+		return false;
+
+	const std::size_t strideWords = static_cast<std::size_t>(mesh.stride) >> 2;
+	const std::int32_t* corner[4];
+	corner[0] = reinterpret_cast<const std::int32_t*>(quad);
+	for (int k = 1; k < 4; ++k)
+		corner[k] = corner[k - 1] + strideWords;
+
+	// One colour for the quad: the same raw brightness and colour words on
+	// every corner (their compiled colours are then equal too).
+	const std::size_t brightnessWord = static_cast<std::size_t>(mesh.brightnessOffset) >> 2;
+	const std::size_t colorWord = static_cast<std::size_t>(mesh.colorOffset) >> 2;
+	for (int k = 1; k < 4; ++k)
+	{
+		if ((mesh.hasBrightness && corner[k][brightnessWord] != corner[0][brightnessWord]) ||
+			(mesh.hasColor && corner[k][colorWord] != corner[0][colorWord]))
+			return false;
+	}
+
+	std::uint32_t vertexCommand[4] = {0u, 0u, 0u, 0u};
+	std::uint32_t vertexWord[4] = {0u, 0u, 0u, 0u};
+	for (int k = 1; k < 4; ++k)
+	{
+		const std::int32_t* pos = corner[k];
+		const std::int32_t* prev = corner[k - 1];
+		const std::uint32_t x = static_cast<std::uint16_t>(pos[0]);
+		const std::uint32_t y = static_cast<std::uint16_t>(pos[1]);
+		const std::uint32_t z = static_cast<std::uint16_t>(pos[2]);
+		if (pos[2] == prev[2])
+		{
+			vertexCommand[k] = FIFO_VERTEX_XY;
+			vertexWord[k] = x | (y << 16);
+		}
+		else if (pos[1] == prev[1])
+		{
+			vertexCommand[k] = FIFO_VERTEX_XZ;
+			vertexWord[k] = x | (z << 16);
+		}
+		else if (pos[0] == prev[0])
+		{
+			vertexCommand[k] = FIFO_VERTEX_YZ;
+			vertexWord[k] = y | (z << 16);
+		}
+		else
+		{
+			return false;
+		}
+	}
+
+	const std::size_t texWord = static_cast<std::size_t>(mesh.texCoordOffset) >> 2;
+	std::uint32_t uv[4];
+	for (int k = 0; k < 4; ++k)
+		uv[k] = static_cast<std::uint32_t>(TEXTURE_PACK(static_cast<t16>(corner[k][texWord]), static_cast<t16>(corner[k][texWord + 1])));
+
+	const std::uint32_t x0 = static_cast<std::uint16_t>(corner[0][0]);
+	const std::uint32_t y0 = static_cast<std::uint16_t>(corner[0][1]);
+	const std::uint32_t z0 = static_cast<std::uint16_t>(corner[0][2]);
+	out[0] = FIFO_COMMAND_PACK(FIFO_COLOR, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
+	out[1] = dsiCompiledVertexColor(mesh, quad);
+	out[2] = uv[0];
+	out[3] = x0 | (y0 << 16);
+	out[4] = z0;
+	out[5] = uv[1];
+	out[6] = FIFO_COMMAND_PACK(vertexCommand[1], FIFO_TEX_COORD, vertexCommand[2], FIFO_TEX_COORD);
+	out[7] = vertexWord[1];
+	out[8] = uv[2];
+	out[9] = vertexWord[2];
+	out[10] = uv[3];
+	out[11] = FIFO_COMMAND_PACK(vertexCommand[3], 0, 0, 0);
+	out[12] = vertexWord[3];
+	return true;
+}
+
 std::uint32_t dsiEmitCompactQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, std::uint32_t texFormat,
 	std::uint32_t* out)
 {
+	if (texFormat == 0 && out != nullptr && dsiEmitFlatQuad(mesh, quad, out))
+		return 13;
 	std::uint8_t cmd[16];
 	std::uint8_t cmdParams[16];
 	std::uint32_t params[24];
@@ -2966,14 +3066,17 @@ std::uint32_t dsiTileSwitch(DsiGroups& table, const DsiQuadInfo& info)
 
 // Stage 1 for every quad mesh without normals (see dsiRepackCapturedMeshStep()).
 // Records are variable-length, so cursor runs over the mesh twice:
-// [0, vertexCount) classifies every quad and measures its record, giving each
-// group its exact size; [vertexCount, 2*vertexCount) writes each quad at its
-// group's running position. Both sweeps are time-budgeted and resume on a
-// quad boundary, and they make identical decisions (same inputs, same order),
-// so the sizes the first one computes are exactly what the second one writes.
+// [0, vertexCount) classifies every quad, writes its finished record to
+// mesh.compileRecords in quad order and adds its length to its group, giving
+// each group its exact size; [vertexCount, 2*vertexCount) moves each record to
+// its group's running position. Both sweeps are time-budgeted and resume on a
+// quad boundary. (The second sweep used to classify and encode every quad
+// again to get the same words; moving them is a fraction of that.)
 // cullable = opaque terrain: split into face/cluster cells for the draw-time
 // cull. Otherwise every quad lands in one cell and, unless a tile part had to
 // be kept apart, the table is dropped -- a plain undivided run, as before.
+constexpr std::uint16_t kDsiQuadDropped = 0xFFFFu;
+
 bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stage, int& cursor, bool cullable)
 {
 	const int vertexCount = mesh.vertexCount;
@@ -2989,6 +3092,12 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 	if (cursor == 0)
 	{
 		mesh.compiledCommands.clear();
+		mesh.compileRecords.clear();
+		mesh.compileQuadMeta.clear();
+		mesh.compileRecordPos = 0;
+		// A quad record is 13 words when flat-lit and axis aligned.
+		mesh.compileRecords.reserve((std::size_t)(vertexCount >> 2) * 13u);
+		mesh.compileQuadMeta.reserve((std::size_t)(vertexCount >> 2));
 		mesh.dsiGroups.assign(1, DsiGroups{});
 		DsiGroups& init = mesh.dsiGroups[0];
 		std::memset(&init, 0, sizeof(init));
@@ -3030,7 +3139,11 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 			table.droppedTiles |= info.drop;
 			if (!info.drop)
 			{
-				table.endWord[info.group] += dsiEmitCompactQuad(mesh, quad, dsiTileSwitch(table, info), nullptr);
+				std::uint32_t record[kDsiMaxQuadRecordWords];
+				const std::uint32_t words = dsiEmitCompactQuad(mesh, quad, dsiTileSwitch(table, info), record);
+				mesh.compileRecords.insert(mesh.compileRecords.end(), record, record + words);
+				mesh.compileQuadMeta.push_back(static_cast<std::uint16_t>((info.group << 8) | words));
+				table.endWord[info.group] += words;
 				++table.quadCount[info.group];
 				if (info.face != kDsiFaceOther)
 				{
@@ -3042,6 +3155,10 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 					table.clusterMin[info.cluster][axis] = static_cast<std::int16_t>(std::min<std::int32_t>(table.clusterMin[info.cluster][axis], info.lo[axis]));
 					table.clusterMax[info.cluster][axis] = static_cast<std::int16_t>(std::max<std::int32_t>(table.clusterMax[info.cluster][axis], info.hi[axis]));
 				}
+			}
+			else
+			{
+				mesh.compileQuadMeta.push_back(kDsiQuadDropped);
 			}
 			if (outOfTime(v >> 2))
 			{
@@ -3063,33 +3180,41 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 			running += words;
 		}
 		mesh.compiledCommands.assign(running, 0u);
-		std::memset(table.lastTile, 0, sizeof(table.lastTile));
 		// Yield between the sweeps, the same way stage 0 yields before stage
 		// 1: keeps one call's cost to one sweep's budget.
 		return false;
 	}
 
 	std::uint32_t* const out = mesh.compiledCommands.data();
+	const std::uint32_t* record = mesh.compileRecords.data() + mesh.compileRecordPos;
 	const int first = cursor - vertexCount;
 	const int end = std::min(vertexCount, first + quadSpan);
 	int stoppedAt = end;
 	for (int v = first; v < end; v += 4)
 	{
-		const std::uint8_t* quad = raw + (std::size_t)v * mesh.stride;
-		DsiQuadInfo info;
-		dsiInspectQuad(mesh, quad, table.cullable, table.tileEpoch, info);
-		if (!info.drop)
-			table.endWord[info.group] += dsiEmitCompactQuad(mesh, quad, dsiTileSwitch(table, info), out + table.endWord[info.group]);
+		const std::uint16_t meta = mesh.compileQuadMeta[(std::size_t)(v >> 2)];
+		if (meta != kDsiQuadDropped)
+		{
+			const std::uint32_t words = meta & 0xFFu;
+			std::uint32_t* dest = out + table.endWord[meta >> 8];
+			for (std::uint32_t w = 0; w < words; ++w)
+				dest[w] = record[w];
+			record += words;
+			table.endWord[meta >> 8] += words;
+		}
 		if (outOfTime(v >> 2))
 		{
 			stoppedAt = v + 4;
 			break;
 		}
 	}
+	mesh.compileRecordPos = static_cast<std::uint32_t>(record - mesh.compileRecords.data());
 	cursor = vertexCount + stoppedAt;
 	if (stoppedAt < vertexCount)
 		return false;
 
+	std::vector<std::uint32_t>().swap(mesh.compileRecords);
+	std::vector<std::uint16_t>().swap(mesh.compileQuadMeta);
 	mesh.compiledAlpha31 = dsiCompiledMeshAlpha31(mesh);
 	table.hasTilePart = table.endWord[DsiGroups::kGroupCount - 1] > table.endWord[DsiGroups::kCellCount - 1];
 	if (!table.cullable && !table.hasTilePart && !table.droppedTiles)

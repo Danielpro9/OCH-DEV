@@ -62,12 +62,19 @@ int_t BlockFluid::colorMultiplier(IBlockAccess *iblockaccess, int_t i, int_t j, 
 
 float BlockFluid::getPercentAir(int_t i)
 {
+	// (i + 1) / 9.0f for the nine values it can take, divided once by the
+	// compiler (same IEEE single result) instead of by the soft-float divide
+	// on every call: fluid meshing reaches it up to eight times a corner.
+	static const float kPercentAir[9] = {
+		1.0f / 9.0f, 2.0f / 9.0f, 3.0f / 9.0f, 4.0f / 9.0f, 5.0f / 9.0f,
+		6.0f / 9.0f, 7.0f / 9.0f, 8.0f / 9.0f, 9.0f / 9.0f};
 	if (i >= 8)
 	{
 		i = 0;
 	}
-	float f = (float)(i + 1) / 9.0f;
-	return f;
+	if (i >= 0)
+		return kPercentAir[i];
+	return (float)(i + 1) / 9.0f;
 }
 
 float BlockFluid::getFluidHeightPercent(int_t i)

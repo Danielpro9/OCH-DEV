@@ -390,9 +390,9 @@ void WorldRenderer::dsiResetBuildState()
 	dsiBuildOpaqueCount = 0;
 	for (int_t p = 0; p < 2; ++p)
 	{
-		std::vector<int_t>().swap(dsiBuildRawBuffer[p]);
+		std::vector<std::int32_t>().swap(dsiBuildRawBuffer[p]);
 		dsiBuildVertexCount[p] = 0;
-		std::vector<int_t>().swap(dsiBuildRawBufferFast[p]);
+		std::vector<std::int32_t>().swap(dsiBuildRawBufferFast[p]);
 		dsiBuildVertexCountFast[p] = 0;
 		dsiBuildHasTexture[p] = false;
 		dsiBuildHasColor[p] = false;
@@ -649,6 +649,26 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// checks below.
 		const bool dsiAllowGreedyMesh = DSI_GREEDY_MESH_RUNTIME_ENABLED &&
 			!Config::isConnectedTextures() && !Config::isNaturalTextures();
+		// A section with no blocks at all (the open air above the terrain, a
+		// third of the ones a chunk builds) has no cube for the greedy pass to
+		// emit: it only emits the faces of cubes inside the section. Skip the
+		// six directions outright -- an ARM-emulated profile put the slab fill
+		// and the empty slices at ~400k instructions a section otherwise. The
+		// per-block pass below reaches the same conclusion on its own
+		// (sectionConfirmedEmpty) with the same test.
+		if (dsiAllowGreedyMesh && dsiBuildPass == 0 && dsiBuildGreedyFace == 0 && dsiBuildGreedySlice == 0 &&
+			dsiBuildCursor == 0)
+		{
+			Chunk *dsiEmptyCheckChunk = worldObj->getChunkIfExists(
+				JavaArithmetic::intShr(x0, 4), JavaArithmetic::intShr(z0, 4));
+			if (dsiEmptyCheckChunk != nullptr)
+			{
+				const ExtendedBlockStorage *dsiEmptyCheckSection =
+					dsiEmptyCheckChunk->getBlockStorage(JavaArithmetic::intShr(y0, 4));
+				if (dsiEmptyCheckSection == nullptr || dsiEmptyCheckSection->getIsEmpty())
+					dsiBuildGreedyFace = RENDER_TERRAIN_GREEDY_FACE_COUNT;
+			}
+		}
 		if (dsiAllowGreedyMesh && dsiBuildPass == 0 && dsiBuildGreedyFace < RENDER_TERRAIN_GREEDY_FACE_COUNT)
 		{
 			// Real-hardware evidence (memtrend's rebuilds= counter climbing
@@ -1070,14 +1090,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// own mesh that skips dsiRepackCapturedMeshStep()'s stage 0 entirely.
 		// See dsiLiveMeshFast's own comment (WorldRenderer.h) for why this
 		// cannot just be merged into stepMesh/dsiBuildRawBuffer instead.
-		static RenderCapturedMesh stepMeshFast;
-		stepMeshFast.clear();
-		if (tessellator->captureFastPreconverted(stepMeshFast))
-		{
-			dsiBuildRawBufferFast[dsiBuildPass].insert(dsiBuildRawBufferFast[dsiBuildPass].end(),
-				stepMeshFast.raw.begin(), stepMeshFast.raw.end());
-			dsiBuildVertexCountFast[dsiBuildPass] += stepMeshFast.vertexCount;
-		}
+		tessellator->appendFastPreconverted(dsiBuildRawBufferFast[dsiBuildPass],
+			dsiBuildVertexCountFast[dsiBuildPass]);
 		tessellator->dsiTerrainFastEmit = false;
 		tessellator->setTranslationD(0.0, 0.0, 0.0);
 		dsiBuildChunkLit |= Chunk::isLit;
@@ -1134,13 +1148,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		{
 			RenderCapturedMesh &fastMesh = dsiStagingMeshFast[dsiBuildPass].captured;
 			fastMesh.clear();
-			// Not std::move: see Tessellator::captureFastPreconverted()'s own
-			// comment -- RenderCapturedMesh::raw (vector<std::int32_t>, which
-			// this toolchain makes `long`) and dsiBuildRawBufferFast
-			// (vector<int_t> = vector<int>) are different types to the
-			// compiler despite both being 32 bits, so this has to convert
-			// element-wise instead of moving.
-			fastMesh.raw.assign(dsiBuildRawBufferFast[dsiBuildPass].begin(), dsiBuildRawBufferFast[dsiBuildPass].end());
+			// The build buffer is the mesh's own element type, so the words move
+			// over instead of being copied one by one (and are not held twice).
+			fastMesh.raw = std::move(dsiBuildRawBufferFast[dsiBuildPass]);
 			fastMesh.vertexCount = dsiBuildVertexCountFast[dsiBuildPass];
 			fastMesh.stride = 32;
 			fastMesh.primitive = RenderPrimitive::Quads;
@@ -1166,8 +1176,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			dsiRepackCursorFast[dsiBuildPass] = 0;
 		}
 
-		std::vector<int_t>().swap(dsiBuildRawBuffer[dsiBuildPass]);
-		std::vector<int_t>().swap(dsiBuildRawBufferFast[dsiBuildPass]);
+		std::vector<std::int32_t>().swap(dsiBuildRawBuffer[dsiBuildPass]);
+		std::vector<std::int32_t>().swap(dsiBuildRawBufferFast[dsiBuildPass]);
 		// dsiBuildVertexCountFast[] is deliberately NOT reset here: the
 		// publish block below reads it to decide _skipRenderPass. It used to
 		// be zeroed right here, so every section whose geometry had all gone

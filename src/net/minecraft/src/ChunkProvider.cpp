@@ -70,6 +70,8 @@ ChunkProvider::ChunkProvider(World *world, IChunkLoader *ichunkloader, IChunkPro
 	, lastChunk(nullptr)
 	, lastChunkX(0)
 	, lastChunkZ(0)
+	, frontCache()
+	, frontCacheVersion(0)
 	, worldObj(world)
 	, curChunkX(0)
 	, curChunkZ(0)
@@ -198,6 +200,35 @@ void ChunkProvider::markChunkTopologyChanged()
 	++chunkTopologyVersion;
 	if (chunkTopologyVersion == 0)
 		++chunkTopologyVersion;
+}
+
+Chunk *ChunkProvider::frontLookup(int_t i, int_t j)
+{
+	if (frontCacheVersion != chunkTopologyVersion)
+	{
+		for (FrontEntry &entry : frontCache)
+			entry.chunk = nullptr;
+		frontCacheVersion = chunkTopologyVersion;
+		return nullptr;
+	}
+	const FrontEntry &entry = frontCache[static_cast<std::uint32_t>(i + j * 5) & 15u];
+	return entry.chunk != nullptr && entry.x == i && entry.z == j ? entry.chunk : nullptr;
+}
+
+void ChunkProvider::frontStore(int_t i, int_t j, Chunk *chunk)
+{
+	if (chunk == nullptr)
+		return;
+	if (frontCacheVersion != chunkTopologyVersion)
+	{
+		for (FrontEntry &entry : frontCache)
+			entry.chunk = nullptr;
+		frontCacheVersion = chunkTopologyVersion;
+	}
+	FrontEntry &entry = frontCache[static_cast<std::uint32_t>(i + j * 5) & 15u];
+	entry.chunk = chunk;
+	entry.x = i;
+	entry.z = j;
 }
 
 void ChunkProvider::setCurrentChunkOver(int_t i, int_t j)
@@ -351,24 +382,36 @@ bool ChunkProvider::isOutsideUnloadRadius(int_t i, int_t j) const
 
 bool ChunkProvider::chunkExists(int_t i, int_t j)
 {
-	return chunkMap.count(chunkKey(i, j)) != 0;
+	if (frontLookup(i, j) != nullptr)
+		return true;
+	auto it = chunkMap.find(chunkKey(i, j));
+	if (it == chunkMap.end())
+		return false;
+	frontStore(i, j, it->second);
+	return true;
 }
 
 Chunk *ChunkProvider::getChunkIfExists(int_t i, int_t j)
 {
-	const std::uint64_t key = chunkKey(i, j);
-	auto it = chunkMap.find(key);
-	if (it == chunkMap.end())
+	Chunk *chunk = frontLookup(i, j);
+	if (chunk == nullptr)
 	{
+		const std::uint64_t key = chunkKey(i, j);
+		auto it = chunkMap.find(key);
+		if (it == chunkMap.end())
+		{
 #if PLATFORM_DSI
-		// See reclaimPendingSave()'s own comment: a chunk whose deferred
-		// unload-save has not landed yet is not in chunkMap, but it is also
-		// not gone -- hand the same live object back instead of reporting
-		// "does not exist".
-		if (Chunk *reclaimed = reclaimPendingSave(key))
-			return reclaimed;
+			// See reclaimPendingSave()'s own comment: a chunk whose deferred
+			// unload-save has not landed yet is not in chunkMap, but it is also
+			// not gone -- hand the same live object back instead of reporting
+			// "does not exist".
+			if (Chunk *reclaimed = reclaimPendingSave(key))
+				return reclaimed;
 #endif
-		return nullptr;
+			return nullptr;
+		}
+		chunk = it->second;
+		frontStore(i, j, chunk);
 	}
 
 #if PLATFORM_BOUNDED_WORLD
@@ -378,7 +421,6 @@ Chunk *ChunkProvider::getChunkIfExists(int_t i, int_t j)
 	if (lastChunk != nullptr && i == lastChunkX && j == lastChunkZ)
 		return lastChunk;
 
-	Chunk *chunk = it->second;
 	if (chunk != nullptr)
 		chunk->lastAccessTick = currentWorldTime();
 	if (chunk != nullptr && chunk != blankChunk)
@@ -1116,6 +1158,18 @@ Chunk *ChunkProvider::provideChunk(int_t i, int_t j)
 	if (lastChunk != nullptr && i == lastChunkX && j == lastChunkZ)
 		return lastChunk;
 
+	if (Chunk *front = frontLookup(i, j))
+	{
+		front->lastAccessTick = currentWorldTime();
+		if (front != blankChunk)
+		{
+			lastChunk  = front;
+			lastChunkX = i;
+			lastChunkZ = j;
+		}
+		return front;
+	}
+
 	const std::uint64_t key = chunkKey(i, j);
 	auto it = chunkMap.find(key);
 	if (it == chunkMap.end())
@@ -1231,6 +1285,7 @@ Chunk *ChunkProvider::provideChunk(int_t i, int_t j)
 		lastChunkX = i;
 		lastChunkZ = j;
 	}
+	frontStore(i, j, it->second);
 	return it->second;
 }
 

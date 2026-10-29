@@ -24,7 +24,8 @@ static int32_t floatToRawIntBits(float f)
 }
 
 #if PLATFORM_PC_LEGACY || defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
-static inline void writeFastTerrainVertex(int_t *dst, int_t xBits, int_t yBits, int_t zBits,
+template <class Word>
+static inline void writeFastTerrainVertex(Word *dst, int_t xBits, int_t yBits, int_t zBits,
 	int_t uBits, int_t vBits, int_t color, int_t brightness)
 {
 	dst[0] = xBits;
@@ -198,7 +199,7 @@ bool Tessellator::captureFastPreconverted(RenderCapturedMesh &out)
     // vector<long>. assign() converts element-wise instead, same as the
     // .insert() calls that fill fastPreconvertedBuffer/dsiBuildRawBufferFast
     // from this same mesh type already do.
-    out.raw.assign(fastPreconvertedBuffer.begin(), fastPreconvertedBuffer.end());
+    out.raw.assign(fastPreconvertedData.get(), fastPreconvertedData.get() + fastPreconvertedSize);
     out.vertexCount = fastPreconvertedVertexCount;
     out.stride = 32; // 8 int_t words/vertex -- writeFastTerrainVertex()'s fixed layout
     out.primitive = RenderPrimitive::Quads;
@@ -220,9 +221,43 @@ bool Tessellator::captureFastPreconverted(RenderCapturedMesh &out)
     // (addAxisAlignedFaceTiledDsi()), which carry their tile tag there.
     out.tileTagged = true;
 
-    std::vector<int_t>().swap(fastPreconvertedBuffer);
+    fastPreconvertedSize = 0;
     fastPreconvertedVertexCount = 0;
     return true;
+}
+
+bool Tessellator::appendFastPreconverted(std::vector<std::int32_t> &raw, int_t &vertexCount)
+{
+    if (fastPreconvertedVertexCount <= 0)
+        return false;
+
+    raw.insert(raw.end(), fastPreconvertedData.get(), fastPreconvertedData.get() + fastPreconvertedSize);
+    vertexCount += fastPreconvertedVertexCount;
+    fastPreconvertedSize = 0;
+    fastPreconvertedVertexCount = 0;
+    // Keep the grown array for the next step, but not an outsized one.
+    if (fastPreconvertedCapacity > 32768)
+    {
+        fastPreconvertedData.reset();
+        fastPreconvertedCapacity = 0;
+    }
+    return true;
+}
+
+std::int32_t *Tessellator::appendFastQuadWords()
+{
+    if (fastPreconvertedSize + 32 > fastPreconvertedCapacity)
+    {
+        const std::size_t capacity = fastPreconvertedCapacity != 0 ? fastPreconvertedCapacity * 2 : 4096;
+        std::unique_ptr<std::int32_t[]> grown(new std::int32_t[capacity]);
+        if (fastPreconvertedSize != 0)
+            std::memcpy(grown.get(), fastPreconvertedData.get(), fastPreconvertedSize * sizeof(std::int32_t));
+        fastPreconvertedData = std::move(grown);
+        fastPreconvertedCapacity = capacity;
+    }
+    std::int32_t *quad = fastPreconvertedData.get() + fastPreconvertedSize;
+    fastPreconvertedSize += 32;
+    return quad;
 }
 #endif
 
@@ -569,13 +604,12 @@ bool Tessellator::tryAddAxisAlignedFaceFastPreconverted(int_t side,
 			return false; // terrain texture not resident yet -- caller falls back to float
 	}
 
-	const std::size_t base = fastPreconvertedBuffer.size();
-	fastPreconvertedBuffer.resize(base + 32);
-	int_t *dst = fastPreconvertedBuffer.data() + base;
+	std::int32_t *dst = appendFastQuadWords();
 	for (int i = 0; i < 4; ++i)
 	{
 		writeFastTerrainVertex(dst, posV16[i][0], posV16[i][1], posV16[i][2],
 			uvT16[i][0], uvT16[i][1], color, brightness);
+		dst[6] = 0; // no tile tag (the buffer is not zero-filled when it grows)
 		dst += 8;
 	}
 	addedVertices += 4;
@@ -666,12 +700,11 @@ bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, 
 		break;
 	}
 
-	const std::size_t base = fastPreconvertedBuffer.size();
-	fastPreconvertedBuffer.resize(base + 32);
-	int_t *dst = fastPreconvertedBuffer.data() + base;
+	std::int32_t *dst = appendFastQuadWords();
 	for (int i = 0; i < 4; ++i)
 	{
 		writeFastTerrainVertex(dst, c[i].x, c[i].y, c[i].z, c[i].u, c[i].v, color, brightness);
+		dst[6] = 0; // no tile tag (the buffer is not zero-filled when it grows)
 		dst += 8;
 	}
 	addedVertices += 4;
@@ -719,9 +752,7 @@ bool Tessellator::addAxisAlignedFaceTiledDsi(int_t side, tess_coord_t x, tess_co
 			return false;
 	}
 
-	const std::size_t base = fastPreconvertedBuffer.size();
-	fastPreconvertedBuffer.resize(base + 32);
-	int_t *dst = fastPreconvertedBuffer.data() + base;
+	std::int32_t *dst = appendFastQuadWords();
 	for (int i = 0; i < 4; ++i)
 	{
 		writeFastTerrainVertex(dst, posV16[i][0], posV16[i][1], posV16[i][2],

@@ -78,6 +78,10 @@ public:
 	// own comment (Tessellator.cpp) for when that happens (chiefly: the
 	// terrain texture was not resident yet at build time).
 	bool captureFastPreconverted(RenderCapturedMesh &out);
+	// captureFastPreconverted()'s vertices appended straight to a build buffer
+	// (and its vertex count) without the intermediate mesh copy. False when
+	// there are none.
+	bool appendFastPreconverted(std::vector<std::int32_t> &raw, int_t &vertexCount);
 	// Tiled greedy merge (DsiGreedyMesh.cpp): the same face layout as
 	// addAxisAlignedFaceWithUVFast(), written straight into the pre-converted
 	// stream, but textured from atlas tile `tile`'s own repeating texture --
@@ -168,7 +172,15 @@ private:
 	// path is DSi-only and far colder than the main per-vertex hot path, so
 	// automatic growth is one less manual-capacity class to get wrong for a
 	// stream that did not exist before.
-	std::vector<int_t> fastPreconvertedBuffer;
+	//
+	// A plain grown array rather than a vector: a vector zero-filled the 32
+	// words of every quad it grew by (a library call plus a memset, ~220
+	// instructions a quad) only for the writer to overwrite them, and every
+	// capture freed it and the next step grew it again from empty.
+	std::unique_ptr<std::int32_t[]> fastPreconvertedData;
+	std::size_t fastPreconvertedSize = 0;
+	std::size_t fastPreconvertedCapacity = 0;
+	std::int32_t *appendFastQuadWords();
 	int_t fastPreconvertedVertexCount = 0;
 	// The translation in sixteenths of a block, for the float offsets it was
 	// worked out from (bit patterns), when it is a whole number of them.
