@@ -6314,6 +6314,11 @@ WorldInfo* World::getWorldInfo()
     return worldInfo;
 }
 
+std::uint32_t World::getChunkTopologyVersion() const
+{
+    return chunkProvider != nullptr ? chunkProvider->getChunkTopologyVersion() : 0u;
+}
+
 bool World::isLimitedWorld() const
 {
     return worldInfo != nullptr && worldInfo->isLimitedWorld();

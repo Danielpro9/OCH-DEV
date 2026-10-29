@@ -142,6 +142,22 @@ public:
 	bool renderBlockFluids(Block *block, int_t i, int_t j, int_t k);
 	// Renombrado de func_1224_a: calcula altura de fluido
 	float getFluidHeight(int_t i, int_t j, int_t k, Material *material);
+	float computeFluidHeight(int_t i, int_t j, int_t k, Material *material);
+	// The last few corner heights: the next fluid block along a row asks for two
+	// of the four corners this one just worked out (one RenderBlocks lives for a
+	// single build step, and the world does not change inside one).
+	struct FluidHeightMemo
+	{
+		Material *material;
+		int_t i, j, k;
+		float height;
+	};
+	FluidHeightMemo fluidHeightMemo[4] = {};
+	int_t fluidHeightMemoNext = 0;
+
+	// Off unless the owner knows the world cannot change while this object
+	// is in use (a terrain build step); see fluidHeightMemo.
+	bool fluidHeightMemoEnabled = false;
 	void renderBlockFallingSand(Block *block, World *world, int_t i, int_t j, int_t k);
 	bool renderStandardBlock(Block *block, int_t i, int_t j, int_t k);
 	bool renderStandardBlockWithAmbientOcclusion(Block *block, int_t i, int_t j, int_t k, float f, float f1, float f2);

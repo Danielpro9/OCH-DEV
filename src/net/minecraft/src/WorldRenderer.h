@@ -457,6 +457,9 @@ private:
 	bool dsiPassNeedsAlphaTest[2];
 	bool dsiBuildDrew[2];
 	bool dsiBuildActive;
+	// Unique per started build (a global counter): the key under which the one
+	// shared ChunkCache stays valid across this build's steps.
+	std::uint32_t dsiBuildSerial = 0;
 	// Snapshot of the ChunkCache source columns the active staging mesh was
 	// built against -- see the identical field on WII_PLATFORM above for why.
 	unsigned int dsiBuildSourceAvailability;

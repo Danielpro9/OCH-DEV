@@ -2492,6 +2492,30 @@ bool RenderBlocks::renderBlockFluids(Block *block, int_t i, int_t j, int_t k)
 
 float RenderBlocks::getFluidHeight(int_t i, int_t j, int_t k, Material *material)
 {
+	if (fluidHeightMemoEnabled)
+	{
+		for (const FluidHeightMemo &entry : fluidHeightMemo)
+		{
+			if (entry.material == material && entry.i == i && entry.j == j && entry.k == k)
+				return entry.height;
+		}
+	}
+	const float height = computeFluidHeight(i, j, k, material);
+	if (fluidHeightMemoEnabled)
+	{
+		FluidHeightMemo &entry = fluidHeightMemo[fluidHeightMemoNext];
+		fluidHeightMemoNext = (fluidHeightMemoNext + 1) & 3;
+		entry.material = material;
+		entry.i = i;
+		entry.j = j;
+		entry.k = k;
+		entry.height = height;
+	}
+	return height;
+}
+
+float RenderBlocks::computeFluidHeight(int_t i, int_t j, int_t k, Material *material)
+{
 	int_t l = 0;
 	float f = 0.0f;
 	for (int_t i1 = 0; i1 < 4; i1++)

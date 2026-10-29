@@ -115,6 +115,7 @@
 #include "dsi/DsiEarlyInit.h"
 
 #include <algorithm>
+#include <new>
 #include <cstdint>
 #include <utility>
 
@@ -372,8 +373,53 @@ void WorldRenderer::updateRenderer()
 	}
 }
 
+namespace
+{
+std::uint32_t g_dsiBuildSerialCounter = 0;
+
+// One ChunkCache shared by every build step. Each step used to construct its
+// own (the nine chunk lookups and the section-base table, ~4k instructions) and
+// a section takes dozens of steps. It aliases only storage the chunks own, so
+// it stays valid while the same build runs against the same chunk topology:
+// anything that loads or unloads a chunk changes the provider's topology
+// version, and a restarted build gets a new serial.
+struct DsiChunkCacheSlot
+{
+	alignas(ChunkCache) unsigned char storage[sizeof(ChunkCache)];
+	bool live = false;
+	std::uint32_t serial = 0;
+	std::uint32_t topology = 0;
+	World *world = nullptr;
+	int_t x0 = 0, y0 = 0, z0 = 0;
+};
+DsiChunkCacheSlot g_dsiChunkCacheSlot;
+
+ChunkCache &dsiAcquireChunkCache(World *world, std::uint32_t serial, int_t x0, int_t y0, int_t z0,
+	int_t x1, int_t y1, int_t z1)
+{
+	DsiChunkCacheSlot &slot = g_dsiChunkCacheSlot;
+	const std::uint32_t topology = world->getChunkTopologyVersion();
+	if (slot.live && topology != 0 && slot.serial == serial && slot.topology == topology && slot.world == world &&
+		slot.x0 == x0 && slot.y0 == y0 && slot.z0 == z0)
+		return *reinterpret_cast<ChunkCache *>(slot.storage);
+	if (slot.live)
+		reinterpret_cast<ChunkCache *>(slot.storage)->~ChunkCache();
+	slot.live = false;
+	ChunkCache *cache = new (slot.storage) ChunkCache(world, x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 1, z1 + 1);
+	slot.live = true;
+	slot.serial = serial;
+	slot.topology = topology;
+	slot.world = world;
+	slot.x0 = x0;
+	slot.y0 = y0;
+	slot.z0 = z0;
+	return *cache;
+}
+}
+
 void WorldRenderer::dsiResetBuildState()
 {
+	dsiBuildSerial = ++g_dsiBuildSerialCounter;
 	dsiBuildActive = false;
 	dsiBuildSourceAvailability = 0u;
 	dsiBuildSourceAvailabilityValid = false;
@@ -606,8 +652,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		}
 
 		Chunk::isLit = false;
-		ChunkCache chunkcache(worldObj, x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 1, z1 + 1);
+		ChunkCache &chunkcache = dsiAcquireChunkCache(worldObj, dsiBuildSerial, x0, y0, z0, x1, y1, z1);
 		RenderBlocks renderblocks(&chunkcache);
+		renderblocks.fluidHeightMemoEnabled = true; // one build step: the world holds still
 		Tessellator *tessellator = &Tessellator::instance;
 		tessellator->startDrawingQuads();
 		tessellator->setTranslationD(-(double)posX, -(double)posY, -(double)posZ);

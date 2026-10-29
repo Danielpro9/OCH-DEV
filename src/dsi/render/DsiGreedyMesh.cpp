@@ -3,6 +3,7 @@
 #ifdef DSI_PLATFORM
 
 #include <cstdint>
+#include <cstring>
 
 #include "platform/PlatformCompat.h"
 #include "platform/PlatformTuning.h"
@@ -161,38 +162,62 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 		slab.grassTint[i] = -1;
 		slab.foliageTint[i] = -1;
 	}
-	slab.greedy[0] = false;
-	slab.opaque[0] = false;
-	slab.cellFlags[0] = 0;
-	for (int_t id = 1; id < 256; ++id)
+	// The per-id answers below are the same for every section until a setting
+	// they read changes: Fancy grass and Better Grass (dsi_is_greedy_cube()) and
+	// the leaves' graphics level (their isOpaqueCube()). Working them out was
+	// ~60 000 instructions a fill -- 255 ids, each a few out-of-line calls -- so
+	// they are kept and refreshed when that signature changes, which is what
+	// "a Fancy/Better-Grass switch is seen by the next build" needs.
+	static struct IdTables
 	{
-		Block *block = id < Block::BLOCK_REGISTRY_SIZE ? Block::blocksList[id] : nullptr;
-		slab.greedy[id] = id != kNotResident && block != nullptr && dsi_is_greedy_cube(block);
-		slab.opaque[id] = id == kNotResident || isOpaqueBlockId(id);
-		unsigned char flags = 0;
-		if (id == kNotResident)
-			flags = DSI_CELL_NOT_RESIDENT;
-		else if (block != nullptr)
+		bool valid = false;
+		unsigned signature = 0;
+		bool greedy[256];
+		bool opaque[256];
+		unsigned char cellFlags[256];
+		std::uint8_t idFlags[256]; // bit 0 opaque, bit 1 greedy cube
+	} tables;
+	const unsigned signature = (RenderBlocks::fancyGrass ? 1u : 0u) | (Config::isBetterGrass() ? 2u : 0u) |
+		(Block::leaves != nullptr && static_cast<Block *>(Block::leaves)->isOpaqueCube() ? 4u : 0u);
+	if (!tables.valid || tables.signature != signature)
+	{
+		tables.greedy[0] = false;
+		tables.opaque[0] = false;
+		tables.cellFlags[0] = 0;
+		for (int_t id = 1; id < 256; ++id)
 		{
-			flags = DSI_CELL_BLOCK;
-			if (dsiGetBlockRenderInfo(id).simpleOpaqueCube)
-				flags |= DSI_CELL_SIMPLE_OPAQUE;
-			if (block->getRenderBlockPass() != 0)
-				flags |= DSI_CELL_PASS1;
-			if (slab.greedy[id])
-				flags |= DSI_CELL_GREEDY;
+			Block *block = id < Block::BLOCK_REGISTRY_SIZE ? Block::blocksList[id] : nullptr;
+			tables.greedy[id] = id != kNotResident && block != nullptr && dsi_is_greedy_cube(block);
+			tables.opaque[id] = id == kNotResident || isOpaqueBlockId(id);
+			unsigned char flags = 0;
+			if (id == kNotResident)
+				flags = DSI_CELL_NOT_RESIDENT;
+			else if (block != nullptr)
+			{
+				flags = DSI_CELL_BLOCK;
+				if (dsiGetBlockRenderInfo(id).simpleOpaqueCube)
+					flags |= DSI_CELL_SIMPLE_OPAQUE;
+				if (block->getRenderBlockPass() != 0)
+					flags |= DSI_CELL_PASS1;
+				if (tables.greedy[id])
+					flags |= DSI_CELL_GREEDY;
+			}
+			tables.cellFlags[id] = flags;
 		}
-		slab.cellFlags[id] = flags;
+		// Per column of the slab, its opaque cells as a bit mask over ly (0..17),
+		// and per column of the section its greedy cubes over y (0..15), built
+		// while the ids are read. An ARM-emulated profile of section builds had
+		// this function at ~60% of a build, nearly all of it in the per-cell row
+		// updates and the bit-by-bit transpose that used to follow the reads.
+		for (int_t id = 0; id < 256; ++id)
+			tables.idFlags[id] = static_cast<std::uint8_t>((tables.opaque[id] ? 1u : 0u) | (tables.greedy[id] ? 2u : 0u));
+		tables.signature = signature;
+		tables.valid = true;
 	}
-
-	// Per column of the slab, its opaque cells as a bit mask over ly (0..17),
-	// and per column of the section its greedy cubes over y (0..15), built
-	// while the ids are read. An ARM-emulated profile of section builds had
-	// this function at ~60% of a build, nearly all of it in the per-cell row
-	// updates and the bit-by-bit transpose that used to follow the reads.
-	static std::uint8_t idFlags[256]; // bit 0 opaque, bit 1 greedy cube
-	for (int_t id = 0; id < 256; ++id)
-		idFlags[id] = static_cast<std::uint8_t>((slab.opaque[id] ? 1u : 0u) | (slab.greedy[id] ? 2u : 0u));
+	std::memcpy(slab.greedy, tables.greedy, sizeof(slab.greedy));
+	std::memcpy(slab.opaque, tables.opaque, sizeof(slab.opaque));
+	std::memcpy(slab.cellFlags, tables.cellFlags, sizeof(slab.cellFlags));
+	const std::uint8_t *const idFlags = tables.idFlags;
 	static std::uint32_t columnOpaque[kSlabSide][kSlabSide]; // [lx][lz], bit ly
 	static std::uint16_t columnCubes[16][16];                 // [x][z], bit y
 	const bool wholeSection = oy >= 0 && oy + 16 <= Chunk::WORLD_HEIGHT;

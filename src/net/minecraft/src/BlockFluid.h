@@ -54,5 +54,6 @@ protected:
 private:
 	static Vec3D *getFlowVectorForMaterial(IBlockAccess *iblockaccess, int_t i, int_t j, int_t k, Material *material);
 	Vec3D *getFlowVector(IBlockAccess *iblockaccess, int_t i, int_t j, int_t k);
+	bool flowHasNoHorizontalComponent(IBlockAccess *iblockaccess, int_t i, int_t j, int_t k);
 	void checkForHarden(World *world, int_t i, int_t j, int_t k);
 };

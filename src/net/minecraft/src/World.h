@@ -455,6 +455,7 @@ public:
 	void getEntityLivingSound(Entity *entity, byte_t byte0);
 	void updateEntityList();
 	IChunkProvider *getIChunkProvider();
+	std::uint32_t getChunkTopologyVersion() const;
 	void playNoteAt(int_t i, int_t j, int_t k, int_t l, int_t i1);
 	void playAuxSFX(int_t type, int_t x, int_t y, int_t z, int_t data);
 	void playAuxSFXAtEntity(EntityPlayer *player, int_t type, int_t x, int_t y, int_t z, int_t data);

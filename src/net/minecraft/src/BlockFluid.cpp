@@ -416,8 +416,54 @@ double BlockFluid::getFlowDirection(IBlockAccess *iblockaccess, int_t i, int_t j
 	return JavaMath::atan2(vec3d->zCoord, vec3d->xCoord) - 1.5707963267948966;
 }
 
+bool BlockFluid::flowHasNoHorizontalComponent(IBlockAccess *iblockaccess, int_t i, int_t j, int_t k)
+{
+	// getFlowVector()'s x and z sums, as the integers they are (every term is a
+	// whole number times a unit step), without the pooled vectors and the
+	// double arithmetic: they are zero exactly when the normalised vector's
+	// x and z are, and then there is no direction to turn the texture to.
+	static const int_t stepX[4] = {-1, 0, 1, 0};
+	static const int_t stepZ[4] = {0, -1, 0, 1};
+	const int_t l = getEffectiveFlowDecay(iblockaccess, i, j, k);
+	int_t sumX = 0;
+	int_t sumZ = 0;
+	for (int_t i1 = 0; i1 < 4; i1++)
+	{
+		const int_t j1 = i + stepX[i1];
+		const int_t l1 = k + stepZ[i1];
+		int_t i2 = getEffectiveFlowDecay(iblockaccess, j1, j, l1);
+		int_t delta;
+		if (i2 < 0)
+		{
+			if (iblockaccess->getBlockMaterial(j1, j, l1)->getIsSolid())
+				continue;
+			i2 = getEffectiveFlowDecay(iblockaccess, j1, j - 1, l1);
+			if (i2 < 0)
+				continue;
+			delta = i2 - (l - 8);
+		}
+		else
+		{
+			delta = i2 - l;
+		}
+		sumX += stepX[i1] * delta;
+		sumZ += stepZ[i1] * delta;
+	}
+	return sumX == 0 && sumZ == 0;
+}
+
 float BlockFluid::getFlowDirectionFloat(IBlockAccess *iblockaccess, int_t i, int_t j, int_t k, Material *material)
 {
+	if (material == Material::water)
+	{
+		if (((BlockFluid *)Block::waterMoving)->flowHasNoHorizontalComponent(iblockaccess, i, j, k))
+			return -1000.0f;
+	}
+	else if (material == Material::lava)
+	{
+		if (((BlockFluid *)Block::lavaMoving)->flowHasNoHorizontalComponent(iblockaccess, i, j, k))
+			return -1000.0f;
+	}
 	Vec3D *vec3d = getFlowVectorForMaterial(iblockaccess, i, j, k, material);
 	if (vec3d == nullptr)
 	{
