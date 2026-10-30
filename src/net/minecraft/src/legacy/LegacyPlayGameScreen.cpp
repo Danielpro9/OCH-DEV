@@ -431,6 +431,13 @@ void LegacyPlayGameScreen::drawLegacyScene(float_t partialTick)
 
 void LegacyPlayGameScreen::drawEntryIcons()
 {
+#if PLATFORM_DSI
+    // Four 16x16 block icons cost the whole terrain atlas here: decode,
+    // median-cut palette and the per-tile textures (an 835 ms frame on opening
+    // this screen, log 1290d360), released again on world entry and reloaded
+    // by the world itself.
+    return;
+#endif
     if (mc == nullptr || mc->renderEngine == nullptr)
         return;
 

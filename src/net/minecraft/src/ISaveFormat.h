@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <vector>
 #include "java/String.h"
 
@@ -22,4 +23,7 @@ public:
 	virtual void renameWorld(const jstring &s, const jstring &s1) = 0;     // func_22170_a
 	virtual bool isOldMapFormat(const jstring &s) = 0;
 	virtual bool convertMapFormat(const jstring &s, IProgressUpdate *iprogressupdate) = 0;
+	// The world directory names, from one directory listing; false where the
+	// format cannot list them (callers then probe names one at a time).
+	virtual bool listSaveDirectories(std::vector<std::string> &out) { (void)out; return false; }
 };

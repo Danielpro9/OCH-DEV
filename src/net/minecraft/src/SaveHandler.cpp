@@ -3,6 +3,7 @@
 
 #include "platform/PlatformConfig.h"
 #include "platform/Storage.h"
+#include "SaveListIndex.h"
 #include "ChunkLoader.h"
 #include "McRegionChunkLoader.h"
 #include "CompressedStreamTools.h"
@@ -193,6 +194,9 @@ void SaveHandler::saveWorldInfoAndPlayer(WorldInfo *worldinfo, const std::vector
     if (!serializeWorldInfo(&root, bytes))
         return;
     const bool ok = commitLevelDat(saveDirectory, bytes);
+#if PLATFORM_DSI
+    SaveListIndex::forget(saveDirectory); // the world list re-reads this level.dat
+#endif
     MC_LOG_DEBUG("save", "level.dat (with player) write %s, %u bytes\n",
                  ok ? "OK" : "FAIL", (unsigned)bytes.size());
 }
@@ -208,6 +212,9 @@ void SaveHandler::saveWorldInfo(WorldInfo *worldinfo)
     if (!serializeWorldInfo(&root, bytes))
         return;
     const bool ok = commitLevelDat(saveDirectory, bytes);
+#if PLATFORM_DSI
+    SaveListIndex::forget(saveDirectory); // the world list re-reads this level.dat
+#endif
     MC_LOG_DEBUG("save", "level.dat write %s, %u bytes\n",
                  ok ? "OK" : "FAIL", (unsigned)bytes.size());
 }

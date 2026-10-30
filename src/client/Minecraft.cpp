@@ -1314,6 +1314,23 @@ void Minecraft::displayGuiScreen(GuiScreen *guiscreen)
 {
     if (dynamic_cast<GuiUnused *>(currentScreen) != nullptr)
         return;
+#if PLATFORM_DSI
+    // A menu click that stalls (the world list took 4 s, log 1290d360) shows
+    // up here with the screen it opened.
+    struct ScreenSwitchTimer
+    {
+        Minecraft *mc;
+        const std::uint64_t start = PlatformCompat::getMonotonicMicros();
+        ~ScreenSwitchTimer()
+        {
+            const std::uint64_t us = PlatformCompat::getMonotonicMicros() - start;
+            if (us >= 150000u)
+                MC_LOG_INFO("dsi", "screen switch to %s took %lums\n",
+                    mc->currentScreen != nullptr ? typeid(*mc->currentScreen).name() : "(none)",
+                    static_cast<unsigned long>(us / 1000u));
+        }
+    } dsiScreenSwitchTimer{this};
+#endif
     if (currentScreen != nullptr)
         currentScreen->onGuiClosed();
 #if PLATFORM_SYNC_STATS_ON_GUI_CHANGE
@@ -1771,6 +1788,7 @@ void Minecraft::runTick()
     clientPhaseStartNs = System::nanoTime();
     ingameGUI->updateTick();
     entityRenderer->getMouseOver(1.0f);
+    mouseOverFreshFromTick = true;
     ClientProfiler::tickPhase("mouseOver", System::nanoTime() - clientPhaseStartNs);
 
     if (thePlayer != nullptr)
@@ -2131,7 +2149,7 @@ void Minecraft::runTick()
                 {
                     // Container sizes that could grow without bound, so a log
                     // that shows inUse climbing says which of them climbs too.
-                    char diag[192];
+                    char diag[288];
                     theWorld->formatMemDiag(diag, sizeof(diag));
                     MC_LOG_INFO("dsi", "memdiag %s\n", diag);
                     dsiHeapProfileReport();
@@ -2388,7 +2406,13 @@ void Minecraft::startWorld(ISaveFormat *saveFormat, const std::string &s, const 
     // Not sufficient on its own for every platform -- see the second call to
     // this same function at the end, once the loading screen this function
     // shows is done, for why.
+#if !PLATFORM_DSI
+    // DSi: only the second call below. The loading screen this function shows
+    // draws the panorama and the title, so releasing them here meant decoding
+    // and uploading both again on its first frame (world entry, log 1290d360),
+    // and nothing the World constructor allocates lives in texture VRAM.
     ClientPlatformPolicy::releaseWorldEntryAssets(renderEngine);
+#endif
 
     // Brackets the whole creation path, not just the constructor: everything the
     // loading screen waits on -- the World object, the initial spawn search and

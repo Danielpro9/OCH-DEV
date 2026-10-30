@@ -26,6 +26,7 @@ public:
     void renameWorld(const jstring &s, const jstring &s1) override;
     bool isOldMapFormat(const jstring &s) override;
     bool convertMapFormat(const jstring &s, IProgressUpdate *iprogressupdate) override;
+    bool listSaveDirectories(std::vector<std::string> &out) override;
 
 protected:
     // Java: protected final File field_22180_a

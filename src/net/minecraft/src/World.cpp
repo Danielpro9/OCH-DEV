@@ -80,6 +80,7 @@
 #include "Entity.h"
 #include "AxisAlignedBB.h"
 #include "WorldChunkManager.h"
+#include "RegionFileCache.h"
 #include "BiomeGenBase.h"
 #include "NextTickListEntry.h"
 #include "TileEntity.h"
@@ -4165,8 +4166,10 @@ void World::formatMemDiag(char *out, std::size_t size) const
     char providerDiag[128] = "";
     if (const ChunkProvider *provider = dynamic_cast<const ChunkProvider *>(chunkProvider))
         provider->formatMemDiag(providerDiag, sizeof(providerDiag));
-    std::snprintf(out, size, "%s lighting=%u scheduledTicks=%u loadedEntities=%u", providerDiag,
-        (unsigned)lightingToUpdate.size(), (unsigned)scheduledTickSet.size(), (unsigned)loadedEntityList.size());
+    const WorldChunkManager *biomes = worldProvider != nullptr ? worldProvider->worldChunkMgr : nullptr;
+    std::snprintf(out, size, "%s lighting=%u scheduledTicks=%u loadedEntities=%u biomeBlocks=%u regions=%u", providerDiag,
+        (unsigned)lightingToUpdate.size(), (unsigned)scheduledTickSet.size(), (unsigned)loadedEntityList.size(),
+        biomes != nullptr ? (unsigned)biomes->biomeCacheBlockCount() : 0u, (unsigned)RegionFileCache::openCount());
 }
 #endif
 

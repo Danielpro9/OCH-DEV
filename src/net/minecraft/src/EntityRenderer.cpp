@@ -1598,6 +1598,13 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_PROFILE_RENDER_PHASES
     const std::uint32_t cycMouseOver = platformProfileRenderPhaseBegin();
 #endif
+#if PLATFORM_DSI
+    // ~0.5 ms a trace on this CPU, and the tick traces too: a frame that follows
+    // a tick (two frames in three at 30 FPS) keeps the tick's result.
+    if (mc->mouseOverFreshFromTick)
+        mc->mouseOverFreshFromTick = false;
+    else
+#endif
     getMouseOver(partialTicks);
 #if PLATFORM_PROFILE_RENDER_PHASES
     platformProfileRenderPhaseEnd(cycMouseOver, PlatformRenderPhase::MouseOver);

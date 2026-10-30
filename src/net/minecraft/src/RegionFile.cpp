@@ -973,6 +973,18 @@ void RegionFile::writeSector(int_t sectorNum, const byte_t *data, int_t length, 
 }
 
 #if PLATFORM_DSI
+std::vector<byte_t> &RegionFile::sharedIoScratch()
+{
+    static std::vector<byte_t> buffer;
+    return buffer;
+}
+
+std::vector<byte_t> &RegionFile::sharedSectorScratch()
+{
+    static std::vector<byte_t> buffer;
+    return buffer;
+}
+
 // See appendBuffer (RegionFile.h). Caller holds mtx (or is close()).
 void RegionFile::flushAppendLocked()
 {
@@ -987,7 +999,10 @@ void RegionFile::flushAppendLocked()
     if (us >= 20000 || !ok)
         MC_LOG_INFO("dsi", "region append flush: %d sectors from %d took %lldus%s\n", (int)appendSectors,
             (int)appendStartSector, (long long)us, ok ? "" : " (FAILED)");
-    appendBuffer.clear();
+    // Released, not cleared: up to 24 sectors (~128 KB of capacity) would
+    // otherwise stay allocated for as long as the region is open, in every
+    // open region -- the heap kept growing as the player crossed regions.
+    std::vector<byte_t>().swap(appendBuffer);
     appendSectors = 0;
 }
 

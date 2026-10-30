@@ -409,6 +409,11 @@ void dsiUpdateMenuPointer(bool inMenu)
 		g_dsiMenuInputOwner = DsiMenuInputOwner::Pad;
 }
 
+bool dsiMenuTouchHeld()
+{
+	return g_dsiMenuTouchWasDown;
+}
+
 void dsiPushGameplayKeyEvents(bool inMenu)
 {
 	const std::uint32_t held = keysHeld();

@@ -2,6 +2,9 @@
 #include "platform/storage/PosixFileSystem.h"
 
 #include <cstdio>
+#include <cstring>
+
+#include <dirent.h>
 
 // BlocksDS's FatFs-backed filesystem exposes the same POSIX surface
 // PosixFileSystem.cpp already uses for PS2/Wii (fopen/stat/opendir/mkdir/
@@ -52,19 +55,29 @@ bool listPathEntries(const std::string& path, std::vector<std::string>& out) { r
 
 bool listDirs(const std::string& path, std::vector<std::string>& out)
 {
-    std::vector<std::string> entries;
-    if (!listEntries(path, entries))
-    {
-        out.clear();
-        return false;
-    }
-
+    // readdir() already says which entries are directories (d_type, filled in
+    // by BlocksDS from the FAT directory entry); a stat() per entry is another
+    // SD path lookup each, ~40 of them for the world list.
     out.clear();
-    for (const std::string& entry : entries)
+    DIR* dir = ::opendir(path.c_str());
+    if (dir == nullptr && !path.empty() && path.back() != '/')
+        dir = ::opendir((path + "/").c_str());
+    if (dir == nullptr)
+        return false;
+    while (dirent* entry = ::readdir(dir))
     {
-        if (isDirectory(join(path, entry)))
-            out.push_back(entry);
+        if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0)
+            continue;
+#if defined(DT_DIR) && defined(DT_UNKNOWN)
+        const bool directory = entry->d_type == DT_DIR ||
+            (entry->d_type == DT_UNKNOWN && isDirectory(join(path, entry->d_name)));
+#else
+        const bool directory = isDirectory(join(path, entry->d_name));
+#endif
+        if (directory)
+            out.emplace_back(entry->d_name);
     }
+    ::closedir(dir);
     return true;
 }
 }

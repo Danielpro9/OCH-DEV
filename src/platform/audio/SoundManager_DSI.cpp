@@ -50,7 +50,7 @@ constexpr int kMusicChannel = 15;
 // Decoded effects held in RAM; least recently used ones go first (never one
 // still playing). Converted effects average ~6KB, so this holds well over a
 // hundred of them.
-constexpr std::size_t kSfxCacheBudget = 768 * 1024;
+constexpr std::size_t kSfxCacheBudget = 256 * 1024;
 // Background conversion slice per frame while something is queued.
 constexpr long long kBackgroundConvertUs = 1500;
 

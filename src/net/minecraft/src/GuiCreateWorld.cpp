@@ -16,6 +16,8 @@
 #include "java/String.h"
 #include "pc/lwjgl/Keyboard.h"
 #include <algorithm>
+#include <cctype>
+#include <vector>
 
 GuiCreateWorld::GuiCreateWorld(GuiScreen *parent)
     : parentScreen(parent)
@@ -145,6 +147,24 @@ std::string GuiCreateWorld::generateUnusedFolderName(ISaveFormat *fmt, const std
     {
         result.replace(pos, 3, "_");
         ++pos;
+    }
+
+    // One directory listing instead of a level.dat read (open, inflate, parse)
+    // per taken name: "World", "World-", "World--", ... grew by one with every
+    // world created, and the screen took 3 s to open on a DSi with ~40 of them.
+    std::vector<std::string> taken;
+    if (fmt->listSaveDirectories(taken))
+    {
+        for (std::string &name : taken)
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        for (;;)
+        {
+            std::string lower = result;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+            if (std::find(taken.begin(), taken.end(), lower) == taken.end())
+                return result;
+            result += "-";
+        }
     }
 
     while (true)

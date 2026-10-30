@@ -312,6 +312,11 @@ ChunkPosition *WorldChunkManager::findBiomePosition(int_t x, int_t z, int_t radi
     return position;
 }
 
+std::size_t WorldChunkManager::biomeCacheBlockCount() const
+{
+    return biomeCache125 != nullptr ? biomeCache125->blockCount() : 0u;
+}
+
 void WorldChunkManager::cleanupCache()
 {
     biomeCache125->cleanupCache();

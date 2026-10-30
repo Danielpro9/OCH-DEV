@@ -113,7 +113,16 @@ private:
     // Compressed data is needed only while the RegionFile lock is held.  Keep
     // one reusable buffer per open region rather than churning the heap for
     // every read and deflate write.
+#if PLATFORM_DSI
+    // One buffer shared by every open region (the DSi build is single-threaded
+    // and a region only uses it under its own lock, never across a call into
+    // another region). Kept per region, each one held on to the largest chunk
+    // it ever read for as long as it stayed open.
+    static std::vector<byte_t> &sharedIoScratch();
+    std::vector<byte_t> &ioScratch = sharedIoScratch();
+#else
     std::vector<byte_t> ioScratch;
+#endif
     int_t sizeDelta;
     // Set once write() modifies the region after open/load. The PS2 close()
     // path skips the slow whole-file Memory Card write-back when still clean
@@ -123,7 +132,9 @@ private:
 #if PLATFORM_DSI
     // DSi: a chunk's sectors go out as one sector-aligned write (header,
     // data and zero padding together) staged here -- see writeSector().
-    std::vector<byte_t> sectorScratch;
+    // Shared like ioScratch.
+    static std::vector<byte_t> &sharedSectorScratch();
+    std::vector<byte_t> &sectorScratch = sharedSectorScratch();
     // DSi: setTimestamp() only updates timestamps[]; the 4 KiB table is
     // written once in close(). Nothing reads timestamps back to locate a
     // chunk, so a stale on-disk table after a power loss costs nothing.

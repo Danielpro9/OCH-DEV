@@ -51,6 +51,7 @@ public:
                                               const std::vector<BiomeGenBase *> &allowedBiomes,
                                               Random &random);
     virtual void cleanupCache();
+    std::size_t biomeCacheBlockCount() const;
 
     // Compatibility API used by Beta renderer color paths while those callers
     // are migrated to direct 1.2.5 biome temperature/rainfall lookups.

@@ -9,6 +9,7 @@
 #include "java/File.h"
 #include "java/String.h"
 #include "platform/PlatformConfig.h"
+#include "SaveListIndex.h"
 #include "platform/Storage.h"
 #include "RegionFileCache.h"
 
@@ -159,8 +160,16 @@ WorldInfo* SaveFormatOld::getWorldInfo(const jstring &s)
     return getWorldInfoUTF8(s);
 }
 
+bool SaveFormatOld::listSaveDirectories(std::vector<std::string> &out)
+{
+    return PlatformStorage::listDirs(baseDirectory, out);
+}
+
 void SaveFormatOld::renameWorld(const jstring &s, const jstring &s1)
 {
+#if PLATFORM_DSI
+    SaveListIndex::forget(PlatformStorage::join(baseDirectory, s));
+#endif
     const std::string path = PlatformStorage::join(PlatformStorage::join(baseDirectory, s), "level.dat");
     std::unique_ptr<NBTTagCompound> root;
     if (!readCompoundFile(path, root) || !root->hasKey("Data"))
@@ -172,6 +181,9 @@ void SaveFormatOld::renameWorld(const jstring &s, const jstring &s1)
 
 void SaveFormatOld::deleteWorldDirectory(const jstring &s)
 {
+#if PLATFORM_DSI
+    SaveListIndex::forget(PlatformStorage::join(baseDirectory, s));
+#endif
     RegionFileCache::clearCache();
     deletePathRecursively(PlatformStorage::join(baseDirectory, s));
 }

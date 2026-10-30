@@ -51,6 +51,11 @@ static std::set<std::string> s_createdRegionDirs;
 //        never fires in normal play.
 #  if PLATFORM_PS2
 static const size_t MAX_OPEN_REGIONS = 4;
+#  elif PLATFORM_DSI
+// Each open region keeps its header tables and sector maps (~20-30 KB); the
+// loaded area is at most a few chunks across, so it never spans more than
+// four regions at once.
+static const size_t MAX_OPEN_REGIONS = 6;
 #  else
 static const size_t MAX_OPEN_REGIONS = 16;
 #  endif

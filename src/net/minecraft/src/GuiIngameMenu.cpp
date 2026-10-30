@@ -26,9 +26,6 @@
 #include "pc/lwjgl/Keyboard.h"
 #include "platform/Input.h"
 #include "platform/PlatformConfig.h"
-#if PLATFORM_DSI
-#include "dsi/minecraft/DsiBottomCanvas.h"
-#endif
 
 GuiIngameMenu::GuiIngameMenu()
 	: updateCounter2(0)
@@ -318,69 +315,12 @@ void GuiIngameMenu::updateScreen()
 #endif
 }
 
-#if PLATFORM_DSI && DSI_BOTTOM_SCREEN_INVENTORY
-// The pause menu on the bottom screen (DsiBottomCanvas.h): flat panels and text
-// recorded as GUI primitives. The buttons keep the positions of the ones in
-// controlList, so the touch pointer, D-pad selection and actionPerformed()
-// are untouched. The selected button and the pointer are the overlay layer,
-// so moving between buttons repaints only those rectangles.
-bool GuiIngameMenu::drawBottomScreenMenu(int_t mouseX, int_t mouseY, float_t partialTick)
-{
-	if (!dsiBottomCanvasBegin(mc, width, height))
-		return false;
-
-	dsiBottomCanvasGradient(0, 0, width, height, 0xff2c3350u, 0xff10131fu);
-	drawCenteredString(fontRenderer, "GAME PAUSED", width / 2, 14, 0xffffff);
-	dsiBottomCanvasFill(width / 2 - 48, 26, width / 2 + 48, 27, 0xff5a6490u);
-
-	const int_t count = static_cast<int_t>(controlList.size());
-	for (int_t i = 0; i < count; ++i)
-	{
-		GuiButton *b = controlList[i];
-		if (b == nullptr)
-			continue;
-		const int_t x = b->xPosition, y = b->yPosition, w = b->getButtonWidth(), h = b->getButtonHeight();
-		dsiBottomCanvasFill(x, y, x + w, y + h, 0xff000000u);
-		dsiBottomCanvasGradient(x + 1, y + 1, x + w - 1, y + h - 1, 0xff7a7f8cu, 0xff545966u);
-		drawCenteredString(fontRenderer, b->displayString, x + w / 2, y + (h - 8) / 2, b->enabled ? 0xe0e0e0 : 0xa0a0a0);
-	}
-
-	dsiBottomCanvasLayer(1);
-	if (selectedControlIndex >= 0 && selectedControlIndex < count && controlList[selectedControlIndex] != nullptr)
-	{
-		GuiButton *b = controlList[selectedControlIndex];
-		const int_t x = b->xPosition, y = b->yPosition, w = b->getButtonWidth(), h = b->getButtonHeight();
-		dsiBottomCanvasFill(x - 1, y - 1, x + w + 1, y + h + 1, 0xffffffffu);
-		dsiBottomCanvasFill(x, y, x + w, y + h, 0xff000000u);
-		dsiBottomCanvasGradient(x + 1, y + 1, x + w - 1, y + h - 1, 0xff8d92d6u, 0xff5f64a8u);
-		drawCenteredString(fontRenderer, b->displayString, x + w / 2, y + (h - 8) / 2, 0xffffa0);
-	}
-
-	if (!mc->theWorld->isSafeToSave(updateCounter2++) || updateCounter < 20)
-		drawString(fontRenderer, "Saving level..", 4, height - 12, 0xe0e0e0);
-
-	if (platformMenuPointerActive())
-	{
-		dsiBottomCanvasFill(mouseX - 3, mouseY, mouseX + 4, mouseY + 1, 0xffffffffu);
-		dsiBottomCanvasFill(mouseX, mouseY - 3, mouseX + 1, mouseY + 4, 0xffffffffu);
-	}
-	dsiBottomCanvasEnd();
-	return true;
-}
-#endif
-
 void GuiIngameMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 {
 	const bool legacyPause = mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->legacyUI;
 	hoveredControlIndex = legacyPause ? legacyHoveredSelectableButton(controlList, mouseX, mouseY) : -1;
 	if (hoveredControlIndex >= 0)
 		selectedControlIndex = hoveredControlIndex;
-#if PLATFORM_DSI && DSI_BOTTOM_SCREEN_INVENTORY
-	if (legacyPause)
-		syncLegacySelection();
-	if (drawBottomScreenMenu(mouseX, mouseY, partialTick))
-		return;
-#endif
 	if (legacyPause)
 	{
 		// Keep the paused world readable like Legacy Console instead of using

@@ -168,6 +168,9 @@ public:
     GuiAchievement *guiAchievement;
     GuiIngame *ingameGUI;
     bool skipRenderWorld;
+    // DSi: the tick just ran getMouseOver(); the frame drawn right after it
+    // reuses that instead of tracing again (EntityRenderer::renderWorld()).
+    bool mouseOverFreshFromTick = false;
     ModelBiped *field_9242_w;
     MovingObjectPosition *objectMouseOver;
     GameSettings *gameSettings;

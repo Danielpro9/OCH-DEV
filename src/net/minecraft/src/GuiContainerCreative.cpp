@@ -21,6 +21,9 @@
 #include "pc/lwjgl/Mouse.h"
 #include "platform/PlatformConfig.h"
 #include "platform/RenderAPI.h"
+#if PLATFORM_DSI
+#include "dsi/DsiEarlyInit.h"
+#endif
 
 InventoryBasic GuiContainerCreative::inventory("tmp", 72, false);
 
@@ -311,6 +314,10 @@ void GuiContainerCreative::drawScreen(int_t mouseX, int_t mouseY, float_t partia
     pointerScrollingAllowed = mc == nullptr || mc->gameSettings == nullptr || !mc->gameSettings->legacyUI;
 #endif
     bool clicking = pointerScrollingAllowed && lwjgl::Mouse::isButtonDown(0);
+#if PLATFORM_DSI
+    // The stylus held down drags the scroll bar like a held mouse button.
+    clicking = clicking || dsiMenuTouchHeld();
+#endif
     int_t guiLeft = (width - xSize) / 2;
     int_t guiTop = (height - ySize) / 2;
     int_t scrollLeft = guiLeft + 155;

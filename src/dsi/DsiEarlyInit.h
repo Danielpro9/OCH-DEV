@@ -113,6 +113,10 @@ void dsiPushGameplayKeyEvents(bool inMenu);
 // dsiUpdateTouchCameraDelta() above -- Display_dsi.cpp's processMessages()
 // is the one call site.
 void dsiUpdateMenuPointer(bool inMenu);
+// True while the stylus is down on a menu screen. A touch only moves the menu
+// pointer and clicks on release, so a drag (the creative inventory's scroll
+// bar) has to ask for the held state itself.
+bool dsiMenuTouchHeld();
 
 // Bytes of the 512 KB texture-image VRAM budget (four 128 KB banks, see
 // DsiEarlyVideo.cpp) currently spoken for by successfully-uploaded textures.

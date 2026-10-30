@@ -10,6 +10,10 @@
 #include "ChunkLoader.h"
 #include "CompressedStreamTools.h"
 #include "IProgressUpdate.h"
+#include "SaveListIndex.h"
+#include "platform/PlatformConfig.h"
+#include "platform/PlatformCompat.h"
+#include "platform/Log.h"
 #include "NBTTagCompound.h"
 #include "RegionFile.h"
 #include "RegionFileCache.h"
@@ -54,6 +58,42 @@ std::vector<SaveFormatComparator *> AnvilSaveConverter::getSaveList()
     std::vector<std::string> directories;
     if (!PlatformStorage::listDirs(baseDirectory, directories))
         return result;
+
+#if PLATFORM_DSI
+    // See SaveListIndex.h: level.dat is only read for worlds the index does not
+    // know yet.
+    const std::uint64_t listStart = PlatformCompat::getMonotonicMicros();
+    int_t readFromLevelDat = 0;
+    SaveListIndex::prune(baseDirectory, directories);
+    for (const std::string &name : directories)
+    {
+        SaveListIndex::Entry e;
+        if (!SaveListIndex::lookup(baseDirectory, name, e))
+        {
+            ++readFromLevelDat;
+            std::unique_ptr<WorldInfo> info(getWorldInfoUTF8(name));
+            if (info == nullptr)
+                continue;
+            e.dir = name;
+            e.name = info->getWorldName();
+            e.lastPlayed = info->getLastTimePlayed();
+            e.gameType = info->getGameType();
+            e.saveVersion = info->getSaveVersion();
+            e.hardcore = info->isHardcoreModeEnabled();
+            e.seed = info->getSeed();
+            SaveListIndex::store(baseDirectory, e);
+        }
+        if (e.saveVersion != 19132 && e.saveVersion != 19133)
+            continue;
+        result.push_back(new SaveFormatComparator(name, e.name.empty() ? name : e.name, e.lastPlayed, 0,
+                                                   e.gameType, e.saveVersion != getCurrentSaveVersion(),
+                                                   e.hardcore, e.seed));
+    }
+    SaveListIndex::flush(baseDirectory);
+    MC_LOG_INFO("save", "world list: %u worlds, %d read from level.dat, %lums\n", (unsigned)result.size(),
+        (int)readFromLevelDat, (unsigned long)((PlatformCompat::getMonotonicMicros() - listStart) / 1000u));
+    return result;
+#endif
 
     for (const std::string &name : directories)
     {

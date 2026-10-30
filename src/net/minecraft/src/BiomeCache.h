@@ -23,6 +23,7 @@ public:
     const std::vector<BiomeGenBase *> &getCachedBiomes(int_t x, int_t z);
 
     WorldChunkManager *getChunkManager() const { return chunkManager; }
+    std::size_t blockCount() const { return cacheMap.size(); }
 
 private:
     static ulong_t makeKey(int_t chunkX, int_t chunkZ);
