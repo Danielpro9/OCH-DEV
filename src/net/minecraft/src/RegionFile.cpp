@@ -941,7 +941,12 @@ void RegionFile::writeSector(int_t sectorNum, const byte_t *data, int_t length, 
         if (appendSectors > 0 && sectorNum != appendStartSector + appendSectors)
             flushAppendLocked(); // not contiguous (cannot happen; stay correct anyway)
         if (appendSectors == 0)
+        {
             appendStartSector = sectorNum;
+            // One block per batch (released again by flushAppendLocked()), not
+            // a doubling 4 KB..128 KB growth that leaves holes in the heap.
+            appendBuffer.reserve(static_cast<std::size_t>(kDsiAppendFlushSectors) * 4096u + total);
+        }
         appendBuffer.insert(appendBuffer.end(), sectorScratch.begin(), sectorScratch.end());
         appendSectors += sectors;
         if (appendSectors >= kDsiAppendFlushSectors)
