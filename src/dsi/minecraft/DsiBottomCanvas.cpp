@@ -354,7 +354,7 @@ bool sheetView(Canvas &c, int texId, SheetView &view)
 {
 	const std::uint8_t *rgba = nullptr;
 	int w = 0, h = 0;
-	if (dsiGetTextureRgba(texId, &rgba, &w, &h))
+	if (texId < 0x10000 && dsiGetTextureRgba(texId, &rgba, &w, &h))
 	{
 		view.rgba = rgba;
 		view.idx = nullptr;
@@ -392,7 +392,7 @@ void prepareSheet(Canvas &c, int texId)
 {
 	const std::uint8_t *rgba = nullptr;
 	int w = 0, h = 0;
-	if (dsiGetTextureRgba(texId, &rgba, &w, &h))
+	if (texId < 0x10000 && dsiGetTextureRgba(texId, &rgba, &w, &h))
 		return;
 	const unsigned int epoch = RenderEngine::textureEpoch();
 	Sheet *free = nullptr;

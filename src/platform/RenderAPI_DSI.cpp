@@ -476,7 +476,9 @@ constexpr int kDsiAlphaTestRef = 3;
 
 DsiTexture* textureSlot(int name)
 {
-	if (name <= 0)
+	// A name this large is not a GL texture (RenderEngine::kDsiCanvasSheetBase
+	// ids are canvas-only): resizing the table to it threw std::length_error.
+	if (name <= 0 || name >= 0x10000)
 		return nullptr;
 	if (static_cast<std::size_t>(name) >= g_textures.size())
 		g_textures.resize(name + 1);
@@ -4178,6 +4180,8 @@ void dsiFlushPendingUpload(int name, DsiTexture& tex);
 // enough to know whether the hardware is already showing this exact texture.
 void renderBindTexture(int texture)
 {
+	if (texture >= 0x10000)
+		return; // a canvas-only sheet id, never a GL name
 	const bool alreadyBound = texture > 0 && texture == g_boundTexture;
 	g_boundTexture = texture;
 	if (texture > 0 && !alreadyBound)
