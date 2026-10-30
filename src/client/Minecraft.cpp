@@ -15,6 +15,7 @@
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/system/DsiHeapProfile.h"
+#include "dsi/system/DsiSampleProfiler.h"
 #include "dsi/render/DsiGreedyMesh.h"
 #include "dsi/render/DsiWaterMerge.h"
 #include "net/minecraft/src/ConnectedTextures.h"
@@ -2153,6 +2154,7 @@ void Minecraft::runTick()
                     theWorld->formatMemDiag(diag, sizeof(diag));
                     MC_LOG_INFO("dsi", "memdiag %s\n", diag);
                     dsiHeapProfileReport();
+                    dsiSampleProfilerTick();
                 }
 
                 // ClientPlatformPolicy_DSI.cpp's releaseWorldExitAssets() already

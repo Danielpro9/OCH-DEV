@@ -1,0 +1,26 @@
+#pragma once
+#ifdef DSI_PLATFORM
+
+// Statistical CPU profile from real hardware: timer 3 interrupts ~1000 times a
+// second and records where the ARM9 was (the return address the BIOS IRQ stub
+// saved at the top of the IRQ stack), in 32-byte buckets. The ARM-emulated
+// profiles count instructions only and miss memory waits -- a section build
+// the emulator puts at ~6 ms measures 38-57 ms on the console -- so this is
+// what says where the frame time really goes. Cost: one short IRQ per
+// millisecond, ~0.1% of the CPU.
+//
+// dsiSampleProfilerTick(): call on a slow cadence (the memtrend line); the
+// first call starts the timer, every later one logs the hottest buckets of the
+// window since the previous call and starts a new one. Addresses resolve
+// offline against dist/dsi/OptiCraftDsi.sym.gz.
+#ifndef DSI_SAMPLE_PROFILER
+#define DSI_SAMPLE_PROFILER 1
+#endif
+
+#if DSI_SAMPLE_PROFILER
+void dsiSampleProfilerTick();
+#else
+inline void dsiSampleProfilerTick() {}
+#endif
+
+#endif // DSI_PLATFORM
