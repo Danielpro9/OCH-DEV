@@ -20,6 +20,11 @@ TexturePackDefault::TexturePackDefault() :
 {
 	texturePackFileName = "Default";
 	firstDescriptionLine = "The default look of Minecraft";
+#ifdef DSI_PLATFORM
+	// The 128x128 icon the texture-pack list shows is 64 KB of RGBA kept for
+	// the whole session; the DSi build never offers a pack list.
+	return;
+#endif
 	try
 	{
 		std::unique_ptr<std::istream> input(getResourceAsStream("/pack.png"));

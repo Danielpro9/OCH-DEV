@@ -27,6 +27,9 @@ private:
 	void moveLegacySelection(int_t direction);
 	void activateLegacySelection();
 	void closeLegacyPause();
+#if PLATFORM_DSI
+	bool drawBottomScreenMenu(int_t mouseX, int_t mouseY, float_t partialTick);
+#endif
 
 	int_t updateCounter2;
 	int_t updateCounter;

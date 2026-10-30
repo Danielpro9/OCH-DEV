@@ -450,8 +450,22 @@ bool RenderEngine::loadTextureInto(const std::string &s, int_t texture, bool app
 #include "dsi/render/DsiGreedyMesh.h"
 #include "dsi/tuning/DsiWorldTuning.h"
 #include "platform/PlatformCompat.h"
+#include "dsi/minecraft/DsiBottomCanvas.h"
 namespace
 {
+// See RenderEngine::kDsiCanvasSheetBase.
+std::vector<std::string> g_dsiCanvasSheets;
+int_t g_dsiCanvasBound = 0;
+
+int_t dsiCanvasSheetFor(const std::string &path)
+{
+	for (std::size_t i = 0; i < g_dsiCanvasSheets.size(); ++i)
+		if (g_dsiCanvasSheets[i] == path)
+			return RenderEngine::kDsiCanvasSheetBase + static_cast<int_t>(i);
+	g_dsiCanvasSheets.push_back(path);
+	return RenderEngine::kDsiCanvasSheetBase + static_cast<int_t>(g_dsiCanvasSheets.size() - 1);
+}
+
 int g_dsiLastDecodedWidth = 0;
 int g_dsiLastDecodedHeight = 0;
 
@@ -1028,6 +1042,12 @@ int_t RenderEngine::getTexture(const std::string &s)
 #endif
 		return it->second;
 	}
+
+#if PLATFORM_DSI && DSI_BOTTOM_SCREEN_INVENTORY
+	// (items.png stays a real texture: the canvas draws item icons from its RGBA copy.)
+	if (dsiBottomCanvasActive() && s.compare(0, 5, "/gui/") == 0 && s != "/gui/items.png")
+		return dsiCanvasSheetFor(s);
+#endif
 
 	std::vector<int_t> single(1);
 	GLAllocation::generateTextureNames(single);
@@ -2604,12 +2624,37 @@ void RenderEngine::bindTexture(int_t i)
 {
 	if (i < 0)
 		return;
+#if PLATFORM_DSI
+	if (isDsiCanvasSheet(i))
+	{
+		g_dsiCanvasBound = i;
+		return;
+	}
+	g_dsiCanvasBound = 0;
+#endif
 	renderBindTexture(i);
 }
 
 #if PLATFORM_DSI
+int_t RenderEngine::dsiCanvasBoundSheet()
+{
+	return g_dsiCanvasBound;
+}
+
+void RenderEngine::dsiCanvasResetBound()
+{
+	g_dsiCanvasBound = 0;
+}
+
 std::unique_ptr<BufferedImage> RenderEngine::dsiDecodeTextureById(int_t texture)
 {
+	if (isDsiCanvasSheet(texture))
+	{
+		const std::size_t index = static_cast<std::size_t>(texture - kDsiCanvasSheetBase);
+		if (index >= g_dsiCanvasSheets.size())
+			return nullptr;
+		return readTextureImage(getResourceAsStream(g_dsiCanvasSheets[index]));
+	}
 	for (const auto &entry : textureMap)
 	{
 		if (entry.second != texture)

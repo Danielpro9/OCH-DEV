@@ -123,6 +123,13 @@ struct IconEntry
 	std::uint16_t px[kMaxIcon * kMaxIcon];
 };
 
+struct Atlases
+{
+	DsiIconAtlas terrain, items;
+	bool haveTerrain = false, haveItems = false;
+	bool loaded = false;
+};
+
 struct Canvas
 {
 	Minecraft *mc = nullptr;
@@ -157,7 +164,10 @@ struct Canvas
 	bool inOverlay = false;
 	bool palDirty = true;
 
-	Sheet sheets[3];
+	Sheet sheets[4];
+	Atlases atlases;
+	int preparedTex = -1;
+	unsigned int preparedEpoch = ~0u;
 	std::vector<IconEntry> icons;
 };
 
@@ -288,8 +298,9 @@ bool paletteImage(const BufferedImage &image, Sheet &sheet)
 	static const std::uint16_t kMasks[4] = {0x7fff, 0x7bde, 0x739c, 0x6318};
 	for (std::uint16_t mask : kMasks)
 	{
-		std::uint16_t key[1024];
-		std::uint8_t val[1024];
+		// static, not locals: 3 KB that would sit on the 16 KB DTCM stack.
+		static std::uint16_t key[1024];
+		static std::uint8_t val[1024];
 		std::memset(key, 0, sizeof(key));
 		int count = 1;
 		bool overflow = false;
@@ -337,6 +348,8 @@ bool paletteImage(const BufferedImage &image, Sheet &sheet)
 	return false;
 }
 
+// The sheet behind `texId` as the rasteriser samples it: the RGBA copy RenderAPI
+// keeps, or a sheet prepareSheet() decoded earlier. Never decodes (see there).
 bool sheetView(Canvas &c, int texId, SheetView &view)
 {
 	const std::uint8_t *rgba = nullptr;
@@ -351,7 +364,6 @@ bool sheetView(Canvas &c, int texId, SheetView &view)
 		return true;
 	}
 	const unsigned int epoch = RenderEngine::textureEpoch();
-	Sheet *free = nullptr;
 	for (Sheet &s : c.sheets)
 	{
 		if (s.tex == texId && s.epoch == epoch)
@@ -366,18 +378,43 @@ bool sheetView(Canvas &c, int texId, SheetView &view)
 			view.h = s.h;
 			return true;
 		}
+	}
+	return false;
+}
+
+// Decodes a GUI sheet from the resource pack into a palette image, if nothing
+// holds it yet. Called while the screen records its commands, never from the
+// rasteriser: the ARM9 stack is the 16 KB DTCM with the SIN_TABLE/Block tables
+// at its bottom (~8 KB of real headroom), stb_image's inflate needs ~6 KB of it,
+// and End() -> runCommands -> drawTex -> decode sat 1.5 KB deeper than the
+// ordinary texture-load path, which is the one depth known to fit.
+void prepareSheet(Canvas &c, int texId)
+{
+	const std::uint8_t *rgba = nullptr;
+	int w = 0, h = 0;
+	if (dsiGetTextureRgba(texId, &rgba, &w, &h))
+		return;
+	const unsigned int epoch = RenderEngine::textureEpoch();
+	Sheet *free = nullptr;
+	for (Sheet &s : c.sheets)
+	{
+		if (s.tex == texId && s.epoch == epoch)
+		{
+			s.lastUse = c.clock;
+			return;
+		}
 		if (free == nullptr || s.lastUse < free->lastUse)
 			free = &s;
 	}
-	// Decode it from the resource pack. Static GUI sheets keep no CPU copy once
-	// they are in texture VRAM, and only the pixels' palette is kept here.
+	// Static GUI sheets keep no CPU copy once they are in texture VRAM, and only
+	// the pixels' palette is kept here.
 	free->tex = texId;
 	free->epoch = epoch;
 	free->lastUse = c.clock;
 	free->failed = true;
 	std::vector<std::uint8_t>().swap(free->idx);
 	if (c.mc == nullptr || c.mc->renderEngine == nullptr)
-		return false;
+		return;
 #ifdef DSI_CANVAS_TEST
 	std::unique_ptr<BufferedImage> image = dsi_canvas_test::decode != nullptr ? dsi_canvas_test::decode(texId) : nullptr;
 #else
@@ -386,15 +423,9 @@ bool sheetView(Canvas &c, int texId, SheetView &view)
 	if (image == nullptr || !paletteImage(*image, *free))
 	{
 		MC_LOG_WARN("dsi", "bottom canvas: texture %d could not be read\n", texId);
-		return false;
+		return;
 	}
 	free->failed = false;
-	view.rgba = nullptr;
-	view.idx = free->idx.data();
-	view.pal = free->pal;
-	view.w = free->w;
-	view.h = free->h;
-	return true;
 }
 
 // --- rasteriser ------------------------------------------------------------
@@ -497,6 +528,7 @@ void drawFill(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const 
 
 void drawTex(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const Box &clip)
 {
+	dsiNoteStackDepth("canvas");
 	SheetView view;
 	if (!sheetView(c, cmd.tex, view))
 	{
@@ -670,15 +702,9 @@ void drawItem(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const 
 	}
 }
 
-struct Atlases
+void runCommands(Canvas &c, std::uint8_t (*surface)[kW], int layer, const Box &clip)
 {
-	DsiIconAtlas terrain, items;
-	bool haveTerrain = false, haveItems = false;
-	bool loaded = false;
-};
-
-void runCommands(Canvas &c, std::uint8_t (*surface)[kW], int layer, const Box &clip, Atlases &atlases)
-{
+	const Atlases &atlases = c.atlases;
 	for (const Command &cmd : c.cmds)
 	{
 		if (cmd.layer != layer)
@@ -697,21 +723,6 @@ void runCommands(Canvas &c, std::uint8_t (*surface)[kW], int layer, const Box &c
 			drawTex(c, surface, cmd, clip);
 			break;
 		case kItem:
-			if (!atlases.loaded)
-			{
-#ifdef DSI_CANVAS_TEST
-				atlases.haveTerrain = dsi_canvas_test::atlas != nullptr && dsi_canvas_test::atlas(0, atlases.terrain);
-				atlases.haveItems = dsi_canvas_test::atlas != nullptr && dsi_canvas_test::atlas(1, atlases.items);
-#else
-				static CachedTextureId cachedTerrain;
-				static CachedTextureId cachedItems;
-				atlases.haveTerrain = dsiLoadIconAtlas(c.mc->renderEngine, cachedTerrain, "/terrain.png", atlases.terrain);
-				atlases.haveItems = dsiLoadIconAtlas(c.mc->renderEngine, cachedItems, "/gui/items.png", atlases.items);
-#endif
-				atlases.loaded = true;
-				if (!atlases.haveTerrain || !atlases.haveItems)
-					c.incomplete = true;
-			}
 			drawItem(c, surface, cmd, clip, atlases.haveTerrain ? &atlases.terrain : nullptr,
 				atlases.haveItems ? &atlases.items : nullptr);
 			break;
@@ -805,7 +816,8 @@ void release()
 	g_c = nullptr;
 	// The hotbar's tiles lived in the memory the bitmap just overwrote.
 	dsiBottomHotbarReset();
-	MC_LOG_INFO("dsi", "bottom canvas: released\n");
+	MC_LOG_INFO("dsi", "bottom canvas: released stackLow=0x%08lx\n", dsiGetStackLowWater());
+	McLog::flush();
 }
 
 Box commandOverlayBox(const Canvas &c)
@@ -815,6 +827,37 @@ Box commandOverlayBox(const Canvas &c)
 		if (cmd.layer == 1)
 			box = unionBox(box, pixelBox(c, cmd));
 	return box;
+}
+
+// Everything that may decode or upload a texture happens here, while the screen
+// records (see prepareSheet), so the rasteriser itself never goes deep.
+void ensureSheet(Canvas &c, int texId)
+{
+	const unsigned int epoch = RenderEngine::textureEpoch();
+	if (c.preparedTex == texId && c.preparedEpoch == epoch)
+		return;
+	prepareSheet(c, texId);
+	c.preparedTex = texId;
+	c.preparedEpoch = epoch;
+}
+
+void ensureAtlases(Canvas &c)
+{
+	Atlases &atlases = c.atlases;
+	if (atlases.loaded)
+		return;
+#ifdef DSI_CANVAS_TEST
+	atlases.haveTerrain = dsi_canvas_test::atlas != nullptr && dsi_canvas_test::atlas(0, atlases.terrain);
+	atlases.haveItems = dsi_canvas_test::atlas != nullptr && dsi_canvas_test::atlas(1, atlases.items);
+#else
+	static CachedTextureId cachedTerrain;
+	static CachedTextureId cachedItems;
+	atlases.haveTerrain = dsiLoadIconAtlas(c.mc->renderEngine, cachedTerrain, "/terrain.png", atlases.terrain);
+	atlases.haveItems = dsiLoadIconAtlas(c.mc->renderEngine, cachedItems, "/gui/items.png", atlases.items);
+#endif
+	atlases.loaded = true;
+	if (!atlases.haveTerrain || !atlases.haveItems)
+		c.incomplete = true;
 }
 
 void record(const Command &cmd)
@@ -873,6 +916,7 @@ bool dsiBottomCanvasBegin(Minecraft *mc, int guiWidth, int guiHeight)
 		g_c->cmds.reserve(768);
 		resetPalette(*g_c);
 		MC_LOG_INFO("dsi", "bottom canvas: on (%dx%d gui)\n", guiWidth, guiHeight);
+		McLog::flush(); // a hang while a screen is open would otherwise lose the last 255 lines
 	}
 	Canvas &c = *g_c;
 	c.mc = mc;
@@ -889,6 +933,10 @@ bool dsiBottomCanvasBegin(Minecraft *mc, int guiWidth, int guiHeight)
 	c.scaleX = static_cast<std::int32_t>((static_cast<std::int64_t>(kW) << 16) / guiWidth);
 	c.scaleY = static_cast<std::int32_t>((static_cast<std::int64_t>(kH) << 16) / guiHeight);
 	c.incomplete = false;
+	c.atlases = Atlases();
+#ifndef DSI_CANVAS_TEST
+	RenderEngine::dsiCanvasResetBound();
+#endif
 	++c.clock;
 	return true;
 }
@@ -967,10 +1015,14 @@ void dsiBottomCanvasTexRect(int x, int y, int u, int v, int w, int h)
 #ifdef DSI_CANVAS_TEST
 	const int tex = dsi_canvas_test::bound;
 #else
-	const int tex = dsiGetBoundTexture();
+	// A sheet that was never uploaded (RenderEngine::kDsiCanvasSheetBase) or the
+	// texture the 3D engine has bound.
+	const int sheet = RenderEngine::dsiCanvasBoundSheet();
+	const int tex = sheet > 0 ? sheet : dsiGetBoundTexture();
 #endif
 	if (tex <= 0)
 		return;
+	ensureSheet(*c, tex);
 	Command cmd = blank(kTex);
 	cmd.x = static_cast<std::int16_t>(x);
 	cmd.y = static_cast<std::int16_t>(y);
@@ -988,6 +1040,7 @@ void dsiBottomCanvasGlyph(int textureId, int glyph, int x, int y, unsigned int a
 	Canvas *c = g_c;
 	if (c == nullptr || !c->active || textureId <= 0)
 		return;
+	ensureSheet(*c, textureId);
 	Command cmd = blank(kGlyph);
 	cmd.x = static_cast<std::int16_t>(x);
 	cmd.y = static_cast<std::int16_t>(y);
@@ -1004,6 +1057,7 @@ void dsiBottomCanvasItem(ItemStack *stack, int x, int y)
 	Canvas *c = g_c;
 	if (c == nullptr || !c->active || stack == nullptr || !ItemStack::isValidItemID(stack->itemID))
 		return;
+	ensureAtlases(*c);
 	Command cmd = blank(kItem);
 	cmd.x = static_cast<std::int16_t>(x);
 	cmd.y = static_cast<std::int16_t>(y);
@@ -1032,7 +1086,6 @@ void dsiBottomCanvasEnd()
 		return;
 
 	enterHardware(c);
-	Atlases atlases;
 	const Box screen = {0, 0, kW, kH};
 	const Box overlayBox = commandOverlayBox(c);
 	Box dirty;
@@ -1047,11 +1100,11 @@ void dsiBottomCanvasEnd()
 		c.pal[c.palCount++] = kBackdrop;
 		c.idxOf[kBackdrop] = 1;
 		c.forceBase = false;
-		runCommands(c, c.base, 0, screen, atlases);
+		runCommands(c, c.base, 0, screen);
 		c.baseCount = c.palCount;
 		c.inOverlay = true;
 		std::memcpy(c.display, c.base, sizeof(c.base));
-		runCommands(c, c.display, 1, screen, atlases);
+		runCommands(c, c.display, 1, screen);
 		c.inOverlay = false;
 		dirty = screen;
 		c.lastHash[0] = c.hash[0];
@@ -1072,7 +1125,7 @@ void dsiBottomCanvasEnd()
 			std::memcpy(&c.display[y][dirty.x0], &c.base[y][dirty.x0], dirty.x1 - dirty.x0);
 		resetOverlayPalette(c);
 		c.inOverlay = true;
-		runCommands(c, c.display, 1, dirty, atlases);
+		runCommands(c, c.display, 1, dirty);
 		c.inOverlay = false;
 	}
 	c.lastHash[1] = c.hash[1];

@@ -43,7 +43,15 @@ ItemRenderer::ItemRenderer(Minecraft* minecraft)
     , field_20099_f(-1) {
     renderBlocksInstance = new RenderBlocks();
     mc = minecraft;
+#ifdef DSI_PLATFORM
+    // Built the first time a map is held: its constructor allocates a 64 KB
+    // pixel buffer and a 128x128 texture (with its RGBA copy), and there are
+    // two ItemRenderers -- ~380 KB of a 12 MB heap for something most worlds
+    // never show (heap profile of log bfa85b8c).
+    field_28131_f = nullptr;
+#else
     field_28131_f = new MapItemRenderer(minecraft->fontRenderer, minecraft->gameSettings, minecraft->renderEngine);
+#endif
 }
 
 ItemRenderer::~ItemRenderer() {
@@ -503,6 +511,10 @@ void ItemRenderer::renderItemInFirstPerson(float partialTick) {
         tessellator->addVertexWithUV(-border, -border, 0.0, 0.0, 0.0);
         tessellator->draw();
         MapData* mapdata = static_cast<ItemMap*>(Item::mapItem)->getMapData(itemstack, mc->theWorld);
+#ifdef DSI_PLATFORM
+        if (field_28131_f == nullptr)
+            field_28131_f = new MapItemRenderer(mc->fontRenderer, mc->gameSettings, mc->renderEngine);
+#endif
         field_28131_f->renderMap(player, mc->renderEngine, mapdata);
         renderPopMatrix();
     } else if (itemstack != nullptr && heldItem != nullptr) {

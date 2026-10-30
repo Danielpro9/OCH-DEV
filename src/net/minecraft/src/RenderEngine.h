@@ -90,6 +90,19 @@ public:
 	// the resource pack (null if it cannot be). For the bottom-screen canvas
 	// (DsiBottomCanvas.cpp): GUI sheets keep no CPU copy once uploaded.
 	std::unique_ptr<BufferedImage> dsiDecodeTextureById(int_t texture);
+
+	// Sheet ids for the bottom-screen canvas. While a container screen records
+	// into the canvas, getTexture("/gui/...") for a sheet that is not already
+	// loaded hands out one of these instead of decoding it and uploading it to
+	// texture VRAM (68 KB of VRAM, a 256 KB RGBA copy and a half-second
+	// stall for a sheet the 3D engine never samples). bindTexture() of one only
+	// remembers it; the canvas rasteriser reads the sheet from the resource pack
+	// itself. Never a valid texture name: check with isDsiCanvasSheet().
+	static constexpr int_t kDsiCanvasSheetBase = 0x3fff0000;
+	static bool isDsiCanvasSheet(int_t id) { return id >= kDsiCanvasSheetBase; }
+	// The sheet id last bound, 0 once a real texture has been bound since.
+	static int_t dsiCanvasBoundSheet();
+	static void dsiCanvasResetBound();
 #endif
 
 	// Allocation-free census for platform diagnostics. These containers
@@ -216,7 +229,13 @@ public:
 		const unsigned int epoch = RenderEngine::textureEpoch();
 		if (id < 0 || epoch != resolvedEpoch)
 		{
-			id = engine->getTexture(path);
+			const int_t resolved = engine->getTexture(path);
+#if PLATFORM_DSI
+			// A canvas-only sheet id is not a texture: resolve again next time.
+			if (RenderEngine::isDsiCanvasSheet(resolved))
+				return resolved;
+#endif
+			id = resolved;
 			resolvedEpoch = epoch;
 		}
 		return id;

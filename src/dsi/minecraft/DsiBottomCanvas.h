@@ -6,7 +6,7 @@
 // with the sub 2D engine, and the top screen keeps showing the world. 0: they
 // are drawn on the top screen as before.
 #ifndef DSI_BOTTOM_SCREEN_INVENTORY
-#define DSI_BOTTOM_SCREEN_INVENTORY 0
+#define DSI_BOTTOM_SCREEN_INVENTORY 1
 #endif
 
 class Minecraft;
