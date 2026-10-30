@@ -1567,7 +1567,10 @@
 // frames (each one a frame shown for an extra display period, i.e. a visible
 // stutter) against 5.1ms of slack used per frame; 2ms more margin per call
 // costs a little build throughput and buys back those missed vblanks.
-#define DSI_VBLANK_SLACK_GUARD_US                 7000
+// 7000 -> 5000: build steps now also stop at the slack deadline itself
+// (dsiSetMeshBuildDeadline()), so the guard only covers what cannot be split
+// (a pass's capture, one repack stage) instead of a whole 3 ms step.
+#define DSI_VBLANK_SLACK_GUARD_US                 5000
 
 // Container-screen backgrounds (inventory, crafting, furnace, chest, ...) are
 // halved to 128x128 (RenderEngine.cpp, dsiIsDownscalableGuiBackground) because
