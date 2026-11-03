@@ -12,6 +12,7 @@
 // getMonotonicMicros() below for why that matters over std::chrono on a
 // toolchain this new.
 #include <nds/system_counter.h>
+#include "dsi/DsiMulHi.h"
 // libnds' ready-made ITCM/DTCM placement attributes (ndstypes.h). The
 // ARM946E-S does have small I/D caches, but ITCM/DTCM are a separate,
 // smaller (32KB/16KB total, shared with the stack and whatever the runtime
@@ -109,9 +110,25 @@ inline uint64_t getMonotonicMicros()
     static_assert(BUS_CLOCK / 64 == 523655, "tick rate the factor below is for");
     constexpr uint64_t kFractionQ32 = 3906935285ULL; // (1000000 / 523655 - 1) * 2^32
     const uint64_t ticks = systemCounterGetTicks();
+#if defined(__thumb__)
+    // Thumb-1 has no widening multiply, so each 64-bit product below was a
+    // __muldi3 call (two per read, ~90 instructions, on a clock read by every
+    // profile scope and budget check; ~10% of a mob tick in an ARM-emulated
+    // run). The high word is zero for the first ~2.3 hours of uptime, and the
+    // 32x32 high product comes from dsiMath::mulHiU32; the result is
+    // bit-identical to the 64-bit form. ARM-mode files (the hot mesh/gen code)
+    // keep the 64-bit form, where the compiler emits UMULL.
+    const uint32_t high = static_cast<uint32_t>(ticks >> 32);
+    const uint32_t low = static_cast<uint32_t>(ticks);
+    uint64_t micros = ticks + dsiMath::mulHiU32(low, static_cast<uint32_t>(kFractionQ32));
+    if (high != 0u)
+        micros += static_cast<uint64_t>(high) * kFractionQ32;
+    return micros;
+#else
     const uint64_t high = ticks >> 32;
     const uint64_t low = ticks & 0xffffffffULL;
     return ticks + high * kFractionQ32 + ((low * kFractionQ32) >> 32);
+#endif
 #else
     using namespace std::chrono;
     return static_cast<uint64_t>(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());

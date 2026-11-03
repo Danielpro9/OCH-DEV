@@ -1602,6 +1602,15 @@
 // DSI_WORLDGEN_ANIMAL_CHANCE instead of vanilla's 10%.
 #undef  PLATFORM_MAX_LIVE_MOBS
 #define PLATFORM_MAX_LIVE_MOBS                    16
+// A* path searches were unbounded on the DSi (the generic defaults are
+// 0x7fffffff): in an ARM-emulated run, six wander searches were 9.6% of all
+// mob tick instructions -- about 520k instructions (several ms) each, ~5.6k per
+// expanded node. One search a tick, at most DSI_PATHFIND_MAX_NODES nodes; a
+// search that hits the cap returns its best partial path and the mob retries.
+#undef  PLATFORM_PATHFIND_BUDGET_PER_TICK
+#define PLATFORM_PATHFIND_BUDGET_PER_TICK         1
+#undef  PLATFORM_PATHFIND_MAX_NODES
+#define PLATFORM_PATHFIND_MAX_NODES               48
 #undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
 #define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         10
 #define DSI_SPAWN_CAP_CREATURE                    8
