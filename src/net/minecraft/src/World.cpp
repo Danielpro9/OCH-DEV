@@ -4874,7 +4874,14 @@ void World::tick()
 #endif
         // 1.2.5 attempts hostile spawns every tick but passive/animal spawning only
         // every 400 world ticks. The Beta path called peaceful spawning every tick.
+#if PLATFORM_DSI
+        // The peaceful interval is kept by SpawnerAnimals itself on DSi
+        // (DSI_PEACEFUL_SPAWN_INTERVAL_TICKS): a worldTime % 400 filter here
+        // was locked to its 8-tick phase and could block every attempt.
+        const bool spawnPeacefulThisTick = spawnPeacefulMobs;
+#else
         const bool spawnPeacefulThisTick = spawnPeacefulMobs && (worldInfo->getWorldTime() % 400LL == 0LL);
+#endif
         SpawnerAnimals::performSpawning(this, spawnHostileMobs, spawnPeacefulThisTick);
 #if PLATFORM_PROFILE_STREAMING && MC_LOG_LEVEL >= 2
         platformProfileMobSpawn(System::nanoTime() - mobSpawnStartNs);

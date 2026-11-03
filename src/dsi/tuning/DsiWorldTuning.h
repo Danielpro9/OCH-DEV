@@ -1615,6 +1615,15 @@
 // see EntityLiving::onLivingUpdate(). 1 turns it off.
 #define DSI_IDLE_MOB_PHYSICS_INTERVAL             4
 
+// Peaceful (animal) spawn attempts every this many ticks (100 = 5 s), on their
+// own clock; vanilla's every-400-ticks was both too slow for a 3x3 chunk area
+// and locked to the 8-tick hostile clock (SpawnerAnimals.cpp).
+#define DSI_PEACEFUL_SPAWN_INTERVAL_TICKS         100
+
+// "mobtick" log line: average microseconds per mob update, by phase
+// (EntityLiving.cpp). 0 removes the timer reads.
+#define DSI_MOB_TICK_PROFILE                      1
+
 // Container-screen backgrounds (inventory, crafting, furnace, chest, ...) are
 // halved to 128x128 (RenderEngine.cpp, dsiIsDownscalableGuiBackground) because
 // at 256x256 paletted (64KB) they once failed to upload with 470-535KB of the

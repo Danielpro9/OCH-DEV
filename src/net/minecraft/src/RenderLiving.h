@@ -31,6 +31,11 @@ protected:
     virtual int getColorMultiplier(EntityLiving* entityliving, float f, float f1);
     virtual void preRenderCallback(EntityLiving* entityliving, float f);
     virtual void passSpecialRender(EntityLiving* entityliving, double d, double d1, double d2);
+    // True for a renderer whose passSpecialRender() draws something of its
+    // own (RenderPlayer, RenderVillager); the base one only draws the F3
+    // entity-id label. doRenderLiving() resets the GL state before it only
+    // when something is going to draw.
+    virtual bool drawsSpecialRender() const { return false; }
     void renderLivingLabel(EntityLiving* entityliving, std::string s, double d, double d1, double d2, int i);
 
     ModelBase* mainModel;

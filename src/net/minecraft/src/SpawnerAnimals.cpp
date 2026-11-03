@@ -2,6 +2,7 @@
 #include "java/Arithmetic.h"
 
 #include "platform/PlatformTuning.h"
+#include "platform/Log.h"
 
 #include <functional>
 #include <map>
@@ -133,12 +134,80 @@ ChunkPosition SpawnerAnimals::getRandomSpawningPointInChunk(World *world, int_t 
     return ChunkPosition(k, l, i1);
 }
 
+#if PLATFORM_DSI
+namespace
+{
+// Counters for the "spawnstats" log line (every 60 spawner passes): what
+// natural spawning and chunk generation actually did, so a world that stays
+// empty says why.
+struct DsiSpawnStats
+{
+    int_t naturalPasses = 0, peacefulPasses = 0, naturalSpawned = 0;
+    int_t wgCalls = 0, wgGroups = 0, wgSpawned = 0, wgNoSpot = 0, wgJoinFail = 0;
+};
+DsiSpawnStats g_dsiSpawnStats;
+}
+#endif
+
 int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spawnPeaceful)
 {
+#if !PLATFORM_DSI
     if (!spawnHostiles && !spawnPeaceful)
         return 0;
+#endif
 
-#if PLATFORM_MOB_SPAWN_INTERVAL_TICKS > 1 || PLATFORM_MAX_LIVE_MOBS < 0x7fffffff
+#if PLATFORM_DSI
+    // Two independent clocks. World.cpp used to hand this function spawnPeaceful
+    // only on ticks where worldTime % 400 == 0, while the single phase counter
+    // below lets one call in PLATFORM_MOB_SPAWN_INTERVAL_TICKS (8) through. 400
+    // is a multiple of 8, so the two were locked together: on a world whose
+    // counter was aligned the wrong way (a fresh world starts at tick 0, which
+    // is one of them) a peaceful attempt never coincided with a pass, and no
+    // animal ever spawned naturally -- only those made by chunk generation.
+    // Hostile attempts keep the 8-tick clock; peaceful ones get their own
+    // (DSI_PEACEFUL_SPAWN_INTERVAL_TICKS), with World.cpp passing spawnPeaceful
+    // on every tick.
+    static int_t s_spawnPhase = 0;
+    static int_t s_peacefulPhase = 0;
+    bool attemptHostile = false;
+    bool attemptPeaceful = false;
+    if (++s_spawnPhase >= PLATFORM_MOB_SPAWN_INTERVAL_TICKS)
+    {
+        s_spawnPhase = 0;
+        attemptHostile = true;
+    }
+    if (++s_peacefulPhase >= DSI_PEACEFUL_SPAWN_INTERVAL_TICKS)
+    {
+        s_peacefulPhase = 0;
+        attemptPeaceful = true;
+    }
+    spawnHostiles = spawnHostiles && attemptHostile;
+    spawnPeaceful = spawnPeaceful && attemptPeaceful;
+    if (!spawnHostiles && !spawnPeaceful)
+        return 0;
+    // The global cap only gates the hostile pass here: the per-type caps below
+    // already bound each kind, and a night full of zombies must not stop the
+    // animals from spawning.
+    if (spawnHostiles && !spawnPeaceful &&
+        world->countEntities(EnumCreatureTypeTag::monster_tag) +
+        world->countEntities(EnumCreatureTypeTag::creature_tag) +
+        world->countEntities(EnumCreatureTypeTag::waterCreature_tag) >= PLATFORM_MAX_LIVE_MOBS)
+        return 0;
+    ++g_dsiSpawnStats.naturalPasses;
+    if (spawnPeaceful)
+        ++g_dsiSpawnStats.peacefulPasses;
+    if (g_dsiSpawnStats.naturalPasses >= 60)
+    {
+        MC_LOG_INFO("dsi", "spawnstats natural: passes=%d peaceful=%d spawned=%d | worldgen: chunks=%d groups=%d spawned=%d noSpot=%d joinFail=%d | live: animals=%d monsters=%d water=%d\n",
+            (int)g_dsiSpawnStats.naturalPasses, (int)g_dsiSpawnStats.peacefulPasses, (int)g_dsiSpawnStats.naturalSpawned,
+            (int)g_dsiSpawnStats.wgCalls, (int)g_dsiSpawnStats.wgGroups, (int)g_dsiSpawnStats.wgSpawned,
+            (int)g_dsiSpawnStats.wgNoSpot, (int)g_dsiSpawnStats.wgJoinFail,
+            (int)world->countEntities(EnumCreatureTypeTag::creature_tag),
+            (int)world->countEntities(EnumCreatureTypeTag::monster_tag),
+            (int)world->countEntities(EnumCreatureTypeTag::waterCreature_tag));
+        g_dsiSpawnStats = DsiSpawnStats{};
+    }
+#elif PLATFORM_MOB_SPAWN_INTERVAL_TICKS > 1 || PLATFORM_MAX_LIVE_MOBS < 0x7fffffff
     int_t liveMobs = world->countEntities(EnumCreatureTypeTag::monster_tag)
                    + world->countEntities(EnumCreatureTypeTag::creature_tag)
                    + world->countEntities(EnumCreatureTypeTag::waterCreature_tag);
@@ -283,16 +352,25 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                 // Redrawn rather than clamped: folding the 0..128 draw into the
                 // band would pile every rejected column onto the two edge
                 // heights instead of spreading over it.
-                const int_t baseY = spawnBandValid
+                int_t baseY = spawnBandValid
                     ? spawnBandLow + world->rand.nextInt(spawnBandHigh - spawnBandLow + 1)
                     : spawnPos.y;
 #else
-                const int_t baseY = spawnPos.y;
+                int_t baseY = spawnPos.y;
 #endif
 
 #if PLATFORM_BOUNDED_WORLD
                 if (!spawnColumnResident(world, baseX, baseZ))
                     continue;
+#endif
+#if PLATFORM_DSI
+                // Land animals live on the surface: a random height within +-16
+                // blocks of the player is open air most of the time, and the few
+                // +-1 block drifts of the attempts below never reach the ground
+                // from there -- or it is inside rock. Start at the ground of
+                // this column instead (monsters keep the band: caves).
+                if (&creatureType == &EnumCreatureType::creature)
+                    baseY = world->getTopSolidOrLiquidBlock(baseX, baseZ);
 #endif
                 if (world->isBlockNormalCube(baseX, baseY, baseZ) ||
                     world->getBlockMaterial(baseX, baseY, baseZ) != creatureType.getCreatureMaterial())
@@ -359,8 +437,11 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                             if (world->spawnEntityInWorld(entity))
                             {
                                 ++spawnedInGroup;
+#if PLATFORM_DSI
+                                ++g_dsiSpawnStats.naturalSpawned;
+#endif
                                 creatureSpecificInit(entity, world, spawnX, spawnY, spawnZ);
-#if PLATFORM_MOB_SPAWN_INTERVAL_TICKS > 1 || PLATFORM_MAX_LIVE_MOBS < 0x7fffffff
+#if !PLATFORM_DSI && (PLATFORM_MOB_SPAWN_INTERVAL_TICKS > 1 || PLATFORM_MAX_LIVE_MOBS < 0x7fffffff)
                                 ++liveMobs;
 #endif
                                 if (spawnedInGroup >= entity->getMaxSpawnedInChunk())
@@ -377,7 +458,7 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                         }
 
                         totalSpawned += spawnedInGroup;
-#if PLATFORM_MOB_SPAWN_INTERVAL_TICKS > 1 || PLATFORM_MAX_LIVE_MOBS < 0x7fffffff
+#if !PLATFORM_DSI && (PLATFORM_MOB_SPAWN_INTERVAL_TICKS > 1 || PLATFORM_MAX_LIVE_MOBS < 0x7fffffff)
                         if (liveMobs >= PLATFORM_MAX_LIVE_MOBS)
                             return totalSpawned;
 #endif
@@ -409,6 +490,7 @@ void SpawnerAnimals::performWorldGenSpawning(World *world, BiomeGenBase *biome,
     // More animal groups per generated chunk (DSI_WORLDGEN_ANIMAL_CHANCE): the
     // world is explored a few chunks at a time here, and at vanilla's 10% a
     // walk could pass a dozen chunks without a single herd.
+    ++g_dsiSpawnStats.wgCalls;
     while (random.nextFloat() < DSI_WORLDGEN_ANIMAL_CHANCE)
 #else
     while (random.nextFloat() < biome->getSpawningChance())
@@ -440,6 +522,9 @@ void SpawnerAnimals::performWorldGenSpawning(World *world, BiomeGenBase *biome,
             random.nextInt(1 + selected->maxGroupCount - selected->minGroupCount);
         if (PLATFORM_WORLDGEN_ANIMAL_GROUP_MAX > 0 && groupCount > PLATFORM_WORLDGEN_ANIMAL_GROUP_MAX)
             groupCount = PLATFORM_WORLDGEN_ANIMAL_GROUP_MAX;
+#if PLATFORM_DSI
+        ++g_dsiSpawnStats.wgGroups;
+#endif
         int_t spawnX = x + random.nextInt(width);
         int_t spawnZ = z + random.nextInt(depth);
         const int_t originX = spawnX;
@@ -451,6 +536,10 @@ void SpawnerAnimals::performWorldGenSpawning(World *world, BiomeGenBase *biome,
             for (int_t attempt = 0; !spawned && attempt < 4; ++attempt)
             {
                 const int_t spawnY = world->getTopSolidOrLiquidBlock(spawnX, spawnZ);
+#if PLATFORM_DSI
+                if (!canCreatureTypeSpawnAtLocation(EnumCreatureType::creature, world, spawnX, spawnY, spawnZ))
+                    ++g_dsiSpawnStats.wgNoSpot;
+#endif
                 if (canCreatureTypeSpawnAtLocation(EnumCreatureType::creature, world, spawnX, spawnY, spawnZ))
                 {
                     const float fx = static_cast<float>(spawnX) + 0.5f;
@@ -468,9 +557,15 @@ void SpawnerAnimals::performWorldGenSpawning(World *world, BiomeGenBase *biome,
                             {
                                 creatureSpecificInit(entity, world, fx, fy, fz);
                                 spawned = true;
+#if PLATFORM_DSI
+                                ++g_dsiSpawnStats.wgSpawned;
+#endif
                             }
                             else
                             {
+#if PLATFORM_DSI
+                                ++g_dsiSpawnStats.wgJoinFail;
+#endif
                                 delete entity;
                             }
                         }

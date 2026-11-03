@@ -1,3 +1,4 @@
+#include "dsi/system/DsiMobDrawProfile.h"
 #include "RenderManager.h"
 #include "Render.h"
 #include "World.h"
@@ -384,6 +385,10 @@ void RenderManager::cacheActiveRenderInfo(World* world, RenderEngine* renderengi
 }
 
 void RenderManager::renderEntity(Entity* entity, float f) {
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+    dsiMobDraw::g_active = !entity->isPlayer() && dynamic_cast<EntityLiving*>(entity) != nullptr;
+    const std::uint64_t dsiMobT0 = dsiMobDraw::g_active ? dsiMobDraw::now() : 0;
+#endif
     double d = entity->lastTickPosX + (entity->posX - entity->lastTickPosX) * (double)f;
     double d1 = entity->lastTickPosY + (entity->posY - entity->lastTickPosY) * (double)f;
     double d2 = entity->lastTickPosZ + (entity->posZ - entity->lastTickPosZ) * (double)f;
@@ -395,7 +400,20 @@ void RenderManager::renderEntity(Entity* entity, float f) {
     int_t lightV = brightness / 65536;
     OpenGlHelper::setLightmapTextureCoords(OpenGlHelper::lightmapTexUnit, (float)lightU, (float)lightV);
     renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+    if (dsiMobDraw::g_active)
+        dsiMobDraw::g_acc.mgr += dsiMobDraw::now() - dsiMobT0;
+#endif
     renderEntityWithPosYaw(entity, d - renderPosX, d1 - renderPosY, d2 - renderPosZ, f1, f);
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+    if (dsiMobDraw::g_active)
+    {
+        dsiMobDraw::g_acc.all += dsiMobDraw::now() - dsiMobT0;
+        dsiMobDraw::g_active = false;
+        if (++dsiMobDraw::g_acc.n >= 200)
+            dsiMobDraw::report();
+    }
+#endif
 }
 
 void RenderManager::renderEntityWithPosYaw(Entity* entity, double d, double d1, double d2, float f, float f1) {
@@ -412,7 +430,14 @@ void RenderManager::renderEntityWithPosYaw(Entity* entity, double d, double d1, 
         renderEnable(RenderCapability::Texture2D);
 #endif
         render->doRender(entity, d, d1, d2, f, f1);
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+        const std::uint64_t dsiShadowT0 = dsiMobDraw::g_active ? dsiMobDraw::now() : 0;
+#endif
         render->doRenderShadowAndFire(entity, d, d1, d2, f, f1);
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+        if (dsiMobDraw::g_active)
+            dsiMobDraw::g_acc.shadow += dsiMobDraw::now() - dsiShadowT0;
+#endif
     }
 }
 

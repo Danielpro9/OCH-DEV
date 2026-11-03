@@ -1,3 +1,4 @@
+#include "dsi/system/DsiMobDrawProfile.h"
 #include "RenderLiving.h"
 #include "ModelBase.h"
 #include "EntityLiving.h"
@@ -62,6 +63,16 @@ void RenderLiving::setRenderPassModel(ModelBase* modelbase) {
 }
 
 void RenderLiving::doRenderLiving(EntityLiving* entityliving, double d, double d1, double d2, float f, float f1) {
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+    std::uint64_t dsiMark = dsiMobDraw::g_active ? dsiMobDraw::now() : 0;
+    auto dsiLap = [&](std::uint64_t& bucket) {
+        if (dsiMobDraw::g_active) {
+            const std::uint64_t t = dsiMobDraw::now();
+            bucket += t - dsiMark;
+            dsiMark = t;
+        }
+    };
+#endif
     renderPushMatrix();
     renderDisable(RenderCapability::CullFace);
     mainModel->onGround = getSwingProgress(entityliving, f1);
@@ -110,8 +121,14 @@ void RenderLiving::doRenderLiving(EntityLiving* entityliving, double d, double d
         }
 
         renderEnable(RenderCapability::AlphaTest);
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+        dsiLap(dsiMobDraw::g_acc.pre);
+#endif
         mainModel->setLivingAnimations(entityliving, limbSwing, limbAmount, f1);
         renderModel(entityliving, limbSwing, limbAmount, age, headYaw - bodyYaw, pitch, scale);
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+        dsiLap(dsiMobDraw::g_acc.model);
+#endif
 
         for (int pass = 0; pass < 4; ++pass) {
             int passResult = shouldRenderPass(entityliving, pass, f1);
@@ -218,15 +235,32 @@ void RenderLiving::doRenderLiving(EntityLiving* entityliving, double d, double d
     catch (...) {
         // Keep renderer state recoverable even if one entity renderer fails.
     }
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+    dsiLap(dsiMobDraw::g_acc.passes);
+#endif
 
     OpenGlHelper::setActiveTexture(OpenGlHelper::lightmapTexUnit);
     renderEnable(RenderCapability::Texture2D);
     OpenGlHelper::setActiveTexture(OpenGlHelper::defaultTexUnit);
     renderEnable(RenderCapability::CullFace);
     renderPopMatrix();
+#if PLATFORM_DSI
+    // The first reset only matters to a special render that draws (a player's
+    // or villager's own, or the F3 label); for every other mob it ran straight
+    // into the identical second one: ~11 GL calls, three of them GX commands.
+    if (drawsSpecialRender() || Minecraft::isDebugInfoEnabled()) {
+        resetLivingRenderGLState();
+        passSpecialRender(entityliving, d, d1, d2);
+    }
+    resetLivingRenderGLState();
+#else
     resetLivingRenderGLState();
     passSpecialRender(entityliving, d, d1, d2);
     resetLivingRenderGLState();
+#endif
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+    dsiLap(dsiMobDraw::g_acc.post);
+#endif
 }
 
 void RenderLiving::translateEntity(EntityLiving* entityliving, double d, double d1, double d2) {

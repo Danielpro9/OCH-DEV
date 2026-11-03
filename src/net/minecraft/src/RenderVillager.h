@@ -19,6 +19,7 @@ protected:
     int shouldRenderPass(EntityLiving* entity, int pass, float partialTick) override;
     void renderEquippedItems(EntityLiving* entity, float partialTick) override;
     void passSpecialRender(EntityLiving* entity, double x, double y, double z) override;
+    bool drawsSpecialRender() const override { return true; }
 
 private:
     void renderVillager(EntityVillager* villager, double x, double y, double z, float yaw, float partialTick);

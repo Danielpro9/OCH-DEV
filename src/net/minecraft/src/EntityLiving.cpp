@@ -40,11 +40,43 @@
 #include "Material.h"
 #include "MovingObjectPosition.h"
 #include "platform/PlatformTuning.h"
+#include "platform/PlatformCompat.h"
 #include "platform/Log.h"
 #include "NBTTagCompound.h"
 #include "StepSound.h"
 #include "Vec3D.h"
 #include "World.h"
+
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+namespace
+{
+// Where a mob's tick goes ("mobtick" log line, every 300 mob updates): the
+// entity phase is ~1 ms a mob in the logs and nothing below says which part
+// of it. Microseconds, summed per phase; "rest" is onUpdate() outside the two
+// calls and onLivingUpdate() outside ai/move/push.
+struct DsiMobProf
+{
+	std::uint32_t calls = 0, idle = 0;
+	std::uint64_t total = 0, entityUpdate = 0, livingUpdate = 0, ai = 0, move = 0, push = 0;
+};
+DsiMobProf g_mobProf;
+bool g_mobProfActive = false; // set for the mob being updated (never the player)
+
+struct DsiMobProfScope
+{
+	std::uint64_t &acc;
+	std::uint64_t start;
+	bool on;
+	explicit DsiMobProfScope(std::uint64_t &a)
+		: acc(a), start(g_mobProfActive ? PlatformCompat::getMonotonicMicros() : 0), on(g_mobProfActive) {}
+	~DsiMobProfScope()
+	{
+		if (on)
+			acc += PlatformCompat::getMonotonicMicros() - start;
+	}
+};
+}
+#endif
 
 
 #if PLATFORM_LIMIT_ENTITY_PUSH_COLLISIONS
@@ -778,7 +810,16 @@ void EntityLiving::onUpdate()
 	// traced back to how much this investigation's own logging had grown by
 	// this round: 488 of 663 lines in one session's log were diagnostic
 	// warnings).
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+	g_mobProfActive = !isPlayer();
+	const std::uint64_t dsiMobStartUs = g_mobProfActive ? PlatformCompat::getMonotonicMicros() : 0;
+	{
+		DsiMobProfScope dsiEntityScope(g_mobProf.entityUpdate);
+		Entity::onUpdate();
+	}
+#else
 	Entity::onUpdate();
+#endif
 	if (arrowHitTempCounter > 0)
 	{
 		if (arrowHitTimer <= 0)
@@ -788,7 +829,14 @@ void EntityLiving::onUpdate()
 			--arrowHitTempCounter;
 	}
 
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+	{
+		DsiMobProfScope dsiLivingScope(g_mobProf.livingUpdate);
+		onLivingUpdate();
+	}
+#else
 	onLivingUpdate();
+#endif
 #if PLATFORM_FLOAT_ENTITY_AI_MATH
 	const float d = (float)(posX - prevPosX);
 	const float d1 = (float)(posZ - prevPosZ);
@@ -852,6 +900,25 @@ void EntityLiving::onUpdate()
 	for (; rotationYawHead - prevRotationYawHead < -180.0f; prevRotationYawHead -= 360.0f) {}
 	for (; rotationYawHead - prevRotationYawHead >= 180.0f; prevRotationYawHead += 360.0f) {}
 	field_9360_w += f2;
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+	if (g_mobProfActive)
+	{
+		g_mobProf.total += PlatformCompat::getMonotonicMicros() - dsiMobStartUs;
+		g_mobProfActive = false;
+		if (++g_mobProf.calls >= 300)
+		{
+			const std::uint64_t n = g_mobProf.calls;
+			MC_LOG_INFO("dsi", "mobtick (%u mob updates, %u idle-skipped): avg us -- total=%llu entityUpdate=%llu livingUpdate=%llu (ai=%llu move=%llu push=%llu) rest=%llu\n",
+				(unsigned)g_mobProf.calls, (unsigned)g_mobProf.idle,
+				(unsigned long long)(g_mobProf.total / n), (unsigned long long)(g_mobProf.entityUpdate / n),
+				(unsigned long long)(g_mobProf.livingUpdate / n), (unsigned long long)(g_mobProf.ai / n),
+				(unsigned long long)(g_mobProf.move / n), (unsigned long long)(g_mobProf.push / n),
+				(unsigned long long)((g_mobProf.total > g_mobProf.entityUpdate + g_mobProf.livingUpdate
+					? g_mobProf.total - g_mobProf.entityUpdate - g_mobProf.livingUpdate : 0) / n));
+			g_mobProf = DsiMobProf{};
+		}
+	}
+#endif
 }
 
 void EntityLiving::setSize(float f, float f1)
@@ -1512,6 +1579,9 @@ void EntityLiving::onLivingUpdate()
 	{
 		if (isAIEnabled())
 		{
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+			DsiMobProfScope dsiAiScope(g_mobProf.ai);
+#endif
 			updateAITasks();
 		}
 		else
@@ -1542,6 +1612,9 @@ void EntityLiving::onLivingUpdate()
 		field_705_Q = field_704_R;
 		randomYawVelocity *= 0.9f;
 		dsiIdleSleeping = true;
+#if DSI_MOB_TICK_PROFILE
+		++g_mobProf.idle;
+#endif
 		return;
 	}
 	dsiIdleSleeping = false;
@@ -1573,13 +1646,21 @@ void EntityLiving::onLivingUpdate()
 	randomYawVelocity *= 0.9f;
 	const float previousLandMovementFactor = landMovementFactor;
 	landMovementFactor *= getSpeedModifier();
-	moveEntityWithHeading(moveStrafing, moveForward);
+	{
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+		DsiMobProfScope dsiMoveScope(g_mobProf.move);
+#endif
+		moveEntityWithHeading(moveStrafing, moveForward);
+	}
 	landMovementFactor = previousLandMovementFactor;
 #if PLATFORM_LIMIT_ENTITY_PUSH_COLLISIONS
 	if (!isEntityPushCollisionRelevant(this))
 	{
 		return;
 	}
+#endif
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+	DsiMobProfScope dsiPushScope(g_mobProf.push);
 #endif
 	const auto& list = worldObj->getEntitiesWithinAABBExcludingEntity(this, boundingBox->expand(0.20000000298023224, 0.0, 0.20000000298023224));
 	if (list.size() > 0)

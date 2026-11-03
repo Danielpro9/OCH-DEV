@@ -22,6 +22,7 @@ protected:
     void renderName(EntityPlayer* entityPlayer, double d, double d1, double d2);
 
     void passSpecialRender(EntityLiving* entityLiving, double d, double d1, double d2) override;
+    bool drawsSpecialRender() const override { return true; }
 
     int setArmorModel(EntityPlayer* entityPlayer, int i, float f);
 
