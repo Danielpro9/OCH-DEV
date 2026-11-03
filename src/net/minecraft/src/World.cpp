@@ -3363,8 +3363,34 @@ void World::destroyEntity(Entity *entity)
     deleteWorldOwnedEntity(entity);
 }
 
+#if PLATFORM_DSI
+namespace
+{
+// Mob update scheduling (World::updateEntities / updateEntityWithOptionalForce).
+// Near mobs seen this tick and last tick, and the number of groups the near mobs
+// are split into so that about DSI_MOB_NEAR_UPDATES_PER_TICK of them update
+// each tick.
+int g_dsiNearMobsCur = 0;
+int g_dsiNearMobsPrev = 0;
+int g_dsiNearMobGroups = 1;
+}
+#endif
+
 void World::updateEntities()
 {
+#if PLATFORM_DSI
+    // Last tick's count of near mobs decides this tick's grouping: with up to
+    // DSI_MOB_NEAR_UPDATES_PER_TICK of them every one updates every tick; with
+    // more, each updates one tick in ceil(count / that), staggered by entity
+    // id. The cost of a mob tick (~0.85 ms, log 7fecfe53) then stops growing
+    // with the crowd: at 25-56 entities the tick took 20-60 ms and the frame
+    // 60-186 ms.
+    g_dsiNearMobsPrev = g_dsiNearMobsCur;
+    g_dsiNearMobsCur = 0;
+    g_dsiNearMobGroups = g_dsiNearMobsPrev > DSI_MOB_NEAR_UPDATES_PER_TICK
+        ? (g_dsiNearMobsPrev + DSI_MOB_NEAR_UPDATES_PER_TICK - 1) / DSI_MOB_NEAR_UPDATES_PER_TICK
+        : 1;
+#endif
 #if PLATFORM_BOUNDED_PATHFIND
     s_pathfindBudgetThisTick = PLATFORM_PATHFIND_BUDGET_PER_TICK;
 #endif
@@ -3739,9 +3765,24 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
                     if (nearestSq < 0.0f || d2 < nearestSq)
                         nearestSq = d2;
                 }
-                dsiSkipFar = nearestSq > DSI_MOB_FAR_BLOCKS * DSI_MOB_FAR_BLOCKS &&
-                    ((static_cast<std::uint32_t>(worldInfo->getWorldTime()) + static_cast<std::uint32_t>(entity->entityId)) %
-                        static_cast<std::uint32_t>(DSI_MOB_FAR_TICK_DIVISOR)) != 0u;
+                const std::uint32_t phase = static_cast<std::uint32_t>(worldInfo->getWorldTime()) +
+                    static_cast<std::uint32_t>(entity->entityId);
+                if (nearestSq > DSI_MOB_FREEZE_BLOCKS * DSI_MOB_FREEZE_BLOCKS)
+                {
+                    // Well out of sight: not updated at all until the player
+                    // comes back within range.
+                    dsiSkipFar = true;
+                }
+                else if (nearestSq > DSI_MOB_FAR_BLOCKS * DSI_MOB_FAR_BLOCKS)
+                {
+                    dsiSkipFar = (phase % static_cast<std::uint32_t>(DSI_MOB_FAR_TICK_DIVISOR)) != 0u;
+                }
+                else
+                {
+                    ++g_dsiNearMobsCur;
+                    if (g_dsiNearMobGroups > 1)
+                        dsiSkipFar = (phase % static_cast<std::uint32_t>(g_dsiNearMobGroups)) != 0u;
+                }
             }
             if (!dsiSkipFar)
                 entity->onUpdate();

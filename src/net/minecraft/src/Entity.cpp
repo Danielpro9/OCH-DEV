@@ -1,3 +1,4 @@
+#include "dsi/system/DsiMobTickProfile.h"
 #include "Entity.h"
 #include "java/Arithmetic.h"
 
@@ -754,7 +755,12 @@ void Entity::moveEntity(double d, double d1, double d2)
 #if PLATFORM_FLOAT_COLLISION_SWEEP
 	// Same statement order as the double path below, including where flag1 is
 	// sampled (before the X reset can zero d1); see the sweep helpers above.
-	worldObj->collectCollisionSweep(this, boundingBox->addCoord(d, d1, d2), s_collisionSweep);
+	{
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+		dsiMobTick::Scope dsiSweepScope(dsiMobTick::sweepUs);
+#endif
+		worldObj->collectCollisionSweep(this, boundingBox->addCoord(d, d1, d2), s_collisionSweep);
+	}
 	SweepLocalBox sweepBox;
 	sweepRebase(boundingBox, s_collisionSweep, sweepBox);
 	sweepApplyY(s_collisionSweep, boundingBox, sweepBox, d1);

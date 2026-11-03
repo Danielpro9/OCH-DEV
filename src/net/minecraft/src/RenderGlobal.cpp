@@ -690,6 +690,15 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 		}
 	}
 
+#if PLATFORM_DSI
+	// Radius living entities are drawn within this frame: the nominal
+	// PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS while at most DSI_MOB_DRAWN_MAX were
+	// drawn last frame, otherwise 8% smaller each frame down to the minimum
+	// (and 4% back up when there is room). Each mob drawn costs ~0.8 ms
+	// (log 7fecfe53); a crowd of 25-56 took the frame to 60-186 ms.
+	static float s_dsiEntityRadius = PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS;
+	int_t dsiMobsDrawn = 0;
+#endif
 	for (int_t j = 0; j < (int_t)list.size(); j++)
 	{
 		Entity *entity1 = list[j];
@@ -712,7 +721,11 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 		{
 			const float dx = static_cast<float>(entity1->posX - vec3d->xCoord);
 			const float dz = static_cast<float>(entity1->posZ - vec3d->zCoord);
+#if PLATFORM_DSI
+			const float radius = s_dsiEntityRadius;
+#else
 			const float radius = PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS;
+#endif
 			if (dx * dx + dz * dz > radius * radius)
 			{
 	#if PLATFORM_PS2 && MC_LOG_LEVEL > 2
@@ -769,6 +782,10 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 			const PlatformDrawSnapshot entityDrawStart = platformProfileDrawSnapshot();
 #endif
 			RenderManager::instance->renderEntity(entity1, f);
+#if PLATFORM_DSI
+			if (entity1->dsiThrottleableMob())
+				++dsiMobsDrawn;
+#endif
 #if PLATFORM_PROFILE_RENDER_PHASES
 			platformProfileRenderPhaseEnd(cycEntDraw, PlatformRenderPhase::EntityDraw);
 			platformProfileEntityDraw(cycEntDraw, entity1);
@@ -784,6 +801,21 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 #endif
 		}
 	}
+
+#if PLATFORM_DSI
+	if (dsiMobsDrawn > DSI_MOB_DRAWN_MAX)
+	{
+		s_dsiEntityRadius *= 0.92f;
+		if (s_dsiEntityRadius < DSI_ENTITY_RENDER_RADIUS_MIN)
+			s_dsiEntityRadius = DSI_ENTITY_RENDER_RADIUS_MIN;
+	}
+	else if (s_dsiEntityRadius < PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS)
+	{
+		s_dsiEntityRadius *= 1.04f;
+		if (s_dsiEntityRadius > PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS)
+			s_dsiEntityRadius = PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS;
+	}
+#endif
 
 	RenderHelper::enableStandardItemLighting();
 

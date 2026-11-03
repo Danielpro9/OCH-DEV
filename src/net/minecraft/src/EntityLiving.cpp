@@ -41,6 +41,7 @@
 #include "MovingObjectPosition.h"
 #include "platform/PlatformTuning.h"
 #include "dsi/DsiNearlyZero.h"
+#include "dsi/system/DsiMobTickProfile.h"
 #include "platform/PlatformCompat.h"
 #include "platform/Log.h"
 #include "NBTTagCompound.h"
@@ -61,7 +62,6 @@ struct DsiMobProf
 	std::uint64_t total = 0, entityUpdate = 0, livingUpdate = 0, ai = 0, move = 0, push = 0;
 };
 DsiMobProf g_mobProf;
-bool g_mobProfActive = false; // set for the mob being updated (never the player)
 
 struct DsiMobProfScope
 {
@@ -69,7 +69,7 @@ struct DsiMobProfScope
 	std::uint64_t start;
 	bool on;
 	explicit DsiMobProfScope(std::uint64_t &a)
-		: acc(a), start(g_mobProfActive ? PlatformCompat::getMonotonicMicros() : 0), on(g_mobProfActive) {}
+		: acc(a), start(dsiMobTick::active ? PlatformCompat::getMonotonicMicros() : 0), on(dsiMobTick::active) {}
 	~DsiMobProfScope()
 	{
 		if (on)
@@ -812,8 +812,8 @@ void EntityLiving::onUpdate()
 	// this round: 488 of 663 lines in one session's log were diagnostic
 	// warnings).
 #if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
-	g_mobProfActive = !isPlayer();
-	const std::uint64_t dsiMobStartUs = g_mobProfActive ? PlatformCompat::getMonotonicMicros() : 0;
+	dsiMobTick::active = !isPlayer();
+	const std::uint64_t dsiMobStartUs = dsiMobTick::active ? PlatformCompat::getMonotonicMicros() : 0;
 	{
 		DsiMobProfScope dsiEntityScope(g_mobProf.entityUpdate);
 		Entity::onUpdate();
@@ -902,21 +902,25 @@ void EntityLiving::onUpdate()
 	for (; rotationYawHead - prevRotationYawHead >= 180.0f; prevRotationYawHead += 360.0f) {}
 	field_9360_w += f2;
 #if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
-	if (g_mobProfActive)
+	if (dsiMobTick::active)
 	{
 		g_mobProf.total += PlatformCompat::getMonotonicMicros() - dsiMobStartUs;
-		g_mobProfActive = false;
+		dsiMobTick::active = false;
 		if (++g_mobProf.calls >= 300)
 		{
 			const std::uint64_t n = g_mobProf.calls;
-			MC_LOG_INFO("dsi", "mobtick (%u mob updates, %u idle-skipped): avg us -- total=%llu entityUpdate=%llu livingUpdate=%llu (ai=%llu move=%llu push=%llu) rest=%llu\n",
+			MC_LOG_INFO("dsi", "mobtick (%u mob updates, %u idle-skipped): avg us -- total=%llu entityUpdate=%llu livingUpdate=%llu (ai=%llu [tasks=%llu nav=%llu helpers=%llu] move=%llu [sweep=%llu] push=%llu) rest=%llu\n",
 				(unsigned)g_mobProf.calls, (unsigned)g_mobProf.idle,
 				(unsigned long long)(g_mobProf.total / n), (unsigned long long)(g_mobProf.entityUpdate / n),
 				(unsigned long long)(g_mobProf.livingUpdate / n), (unsigned long long)(g_mobProf.ai / n),
-				(unsigned long long)(g_mobProf.move / n), (unsigned long long)(g_mobProf.push / n),
+				(unsigned long long)(dsiMobTick::aiTasksUs / n), (unsigned long long)(dsiMobTick::aiNavUs / n),
+				(unsigned long long)(dsiMobTick::aiHelpersUs / n),
+				(unsigned long long)(g_mobProf.move / n), (unsigned long long)(dsiMobTick::sweepUs / n),
+				(unsigned long long)(g_mobProf.push / n),
 				(unsigned long long)((g_mobProf.total > g_mobProf.entityUpdate + g_mobProf.livingUpdate
 					? g_mobProf.total - g_mobProf.entityUpdate - g_mobProf.livingUpdate : 0) / n));
 			g_mobProf = DsiMobProf{};
+			dsiMobTick::sweepUs = dsiMobTick::aiTasksUs = dsiMobTick::aiNavUs = dsiMobTick::aiHelpersUs = 0;
 		}
 	}
 #endif
@@ -1947,11 +1951,24 @@ void EntityLiving::updateAITasks()
 #else
 	const bool evaluateTransitions = true;
 #endif
-	targetTasks.onUpdateTasks(evaluateTransitions);
-	tasks.onUpdateTasks(evaluateTransitions);
-	if (navigator != nullptr)
-		navigator->onUpdateNavigation();
+	{
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+		dsiMobTick::Scope dsiTasksScope(dsiMobTick::aiTasksUs);
+#endif
+		targetTasks.onUpdateTasks(evaluateTransitions);
+		tasks.onUpdateTasks(evaluateTransitions);
+	}
+	{
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+		dsiMobTick::Scope dsiNavScope(dsiMobTick::aiNavUs);
+#endif
+		if (navigator != nullptr)
+			navigator->onUpdateNavigation();
+	}
 	updateAITick();
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+	dsiMobTick::Scope dsiHelpersScope(dsiMobTick::aiHelpersUs);
+#endif
 	if (moveHelper != nullptr)
 		moveHelper->onUpdateMoveHelper();
 	if (lookHelper != nullptr)

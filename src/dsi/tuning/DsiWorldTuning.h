@@ -1603,7 +1603,7 @@
 #undef  PLATFORM_MAX_LIVE_MOBS
 #define PLATFORM_MAX_LIVE_MOBS                    16
 #undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
-#define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         14
+#define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         10
 #define DSI_SPAWN_CAP_CREATURE                    8
 #define DSI_SPAWN_CAP_MONSTER                     5
 #define DSI_SPAWN_CAP_WATER                       2
@@ -1626,6 +1626,17 @@
 // a mob in log 76b9c023 costs ~850 us a tick. They walk at that fraction of
 // their speed until the player comes within range, then at full speed.
 #define DSI_MOB_FAR_BLOCKS                        20.0f
+// Beyond this they are not updated at all (between FAR and FREEZE: one tick in
+// DSI_MOB_FAR_TICK_DIVISOR).
+#define DSI_MOB_FREEZE_BLOCKS                     28.0f
+// Near mobs updated per tick, at most. More than this near the player and they
+// take turns (each one tick in ceil(count / this)); fewer, and nothing changes.
+#define DSI_MOB_NEAR_UPDATES_PER_TICK             8
+// Living entities are drawn out to this radius when few are in view; the
+// radius shrinks (to DSI_ENTITY_RENDER_RADIUS_MIN) while more than
+// DSI_MOB_DRAWN_MAX are being drawn, and grows back when fewer are.
+#define DSI_MOB_DRAWN_MAX                         10
+#define DSI_ENTITY_RENDER_RADIUS_MIN              7.0f
 #define DSI_MOB_FAR_TICK_DIVISOR                  4
 
 // Entity brightness for rendering is reused for this many ticks per entity
