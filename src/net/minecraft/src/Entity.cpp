@@ -565,7 +565,14 @@ void Entity::onEntityUpdate()
 			fire--;
 		}
 	}
+#if PLATFORM_DSI
+	// Asleep on the ground (see dsiIdleSleeping): the lava probe walks every
+	// block of the bounding box, and the flags below cannot have changed.
+	const bool dsiAsleepTick = dsiIdleProbeSkippable();
+	if (!dsiAsleepTick && handleLavaMovement())
+#else
 	if (handleLavaMovement())
+#endif
 	{
 		setOnFireFromLava();
 		fallDistance *= 0.5f;
@@ -574,7 +581,11 @@ void Entity::onEntityUpdate()
 	{
 		kill();
 	}
+#if PLATFORM_DSI
+	if (!dsiAsleepTick && !worldObj->multiplayerWorld)
+#else
 	if (!worldObj->multiplayerWorld)
+#endif
 	{
 		setEntityFlag(0, fire > 0);
 		setEntityFlag(2, ridingEntity != nullptr);

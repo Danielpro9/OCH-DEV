@@ -11,6 +11,10 @@ class ItemStack;
 class EntityAnimal : public EntityAgeable
 {
 public:
+#if PLATFORM_DSI
+	bool dsiThrottleableMob() const override { return true; }
+#endif
+
 	explicit EntityAnimal(World *world);
 
 	bool isAnimal() const override { return true; }

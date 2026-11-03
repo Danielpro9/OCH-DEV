@@ -331,9 +331,26 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                 typeCap = dsiFloor;
         }
 #endif
+#if PLATFORM_DSI
+        // The cap used to be tested once, here, and then every eligible chunk
+        // could add a whole group on top of it: log 76b9c023 shows 53 animals
+        // spawned in one stretch with 8 alive, i.e. whole herds created and
+        // dropped again as the player walked. The live count is kept as groups
+        // are added and the pass stops at the cap, and at a per-pass limit so
+        // one pass never builds a dozen entities (AI task lists included) in
+        // one tick.
+        int_t dsiTypeLive = world->countEntities(creatureType.getCreatureTag());
+        int_t dsiPassSpawned = 0;
+        const int_t dsiPassLimit = &creatureType == &EnumCreatureType::creature ? DSI_SPAWN_MAX_PER_PASS_CREATURE
+                                 : DSI_SPAWN_MAX_PER_PASS_MONSTER;
+#endif
         if ((!creatureType.getPeacefulCreature() || spawnPeaceful) &&
             (creatureType.getPeacefulCreature() || spawnHostiles) &&
+#if PLATFORM_DSI
+            dsiTypeLive < typeCap)
+#else
             world->countEntities(creatureType.getCreatureTag()) < typeCap + 1)
+#endif
         {
             for (const ChunkCoordIntPair &chunkPos : eligibleChunks)
             {
@@ -439,10 +456,16 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                                 ++spawnedInGroup;
 #if PLATFORM_DSI
                                 ++g_dsiSpawnStats.naturalSpawned;
+                                ++dsiTypeLive;
+                                ++dsiPassSpawned;
 #endif
                                 creatureSpecificInit(entity, world, spawnX, spawnY, spawnZ);
 #if !PLATFORM_DSI && (PLATFORM_MOB_SPAWN_INTERVAL_TICKS > 1 || PLATFORM_MAX_LIVE_MOBS < 0x7fffffff)
                                 ++liveMobs;
+#endif
+#if PLATFORM_DSI
+                                if (dsiTypeLive >= typeCap || dsiPassSpawned >= dsiPassLimit)
+                                    goto dsi_type_done;
 #endif
                                 if (spawnedInGroup >= entity->getMaxSpawnedInChunk())
                                     goto next_chunk;
@@ -469,6 +492,10 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                 ;
             }
         }
+#if PLATFORM_DSI
+    dsi_type_done:
+        ;
+#endif
     }
 
     return totalSpawned;

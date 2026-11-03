@@ -1,4 +1,5 @@
 #include "BiomeGenBase.h"
+#include "platform/PlatformTuning.h"
 
 #include "BiomeDecorator.h"
 
@@ -95,10 +96,20 @@ BiomeGenBase::BiomeGenBase()
       enableRain(true)
 {
     updateBiomeColorIndex();
+#if PLATFORM_DSI
+    // Fewer sheep (and their wool pass), more pigs and cows, and smaller packs
+    // (DsiWorldTuning.h, DSI_SPAWN_WEIGHT_*): each animal costs ~1.7 ms of CPU
+    // a frame on this hardware (log 76b9c023), and sheep the most to draw.
+    spawnableCreatureList.push_back(SpawnListEntry(std::type_index(typeid(EntitySheep)), DSI_SPAWN_WEIGHT_SHEEP, 2, 3));
+    spawnableCreatureList.push_back(SpawnListEntry(std::type_index(typeid(EntityPig)), DSI_SPAWN_WEIGHT_PIG, 2, 3));
+    spawnableCreatureList.push_back(SpawnListEntry(std::type_index(typeid(EntityChicken)), DSI_SPAWN_WEIGHT_CHICKEN, 2, 3));
+    spawnableCreatureList.push_back(SpawnListEntry(std::type_index(typeid(EntityCow)), DSI_SPAWN_WEIGHT_COW, 2, 3));
+#else
     spawnableCreatureList.push_back(SpawnListEntry(std::type_index(typeid(EntitySheep)), 12, 4, 4));
     spawnableCreatureList.push_back(SpawnListEntry(std::type_index(typeid(EntityPig)), 10, 4, 4));
     spawnableCreatureList.push_back(SpawnListEntry(std::type_index(typeid(EntityChicken)), 10, 4, 4));
     spawnableCreatureList.push_back(SpawnListEntry(std::type_index(typeid(EntityCow)), 8, 4, 4));
+#endif
     spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntitySpider)), 10, 4, 4));
     spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntityZombie)), 10, 4, 4));
     spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntitySkeleton)), 10, 4, 4));

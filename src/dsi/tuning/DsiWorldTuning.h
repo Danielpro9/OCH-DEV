@@ -1604,8 +1604,8 @@
 #define PLATFORM_MAX_LIVE_MOBS                    16
 #undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
 #define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         14
-#define DSI_SPAWN_CAP_CREATURE                    10
-#define DSI_SPAWN_CAP_MONSTER                     6
+#define DSI_SPAWN_CAP_CREATURE                    8
+#define DSI_SPAWN_CAP_MONSTER                     5
 #define DSI_SPAWN_CAP_WATER                       2
 #define DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE         16.0
 #define DSI_WORLDGEN_ANIMAL_CHANCE                0.3f
@@ -1615,10 +1615,45 @@
 // see EntityLiving::onLivingUpdate(). 1 turns it off.
 #define DSI_IDLE_MOB_PHYSICS_INTERVAL             4
 
+// A mob asleep (see DSI_IDLE_MOB_PHYSICS_INTERVAL) farther than this from the
+// player also skips its AI task lists on the sleeping ticks. Nearer ones keep
+// them every tick: they are the ones in view, looking at the player.
+#define DSI_IDLE_AI_NEAR_BLOCKS                   10.0f
+
+// Animals and monsters farther than DSI_MOB_FAR_BLOCKS from the player are
+// updated only one tick in DSI_MOB_FAR_TICK_DIVISOR (staggered by entity id):
+// they are past the 16-block render radius and the fog, nobody sees them, and
+// a mob in log 76b9c023 costs ~850 us a tick. They walk at that fraction of
+// their speed until the player comes within range, then at full speed.
+#define DSI_MOB_FAR_BLOCKS                        20.0f
+#define DSI_MOB_FAR_TICK_DIVISOR                  4
+
+// Entity brightness for rendering is reused for this many ticks per entity
+// (RenderManager::renderEntity()): ~60 us a mob a frame went to looking it up.
+#define DSI_ENTITY_BRIGHTNESS_REUSE_TICKS         4
+
 // Peaceful (animal) spawn attempts every this many ticks (100 = 5 s), on their
 // own clock; vanilla's every-400-ticks was both too slow for a 3x3 chunk area
 // and locked to the 8-tick hostile clock (SpawnerAnimals.cpp).
 #define DSI_PEACEFUL_SPAWN_INTERVAL_TICKS         100
+
+// At most this many mobs of a kind added by one spawner pass, and the largest
+// group one chunk gets (vanilla: 4, wolves 8). Spawning builds each entity with
+// its AI task lists in one tick, and every extra animal costs ~1.7 ms of CPU a
+// frame (tick + draw, log 76b9c023): smaller steps, same fill-up over seconds.
+#define DSI_SPAWN_MAX_PER_PASS_CREATURE           3
+#define DSI_SPAWN_MAX_PER_PASS_MONSTER            2
+#define DSI_MAX_SPAWNED_IN_CHUNK                  3
+#define DSI_WOLF_MAX_SPAWNED_IN_CHUNK             3
+
+// Biome spawn weights (vanilla: sheep 12, pig 10, chicken 10, cow 8): fewer
+// sheep, more pigs and cows. Wolf packs 4 -> 2..3.
+#define DSI_SPAWN_WEIGHT_SHEEP                    4
+#define DSI_SPAWN_WEIGHT_PIG                      12
+#define DSI_SPAWN_WEIGHT_CHICKEN                  6
+#define DSI_SPAWN_WEIGHT_COW                      12
+#define DSI_WOLF_PACK_MIN                         2
+#define DSI_WOLF_PACK_MAX                         3
 
 // "mobtick" log line: average microseconds per mob update, by phase
 // (EntityLiving.cpp). 0 removes the timer reads.

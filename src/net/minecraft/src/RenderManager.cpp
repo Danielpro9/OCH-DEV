@@ -393,7 +393,27 @@ void RenderManager::renderEntity(Entity* entity, float f) {
     double d1 = entity->lastTickPosY + (entity->posY - entity->lastTickPosY) * (double)f;
     double d2 = entity->lastTickPosZ + (entity->posZ - entity->lastTickPosZ) * (double)f;
     float f1 = entity->prevRotationYaw + (entity->rotationYaw - entity->prevRotationYaw) * f;
+#if PLATFORM_DSI
+    // Worked out at most every DSI_ENTITY_BRIGHTNESS_REUSE_TICKS ticks of the
+    // entity's own clock: the look-up is a position floor, a chunk lookup and
+    // a light read (~60 us a mob a frame), and light does not change in a
+    // fifth of a second. A frozen far mob keeps its last value.
+    int_t brightness;
+    if (entity->dsiBrightValid &&
+        (static_cast<std::uint32_t>(entity->ticksExisted - entity->dsiBrightTick)) < static_cast<std::uint32_t>(DSI_ENTITY_BRIGHTNESS_REUSE_TICKS))
+    {
+        brightness = entity->dsiBrightValue;
+    }
+    else
+    {
+        brightness = entity->getBrightnessForRender(f);
+        entity->dsiBrightValue = brightness;
+        entity->dsiBrightTick = entity->ticksExisted;
+        entity->dsiBrightValid = true;
+    }
+#else
     int_t brightness = entity->getBrightnessForRender(f);
+#endif
     if (entity->isBurning())
         brightness = 0xF000F0;
     int_t lightU = brightness % 65536;

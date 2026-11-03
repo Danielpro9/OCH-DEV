@@ -12,6 +12,10 @@ class DamageSource;
 class EntityMob : public EntityCreature, public IMob
 {
 public:
+#if PLATFORM_DSI
+	bool dsiThrottleableMob() const override { return true; }
+#endif
+
 	explicit EntityMob(World *world);
 
 	bool isMob() const override { return true; }

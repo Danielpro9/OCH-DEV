@@ -317,9 +317,22 @@ void RenderLiving::renderModel(EntityLiving* entityliving, float f, float f1, fl
 #else
     const std::string &renderTexture = baseTexture;
 #endif
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+    const std::uint64_t dsiBindT0 = dsiMobDraw::g_active ? dsiMobDraw::now() : 0;
+#endif
     const bool bound = loadDownloadableImageTexture(entityliving->skinUrl, renderTexture);
     (void)bound;
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+    const std::uint64_t dsiPartsT0 = dsiMobDraw::g_active ? dsiMobDraw::now() : 0;
+#endif
     mainModel->render(entityliving, f, f1, f2, f3, f4, f5);
+#if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
+    if (dsiMobDraw::g_active) {
+        const std::uint64_t t = dsiMobDraw::now();
+        dsiMobDraw::g_acc.bind += dsiPartsT0 - dsiBindT0;
+        dsiMobDraw::g_acc.parts += t - dsiPartsT0;
+    }
+#endif
 }
 
 int RenderLiving::inheritRenderPass(EntityLiving* entityliving, int i, float f) {

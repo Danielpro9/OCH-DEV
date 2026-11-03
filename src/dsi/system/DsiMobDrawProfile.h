@@ -25,7 +25,7 @@ namespace dsiMobDraw
 {
 struct Acc
 {
-	std::uint64_t mgr = 0, pre = 0, model = 0, passes = 0, post = 0, shadow = 0, all = 0;
+	std::uint64_t mgr = 0, pre = 0, model = 0, passes = 0, post = 0, shadow = 0, all = 0, bind = 0, parts = 0;
 	std::uint32_t n = 0;
 };
 inline Acc g_acc;
@@ -36,9 +36,10 @@ inline std::uint64_t now() { return PlatformCompat::getMonotonicMicros(); }
 inline void report()
 {
 	const std::uint64_t n = g_acc.n;
-	MC_LOG_INFO("dsi", "mobdraw (%u mobs): avg us -- all=%llu mgr=%llu pre=%llu model=%llu passes=%llu post=%llu shadow=%llu\n",
+	MC_LOG_INFO("dsi", "mobdraw (%u mobs): avg us -- all=%llu mgr=%llu pre=%llu model=%llu (bind=%llu parts=%llu) passes=%llu post=%llu shadow=%llu\n",
 		(unsigned)g_acc.n, (unsigned long long)(g_acc.all / n), (unsigned long long)(g_acc.mgr / n),
 		(unsigned long long)(g_acc.pre / n), (unsigned long long)(g_acc.model / n),
+		(unsigned long long)(g_acc.bind / n), (unsigned long long)(g_acc.parts / n),
 		(unsigned long long)(g_acc.passes / n), (unsigned long long)(g_acc.post / n),
 		(unsigned long long)(g_acc.shadow / n));
 	g_acc = Acc{};

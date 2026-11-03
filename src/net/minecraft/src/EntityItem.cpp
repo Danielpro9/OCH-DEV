@@ -1,3 +1,4 @@
+#include "dsi/DsiNearlyZero.h"
 #include "EntityItem.h"
 #include "DamageSource.h"
 #include "java/Math.h"
@@ -62,6 +63,32 @@ void EntityItem::entityInit()
 
 void EntityItem::onUpdate()
 {
+#if PLATFORM_DSI && DSI_IDLE_MOB_PHYSICS_INTERVAL > 1
+	// An item resting on the ground (no horizontal motion, not burning, not in
+	// water) gets the same result from everything below every tick: gravity
+	// into the ground, friction on a zero velocity, nothing to push out of.
+	// That is a water probe, a lava probe, pushOutOfBlocks(), a collision sweep
+	// and a block lookup per item per tick; a stack of drops after mining is
+	// dozens of those. A resting item runs it once in
+	// DSI_IDLE_MOB_PHYSICS_INTERVAL ticks (staggered by entity id) and only
+	// counts its age and pickup delay in between; dropping through a removed
+	// block starts again within that many ticks.
+	if (onGround && !inWater && fire <= 0 && dsiNearlyZero(motionX) && dsiNearlyZero(motionZ) &&
+	    dsiNearlyZero(motionY * 16.0) &&
+	    JavaArithmetic::intAdd(ticksExisted, entityId) % DSI_IDLE_MOB_PHYSICS_INTERVAL != 0)
+	{
+		++ticksExisted;
+		if (delayBeforeCanPickup > 0)
+			delayBeforeCanPickup--;
+		prevPosX = posX;
+		prevPosY = posY;
+		prevPosZ = posZ;
+		age++;
+		if (age >= 6000)
+			setEntityDead();
+		return;
+	}
+#endif
 	Entity::onUpdate();
 	if (delayBeforeCanPickup > 0)
 	{

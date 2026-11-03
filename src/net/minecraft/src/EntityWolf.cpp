@@ -583,7 +583,11 @@ float EntityWolf::setTailRotation()
 
 int_t EntityWolf::getMaxSpawnedInChunk()
 {
+#if PLATFORM_DSI
+	return DSI_WOLF_MAX_SPAWNED_IN_CHUNK; // half of 8
+#else
 	return 8;
+#endif
 }
 
 jstring EntityWolf::getWolfOwner()

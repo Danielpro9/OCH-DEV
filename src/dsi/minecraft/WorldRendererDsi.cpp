@@ -394,31 +394,49 @@ namespace
 {
 std::uint32_t g_dsiBuildSerialCounter = 0;
 
-// One ChunkCache shared by every build step. Each step used to construct its
-// own (the nine chunk lookups and the section-base table, ~4k instructions) and
-// a section takes dozens of steps. It aliases only storage the chunks own, so
-// it stays valid while the same build runs against the same chunk topology:
-// anything that loads or unloads a chunk changes the provider's topology
-// version, and a restarted build gets a new serial.
+// ChunkCaches shared by the build steps. Each step used to construct its own
+// (the nine chunk lookups and the section-base table, ~4k instructions) and a
+// section takes dozens of steps. A cache aliases only storage the chunks own,
+// so it stays valid while the same build runs against the same chunk
+// topology: anything that loads or unloads a chunk changes the provider's
+// topology version, and a restarted build gets a new serial.
+//
+// A pool, not one slot: the scheduler steps several sections a frame in
+// rotation, and with one shared slot each of them evicted the others' cache --
+// log 76b9c023: 4.3 ms of every section ("prep", 160 us a step) went to
+// rebuilding it. One slot per section in flight, least recently used replaced.
+constexpr int kDsiChunkCacheSlots = 4;
 struct DsiChunkCacheSlot
 {
 	alignas(ChunkCache) unsigned char storage[sizeof(ChunkCache)];
 	bool live = false;
 	std::uint32_t serial = 0;
 	std::uint32_t topology = 0;
+	std::uint32_t lastUse = 0;
 	World *world = nullptr;
 	int_t x0 = 0, y0 = 0, z0 = 0;
 };
-DsiChunkCacheSlot g_dsiChunkCacheSlot;
+DsiChunkCacheSlot g_dsiChunkCacheSlots[kDsiChunkCacheSlots];
+std::uint32_t g_dsiChunkCacheClock = 0;
 
 ChunkCache &dsiAcquireChunkCache(World *world, std::uint32_t serial, int_t x0, int_t y0, int_t z0,
 	int_t x1, int_t y1, int_t z1)
 {
-	DsiChunkCacheSlot &slot = g_dsiChunkCacheSlot;
 	const std::uint32_t topology = world->getChunkTopologyVersion();
-	if (slot.live && topology != 0 && slot.serial == serial && slot.topology == topology && slot.world == world &&
-		slot.x0 == x0 && slot.y0 == y0 && slot.z0 == z0)
-		return *reinterpret_cast<ChunkCache *>(slot.storage);
+	DsiChunkCacheSlot *victim = &g_dsiChunkCacheSlots[0];
+	for (DsiChunkCacheSlot &slot : g_dsiChunkCacheSlots)
+	{
+		if (slot.live && topology != 0 && slot.serial == serial && slot.topology == topology && slot.world == world &&
+			slot.x0 == x0 && slot.y0 == y0 && slot.z0 == z0)
+		{
+			slot.lastUse = ++g_dsiChunkCacheClock;
+			return *reinterpret_cast<ChunkCache *>(slot.storage);
+		}
+		// Empty slots first, then the one not used for longest.
+		if (!slot.live || (victim->live && slot.lastUse < victim->lastUse))
+			victim = &slot;
+	}
+	DsiChunkCacheSlot &slot = *victim;
 	if (slot.live)
 		reinterpret_cast<ChunkCache *>(slot.storage)->~ChunkCache();
 	slot.live = false;
@@ -430,6 +448,7 @@ ChunkCache &dsiAcquireChunkCache(World *world, std::uint32_t serial, int_t x0, i
 	slot.x0 = x0;
 	slot.y0 = y0;
 	slot.z0 = z0;
+	slot.lastUse = ++g_dsiChunkCacheClock;
 	return *cache;
 }
 }

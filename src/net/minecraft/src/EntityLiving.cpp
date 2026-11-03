@@ -40,6 +40,7 @@
 #include "Material.h"
 #include "MovingObjectPosition.h"
 #include "platform/PlatformTuning.h"
+#include "dsi/DsiNearlyZero.h"
 #include "platform/PlatformCompat.h"
 #include "platform/Log.h"
 #include "NBTTagCompound.h"
@@ -1514,26 +1515,6 @@ int_t EntityLiving::decreaseAirSupply(int_t airSupply)
 	return airSupply - 1;
 }
 
-#if PLATFORM_DSI
-namespace
-{
-// |v| < 1/1024 from the bit pattern alone: a float or double comparison is a
-// libgcc call on this FPU-less ARM9, and the idle test above makes five.
-inline bool dsiNearlyZero(float v)
-{
-	std::uint32_t bits;
-	std::memcpy(&bits, &v, sizeof(bits));
-	return (bits & 0x7FFFFFFFu) < 0x3A800000u; // 2^-10
-}
-inline bool dsiNearlyZero(double v)
-{
-	std::uint64_t bits;
-	std::memcpy(&bits, &v, sizeof(bits));
-	return (bits & 0x7FFFFFFFFFFFFFFFull) < 0x3F50000000000000ull; // 2^-10
-}
-}
-#endif
-
 void EntityLiving::onLivingUpdate()
 {
 	if (jumpTicks > 0)
@@ -1581,6 +1562,19 @@ void EntityLiving::onLivingUpdate()
 		{
 #if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
 			DsiMobProfScope dsiAiScope(g_mobProf.ai);
+#endif
+#if PLATFORM_DSI && DSI_IDLE_MOB_PHYSICS_INTERVAL > 1
+			// A mob that has been standing still (dsiIdleSleeping, set below on
+			// the previous tick) and is not near the player decides what to do
+			// only on its every-DSI_IDLE_MOB_PHYSICS_INTERVAL-th tick: its AI
+			// task lists (target search, wander roll, look at player...) were
+			// ~210 us a tick per mob in log 76b9c023, run on all of them, every
+			// tick, to find out again that there is nothing to do. Anything
+			// that wakes it -- a hit, a push, its next decision -- is handled
+			// on the very next tick.
+			if (!(dsiIdleSleeping &&
+			      JavaArithmetic::intAdd(ticksExisted, entityId) % DSI_IDLE_MOB_PHYSICS_INTERVAL != 0 &&
+			      getCachedNearestPlayerDistanceSq() > DSI_IDLE_AI_NEAR_BLOCKS * DSI_IDLE_AI_NEAR_BLOCKS))
 #endif
 			updateAITasks();
 		}
@@ -2172,7 +2166,11 @@ MovingObjectPosition *EntityLiving::rayTrace(double d, float f)
 
 int_t EntityLiving::getMaxSpawnedInChunk()
 {
+#if PLATFORM_DSI
+	return DSI_MAX_SPAWNED_IN_CHUNK;
+#else
 	return 4;
+#endif
 }
 
 ItemStack *EntityLiving::getHeldItem()

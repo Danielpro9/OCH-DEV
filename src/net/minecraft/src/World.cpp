@@ -3719,7 +3719,35 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
         }
         else
         {
+#if PLATFORM_DSI
+            // Animals and monsters out of sight (farther than DSI_MOB_FAR_BLOCKS
+            // from the nearest player) run one tick in DSI_MOB_FAR_TICK_DIVISOR.
+            // The distance is worked out here, not through the mob's cached
+            // nearest player, which only refreshes when the mob itself ticks.
+            bool dsiSkipFar = false;
+            if (DSI_MOB_FAR_TICK_DIVISOR > 1 && entity->riddenByEntity == nullptr &&
+                !playerEntities.empty() && entity->dsiThrottleableMob())
+            {
+                float nearestSq = -1.0f;
+                for (EntityPlayer *player : playerEntities)
+                {
+                    if (player == nullptr)
+                        continue;
+                    const float dx = (float)(player->posX - entity->posX);
+                    const float dz = (float)(player->posZ - entity->posZ);
+                    const float d2 = dx * dx + dz * dz;
+                    if (nearestSq < 0.0f || d2 < nearestSq)
+                        nearestSq = d2;
+                }
+                dsiSkipFar = nearestSq > DSI_MOB_FAR_BLOCKS * DSI_MOB_FAR_BLOCKS &&
+                    ((static_cast<std::uint32_t>(worldInfo->getWorldTime()) + static_cast<std::uint32_t>(entity->entityId)) %
+                        static_cast<std::uint32_t>(DSI_MOB_FAR_TICK_DIVISOR)) != 0u;
+            }
+            if (!dsiSkipFar)
+                entity->onUpdate();
+#else
             entity->onUpdate();
+#endif
         }
     }
 

@@ -320,6 +320,16 @@ protected:
 	}
 #endif
 public:
+#if PLATFORM_DSI
+	// True for mobs that may be updated at a lower rate while far from the
+	// player (World::updateEntityWithOptionalForce(), DSI_MOB_FAR_BLOCKS).
+	virtual bool dsiThrottleableMob() const { return false; }
+	// Last brightness the renderer worked out for this entity, reused for a
+	// few ticks (RenderManager::renderEntity()).
+	int_t dsiBrightValue = 0;
+	int_t dsiBrightTick = 0;
+	bool dsiBrightValid = false;
+#endif
 	int_t heartsLife;
 	int_t air;
 private:
