@@ -497,7 +497,13 @@ void Entity::onEntityUpdate()
 			                       -motionX * 4.0, 1.5, -motionZ * 4.0);
 		}
 	}
+#if PLATFORM_DSI
+	// A mob asleep on the ground is not in water (see dsiIdleSleeping); the
+	// probe still runs on its every-few-ticks physics tick.
+	if (!dsiIdleProbeSkippable() && handleWaterMovement())
+#else
 	if (handleWaterMovement())
+#endif
 	{
 		if (!inWater && !isFirstUpdate)
 		{

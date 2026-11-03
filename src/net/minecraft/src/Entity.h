@@ -308,6 +308,17 @@ public:
 protected:
 	int_t maxAir;
 	bool inWater;
+#if PLATFORM_DSI
+	// Set by EntityLiving::onLivingUpdate() on a tick it skipped the physics of
+	// a mob standing still (DSI_IDLE_MOB_PHYSICS_INTERVAL); the per-tick block
+	// probes in onEntityUpdate() (water, suffocation, air) are skipped on the
+	// same ticks.
+	bool dsiIdleSleeping = false;
+	bool dsiIdleProbeSkippable() const
+	{
+		return dsiIdleSleeping && (ticksExisted + entityId) % DSI_IDLE_MOB_PHYSICS_INTERVAL != 0;
+	}
+#endif
 public:
 	int_t heartsLife;
 	int_t air;

@@ -1610,6 +1610,11 @@
 #define DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE         16.0
 #define DSI_WORLDGEN_ANIMAL_CHANCE                0.3f
 
+// A living mob standing still on the ground runs its full physics (collision
+// sweep, lava/ladder probes, entity pushes) only once every this many ticks;
+// see EntityLiving::onLivingUpdate(). 1 turns it off.
+#define DSI_IDLE_MOB_PHYSICS_INTERVAL             4
+
 // Container-screen backgrounds (inventory, crafting, furnace, chest, ...) are
 // halved to 128x128 (RenderEngine.cpp, dsiIsDownscalableGuiBackground) because
 // at 256x256 paletted (64KB) they once failed to upload with 470-535KB of the

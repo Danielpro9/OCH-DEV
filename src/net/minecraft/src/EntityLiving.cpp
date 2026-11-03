@@ -1,4 +1,7 @@
 #include "EntityLiving.h"
+
+#include <cstdint>
+#include <cstring>
 #include "java/System.h"
 #include "platform/Profiler.h"
 
@@ -587,7 +590,12 @@ void EntityLiving::onEntityUpdate()
 		livingSoundTime = -getTalkInterval();
 		playLivingSound();
 	}
+#if PLATFORM_DSI
+	const bool dsiIdleProbe = dsiIdleProbeSkippable();
+	if (!dsiIdleProbe && isEntityAlive() && isEntityInsideOpaqueBlock())
+#else
 	if (isEntityAlive() && isEntityInsideOpaqueBlock())
+#endif
 	{
 		attackEntityFrom(DamageSource::inWall, 1);
 	}
@@ -596,7 +604,11 @@ void EntityLiving::onEntityUpdate()
 		fire = 0;
 	}
 	Potion::initPotions();
+#if PLATFORM_DSI
+	if (!dsiIdleProbe && isEntityAlive() && isInsideOfMaterial(Material::water) && !canBreatheUnderwater() && !isPotionActive(Potion::waterBreathing))
+#else
 	if (isEntityAlive() && isInsideOfMaterial(Material::water) && !canBreatheUnderwater() && !isPotionActive(Potion::waterBreathing))
+#endif
 	{
 		int_t currentAir = decreaseAirSupply(getAir());
 		setAir(currentAir);
@@ -1435,6 +1447,26 @@ int_t EntityLiving::decreaseAirSupply(int_t airSupply)
 	return airSupply - 1;
 }
 
+#if PLATFORM_DSI
+namespace
+{
+// |v| < 1/1024 from the bit pattern alone: a float or double comparison is a
+// libgcc call on this FPU-less ARM9, and the idle test above makes five.
+inline bool dsiNearlyZero(float v)
+{
+	std::uint32_t bits;
+	std::memcpy(&bits, &v, sizeof(bits));
+	return (bits & 0x7FFFFFFFu) < 0x3A800000u; // 2^-10
+}
+inline bool dsiNearlyZero(double v)
+{
+	std::uint64_t bits;
+	std::memcpy(&bits, &v, sizeof(bits));
+	return (bits & 0x7FFFFFFFFFFFFFFFull) < 0x3F50000000000000ull; // 2^-10
+}
+}
+#endif
+
 void EntityLiving::onLivingUpdate()
 {
 	if (jumpTicks > 0)
@@ -1488,6 +1520,32 @@ void EntityLiving::onLivingUpdate()
 			rotationYawHead = rotationYaw;
 		}
 	}
+#if PLATFORM_DSI && DSI_IDLE_MOB_PHYSICS_INTERVAL > 1
+	// A mob standing still on the ground (no AI move intent, no motion, legs
+	// settled, not hurt, burning, swimming or riding) gets the same result
+	// from the physics below every tick: gravity pulls it into the ground it
+	// stands on, friction keeps a zero velocity zero, its legs stay at rest.
+	// That was most of a mob's ~1.2 ms tick (block collision sweeps, lava and
+	// ladder probes, the push test against every nearby entity; log 73fe1099:
+	// 13.6 ms of entity ticking with 10 entities loaded) -- and animals spend
+	// most of their time standing. Such a mob now runs the full physics only
+	// every DSI_IDLE_MOB_PHYSICS_INTERVAL ticks, staggered by entity id, so
+	// a block removed under it is still noticed within a fifth of a second.
+	// Anything that sets it in motion -- its AI starting to walk, a push or a
+	// hit adding velocity -- wakes it on the very next tick.
+	if (!isPlayer() && onGround && !isJumping && !inWater && fire <= 0 && hurtTime == 0 &&
+	    ridingEntity == nullptr && riddenByEntity == nullptr &&
+	    dsiNearlyZero(moveForward) && dsiNearlyZero(moveStrafing) && dsiNearlyZero(field_704_R) &&
+	    dsiNearlyZero(motionX) && dsiNearlyZero(motionZ) &&
+	    JavaArithmetic::intAdd(ticksExisted, entityId) % DSI_IDLE_MOB_PHYSICS_INTERVAL != 0)
+	{
+		field_705_Q = field_704_R;
+		randomYawVelocity *= 0.9f;
+		dsiIdleSleeping = true;
+		return;
+	}
+	dsiIdleSleeping = false;
+#endif
 	bool flag  = isInWater();
 	bool flag1 = handleLavaMovement();
 	if (isJumping)

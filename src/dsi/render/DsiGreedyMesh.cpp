@@ -636,6 +636,19 @@ static void emitQuad(int_t face, const FaceKey &key,
 			tz -= edgeOverlap[2];
 			th += edgeOverlap[2] + edgeOverlap[3];
 		}
+		// The same face on integer sixteenths first (the seam overlap is one
+		// sixteenth, kDsiGreedySeamOverlap): no float or double work per vertex.
+		{
+			int_t overlap[4] = {0, 0, 0, 0};
+			if (edgeOverlap != nullptr && face == 1)
+			{
+				for (int_t edge = 0; edge < 4; ++edge)
+					overlap[edge] = edgeOverlap[edge] != (tess_coord_t)0.0f ? 1 : 0;
+			}
+			if (t.addAxisAlignedFaceTiledSixteenthsDsi(face, x * 16 - overlap[0], y * 16, z * 16 - overlap[2],
+					width * 16 + overlap[0] + overlap[1], height * 16 + overlap[2] + overlap[3], key.texture))
+				return;
+		}
 		if (t.addAxisAlignedFaceTiledDsi(face, tx, (tess_coord_t)y, tz, tw, th, key.texture))
 		{
 			return;

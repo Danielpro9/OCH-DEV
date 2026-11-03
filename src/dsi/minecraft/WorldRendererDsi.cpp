@@ -331,6 +331,7 @@ struct DsiMeshBuildProfile
 	std::uint64_t repackUs = 0;   // dsiRepackCapturedMeshStep(): v16/t16 + GX command compile
 	std::uint64_t publishUs = 0;  // tile-entity lists, mesh swap/release, visibility, bookkeeping
 	std::uint64_t captureUs = 0;  // Tessellator captures + staging compile after each pass
+	std::uint64_t setupUs = 0;    // step entry: source-chunk checks, fog/LOD setup (part of "other")
 	std::uint32_t steps = 0;
 	std::uint32_t published = 0;
 	std::uint32_t greedyFacesBefore = 0;
@@ -362,12 +363,13 @@ void WorldRenderer::updateRenderer()
 	{
 		const std::uint64_t otherUs = profile.totalUs > profile.greedyUs + profile.blocksUs
 			? profile.totalUs - profile.greedyUs - profile.blocksUs : 0;
-		MC_LOG_INFO("dsi", "section builds (32): %lluus per section -- greedy=%llu blocks=%llu repack=%llu publish=%llu capture=%llu other=%llu us, %u steps\n",
+		MC_LOG_INFO("dsi", "section builds (32): %lluus per section -- greedy=%llu blocks=%llu repack=%llu publish=%llu capture=%llu other=%llu (setup=%llu) us, %u steps\n",
 			(unsigned long long)(profile.totalUs / 32u), (unsigned long long)(profile.greedyUs / 32u),
 			(unsigned long long)(profile.blocksUs / 32u), (unsigned long long)(profile.repackUs / 32u),
 			(unsigned long long)(profile.publishUs / 32u), (unsigned long long)(profile.captureUs / 32u),
 			(unsigned long long)(otherUs > profile.repackUs + profile.publishUs + profile.captureUs
 				? (otherUs - profile.repackUs - profile.publishUs - profile.captureUs) / 32u : 0u),
+			(unsigned long long)(profile.setupUs / 32u),
 			(unsigned)profile.steps);
 		profile = DsiMeshBuildProfile{};
 	}
@@ -483,6 +485,7 @@ bool WorldRenderer::lastTerrainBuildStepDidWork() const
 
 bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 {
+	const uint64_t dsiStepEntryUs = PlatformCompat::getMonotonicMicros();
 	dsiStepDidWork = false;
 	if (worldObj == nullptr)
 	{
@@ -644,6 +647,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	}
 
 	const uint64_t stepStartUs = PlatformCompat::getMonotonicMicros();
+	g_dsiMeshBuildProfile.setupUs += stepStartUs - dsiStepEntryUs;
 	int_t processed = 0;
 
 	while (dsiBuildPass < 2)

@@ -62,7 +62,24 @@ public:
 		dsiLookaheadX = forwardX;
 		dsiLookaheadZ = forwardZ;
 	}
-	bool isDsiLookaheadChunk(int_t i, int_t j) const;
+	// The row of chunks one step past the load window in the direction of
+	// travel, as wide as the window; inside the unload radius (2 against a
+	// load radius of 1), so a chunk generated there early is still loaded when
+	// the window reaches it. Inline: canChunkExist() asks this for every
+	// coordinate outside the window, and that is a hot path.
+	bool isDsiLookaheadChunk(int_t i, int_t j) const
+	{
+		if ((dsiLookaheadX | dsiLookaheadZ) == 0)
+			return false;
+		const int_t ahead = chunkLoadRadius + 1;
+		if (ahead > chunkUnloadRadius)
+			return false;
+		const int_t dx = i - curChunkX;
+		const int_t dz = j - curChunkZ;
+		if (dsiLookaheadX != 0)
+			return dx == dsiLookaheadX * ahead && dz >= -chunkLoadRadius && dz <= chunkLoadRadius;
+		return dz == dsiLookaheadZ * ahead && dx >= -chunkLoadRadius && dx <= chunkLoadRadius;
+	}
 #endif
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
 	bool isChunkGenerationPending(int_t i, int_t j) const;

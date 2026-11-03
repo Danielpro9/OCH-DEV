@@ -379,23 +379,6 @@ bool ChunkProvider::canChunkExist(int_t i, int_t j) const
 #endif
 }
 
-#if PLATFORM_DSI
-// The row of chunks one step past the load window in the direction of travel,
-// as wide as the window. It stays inside the unload radius (2 against a load
-// radius of 1), so a chunk generated there early is still loaded when the
-// window reaches it a moment later.
-bool ChunkProvider::isDsiLookaheadChunk(int_t i, int_t j) const
-{
-	if ((dsiLookaheadX == 0 && dsiLookaheadZ == 0) || chunkLoadRadius + 1 > chunkUnloadRadius)
-		return false;
-	const int_t dx = JavaArithmetic::intSub(i, curChunkX);
-	const int_t dz = JavaArithmetic::intSub(j, curChunkZ);
-	const int_t ahead = chunkLoadRadius + 1;
-	if (dsiLookaheadX != 0)
-		return dx == dsiLookaheadX * ahead && dz >= -chunkLoadRadius && dz <= chunkLoadRadius;
-	return dz == dsiLookaheadZ * ahead && dx >= -chunkLoadRadius && dx <= chunkLoadRadius;
-}
-#endif
 
 long_t ChunkProvider::currentWorldTime() const
 {

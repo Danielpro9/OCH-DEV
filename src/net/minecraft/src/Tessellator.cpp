@@ -618,7 +618,7 @@ bool Tessellator::tryAddAxisAlignedFaceFastPreconverted(int_t side,
 }
 
 bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
-	std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1)
+	std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1, std::uint32_t tileTag)
 {
 	// tryAddAxisAlignedFaceFastPreconverted()'s eligibility, plus the positive
 	// extent addAxisAlignedFaceWithUVFast() asks for.
@@ -704,13 +704,33 @@ bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, 
 	for (int i = 0; i < 4; ++i)
 	{
 		writeFastTerrainVertex(dst, c[i].x, c[i].y, c[i].z, c[i].u, c[i].v, color, brightness);
-		dst[6] = 0; // no tile tag (the buffer is not zero-filled when it grows)
+		dst[6] = (int_t)tileTag; // 0 = no tile (the buffer is not zero-filled when it grows)
 		dst += 8;
 	}
 	addedVertices += 4;
 	fastPreconvertedVertexCount += 4;
 	hasTexture = true;
 	return true;
+}
+
+bool Tessellator::addAxisAlignedFaceTiledSixteenthsDsi(int_t side, int_t x, int_t y, int_t z,
+	int_t width, int_t height, int_t tile)
+{
+	if (!dsiTerrainFastEmit || !isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
+		side < 0 || side > 5 || convertQuadsToTriangles || width <= 0 || height <= 0)
+		return false;
+	std::uint32_t tag = 0;
+	int texels = 0;
+	if (!dsiTiledTerrainTag(ConnectedTextures::peekTerrainTextureId(), (int)tile, tag, texels))
+		return false;
+	// addAxisAlignedFaceTiledDsi()'s UVs: 0..width tiles across, 0..height
+	// down, in t16 (16 per texel) of a tile texels wide -- width/16 tiles is
+	// width * texels t16 exactly.
+	const std::int32_t u1 = width * texels;
+	const std::int32_t v1 = height * texels;
+	if (u1 > 32767 || v1 > 32767)
+		return false;
+	return addAxisAlignedFaceSixteenthsDsi(side, x, y, z, width, height, 0, u1, 0, v1, tag);
 }
 
 bool Tessellator::addAxisAlignedFaceTiledDsi(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,

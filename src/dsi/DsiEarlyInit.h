@@ -323,5 +323,8 @@ bool dsiEnsureTerrainTile(int atlasName, int tile);
 bool dsiPackTiledTerrainVertex(int atlasName, int tile, float x, float y, float z, float uTiles, float vTiles,
 	std::int32_t outPosV16[3], std::int32_t outUvT16[2], std::uint32_t& outTag);
 std::uint16_t dsiTerrainTileEpoch();
+// dsiPackTiledTerrainVertex()'s readiness test and word-6 tag, plus the tile
+// texture's size in texels, without converting any vertex.
+bool dsiTiledTerrainTag(int atlasName, int tile, std::uint32_t& outTag, int& outTexels);
 
 #endif // DSI_PLATFORM

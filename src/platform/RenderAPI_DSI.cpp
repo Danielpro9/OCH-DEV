@@ -2627,6 +2627,15 @@ bool dsiPackTiledTerrainVertex(int atlasName, int tile, float x, float y, float 
 	return true;
 }
 
+bool dsiTiledTerrainTag(int atlasName, int tile, std::uint32_t& outTag, int& outTexels)
+{
+	if (tile < 0 || tile > 255 || g_tileCache.atlasName != atlasName || g_tileCache.state[tile] <= 0)
+		return false;
+	outTag = (static_cast<std::uint32_t>(g_tileCache.epoch) << 16) | static_cast<std::uint32_t>(tile + 1);
+	outTexels = static_cast<int>(g_tileCache.tileSize);
+	return true;
+}
+
 namespace
 {
 
