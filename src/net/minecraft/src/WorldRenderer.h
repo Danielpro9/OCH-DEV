@@ -135,6 +135,17 @@ public:
 	// logs the edit-to-publish latency against it.
 	uint64_t urgentMarkUs = 0;
 #endif
+#if PLATFORM_DSI
+	// Soft (non-player) dirty marks since this section's last build started,
+	// in monotonic microseconds; 0 = none. A section that already shows a
+	// mesh waits for them to settle before it is rebuilt (the DSi branch of
+	// RenderGlobal::updateRenderers(), DSI_SOFT_REBUILD_SETTLE_US): light
+	// spreading out of a freshly generated chunk re-dirties the same sections
+	// frame after frame, and every one of those marks used to cost a whole
+	// ~37 ms rebuild.
+	uint64_t dsiFirstSoftMarkUs = 0;
+	uint64_t dsiLastSoftMarkUs = 0;
+#endif
 #if PLATFORM_PS2 && MC_LOG_LEVEL >= 2
 	// Times an active (partial) build was discarded; the urgent-lane log reads
 	// the delta to tell a restarted build from a slow one.

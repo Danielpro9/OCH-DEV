@@ -465,6 +465,10 @@ void WorldRenderer::dsiBeginBuildState()
 {
 	dsiResetBuildState();
 	dsiBuildActive = true;
+	// This build reads every change marked so far; marks from here on belong
+	// to the next rebuild (markDirtyFromLighting()).
+	dsiFirstSoftMarkUs = 0;
+	dsiLastSoftMarkUs = 0;
 }
 
 bool WorldRenderer::isTerrainBuildInProgress() const

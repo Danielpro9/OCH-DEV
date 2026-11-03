@@ -2567,7 +2567,7 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	// step already owns the authoritative source-availability check and generation
 	// gate. Keeping the scheduler limited to the closest attemptLimit candidates
 	// avoids doing the same 3x3 chunkExists sweep twice for renderers that mesh.
-	const std::size_t sortedCandidateCount = std::min<std::size_t>(
+	std::size_t sortedCandidateCount = std::min<std::size_t>(
 		rendererUpdateCandidates.size(), static_cast<std::size_t>(attemptLimit));
 #ifdef DSI_PLATFORM
 	// Same priority order as the comparator in the #else branch, as one
@@ -2581,9 +2581,22 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	// can only change which of two candidates at the same rounded distance
 	// goes first -- a build-order tie, not a correctness question.
 	//
-	// Key, most significant first: not urgent, not mid-build, not in
-	// frustum, ring (5 bits), not ahead of the movement, squared distance
-	// (23 bits); then chunkIndex as the final tie-break, as before.
+	// Key, most significant first: settling (see below), not urgent, not
+	// mid-build, not in frustum, already showing a mesh, ring (4 bits), not
+	// ahead of the movement, squared distance (23 bits); then chunkIndex as
+	// the final tie-break.
+	//
+	// Already showing a mesh: a section with nothing on screen yet (terrain
+	// streaming in) goes before one that only needs a refresh (light spread,
+	// water, a neighbour's decoration), so new terrain appears first.
+	//
+	// Settling: a section that shows a mesh and was dirtied only by soft
+	// (non-player) marks waits until those stop for DSI_SOFT_REBUILD_SETTLE_US,
+	// or DSI_SOFT_REBUILD_MAX_WAIT_US after the first one, and is left out of
+	// this call meanwhile. One rebuild then takes in a whole cascade of light
+	// updates instead of one ~37 ms rebuild per mark (log e1b3a3fe: 3904
+	// section builds in 8 minutes for an 18-section grid). Player edits never
+	// wait: they are urgent.
 	if (sortedCandidateCount > 0)
 	{
 		struct DsiKeyedCandidate
@@ -2603,33 +2616,53 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		const int_t moveX = static_cast<int_t>(entityliving->motionX * 1024.0);
 		const int_t moveZ = static_cast<int_t>(entityliving->motionZ * 1024.0);
 		const bool moving = moveX * moveX + moveZ * moveZ > 419;
+		const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+		std::size_t settlingCount = 0;
 
 		for (WorldRenderer *renderer : rendererUpdateCandidates)
 		{
+			const bool showsMesh = renderer->hasPublishedTerrain();
+			const bool active = buildInProgress(renderer);
+			bool settling = false;
+			if (DSI_SOFT_REBUILD_SETTLE_US > 0 && showsMesh && !active && !renderer->urgentRebuild &&
+			    renderer->dsiFirstSoftMarkUs != 0 && nowUs != 0)
+			{
+				const uint64_t sinceLast = nowUs > renderer->dsiLastSoftMarkUs ? nowUs - renderer->dsiLastSoftMarkUs : 0;
+				const uint64_t sinceFirst = nowUs > renderer->dsiFirstSoftMarkUs ? nowUs - renderer->dsiFirstSoftMarkUs : 0;
+				settling = sinceLast < (uint64_t)DSI_SOFT_REBUILD_SETTLE_US &&
+				           sinceFirst < (uint64_t)DSI_SOFT_REBUILD_MAX_WAIT_US;
+			}
+			if (settling)
+				++settlingCount;
 			const int_t dx = renderer->posXPlus - eyeX;
 			const int_t dy = renderer->posYPlus - eyeY;
 			const int_t dz = renderer->posZPlus - eyeZ;
 			const int_t adx = dx < 0 ? -dx : dx;
 			const int_t adz = dz < 0 ? -dz : dz;
 			const std::uint32_t ring = std::min<std::uint32_t>(
-				static_cast<std::uint32_t>(std::max(adx, adz)) >> 4, 31u);
+				static_cast<std::uint32_t>(std::max(adx, adz)) >> 4, 15u);
 			const bool ahead = moving && dx * moveX + dz * moveZ > 0;
 			const std::uint32_t distanceSq = std::min<std::uint32_t>(
 				static_cast<std::uint32_t>(dx * dx + dy * dy + dz * dz), 0x7FFFFFu);
 			const std::uint32_t high =
 				(renderer->urgentRebuild ? 0u : 1u) << 31 |
-				(buildInProgress(renderer) ? 0u : 1u) << 30 |
+				(active ? 0u : 1u) << 30 |
 				(renderer->isInFrustum ? 0u : 1u) << 29 |
+				(showsMesh ? 1u : 0u) << 28 |
 				ring << 24 |
 				(ahead ? 0u : 1u) << 23 |
 				distanceSq;
-			keyed.push_back({ static_cast<std::uint64_t>(high) << 32 |
-				static_cast<std::uint32_t>(renderer->chunkIndex), renderer });
+			keyed.push_back({ (settling ? (1ull << 63) : 0ull) |
+				static_cast<std::uint64_t>(high) << 31 |
+				(static_cast<std::uint32_t>(renderer->chunkIndex) & 0x7FFFFFFFu), renderer });
 		}
 		std::sort(keyed.begin(), keyed.end(),
 			[](const DsiKeyedCandidate &a, const DsiKeyedCandidate &b) { return a.key < b.key; });
 		for (std::size_t i = 0; i < keyed.size(); ++i)
 			rendererUpdateCandidates[i] = keyed[i].renderer;
+		// Settling sections sort last; leave them out of this call entirely.
+		// They stay queued and come back once settled.
+		sortedCandidateCount = std::min(sortedCandidateCount, keyed.size() - settlingCount);
 	}
 #else
 	const float movementX = (float)entityliving->motionX;

@@ -662,6 +662,14 @@ void WorldRenderer::markDirty()
 
 void WorldRenderer::markDirtyFromLighting()
 {
+#ifdef DSI_PLATFORM
+	{
+		const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+		if (dsiFirstSoftMarkUs == 0)
+			dsiFirstSoftMarkUs = nowUs != 0 ? nowUs : 1;
+		dsiLastSoftMarkUs = nowUs != 0 ? nowUs : 1;
+	}
+#endif
 #if PLATFORM_COALESCE_MESH_REBUILDS
 #if PLATFORM_PC_LEGACY
 	if (pcLegacyBuildActive)
@@ -807,6 +815,8 @@ void WorldRenderer::setDontDraw()
 		dsiPublishedVisibility[face] = 0x3f;
 	dsiCpuVisible = true;
 	dsiResetBuildState();
+	dsiFirstSoftMarkUs = 0;
+	dsiLastSoftMarkUs = 0;
 #endif
 	isInFrustum = false;
 #if PLATFORM_PC || PLATFORM_PS2

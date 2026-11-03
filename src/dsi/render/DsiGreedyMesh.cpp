@@ -220,78 +220,112 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 	const std::uint8_t *const idFlags = tables.idFlags;
 	static std::uint32_t columnOpaque[kSlabSide][kSlabSide]; // [lx][lz], bit ly
 	static std::uint16_t columnCubes[16][16];                 // [x][z], bit y
-	const bool wholeSection = oy >= 0 && oy + 16 <= Chunk::WORLD_HEIGHT;
-	for (int_t lx = 0; lx < kSlabSide; ++lx)
+	std::memset(columnOpaque, 0, sizeof(columnOpaque));
+	std::memset(columnCubes, 0, sizeof(columnCubes));
+
+	// The slab covers the section plus a one-block border, so it reads from
+	// the 3x3 chunks around the section and, in each, from the storage below
+	// the section (the bottom border row), the section's own and the one
+	// above (the top border row). Resolve those once: this used to be four
+	// ChunkCache lookups per slab column, 1296 a fill.
+	struct ChunkSlot
 	{
+		bool resident;
+		const ExtendedBlockStorage *storage[3]; // below, middle, above
+		const byte_t *plain[3];                 // their plain id bytes, or null
+	};
+	ChunkSlot slots[3][3]; // [x][z]: 0 = the chunk before the section, 1 = its own, 2 = after
+	const int_t layerY[3] = {oy - 1, oy, oy + 16};
+	for (int_t cxi = 0; cxi < 3; ++cxi)
+	{
+		for (int_t czi = 0; czi < 3; ++czi)
+		{
+			const int_t blockX = ox + (cxi - 1) * 16;
+			const int_t blockZ = oz + (czi - 1) * 16;
+			ChunkSlot &slot = slots[cxi][czi];
+			slot.resident = cc.hasResidentChunkAtBlock(blockX, blockZ);
+			for (int_t layer = 0; layer < 3; ++layer)
+			{
+				const int_t y = layerY[layer];
+				slot.storage[layer] = slot.resident && y >= 0 && y < Chunk::WORLD_HEIGHT
+					? cc.getResidentBlockStorageAt(blockX, y, blockZ)
+					: nullptr;
+				slot.plain[layer] = slot.storage[layer] != nullptr ? slot.storage[layer]->plainBlockIds() : nullptr;
+			}
+		}
+	}
+
+	// Read in the storages' own byte order -- [y << 8 | z << 4 | x], one
+	// x-row of 16 consecutive bytes at a time -- instead of up each column:
+	// a column steps 256 bytes per cell, a new cache line for nearly every
+	// read on an ARM9 with a 4 KB data cache. Same ids, same per-cell rules
+	// as before (outside the world: air; not resident: kNotResident; ids
+	// clamped to 254), same column bit masks.
+	std::uint8_t *const ids = slab.ids;
+	for (int_t ly = 0; ly < kSlabSide; ++ly)
+	{
+		const int_t wy = oy - 1 + ly;
+		const bool inWorld = wy >= 0 && wy < Chunk::WORLD_HEIGHT;
+		const int_t layer = ly == 0 ? 0 : (ly == kSlabSide - 1 ? 2 : 1);
+		const int_t rowY = (wy & 15) << 8;
+		const std::uint32_t bit = 1u << ly;
+		const bool sectionRow = ly >= 1 && ly <= 16;
+		const std::uint16_t cubeBit = sectionRow ? static_cast<std::uint16_t>(1u << (ly - 1)) : 0;
 		for (int_t lz = 0; lz < kSlabSide; ++lz)
 		{
-			const int_t wx = ox - 1 + lx;
-			const int_t wz = oz - 1 + lz;
-			const bool resident = cc.hasResidentChunkAtBlock(wx, wz);
-			std::uint8_t *column = slab.ids + (lx * kSlabSide + lz) * kSlabSide;
-			// The column spans three storage sections at most (the cell below the
-			// slab, the section itself, the cell above): resolve them once and
-			// read the bytes straight from them. This used to be 5832
-			// cc.getBlockId() calls per fill, each a chain of out-of-line calls
-			// (virtual accessor, chunk lookup, bounds check, section lookup --
-			// no LTO in this build): ~15 ms a section in log 6e7b09f1.
-			const ExtendedBlockStorage *below = nullptr;
-			const ExtendedBlockStorage *middle = nullptr;
-			const ExtendedBlockStorage *above = nullptr;
-			if (resident)
+			const int_t czi = lz == 0 ? 0 : (lz == kSlabSide - 1 ? 2 : 1);
+			const int_t bz = (oz - 1 + lz) & 15;
+			for (int_t cxi = 0; cxi < 3; ++cxi)
 			{
-				if (oy - 1 >= 0)
-					below = cc.getResidentBlockStorageAt(wx, oy - 1, wz);
-				middle = cc.getResidentBlockStorageAt(wx, oy, wz);
-				if (oy + 16 < Chunk::WORLD_HEIGHT)
-					above = cc.getResidentBlockStorageAt(wx, oy + 16, wz);
-			}
-			const int_t bx = wx & 15;
-			const int_t bz = wz & 15;
-			// The section's own 16 cells straight from its id bytes when they
-			// are plain bytes (getExtBlockID() is then that byte, and a byte is
-			// never above 255): same values, without the per-cell call.
-			const byte_t *middleIds = resident && wholeSection && middle != nullptr ? middle->plainBlockIds() : nullptr;
-			std::uint32_t opaqueBits = 0; // bit ly
-			std::uint32_t cubeBits = 0;   // bit ly
-			auto store = [&](int_t ly, std::uint8_t id)
-			{
-				column[ly] = id;
-				const std::uint32_t flags = idFlags[id];
-				opaqueBits |= (flags & 1u) << ly;
-				cubeBits |= (flags >> 1) << ly;
-			};
-			for (int_t ly = 0; ly < kSlabSide; ++ly)
-			{
-				const int_t wy = oy - 1 + ly;
-				if (wy < 0 || wy >= Chunk::WORLD_HEIGHT)
+				// The slab columns this chunk covers: lx 0 (its x 15), lx 1..16
+				// (x 0..15) or lx 17 (x 0).
+				const int_t lxBegin = cxi == 0 ? 0 : (cxi == 1 ? 1 : kSlabSide - 1);
+				const int_t lxEnd = cxi == 0 ? 1 : (cxi == 1 ? kSlabSide - 1 : kSlabSide);
+				const int_t bxBegin = cxi == 0 ? 15 : 0;
+				const ChunkSlot &slot = slots[cxi][czi];
+				const byte_t *plainRow = inWorld && slot.resident && slot.plain[layer] != nullptr
+					? slot.plain[layer] + (rowY | bz << 4)
+					: nullptr;
+				const ExtendedBlockStorage *storage = slot.storage[layer];
+				const bool innerZ = sectionRow && lz >= 1 && lz <= 16;
+				if (plainRow != nullptr)
 				{
-					store(ly, 0); // getBlockId() answers air there; isOpaque() skips residency
-					continue;
-				}
-				if (!resident)
-				{
-					store(ly, kNotResident);
-					continue;
-				}
-				if (middleIds != nullptr && ly == 1)
-				{
-					const byte_t *cell = middleIds + (bz << 4 | bx);
-					for (int_t y = 0; y < 16; ++y)
+					// The common case: straight from the id bytes.
+					for (int_t lx = lxBegin, bx = bxBegin; lx < lxEnd; ++lx, ++bx)
 					{
-						const std::uint8_t id = static_cast<std::uint8_t>(cell[y << 8]);
-						store(y + 1, id > 254 ? 254 : id);
+						const std::uint8_t raw = static_cast<std::uint8_t>(plainRow[bx]);
+						const std::uint8_t id = raw > 254 ? 254 : raw;
+						ids[(lx * kSlabSide + lz) * kSlabSide + ly] = id;
+						const std::uint32_t flags = idFlags[id];
+						if (flags & 1u)
+							columnOpaque[lx][lz] |= bit;
+						if ((flags & 2u) && innerZ && lx >= 1 && lx <= 16)
+							columnCubes[lx - 1][lz - 1] |= cubeBit;
 					}
-					ly = 16;
 					continue;
 				}
-				const ExtendedBlockStorage *storage = ly == 0 ? below : (ly == kSlabSide - 1 ? above : middle);
-				const int_t id = storage != nullptr ? storage->getExtBlockID(bx, wy & 15, bz) : 0;
-				store(ly, static_cast<std::uint8_t>(id < 0 ? 0 : (id > 254 ? 254 : id)));
+				for (int_t lx = lxBegin, bx = bxBegin; lx < lxEnd; ++lx, ++bx)
+				{
+					std::uint8_t id;
+					if (!inWorld)
+						id = 0; // getBlockId() answers air there; isOpaque() skips residency
+					else if (!slot.resident)
+						id = kNotResident;
+					else if (storage != nullptr)
+					{
+						const int_t v = storage->getExtBlockID(bx, wy & 15, bz);
+						id = static_cast<std::uint8_t>(v < 0 ? 0 : (v > 254 ? 254 : v));
+					}
+					else
+						id = 0;
+					ids[(lx * kSlabSide + lz) * kSlabSide + ly] = id;
+					const std::uint32_t flags = idFlags[id];
+					if (flags & 1u)
+						columnOpaque[lx][lz] |= bit;
+					if ((flags & 2u) && innerZ && lx >= 1 && lx <= 16)
+						columnCubes[lx - 1][lz - 1] |= cubeBit;
+				}
 			}
-			columnOpaque[lx][lz] = opaqueBits;
-			if (lx >= 1 && lx <= 16 && lz >= 1 && lz <= 16)
-				columnCubes[lx - 1][lz - 1] = static_cast<std::uint16_t>(cubeBits >> 1);
 		}
 	}
 

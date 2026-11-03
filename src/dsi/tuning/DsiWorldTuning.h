@@ -1574,6 +1574,20 @@
 // and chunks loaded visibly slower (build ae03d1f).
 #define DSI_VBLANK_SLACK_GUARD_US                 7000
 
+// Soft-dirty settling for sections that already show a mesh (RenderGlobal::
+// updateRenderers(), DSi branch). A non-player change -- light spreading out
+// of a freshly generated chunk, flowing water, a neighbour's decoration --
+// keeps re-dirtying the same sections for a while; each mark used to cost a
+// full rebuild (~37 ms of CPU, log e1b3a3fe: 3904 section builds in 8 minutes
+// for an 18-section grid, ~30% of the session). Such a section now waits
+// until no new soft mark has arrived for SETTLE_US, but never longer than
+// MAX_WAIT_US after the first, so one rebuild takes in the whole cascade.
+// This is less work, not a bigger budget: nothing gets more time. Player
+// edits are urgent and never wait; sections with no mesh yet never wait.
+// 0 turns the settling off.
+#define DSI_SOFT_REBUILD_SETTLE_US                250000
+#define DSI_SOFT_REBUILD_MAX_WAIT_US              1000000
+
 // Container-screen backgrounds (inventory, crafting, furnace, chest, ...) are
 // halved to 128x128 (RenderEngine.cpp, dsiIsDownscalableGuiBackground) because
 // at 256x256 paletted (64KB) they once failed to upload with 470-535KB of the
