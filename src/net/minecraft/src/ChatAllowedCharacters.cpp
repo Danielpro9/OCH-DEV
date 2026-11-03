@@ -1,4 +1,6 @@
 #include "ChatAllowedCharacters.h"
+
+#include <cstdint>
 #include <vector>
 #include <unordered_map>
 
@@ -49,6 +51,23 @@ int_t ChatAllowedCharacters::indexOfAllowedCharacter(char_t c)
 			map.emplace(units[i], static_cast<int_t>(i));
 		return map;
 	}();
+	// Every glyph FontRenderer draws asks this; a hash lookup is a division
+	// (the bucket modulo) on an ARM9 with no divide instruction. The first 256
+	// code units -- all the text the game draws -- come from a flat table.
+	static const struct Direct
+	{
+		std::int16_t index[256];
+		Direct()
+		{
+			for (int i = 0; i < 256; ++i)
+				index[i] = -1;
+			for (const auto &entry : lookup)
+				if (entry.first < 256 && entry.second < 0x7fff)
+					index[entry.first] = static_cast<std::int16_t>(entry.second);
+		}
+	} direct;
+	if (static_cast<unsigned>(c) < 256u)
+		return direct.index[static_cast<unsigned>(c)];
 	auto it = lookup.find(c);
 	return it != lookup.end() ? it->second : -1;
 }

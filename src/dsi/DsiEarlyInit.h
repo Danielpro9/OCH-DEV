@@ -302,9 +302,6 @@ void dsiSetTerrainViewerPosition(double x, double y, double z);
 // trigger it; dsiRunVBlankSlackWork() is called by Display_dsi.cpp's
 // swapBuffers() right after glFlush() and does nothing unless armed.
 void dsiArmVBlankSlackWork(bool armed);
-// Absolute getMonotonicMicros() time the chunk-mesh build steps stop at
-// (between batches), on top of their own per-step budget; 0 clears it.
-void dsiSetMeshBuildDeadline(std::uint64_t deadlineUs);
 void dsiRunVBlankSlackWork();
 // 30 FPS pacing on the same armed swaps (DSI_FRAME_PACING_30FPS): called
 // before glFlush(), holds a frame that is ready early until the vblank after

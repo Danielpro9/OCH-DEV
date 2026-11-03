@@ -114,11 +114,7 @@ void dsiRunVBlankSlackWork()
 		const long slackUs = dsiMicrosUntilVBlank();
 		if (slackUs < DSI_VBLANK_SLACK_MIN_US)
 			break;
-		const long budgetUs = slackUs - DSI_VBLANK_SLACK_GUARD_US;
-		dsiSetMeshBuildDeadline(PlatformCompat::getMonotonicMicros() + (std::uint64_t)budgetUs);
-		const bool idle = mc->renderGlobal->dsiUpdateRenderersWithin(mc->renderViewEntity, budgetUs);
-		dsiSetMeshBuildDeadline(0);
-		if (idle)
+		if (mc->renderGlobal->dsiUpdateRenderersWithin(mc->renderViewEntity, slackUs - DSI_VBLANK_SLACK_GUARD_US))
 			break; // nothing left queued
 	}
 	const uint64_t usedUs = PlatformCompat::getMonotonicMicros() - startUs;

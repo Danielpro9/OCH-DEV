@@ -477,28 +477,6 @@ bool WorldRenderer::lastTerrainBuildStepDidWork() const
 	return dsiStepDidWork;
 }
 
-namespace
-{
-// The vblank-slack builder's deadline (dsiSetMeshBuildDeadline()), 0 = none.
-std::uint64_t g_dsiMeshBuildDeadlineUs = 0;
-
-// A build step stops at its own PLATFORM_CHUNK_BUILD_STEP_US, or at the
-// caller's deadline if that comes first: a step started with little of the
-// vblank slack left used to run its full 3 ms past it, which is what
-// DSI_VBLANK_SLACK_GUARD_US had to cover.
-inline bool dsiStepTimeUp(std::uint64_t nowUs, std::uint64_t stepStartUs)
-{
-	if (g_dsiMeshBuildDeadlineUs != 0 && nowUs >= g_dsiMeshBuildDeadlineUs)
-		return true;
-	return nowUs > stepStartUs && nowUs - stepStartUs >= (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US;
-}
-}
-
-void dsiSetMeshBuildDeadline(std::uint64_t deadlineUs)
-{
-	g_dsiMeshBuildDeadlineUs = deadlineUs;
-}
-
 bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 {
 	dsiStepDidWork = false;
@@ -828,7 +806,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				if (PLATFORM_CHUNK_BUILD_STEP_US > 0)
 				{
 					const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-					if (dsiStepTimeUp(nowUs, stepStartUs))
+					if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
 						break;
 				}
 			}
@@ -964,7 +942,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						if ((processed & 15) == 0 && PLATFORM_CHUNK_BUILD_STEP_US > 0)
 						{
 							const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-							if (dsiStepTimeUp(nowUs, stepStartUs))
+							if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
 								break;
 						}
 						continue;
@@ -1094,7 +1072,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				if ((processed & 15) == 0 && PLATFORM_CHUNK_BUILD_STEP_US > 0)
 				{
 					const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-					if (dsiStepTimeUp(nowUs, stepStartUs))
+					if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
 						break;
 				}
 			}
@@ -1266,7 +1244,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		if (PLATFORM_CHUNK_BUILD_STEP_US > 0)
 		{
 			const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-			if (dsiStepTimeUp(nowUs, stepStartUs))
+			if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
 				return false;
 		}
 	}

@@ -4244,21 +4244,79 @@ void renderSetLightmapColors(const std::uint32_t* colors, int count)
 	g_lightmapSide = (side * side == count) ? side : 0;
 }
 
+// The colour/normal setters run dozens of times a frame (every setupFog() --
+// 7-8 a frame -- every entity part, the HUD), almost always with the same
+// arguments as the previous call, and each conversion is soft-float on this
+// FPU-less ARM9: glNormal3f()'s floattov10 even compares against the double
+// 0.998 (float -> double, a double compare and a float multiply per axis).
+// Each setter keeps its last input bits and the packed register value they
+// gave; the GX write itself still happens every call, since compiled meshes
+// change the current colour behind these functions' backs.
+namespace
+{
+inline std::uint32_t dsiFloatBits(float f)
+{
+	std::uint32_t bits;
+	std::memcpy(&bits, &f, sizeof(bits));
+	return bits;
+}
+
+struct DsiPackedColor
+{
+	std::uint32_t r = 0xffffffffu, g = 0xffffffffu, b = 0xffffffffu; // a NaN pattern no caller passes
+	std::uint32_t packed = 0;
+
+	std::uint32_t get(float red, float green, float blue)
+	{
+		const std::uint32_t br = dsiFloatBits(red), bg = dsiFloatBits(green), bb = dsiFloatBits(blue);
+		if (br != r || bg != g || bb != b)
+		{
+			r = br;
+			g = bg;
+			b = bb;
+			// Exactly glColor3f(): glColor3b((uint8_t)(c * 255), ...).
+			packed = (u32)RGB15(((uint8_t)(red * 255)) >> 3, ((uint8_t)(green * 255)) >> 3,
+				((uint8_t)(blue * 255)) >> 3);
+		}
+		return packed;
+	}
+};
+DsiPackedColor g_dsiColorMemo;
+}
+
 void renderColor4f(float r, float g, float b, float a)
 {
-	g_poly.alpha31 = static_cast<std::uint8_t>(a * 31.0f + 0.5f);
+	static std::uint32_t s_alphaBits = 0xffffffffu;
+	static std::uint8_t s_alpha31 = 31;
+	const std::uint32_t ba = dsiFloatBits(a);
+	if (ba != s_alphaBits)
+	{
+		s_alphaBits = ba;
+		s_alpha31 = static_cast<std::uint8_t>(a * 31.0f + 0.5f);
+	}
+	g_poly.alpha31 = s_alpha31;
 	markPolyDirty();
-	glColor3f(r, g, b);
+	GFX_COLOR = g_dsiColorMemo.get(r, g, b);
 }
 
 void renderColor3f(float r, float g, float b)
 {
-	glColor3f(r, g, b);
+	GFX_COLOR = g_dsiColorMemo.get(r, g, b);
 }
 
 void renderNormal3f(float x, float y, float z)
 {
-	glNormal3f(x, y, z);
+	static std::uint32_t s_x = 0xffffffffu, s_y = 0xffffffffu, s_z = 0xffffffffu;
+	static u32 s_packed = 0;
+	const std::uint32_t bx = dsiFloatBits(x), by = dsiFloatBits(y), bz = dsiFloatBits(z);
+	if (bx != s_x || by != s_y || bz != s_z)
+	{
+		s_x = bx;
+		s_y = by;
+		s_z = bz;
+		s_packed = NORMAL_PACK(floattov10(x), floattov10(y), floattov10(z)); // exactly glNormal3f()
+	}
+	GFX_NORMAL = s_packed;
 }
 
 void renderGenerateTextures(int count, int* textures)
@@ -4557,13 +4615,23 @@ void renderFogi(RenderFogParameter, RenderFogMode)
 
 void renderFogColor(const float* values)
 {
-	const auto toChannel = [](float v) -> std::uint8_t
+	// Same memo as renderColor4f() (see there): setupFog() passes the same fog
+	// colour 7-8 times a frame.
+	static std::uint32_t s_bits[3] = {0xffffffffu, 0xffffffffu, 0xffffffffu};
+	static std::uint8_t s_channels[3] = {0, 0, 0};
+	for (int i = 0; i < 3; ++i)
 	{
-		if (v < 0.0f) v = 0.0f;
-		if (v > 1.0f) v = 1.0f;
-		return static_cast<std::uint8_t>(v * 31.0f + 0.5f);
-	};
-	glFogColor(toChannel(values[0]), toChannel(values[1]), toChannel(values[2]), 31);
+		const std::uint32_t bits = dsiFloatBits(values[i]);
+		if (bits != s_bits[i])
+		{
+			s_bits[i] = bits;
+			float v = values[i];
+			if (v < 0.0f) v = 0.0f;
+			if (v > 1.0f) v = 1.0f;
+			s_channels[i] = static_cast<std::uint8_t>(v * 31.0f + 0.5f);
+		}
+	}
+	glFogColor(s_channels[0], s_channels[1], s_channels[2], 31);
 }
 
 // APPROXIMATED: DS lighting is direction-only (no positional/attenuated

@@ -1569,8 +1569,9 @@
 // costs a little build throughput and buys back those missed vblanks.
 // Tried 5000 (log 9e2e9c26): overruns went from ~8.5 to 29 per 300 frames and
 // the median frame from 35.1 to 37.3 ms -- more slack building costs frames.
-// Back to 7000; build steps still also stop at the slack deadline
-// (dsiSetMeshBuildDeadline()), which only ever shortens them.
+// A step deadline that cut build steps at the slack's end was tried with it
+// and removed too: shorter steps pay the ~130 us per-step setup more often,
+// and chunks loaded visibly slower (build ae03d1f).
 #define DSI_VBLANK_SLACK_GUARD_US                 7000
 
 // Container-screen backgrounds (inventory, crafting, furnace, chest, ...) are
