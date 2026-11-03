@@ -332,6 +332,12 @@ struct DsiMeshBuildProfile
 	std::uint64_t publishUs = 0;  // tile-entity lists, mesh swap/release, visibility, bookkeeping
 	std::uint64_t captureUs = 0;  // Tessellator captures + staging compile after each pass
 	std::uint64_t setupUs = 0;    // step entry: source-chunk checks, fog/LOD setup (part of "other")
+	std::uint64_t prepUs = 0;     // per pass iteration: chunk cache, RenderBlocks, tessellator start (part of "other")
+	// Inside "blocks": time and count per render type of the blocks the
+	// per-block pass tessellates (0 cube, 1 crossed plant, 2 torch, 4 fluid,
+	// 6 crops, everything else in slot 7).
+	std::uint64_t typeUs[8] = {};
+	std::uint32_t typeCount[8] = {};
 	std::uint32_t steps = 0;
 	std::uint32_t published = 0;
 	std::uint32_t greedyFacesBefore = 0;
@@ -363,14 +369,23 @@ void WorldRenderer::updateRenderer()
 	{
 		const std::uint64_t otherUs = profile.totalUs > profile.greedyUs + profile.blocksUs
 			? profile.totalUs - profile.greedyUs - profile.blocksUs : 0;
-		MC_LOG_INFO("dsi", "section builds (32): %lluus per section -- greedy=%llu blocks=%llu repack=%llu publish=%llu capture=%llu other=%llu (setup=%llu) us, %u steps\n",
+		MC_LOG_INFO("dsi", "section builds (32): %lluus per section -- greedy=%llu blocks=%llu repack=%llu publish=%llu capture=%llu other=%llu (setup=%llu prep=%llu) us, %u steps\n",
 			(unsigned long long)(profile.totalUs / 32u), (unsigned long long)(profile.greedyUs / 32u),
 			(unsigned long long)(profile.blocksUs / 32u), (unsigned long long)(profile.repackUs / 32u),
 			(unsigned long long)(profile.publishUs / 32u), (unsigned long long)(profile.captureUs / 32u),
 			(unsigned long long)(otherUs > profile.repackUs + profile.publishUs + profile.captureUs
 				? (otherUs - profile.repackUs - profile.publishUs - profile.captureUs) / 32u : 0u),
 			(unsigned long long)(profile.setupUs / 32u),
+			(unsigned long long)(profile.prepUs / 32u),
 			(unsigned)profile.steps);
+		MC_LOG_INFO("dsi", "section blocks by type (32): cube=%u/%lluus cross=%u/%lluus torch=%u/%lluus fluid=%u/%lluus crops=%u/%lluus other=%u/%lluus (count/us per section)\n",
+			(unsigned)(profile.typeCount[0] / 32u), (unsigned long long)(profile.typeUs[0] / 32u),
+			(unsigned)(profile.typeCount[1] / 32u), (unsigned long long)(profile.typeUs[1] / 32u),
+			(unsigned)(profile.typeCount[2] / 32u), (unsigned long long)(profile.typeUs[2] / 32u),
+			(unsigned)(profile.typeCount[4] / 32u), (unsigned long long)(profile.typeUs[4] / 32u),
+			(unsigned)(profile.typeCount[6] / 32u), (unsigned long long)(profile.typeUs[6] / 32u),
+			(unsigned)((profile.typeCount[3] + profile.typeCount[5] + profile.typeCount[7]) / 32u),
+			(unsigned long long)((profile.typeUs[3] + profile.typeUs[5] + profile.typeUs[7]) / 32u));
 		profile = DsiMeshBuildProfile{};
 	}
 }
@@ -425,6 +440,7 @@ void WorldRenderer::dsiResetBuildState()
 	dsiBuildActive = false;
 	dsiBuildSourceAvailability = 0u;
 	dsiBuildSourceAvailabilityValid = false;
+	dsiSetupTopology = 0;
 	dsiBuildPass = 0;
 	dsiBuildCursor = 0;
 	dsiBuildGreedyFace = 0;
@@ -507,6 +523,17 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// instead of mixing two source states -- see the identical comment on
 	// WII_PLATFORM's wiiBuildRendererStep() this mirrors.
 	unsigned int sourceAvailability = 0u;
+	// Log 9d5c5402: ~70 us of every build step (2.5 ms of a ~42 ms section,
+	// ~36 steps each) went to this preamble before any block was meshed.
+	// Its nine chunk lookups can only change answer when a chunk is loaded or
+	// unloaded, which bumps the topology version: same version as the last
+	// step that ran the check, same availability.
+	const std::uint32_t dsiTopology = worldObj->getChunkTopologyVersion();
+	if (dsiBuildActive && dsiBuildSourceAvailabilityValid && dsiTopology != 0u && dsiTopology == dsiSetupTopology)
+	{
+		sourceAvailability = dsiBuildSourceAvailability;
+	}
+	else
 	{
 		const int_t ccx0 = JavaArithmetic::intShr(x0 - 1, 4);
 		const int_t ccx1 = JavaArithmetic::intShr(x1 + 1, 4);
@@ -557,6 +584,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiBuildSourceAvailability = sourceAvailability;
 		dsiBuildSourceAvailabilityValid = true;
 	}
+	dsiSetupTopology = dsiTopology;
 
 	const int_t totalBlocks = sizeWidth * sizeHeight * sizeDepth;
 	if (blockBudget <= 0)
@@ -659,6 +687,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			break;
 		}
 
+		const std::uint64_t dsiPrepStartUs = PlatformCompat::getMonotonicMicros();
 		Chunk::isLit = false;
 		ChunkCache &chunkcache = dsiAcquireChunkCache(worldObj, dsiBuildSerial, x0, y0, z0, x1, y1, z1);
 		RenderBlocks renderblocks(&chunkcache);
@@ -673,6 +702,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 
 		bool stepDrew = false;
 		const std::uint64_t dsiPhaseStartUs = PlatformCompat::getMonotonicMicros();
+		g_dsiMeshBuildProfile.prepUs += dsiPhaseStartUs - dsiPrepStartUs;
 		bool dsiPhaseGreedy = false;
 #if PLATFORM_ENABLE_GREEDY_MESH
 		// Greedy pass: a bounded run of independent planes from one face
@@ -1074,7 +1104,14 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						}
 					}
 
-					stepDrew |= renderblocks.renderBlockByRenderType(block, x, y, z);
+					{
+						const int_t dsiType = block->getRenderType();
+						const int dsiSlot = dsiType >= 0 && dsiType <= 6 ? (int)dsiType : 7;
+						const std::uint64_t dsiTypeStartUs = PlatformCompat::getMonotonicMicros();
+						stepDrew |= renderblocks.renderBlockByRenderType(block, x, y, z);
+						g_dsiMeshBuildProfile.typeUs[dsiSlot] += PlatformCompat::getMonotonicMicros() - dsiTypeStartUs;
+						++g_dsiMeshBuildProfile.typeCount[dsiSlot];
+					}
 				}
 
 				if ((processed & 15) == 0 && PLATFORM_CHUNK_BUILD_STEP_US > 0)

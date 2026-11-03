@@ -475,6 +475,11 @@ private:
 	// built against -- see the identical field on WII_PLATFORM above for why.
 	unsigned int dsiBuildSourceAvailability;
 	bool dsiBuildSourceAvailabilityValid;
+	// Chunk topology version (ChunkProvider::markChunkTopologyChanged()) the
+	// source-chunk check of this build last ran against: while it is the
+	// same, no chunk was loaded or unloaded, so the check's nine lookups give
+	// the same answer and dsiBuildRendererStep() skips them.
+	std::uint32_t dsiSetupTopology = 0;
 	int_t dsiBuildPass;
 	int_t dsiBuildCursor;
 	// Which greedy face direction the opaque pass will sweep next, 0..6.
