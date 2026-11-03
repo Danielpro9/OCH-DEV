@@ -346,6 +346,12 @@ void RegionFile::setOffset(int_t x, int_t z, int_t value)
 }
 
 #if PLATFORM_DSI
+void RegionFile::flushPendingHeader()
+{
+    std::lock_guard<std::mutex> lock(mtx);
+    flushHeaderLocked();
+}
+
 // Real-hardware logs 54293f98/83c6c902/ab9a0d9c: "anvil save write" stayed at
 // 320-560ms per chunk even after the data went out as one sector-aligned
 // write. Each save still touched the card in separate places -- the chunk's
@@ -887,7 +893,14 @@ void RegionFile::writeCompressedSectorsLocked(int_t x, int_t z, const byte_t *co
 #endif
 #if PLATFORM_DSI
         const long_t dsiDataDoneNs = System::nanoTime();
-        constexpr int kDsiHeaderFlushEvery = 8;
+        // Each flush rewrites sector 0 of the region file, which an SD card
+        // takes 33 ms to 1 s for (log e1b3a3fe), whatever the number of
+        // entries it carries. 32 saves between flushes instead of 8: a quarter
+        // as many of those stalls during play; menus flush the rest
+        // (flushPendingHeader()). A power loss without quitting through the
+        // menu reverts at most the last 32 saved chunks to their previous
+        // saved state; nothing is ever corrupted (see pendingFreeSectors).
+        constexpr int kDsiHeaderFlushEvery = 32;
         const bool dsiFlushHeader = pendingHeaderUpdates >= kDsiHeaderFlushEvery;
         if (dsiFlushHeader)
             flushHeaderLocked();

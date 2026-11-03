@@ -1,8 +1,40 @@
 #include "AxisAlignedBB.h"
 
+#include <cstdint>
+#include <cstring>
+
 #include "Vec3D.h"
 #include "MovingObjectPosition.h"
 #include "platform/PlatformCompat.h"
+
+#ifdef DSI_PLATFORM
+namespace
+{
+// A finite IEEE double, as a signed 64-bit integer that orders the same way:
+// the bit pattern of a non-negative double already counts up with its value,
+// a negative one counts up with its magnitude, so it is negated (and -0.0
+// lands on 0, equal to +0.0). Comparing two of these is a few integer
+// instructions; a double comparison on this FPU-less ARM9 is a libgcc call
+// (__aeabi_cdcmple and friends) -- six of them per intersectsWith(), which
+// every entity runs against every other nearby one each tick (collision
+// pushes, AI searches): ~1.5% of all CPU time in log e82088c3. Bounding
+// boxes never hold NaN.
+inline std::int64_t dsiOrderKey(double value)
+{
+	std::uint64_t bits;
+	std::memcpy(&bits, &value, sizeof(bits));
+	return (bits >> 63) != 0 ? -static_cast<std::int64_t>(bits & 0x7FFFFFFFFFFFFFFFull)
+	                         : static_cast<std::int64_t>(bits);
+}
+
+// otherMax <= selfMin || otherMin >= selfMax: the two boxes do not overlap on
+// this axis.
+inline bool dsiApart(double otherMax, double otherMin, double selfMin, double selfMax)
+{
+	return dsiOrderKey(otherMax) <= dsiOrderKey(selfMin) || dsiOrderKey(otherMin) >= dsiOrderKey(selfMax);
+}
+}
+#endif
 
 #include <memory>
 #include <vector>
@@ -127,10 +159,16 @@ AxisAlignedBB *AxisAlignedBB::getOffsetBoundingBox(double d, double d1, double d
 // what actually qualifies for this.
 PLATFORM_FAST_CODE double AxisAlignedBB::calculateXOffset(AxisAlignedBB *axisalignedbb, double d)
 {
+#ifdef DSI_PLATFORM
+	if (dsiApart(axisalignedbb->maxY, axisalignedbb->minY, minY, maxY) ||
+	    dsiApart(axisalignedbb->maxZ, axisalignedbb->minZ, minZ, maxZ))
+		return d;
+#else
 	if (axisalignedbb->maxY <= minY || axisalignedbb->minY >= maxY)
 		return d;
 	if (axisalignedbb->maxZ <= minZ || axisalignedbb->minZ >= maxZ)
 		return d;
+#endif
 	if (d > 0.0 && axisalignedbb->maxX <= minX)
 	{
 		double d1 = minX - axisalignedbb->maxX;
@@ -148,10 +186,16 @@ PLATFORM_FAST_CODE double AxisAlignedBB::calculateXOffset(AxisAlignedBB *axisali
 
 PLATFORM_FAST_CODE double AxisAlignedBB::calculateYOffset(AxisAlignedBB *axisalignedbb, double d)
 {
+#ifdef DSI_PLATFORM
+	if (dsiApart(axisalignedbb->maxX, axisalignedbb->minX, minX, maxX) ||
+	    dsiApart(axisalignedbb->maxZ, axisalignedbb->minZ, minZ, maxZ))
+		return d;
+#else
 	if (axisalignedbb->maxX <= minX || axisalignedbb->minX >= maxX)
 		return d;
 	if (axisalignedbb->maxZ <= minZ || axisalignedbb->minZ >= maxZ)
 		return d;
+#endif
 	if (d > 0.0 && axisalignedbb->maxY <= minY)
 	{
 		double d1 = minY - axisalignedbb->maxY;
@@ -169,10 +213,16 @@ PLATFORM_FAST_CODE double AxisAlignedBB::calculateYOffset(AxisAlignedBB *axisali
 
 PLATFORM_FAST_CODE double AxisAlignedBB::calculateZOffset(AxisAlignedBB *axisalignedbb, double d)
 {
+#ifdef DSI_PLATFORM
+	if (dsiApart(axisalignedbb->maxX, axisalignedbb->minX, minX, maxX) ||
+	    dsiApart(axisalignedbb->maxY, axisalignedbb->minY, minY, maxY))
+		return d;
+#else
 	if (axisalignedbb->maxX <= minX || axisalignedbb->minX >= maxX)
 		return d;
 	if (axisalignedbb->maxY <= minY || axisalignedbb->minY >= maxY)
 		return d;
+#endif
 	if (d > 0.0 && axisalignedbb->maxZ <= minZ)
 	{
 		double d1 = minZ - axisalignedbb->maxZ;
@@ -191,8 +241,16 @@ PLATFORM_FAST_CODE double AxisAlignedBB::calculateZOffset(AxisAlignedBB *axisali
 // Called from World::getCollidingBoundingBoxes()'s own block-AABB scan (once
 // per candidate block per query) on top of the three call sites above, so it
 // shares their ITCM rationale.
+
 PLATFORM_FAST_CODE bool AxisAlignedBB::intersectsWith(AxisAlignedBB *axisalignedbb)
 {
+#ifdef DSI_PLATFORM
+	if (dsiOrderKey(axisalignedbb->maxX) <= dsiOrderKey(minX) || dsiOrderKey(axisalignedbb->minX) >= dsiOrderKey(maxX))
+		return false;
+	if (dsiOrderKey(axisalignedbb->maxY) <= dsiOrderKey(minY) || dsiOrderKey(axisalignedbb->minY) >= dsiOrderKey(maxY))
+		return false;
+	return dsiOrderKey(axisalignedbb->maxZ) > dsiOrderKey(minZ) && dsiOrderKey(axisalignedbb->minZ) < dsiOrderKey(maxZ);
+#endif
 	if (axisalignedbb->maxX <= minX || axisalignedbb->minX >= maxX)
 		return false;
 	if (axisalignedbb->maxY <= minY || axisalignedbb->minY >= maxY)

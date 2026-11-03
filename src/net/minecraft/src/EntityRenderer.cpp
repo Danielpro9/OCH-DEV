@@ -133,6 +133,20 @@ namespace
             forwardX = movementX > 0.0 ? 1 : -1;
         else if (absZ > 0.001)
             forwardZ = movementZ > 0.0 ? 1 : -1;
+#if PLATFORM_DSI
+        // Look-ahead row (ChunkProvider::isDsiLookaheadChunk()): while moving,
+        // the chunks one step past the load window straight ahead may be
+        // generated too, once nothing inside the window is missing. Running
+        // across chunks, the next row used to start generating only when the
+        // window reached it -- terrain filled in behind the player. Same
+        // generation budget as before; it is only started earlier.
+        ChunkProvider* lookaheadProvider = dynamic_cast<ChunkProvider*>(chunkProvider);
+        if (lookaheadProvider != nullptr)
+            lookaheadProvider->setDsiLookahead(forwardX, forwardZ);
+        const int scanRadius = (forwardX != 0 || forwardZ != 0) && lookaheadProvider != nullptr ? radius + 1 : radius;
+#else
+        const int scanRadius = radius;
+#endif
 
         int queued = 0;
 #if PLATFORM_ASYNC_CHUNK_GENERATION
@@ -147,15 +161,20 @@ namespace
             int bestScore = -0x7fffffff;
             bool found = false;
 
-            for (int dz = -radius; dz <= radius; ++dz)
+            for (int dz = -scanRadius; dz <= scanRadius; ++dz)
             {
-                for (int dx = -radius; dx <= radius; ++dx)
+                for (int dx = -scanRadius; dx <= scanRadius; ++dx)
                 {
                     if (dx == 0 && dz == 0)
                         continue;
 
                     const int cx = centerChunkX + dx;
                     const int cz = centerChunkZ + dz;
+                    const bool outsideWindow = dx < -radius || dx > radius || dz < -radius || dz > radius;
+#if PLATFORM_DSI
+                    if (outsideWindow && !lookaheadProvider->isDsiLookaheadChunk(cx, cz))
+                        continue;
+#endif
                     if (chunkProvider->chunkExists(cx, cz))
                         continue;
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
@@ -185,7 +204,8 @@ namespace
                     const int score = -chebyshevDistance * 64 - manhattanDistance * 4 + forward * 2;
 #else
                     const int distance = absDx + absDz;
-                    const int score = forward * 16 - distance;
+                    // Look-ahead chunks only once the window itself is complete.
+                    const int score = forward * 16 - distance - (outsideWindow ? 1000 : 0);
 #endif
                     if (!found || score > bestScore)
                     {

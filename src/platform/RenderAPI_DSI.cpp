@@ -4971,7 +4971,36 @@ void dsiRenderTranslateInt(int x, int y, int z)
 {
 	glTranslatef32(inttof32(x), inttof32(y), inttof32(z));
 }
-void renderRotate(float angle, float x, float y, float z) { glRotatef(angle, x, y, z); }
+// glRotatef() converts the angle in DOUBLE precision (angle * 32768 / 360.0,
+// a double literal: float->double, double multiply and divide, double->int),
+// converts the axis with three float multiplies, normalizes it with the
+// hardware divider and square root, and builds the general axis-angle matrix
+// with a dozen fixed-point multiplies. Every rotation the game issues -- each
+// model part of each mob, every frame -- is about a unit axis, for which that
+// matrix is exactly glRotateXi()/Yi()/Zi()'s (same libnds sinLerp()/cosLerp(),
+// same element order). A zero angle is the identity and is skipped.
+void renderRotate(float angle, float x, float y, float z)
+{
+	if (angle == 0.0f)
+		return;
+	const int a = static_cast<int>(angle * (static_cast<float>(DEGREES_IN_CIRCLE) / 360.0f));
+	if (y == 0.0f && z == 0.0f && (x == 1.0f || x == -1.0f))
+	{
+		glRotateXi(x > 0.0f ? a : -a);
+		return;
+	}
+	if (x == 0.0f && z == 0.0f && (y == 1.0f || y == -1.0f))
+	{
+		glRotateYi(y > 0.0f ? a : -a);
+		return;
+	}
+	if (x == 0.0f && y == 0.0f && (z == 1.0f || z == -1.0f))
+	{
+		glRotateZi(z > 0.0f ? a : -a);
+		return;
+	}
+	glRotatef32i(a, floattof32(x), floattof32(y), floattof32(z));
+}
 void renderScale(float x, float y, float z) { glScalef(x, y, z); }
 void renderScaleDouble(double x, double y, double z)
 {

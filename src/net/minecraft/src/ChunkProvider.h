@@ -51,6 +51,19 @@ public:
 	void serviceAsyncChunkStreaming();
 #endif
 	bool canChunkExist(int_t i, int_t j) const;
+#if PLATFORM_DSI
+	// Direction of travel (-1/0/1 per axis, at most one non-zero) for the
+	// look-ahead row: the chunks one step past the load window straight
+	// ahead may be generated before the window reaches them (see
+	// canChunkExist() and EntityRenderer's prefetchNearbyChunks()). 0, 0
+	// turns it off.
+	void setDsiLookahead(int_t forwardX, int_t forwardZ)
+	{
+		dsiLookaheadX = forwardX;
+		dsiLookaheadZ = forwardZ;
+	}
+	bool isDsiLookaheadChunk(int_t i, int_t j) const;
+#endif
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
 	bool isChunkGenerationPending(int_t i, int_t j) const;
 	// Per-frame slice of the incremental generator, on top of the per-tick one
@@ -232,6 +245,10 @@ private:
 	int_t                                 curChunkX;
 	int_t                                 curChunkZ;
 	int_t                                 chunkLoadRadius;
+#if PLATFORM_DSI
+	int_t dsiLookaheadX = 0;
+	int_t dsiLookaheadZ = 0;
+#endif
 	int_t                                 chunkUnloadRadius;
 	std::uint32_t                         chunkTopologyVersion;
 };

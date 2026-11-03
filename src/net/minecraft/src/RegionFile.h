@@ -22,6 +22,12 @@
 class RegionFile
 {
 public:
+#if PLATFORM_DSI
+    // Writes the pending offset table now (flushHeaderLocked()), if any save
+    // changed it since the last write. RegionFileCache::flushPendingHeaders()
+    // calls this while a menu is open, where the SD write cannot stall play.
+    void flushPendingHeader();
+#endif
     enum class ReadStatus
     {
         Missing,
@@ -140,7 +146,8 @@ private:
     // chunk, so a stale on-disk table after a power loss costs nothing.
     bool timestampsDirty = false;
     // DSi: setOffset() updates offsets[] only; the 4 KiB offset table goes to
-    // disk in one write every kDsiHeaderFlushEvery chunk saves and in close()
+    // disk in one write every kDsiHeaderFlushEvery chunk saves, when a menu opens
+    // (flushPendingHeader()) and in close()
     // (flushHeaderLocked()). Sectors a rewritten chunk gave up stay reserved
     // in pendingFreeSectors (sector, owner) until that flush, so the on-disk
     // header always points at intact data: a power loss before the flush

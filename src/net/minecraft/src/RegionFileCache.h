@@ -27,6 +27,11 @@ public:
     static std::shared_ptr<RegionFile> acquireRegionFile(const std::string &worldDir, int_t chunkX, int_t chunkZ,
                                                         Format format = Format::McRegion, bool readOnly = false);
     static void clearCache();
+#if PLATFORM_DSI
+    // Writes every open region's pending offset table (RegionFile::
+    // flushPendingHeader()); called when a menu opens over the world.
+    static void flushPendingHeaders();
+#endif
     static std::size_t openCount() { return cache.size(); }
     static int_t getSizeDelta(const std::string &worldDir, int_t chunkX, int_t chunkZ);
     static std::istream* getChunkInputStream(const std::string &worldDir, int_t chunkX, int_t chunkZ);

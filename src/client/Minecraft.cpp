@@ -16,6 +16,7 @@
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/system/DsiHeapProfile.h"
 #include "dsi/system/DsiSampleProfiler.h"
+#include "net/minecraft/src/RegionFileCache.h"
 #include "dsi/render/DsiGreedyMesh.h"
 #include "dsi/render/DsiWaterMerge.h"
 #include "net/minecraft/src/ConnectedTextures.h"
@@ -1331,6 +1332,12 @@ void Minecraft::displayGuiScreen(GuiScreen *guiscreen)
                     static_cast<unsigned long>(us / 1000u));
         }
     } dsiScreenSwitchTimer{this};
+    // A menu opening over the world (pause, inventory, a chest, ...): the
+    // game is still under it, so this is where the region offset tables that
+    // chunk saves left pending go to the SD card (RegionFile.cpp,
+    // kDsiHeaderFlushEvery) instead of in the middle of a walk.
+    if (guiscreen != nullptr && theWorld != nullptr)
+        RegionFileCache::flushPendingHeaders();
 #endif
     if (currentScreen != nullptr)
         currentScreen->onGuiClosed();

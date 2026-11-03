@@ -194,8 +194,11 @@
 // reaching. Halved for both, the same ratio -- and the same "derived from
 // PS2's own ratio against its radii, not a frame-time measurement" caveat --
 // as the AI radii immediately above, not a fresh rationale per value.
+// Raised from 10 to 16 on request: mobs popped in only a few blocks away
+// while exploring. 16 is the fog-matched terrain distance itself, so nothing
+// is drawn beyond what the terrain shows.
 #undef  PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS
-#define PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS     10.0f
+#define PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS     16.0f
 #undef  PLATFORM_ENTITY_PUSH_COLLISION_RADIUS_BLOCKS
 #define PLATFORM_ENTITY_PUSH_COLLISION_RADIUS_BLOCKS 12.0f
 
@@ -1587,6 +1590,25 @@
 // 0 turns the settling off.
 #define DSI_SOFT_REBUILD_SETTLE_US                250000
 #define DSI_SOFT_REBUILD_MAX_WAIT_US              1000000
+
+// Mob spawning (SpawnerAnimals.cpp). DSi inherited PS2's cap of 4 live mobs,
+// and vanilla's per-type caps (scaled by the 17x17 chunks it spawns in) round
+// down to 0 animals and 2 monsters over DSi's 3x3, while the 24-block minimum
+// distance left almost nowhere to spawn: exploring found few animals, nearly
+// all of them from chunk generation. Each type gets its own cap here, every
+// chunk of the 3x3 can spawn, at least DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE
+// blocks from the player (the fog distance, so mobs do not appear in plain
+// view), and a generated chunk gets an animal group with
+// DSI_WORLDGEN_ANIMAL_CHANCE instead of vanilla's 10%.
+#undef  PLATFORM_MAX_LIVE_MOBS
+#define PLATFORM_MAX_LIVE_MOBS                    16
+#undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
+#define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         14
+#define DSI_SPAWN_CAP_CREATURE                    10
+#define DSI_SPAWN_CAP_MONSTER                     6
+#define DSI_SPAWN_CAP_WATER                       2
+#define DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE         16.0
+#define DSI_WORLDGEN_ANIMAL_CHANCE                0.3f
 
 // Container-screen backgrounds (inventory, crafting, furnace, chest, ...) are
 // halved to 128x128 (RenderEngine.cpp, dsiIsDownscalableGuiBackground) because

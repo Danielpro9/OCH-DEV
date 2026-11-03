@@ -54,8 +54,8 @@ static const size_t MAX_OPEN_REGIONS = 4;
 #  elif PLATFORM_DSI
 // Each open region keeps its header tables and sector maps (~20-30 KB); the
 // loaded area is at most a few chunks across, so it never spans more than
-// four regions at once.
-static const size_t MAX_OPEN_REGIONS = 6;
+// four regions at once (a region corner). Was 6.
+static const size_t MAX_OPEN_REGIONS = 4;
 #  else
 static const size_t MAX_OPEN_REGIONS = 16;
 #  endif
@@ -162,6 +162,21 @@ std::shared_ptr<RegionFile> RegionFileCache::acquireRegionFile(const std::string
 #endif
     return rf;
 }
+
+#if PLATFORM_DSI
+void RegionFileCache::flushPendingHeaders()
+{
+    std::vector<std::shared_ptr<RegionFile>> regions;
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        for (auto &entry : cache)
+            if (entry.second)
+                regions.push_back(entry.second);
+    }
+    for (const std::shared_ptr<RegionFile> &region : regions)
+        region->flushPendingHeader();
+}
+#endif
 
 void RegionFileCache::clearCache()
 {

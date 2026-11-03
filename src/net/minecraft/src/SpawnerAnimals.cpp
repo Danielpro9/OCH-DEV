@@ -249,15 +249,32 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
     for (const EnumCreatureType *creatureTypePtr : creatureTypes)
     {
         const EnumCreatureType &creatureType = *creatureTypePtr;
+        int_t typeCap = creatureType.getMaxNumberOfCreature() * static_cast<int_t>(eligibleChunksForSpawning.size()) / 256;
+#if PLATFORM_DSI
+        // Vanilla's cap scales with the 17x17 chunks it spawns in; DSi spawns
+        // in 3x3, which rounds the creature cap down to 0 and the monster cap
+        // to 2. Give each type its own floor instead (DsiWorldTuning.h).
+        {
+            const int_t dsiFloor = &creatureType == &EnumCreatureType::creature ? DSI_SPAWN_CAP_CREATURE
+                                 : &creatureType == &EnumCreatureType::monster  ? DSI_SPAWN_CAP_MONSTER
+                                                                                 : DSI_SPAWN_CAP_WATER;
+            if (typeCap < dsiFloor)
+                typeCap = dsiFloor;
+        }
+#endif
         if ((!creatureType.getPeacefulCreature() || spawnPeaceful) &&
             (creatureType.getPeacefulCreature() || spawnHostiles) &&
-            world->countEntities(creatureType.getCreatureTag()) <=
-                creatureType.getMaxNumberOfCreature() * static_cast<int_t>(eligibleChunksForSpawning.size()) / 256)
+            world->countEntities(creatureType.getCreatureTag()) < typeCap + 1)
         {
             for (const ChunkCoordIntPair &chunkPos : eligibleChunks)
             {
+#if !PLATFORM_DSI
+                // DSi spawns in every chunk of its 3x3: the "interior" of a
+                // radius of 1 is the player's own chunk alone, where the
+                // minimum distance below can hardly ever be met.
                 if (!interiorChunksForSpawning.contains(chunkPos))
                     continue;
+#endif
 
                 const ChunkPosition spawnPos = getRandomSpawningPointInChunk(world, chunkPos.chunkXPos, chunkPos.chunkZPos);
                 const int_t baseX = spawnPos.x;
@@ -306,8 +323,13 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                         const float spawnX = static_cast<float>(x) + 0.5f;
                         const float spawnY = static_cast<float>(y);
                         const float spawnZ = static_cast<float>(z) + 0.5f;
+#if PLATFORM_DSI
+                        if (world->getClosestPlayer(spawnX, spawnY, spawnZ, DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE) != nullptr)
+                            continue;
+#else
                         if (world->getClosestPlayer(spawnX, spawnY, spawnZ, 24.0) != nullptr)
                             continue;
+#endif
 
                         const float dx = spawnX - static_cast<float>(spawnPoint.x);
                         const float dy = spawnY - static_cast<float>(spawnPoint.y);
@@ -383,7 +405,14 @@ void SpawnerAnimals::performWorldGenSpawning(World *world, BiomeGenBase *biome,
     if (spawnList == nullptr || spawnList->empty())
         return;
 
+#if PLATFORM_DSI
+    // More animal groups per generated chunk (DSI_WORLDGEN_ANIMAL_CHANCE): the
+    // world is explored a few chunks at a time here, and at vanilla's 10% a
+    // walk could pass a dozen chunks without a single herd.
+    while (random.nextFloat() < DSI_WORLDGEN_ANIMAL_CHANCE)
+#else
     while (random.nextFloat() < biome->getSpawningChance())
+#endif
     {
         if (PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX > 0 &&
             world->countEntities(EnumCreatureTypeTag::creature_tag) >= PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX)
