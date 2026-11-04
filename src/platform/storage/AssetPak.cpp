@@ -18,6 +18,8 @@ namespace
 const char kScheme[] = "pak://";
 const std::size_t kSchemeLength = sizeof(kScheme) - 1;
 const char kArchiveName[] = "assets.pak";
+// Also accepted: the name people reach for when the extension is said aloud.
+const char kAlternateArchiveName[] = "assets.pack";
 
 PakArchive &archive()
 {
@@ -172,8 +174,20 @@ bool mountFrom(const std::string &baseDir)
     // A bare device prefix ("host:", "mass:") takes the name directly.
     if (path.back() != '/' && path.back() != '\\' && path.back() != ':')
         path.push_back('/');
-    path += kArchiveName;
-    return mountFile(path);
+    // Both names are tried, once per root: the extra attempt must not repeat on
+    // every lookup (this runs for every asset), so a root refused in full is
+    // remembered, and a pak already open answers by its own path.
+    static std::string s_refusedRoot;
+    const std::string primary = path + kArchiveName;
+    const std::string alternate = path + kAlternateArchiveName;
+    if (archive().isOpen())
+        return archive().path() == primary || archive().path() == alternate;
+    if (s_refusedRoot == path)
+        return false;
+    if (mountFile(primary) || mountFile(alternate))
+        return true;
+    s_refusedRoot = path;
+    return false;
 }
 
 bool mountFile(const std::string &path)

@@ -44,6 +44,13 @@ private:
 #endif
 	void loadResource(const std::string &file, const std::string &s);
 	bool loadPakResources(const std::string &directoryKey, const std::string &s);
+#if PLATFORM_DSI
+	// DSi: the converted .wav files of resources_dsi/ (assets.pak or SD card)
+	// are registered as the sounds themselves, for every sound that has no
+	// .ogg in resources/ -- so resources_dsi/ alone is enough.
+	void loadDsiConvertedResources();
+	void loadDsiConvertedDir(const std::string &dir, const std::string &s, bool fromPak);
+#endif
 
 	Minecraft *mc;
 	std::atomic_bool closing;

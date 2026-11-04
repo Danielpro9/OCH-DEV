@@ -14,9 +14,11 @@
 // 4-byte header (initial sample, step index) followed by 4-bit samples.
 //
 // Where they live (dsiSoundCachePath()): sd:/OptiCraft/data/resources_dsi/,
-// mirroring the layout under resources/ -- e.g. resources/newsound/step/
-// grass1.ogg -> resources_dsi/newsound/step/grass1.wav. A .wav next to the
-// .ogg in resources/ (the hand-converted set) is used too.
+// or resources_dsi/ inside sd:/OptiCraft/assets.pak, mirroring the layout under
+// resources/ -- e.g. resources/newsound/step/grass1.ogg -> resources_dsi/
+// newsound/step/grass1.wav. A .wav next to the .ogg in resources/ (the
+// hand-converted set) is used too. resources_dsi/ alone is enough: its .wav
+// files are registered as the sounds themselves (ThreadDownloadResources).
 
 #include <cstdint>
 #include <cstdio>
@@ -35,9 +37,18 @@ constexpr int DSI_SOUND_RATE_MUSIC = 16000;
 // entry). Empty if the URL has no "resources/" component.
 std::string dsiSoundCachePath(const std::string &soundUrl);
 
-// The converted file to play for soundUrl: the cache file if present, else a
-// .wav next to a loose .ogg, else empty.
+// The converted file to play for soundUrl, else empty. For a .ogg url: the
+// resources_dsi/ copy in the mounted assets.pak, else the one on the SD card,
+// else a .wav next to a loose .ogg. A .wav url (a sound registered straight
+// from resources_dsi/, with no .ogg anywhere) is its own converted file.
 std::string dsiFindConvertedSound(const std::string &soundUrl);
+
+// A sound file for reading: a loose file, or one entry of the mounted
+// assets.pak ("pak://" path) read in place from the archive. The handle is
+// positioned at the start of the file; *base is where it starts in that
+// handle and *size its length. nullptr if it cannot be opened.
+std::FILE *dsiOpenAudioFile(const std::string &path, long *base, long *size);
+bool dsiAudioFileExists(const std::string &path);
 
 // A converted file ready for the hardware.
 struct DsiSoundData

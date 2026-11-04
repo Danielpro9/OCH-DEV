@@ -51,10 +51,31 @@ bool endsWithOgg(const std::string &s)
 	return ext == ".ogg";
 }
 
+bool endsWithWav(const std::string &s)
+{
+	if (s.size() < 4)
+		return false;
+	std::string ext = s.substr(s.size() - 4);
+	for (char &c : ext)
+		c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+	return ext == ".wav";
+}
+
 bool fileExists(const std::string &path)
 {
 	struct stat st;
 	return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+// "newsound/step/grass1" for "<anything>resources/newsound/step/grass1.ogg"
+// (loose path or pak:// entry): the part both the .ogg and its converted .wav
+// are keyed by. Empty when the url has no "resources/" component.
+std::string soundRelStem(const std::string &soundUrl)
+{
+	const std::size_t at = soundUrl.rfind("resources/");
+	if (at == std::string::npos || !endsWithOgg(soundUrl))
+		return std::string();
+	return soundUrl.substr(at + 10, soundUrl.size() - (at + 10) - 4);
 }
 
 void makeParentDirs(const std::string &path)
@@ -191,19 +212,82 @@ int decodeNibble(int code, int &predictor, int &index)
 
 std::string dsiSoundCachePath(const std::string &soundUrl)
 {
-	const std::size_t at = soundUrl.rfind("resources/");
-	if (at == std::string::npos || !endsWithOgg(soundUrl))
+	const std::string stem = soundRelStem(soundUrl);
+	if (stem.empty())
 		return std::string();
-	std::string rel = soundUrl.substr(at + 10);
-	rel.replace(rel.size() - 4, 4, ".wav");
-	return resourcesRoot() + "/" + rel;
+	return resourcesRoot() + "/" + stem + ".wav";
+}
+
+bool dsiAudioFileExists(const std::string &path)
+{
+#ifndef DSI_SOUND_STANDALONE_TEST
+	if (AssetPak::isPakPath(path))
+		return AssetPak::exists(AssetPak::keyOf(path));
+#endif
+	return fileExists(path);
+}
+
+std::FILE *dsiOpenAudioFile(const std::string &path, long *base, long *size)
+{
+	std::FILE *f = nullptr;
+	long entryBase = 0, entrySize = 0;
+#ifndef DSI_SOUND_STANDALONE_TEST
+	if (AssetPak::isPakPath(path))
+	{
+		std::uint32_t offset = 0, length = 0;
+		if (!AssetPak::locate(AssetPak::keyOf(path), &offset, &length))
+			return nullptr;
+		f = std::fopen(AssetPak::archivePath().c_str(), "rb");
+		entryBase = static_cast<long>(offset);
+		entrySize = static_cast<long>(length);
+	}
+	else
+#endif
+	{
+		f = std::fopen(path.c_str(), "rb");
+		if (f != nullptr)
+		{
+			std::fseek(f, 0, SEEK_END);
+			entrySize = std::ftell(f);
+		}
+	}
+	if (f == nullptr)
+		return nullptr;
+	if (std::fseek(f, entryBase, SEEK_SET) != 0)
+	{
+		std::fclose(f);
+		return nullptr;
+	}
+	if (base != nullptr)
+		*base = entryBase;
+	if (size != nullptr)
+		*size = entrySize;
+	return f;
 }
 
 std::string dsiFindConvertedSound(const std::string &soundUrl)
 {
-	const std::string cached = dsiSoundCachePath(soundUrl);
-	if (!cached.empty() && fileExists(cached))
-		return cached;
+	// A sound registered straight from resources_dsi/ -- no .ogg anywhere --
+	// is its own converted file.
+	if (endsWithWav(soundUrl))
+		return dsiAudioFileExists(soundUrl) ? soundUrl : std::string();
+
+	const std::string stem = soundRelStem(soundUrl);
+	if (!stem.empty())
+	{
+#ifndef DSI_SOUND_STANDALONE_TEST
+		// resources_dsi/ inside the mounted assets.pak.
+		if (AssetPak::mounted())
+		{
+			const std::string key = "resources_dsi/" + stem + ".wav";
+			if (AssetPak::exists(key))
+				return AssetPak::makePath(key);
+		}
+#endif
+		const std::string cached = resourcesRoot() + "/" + stem + ".wav";
+		if (fileExists(cached))
+			return cached;
+	}
 #ifndef DSI_SOUND_STANDALONE_TEST
 	if (!AssetPak::isPakPath(soundUrl) && endsWithOgg(soundUrl))
 #else
@@ -242,13 +326,11 @@ int dsiDecodeAdpcmBlock(DsiAdpcmDecoder &state, const std::uint8_t *block, int b
 
 bool dsiLoadSoundFile(const std::string &path, DsiSoundData &out)
 {
-	std::FILE *f = std::fopen(path.c_str(), "rb");
+	long base = 0, size = 0;
+	std::FILE *f = dsiOpenAudioFile(path, &base, &size);
 	if (f == nullptr)
 		return false;
 	std::vector<std::uint8_t> file;
-	std::fseek(f, 0, SEEK_END);
-	const long size = std::ftell(f);
-	std::fseek(f, 0, SEEK_SET);
 	if (size > 12 && size < 8 * 1024 * 1024)
 	{
 		file.resize(static_cast<std::size_t>(size));

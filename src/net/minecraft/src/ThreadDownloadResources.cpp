@@ -5,6 +5,7 @@
 #include "GameResources.h"
 #include "platform/PlatformConfig.h"
 #include "platform/Storage.h"
+#include "platform/Resources.h"
 #include "platform/storage/AssetPak.h"
 
 #include <algorithm>
@@ -72,6 +73,9 @@ void ThreadDownloadResources::run()
 {
 #if PLATFORM_LOCAL_RESOURCES_ONLY
 	loadResource(resourcesFolder, "");
+#if PLATFORM_DSI
+	loadDsiConvertedResources();
+#endif
 #else
 	try
 	{
@@ -109,7 +113,70 @@ void ThreadDownloadResources::run()
 void ThreadDownloadResources::reloadResources()
 {
 	loadResource(resourcesFolder, "");
+#if PLATFORM_DSI
+	loadDsiConvertedResources();
+#endif
 }
+
+#if PLATFORM_DSI
+// resources_dsi/<rel>.wav, where resources/<rel>.ogg is not there: the .wav is
+// the sound. Where the .ogg exists it was registered by loadResource() and its
+// converted copy is found at play time (dsiFindConvertedSound()), so a .wav
+// here would only add a second variant of the same sound.
+void ThreadDownloadResources::loadDsiConvertedResources()
+{
+	const std::string looseDir = PlatformStorage::join(PlatformResources::baseDir(), "data/resources_dsi");
+	if (AssetPak::mounted() && AssetPak::isDirectory("resources_dsi"))
+		loadDsiConvertedDir("resources_dsi", "", true);
+	if (PlatformStorage::pathIsDirectory(looseDir))
+		loadDsiConvertedDir(looseDir, "", false);
+}
+
+void ThreadDownloadResources::loadDsiConvertedDir(const std::string &dir, const std::string &s, bool fromPak)
+{
+	std::vector<std::string> names;
+	if (fromPak ? !AssetPak::listChildren(dir, names) : !PlatformStorage::listPathEntries(dir, names))
+		return;
+	std::sort(names.begin(), names.end());
+	for (const std::string &name : names)
+	{
+		if (closing)
+			return;
+		const std::string path = fromPak ? dir + "/" + name : PlatformStorage::join(dir, name);
+		if (fromPak ? AssetPak::isDirectory(path) : PlatformStorage::pathIsDirectory(path))
+		{
+			loadDsiConvertedDir(path, s + name + "/", fromPak);
+			continue;
+		}
+		if (name.size() < 5 || name.compare(name.size() - 4, 4, ".wav") != 0)
+			continue;
+
+		// The matching .ogg in resources/ (pak or SD), by the same relative key.
+		// loadResource() scanned the pak's resources/ when it has one, the SD
+		// card's otherwise; the check follows the same choice.
+		const std::string oggRel = s + name.substr(0, name.size() - 4) + ".ogg";
+		const bool pakHasResources = AssetPak::mounted() && AssetPak::isDirectory("resources");
+		if (pakHasResources ? AssetPak::exists("resources/" + oggRel)
+		                    : PlatformStorage::exists(PlatformStorage::join(resourcesFolder, oggRel)))
+			continue;
+		// Both copies of resources_dsi/ (pak and SD card): the pak's wins.
+		if (!fromPak && AssetPak::mounted() && AssetPak::exists("resources_dsi/" + s + name))
+			continue;
+		const std::string url = fromPak ? AssetPak::makePath(path) : path;
+		try
+		{
+			mc->installResource(s + name, url);
+#if PLATFORM_LOCAL_RESOURCES_ONLY
+			++s_localResourceCount;
+#endif
+		}
+		catch (...)
+		{
+			MC_LOG_WARN("resources", "Failed to add %s%s\n", s.c_str(), name.c_str());
+		}
+	}
+}
+#endif
 
 // Same walk as the directory version below, over the mounted assets.pak: the
 // audio tree is registered from the pak's "resources/" entries and each file

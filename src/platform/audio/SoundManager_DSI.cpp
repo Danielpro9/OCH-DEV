@@ -321,11 +321,12 @@ bool startStream(const std::string &url, float volume, StreamKind kind)
 		queueConversion(url, DSI_SOUND_RATE_MUSIC);
 		return false;
 	}
-	std::FILE *f = std::fopen(path.c_str(), "rb");
+	long fileBase = 0, fileSize = 0;
+	std::FILE *f = dsiOpenAudioFile(path, &fileBase, &fileSize);
 	if (f == nullptr)
 		return false;
 	std::uint8_t header[512];
-	const std::size_t got = std::fread(header, 1, sizeof(header), f);
+	const std::size_t got = std::fread(header, 1, fileSize < static_cast<long>(sizeof(header)) ? static_cast<std::size_t>(fileSize) : sizeof(header), f);
 	int blockAlign = 0, rate = 0, format = 0, channels = 0;
 	long dataStart = -1, dataEnd = -1;
 	for (std::size_t pos = 12; pos + 8 <= got;)
@@ -353,11 +354,14 @@ bool startStream(const std::string &url, float volume, StreamKind kind)
 		MC_LOG_WARN("audio", "unsupported stream file %s\n", path.c_str());
 		return false;
 	}
-	std::fseek(f, dataStart, SEEK_SET);
+	// dataStart/dataEnd are relative to the file; a pak entry starts at fileBase.
+	if (dataEnd > fileSize)
+		dataEnd = fileSize;
+	std::fseek(f, fileBase + dataStart, SEEK_SET);
 	s_stream = Stream();
 	s_stream.kind = kind;
 	s_stream.file = f;
-	s_stream.dataEnd = dataEnd;
+	s_stream.dataEnd = fileBase + dataEnd;
 	s_stream.rate = rate;
 	s_stream.volume = volume;
 	s_stream.ring.assign(kRingSamples, 0);
@@ -496,21 +500,33 @@ void SoundManager::closeMinecraft()
 // Only the .ogg originals are registered: hand-converted .wav files sitting
 // next to them in resources/ are found through dsiFindConvertedSound() and
 // must not become extra variants of the same sound.
+// A .wav is accepted only from resources_dsi/ (SD card or assets.pak), where it
+// IS the sound: ThreadDownloadResources registers those only for sounds that
+// have no .ogg in resources/.
+namespace
+{
+bool registrable(const std::string &file)
+{
+	return audioPathHasExtension(file, ".ogg") ||
+		(audioPathHasExtension(file, ".wav") && file.find("resources_dsi/") != std::string::npos);
+}
+}
+
 void SoundManager::addSound(const jstring &s, const std::string &file)
 {
-	if (audioPathHasExtension(file, ".ogg"))
+	if (registrable(file))
 		soundPoolSounds.addSound(s, file);
 }
 
 void SoundManager::addStreaming(const jstring &s, const std::string &file)
 {
-	if (audioPathHasExtension(file, ".ogg"))
+	if (registrable(file))
 		soundPoolStreaming.addSound(s, file);
 }
 
 void SoundManager::addMusic(const jstring &s, const std::string &file)
 {
-	if (audioPathHasExtension(file, ".ogg"))
+	if (registrable(file))
 		soundPoolMusic.addSound(s, file);
 }
 
