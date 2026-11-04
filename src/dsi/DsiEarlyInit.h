@@ -316,27 +316,6 @@ void dsiNoteVBlank();
 // radians, without libgcc float calls (RenderAPI_DSI.cpp); ModelRenderer.
 void dsiRenderModelPartTransform(float pointX, float pointY, float pointZ, float scale,
 	float angleX, float angleY, float angleZ);
-// Caps one chunk-mesh build step's elapsed-time ceiling at limitUs (clamped
-// to PLATFORM_CHUNK_BUILD_STEP_US; <= 0 restores it). RenderGlobal's mesh
-// budget sets it to what is left of its budget before each step, so the last
-// step of a frame cannot run a whole step past the budget.
-void dsiSetBuildStepLimitUs(long limitUs);
-
-// Frame deadline with 60 FPS unlocked (DsiVBlankSlack.cpp). The terrain work
-// that can wait -- a generation step, chunk-mesh building -- is shortened or
-// put off to the next frame when doing it now would make this frame miss its
-// vblank, and runs at its normal size when the frame misses anyway.
-// Stages, in frame order: tick-side generation, frame-side generation, mesh.
-enum DsiDeadlineStage { DSI_DEADLINE_TICK_GEN = 0, DSI_DEADLINE_FRAME_GEN = 1, DSI_DEADLINE_BUILD = 2 };
-// The mesh budget for this frame: defaultUs, or less to keep the vblank.
-long long dsiFrameBuildBudgetUs(long long defaultUs);
-// Whether a generation step may run now (it is put off at most a few times).
-bool dsiGenerationStepFits(int stage);
-// Marks where a stage ended this frame and how long it ran (usedUs).
-void dsiNoteDeadlineStage(int stage, long usedUs);
-// The game loop's swap says whether its frames are world frames.
-void dsiSetFrameDeadlineInWorld(bool inWorld);
-
 bool dsiGetFrameUnlock60();
 void dsiSetFrameUnlock60(bool unlocked);
 

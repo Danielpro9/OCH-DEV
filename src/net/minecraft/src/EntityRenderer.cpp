@@ -56,9 +56,6 @@
 #include "java/Math.h"
 #include "MathHelper.h"
 #include "platform/PlatformCompat.h"
-#if PLATFORM_DSI
-#include "dsi/DsiEarlyInit.h"
-#endif
 #include "platform/Profiler.h"
 #include "platform/ExtendedProfiler.h"
 #include "Profiler.h"
@@ -1789,24 +1786,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_PROFILE_RENDER_PHASES
             const std::uint32_t cycBuild = platformProfileRenderPhaseBegin();
 #endif
-#if PLATFORM_DSI
-            {
-                // 60 FPS unlocked: cut to what the frame deadline leaves
-                // (dsiFrameBuildBudgetUs(), DsiVBlankSlack.cpp); otherwise
-                // exactly the normal call.
-                const long long normalUs = (long long)PLATFORM_CHUNK_BUILD_BUDGET_MS * 1000LL;
-                const long long buildUs = dsiFrameBuildBudgetUs(normalUs);
-                const std::uint64_t buildT0 = PlatformCompat::getMonotonicMicros();
-                if (buildUs >= normalUs)
-                    mc->renderGlobal->updateRenderers(entityliving, false);
-                else if (buildUs > 0)
-                    mc->renderGlobal->dsiUpdateRenderersByDeadline(entityliving, buildUs);
-                dsiNoteDeadlineStage(DSI_DEADLINE_BUILD,
-                    (long)(PlatformCompat::getMonotonicMicros() - buildT0));
-            }
-#else
             mc->renderGlobal->updateRenderers(entityliving, false);
-#endif
 #if PLATFORM_PROFILE_RENDER_PHASES
             platformProfileRenderPhaseEnd(cycBuild, PlatformRenderPhase::Build);
 #endif

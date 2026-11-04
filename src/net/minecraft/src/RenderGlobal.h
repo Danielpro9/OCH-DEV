@@ -92,10 +92,6 @@ public:
 	// time the CPU would otherwise idle in swiWaitForVBlank(). Returns
 	// updateRenderers()'s own result (true once nothing is queued).
 	bool dsiUpdateRenderersWithin(EntityLiving *entityliving, long long budgetUs);
-	// The in-frame build under the 60 FPS frame deadline: as
-	// dsiUpdateRenderersWithin(), and each build step's own clock is also cut
-	// at what is left of budgetUs (dsiSetBuildStepLimitUs()).
-	bool dsiUpdateRenderersByDeadline(EntityLiving *entityliving, long long budgetUs);
 #endif
 	void drawBlockBreaking(EntityPlayer *entityplayer, MovingObjectPosition *movingobjectposition, int_t i, ItemStack *itemstack, float f);
 	void drawSelectionBox(EntityPlayer *entityplayer, MovingObjectPosition *movingobjectposition, int_t i, ItemStack *itemstack, float f);

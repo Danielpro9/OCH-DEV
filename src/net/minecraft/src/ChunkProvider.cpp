@@ -939,17 +939,14 @@ void ChunkProvider::serviceFrameGeneration()
 		return;
 	bool publishedChunk = false;
 #if PLATFORM_DSI
-	if (!dsiGenerationGateOpen() || !dsiGenerationStepFits(DSI_DEADLINE_FRAME_GEN))
+	if (!dsiGenerationGateOpen())
 		return;
 	const unsigned long long frameGenStartUs = PlatformCompat::getMonotonicMicros();
 #endif
-	const bool frameGenWorked = drainPendingGeneration(PLATFORM_GENERATION_STEPS_PER_FRAME,
+	drainPendingGeneration(PLATFORM_GENERATION_STEPS_PER_FRAME,
 		static_cast<long_t>(PLATFORM_GENERATION_FRAME_BUDGET_US) * 1000LL, publishedChunk);
-	(void)frameGenWorked;
 #if PLATFORM_DSI
 	dsiGenerationGateClose(frameGenStartUs);
-	dsiNoteDeadlineStage(DSI_DEADLINE_FRAME_GEN, frameGenWorked
-		? (long)(PlatformCompat::getMonotonicMicros() - frameGenStartUs) : 0L);
 #endif
 }
 
@@ -2144,17 +2141,12 @@ bool ChunkProvider::unload100OldestChunks()
 	// gate (see that static's own comment, just above its definition) so the
 	// two independent per-frame/per-tick call sites for this same atomic step
 	// cannot both land in one visible frame.
-	const bool allowGenerationDrainThisTick = dsiGenerationGateOpen() &&
-		dsiGenerationStepFits(DSI_DEADLINE_TICK_GEN);
+	const bool allowGenerationDrainThisTick = dsiGenerationGateOpen();
 	const unsigned long long tickGenStartUs = PlatformCompat::getMonotonicMicros();
 	const bool incrementalGenerationWorked = allowGenerationDrainThisTick &&
 		drainPendingGeneration(PLATFORM_GENERATION_STEPS_PER_TICK, incrementalPublishedChunk);
 	if (allowGenerationDrainThisTick)
-	{
 		dsiGenerationGateClose(tickGenStartUs);
-		dsiNoteDeadlineStage(DSI_DEADLINE_TICK_GEN, incrementalGenerationWorked
-			? (long)(PlatformCompat::getMonotonicMicros() - tickGenStartUs) : 0L);
-	}
 #else
 	const bool incrementalGenerationWorked =
 		drainPendingGeneration(PLATFORM_GENERATION_STEPS_PER_TICK, incrementalPublishedChunk);
