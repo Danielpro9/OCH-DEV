@@ -14,6 +14,14 @@ inline bool dsiNearlyZero(float v)
 	return (bits & 0x7FFFFFFFu) < 0x3A800000u; // 2^-10
 }
 
+// v == 0.0f (either sign) from the bit pattern.
+inline bool dsiIsZero(float v)
+{
+	std::uint32_t bits;
+	std::memcpy(&bits, &v, sizeof(bits));
+	return (bits << 1) == 0u;
+}
+
 inline bool dsiNearlyZero(double v)
 {
 	std::uint64_t bits;

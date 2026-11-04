@@ -4970,7 +4970,59 @@ void renderPushMatrix() { glPushMatrix(); }
 // shared engine, which always pairs one renderPushMatrix() with one
 // renderPopMatrix().
 void renderPopMatrix() { glPopMatrix(1); }
-void renderTranslate(float x, float y, float z) { glTranslatef(x, y, z); }
+// float -> 20.12 fixed point (floattof32(): (int)(v * 4096)) from the bit
+// pattern: the scale by 4096 is a power of two, so the product is exact and
+// truncating the shifted mantissa is the same value the soft-float multiply
+// and float->int conversion produced (two libgcc calls, ~80 instructions, per
+// component of every translate and scale). Clamped where (int) would overflow.
+namespace
+{
+inline std::int32_t dsiFloatBitsToFixed(std::uint32_t bits, int extraShift)
+{
+	const int exponent = static_cast<int>((bits >> 23) & 0xFFu);
+	if (exponent == 0)
+		return 0; // zero, or a denormal far below 1/4096
+	const std::uint32_t mantissa = (bits & 0x7FFFFFu) | 0x800000u;
+	const int shift = exponent - 127 - 23 + extraShift;
+	std::int32_t magnitude;
+	if (shift >= 0)
+		magnitude = shift > 7 ? 0x7FFFFFFF : static_cast<std::int32_t>(mantissa << shift);
+	else
+		magnitude = shift <= -24 ? 0 : static_cast<std::int32_t>(mantissa >> -shift);
+	return (bits >> 31) ? -magnitude : magnitude;
+}
+inline std::int32_t dsiFloatToF32(float v)
+{
+	return dsiFloatBitsToFixed(dsiFloatBits(v), 12);
+}
+// (int)(v * k) for a constant k given as k * 2^16 (up to 2^24): the mantissa
+// times k in one 32x32->64 multiply (UMULL; this file builds in ARM mode).
+// Within one unit of the float expression's truncation.
+inline std::int32_t dsiFloatTimesQ16(float v, std::uint32_t kQ16)
+{
+	const std::uint32_t bits = dsiFloatBits(v);
+	const int exponent = static_cast<int>((bits >> 23) & 0xFFu);
+	if (exponent == 0)
+		return 0;
+	const std::uint64_t product = static_cast<std::uint64_t>((bits & 0x7FFFFFu) | 0x800000u) * kQ16;
+	const int shift = exponent - 127 - 23 - 16;
+	std::int32_t magnitude;
+	if (shift >= 0)
+		magnitude = shift > 15 ? 0x7FFFFFFF : static_cast<std::int32_t>(product << shift);
+	else
+		magnitude = shift <= -63 ? 0 : static_cast<std::int32_t>(product >> -shift);
+	return (bits >> 31) ? -magnitude : magnitude;
+}
+// Degrees -> the 32768-per-turn angle glRotate*i() takes: 32768 / 360 in Q16.
+constexpr std::uint32_t kDsiDegreesToAngleQ16 = 5965232u;
+// Radians -> the same: 32768 / (2 pi) in Q16.
+constexpr std::uint32_t kDsiRadiansToAngleQ16 = 341782638u;
+}
+
+void renderTranslate(float x, float y, float z)
+{
+	glTranslatef32(dsiFloatToF32(x), dsiFloatToF32(y), dsiFloatToF32(z));
+}
 
 // See this function's own declaration comment (dsi/DsiEarlyInit.h) for why
 // this exists instead of just calling renderTranslate() above with the
@@ -4990,27 +5042,68 @@ void dsiRenderTranslateInt(int x, int y, int z)
 // same element order). A zero angle is the identity and is skipped.
 void renderRotate(float angle, float x, float y, float z)
 {
-	if (angle == 0.0f)
+	// Every test on the bit patterns: float compares are libgcc calls here,
+	// and the conversion of the angle is the integer multiply above.
+	const std::uint32_t angleBits = dsiFloatBits(angle);
+	if ((angleBits << 1) == 0u)
 		return;
-	const int a = static_cast<int>(angle * (static_cast<float>(DEGREES_IN_CIRCLE) / 360.0f));
-	if (y == 0.0f && z == 0.0f && (x == 1.0f || x == -1.0f))
+	const int a = dsiFloatTimesQ16(angle, kDsiDegreesToAngleQ16);
+	const std::uint32_t bx = dsiFloatBits(x), by = dsiFloatBits(y), bz = dsiFloatBits(z);
+	const bool xZero = (bx << 1) == 0u, yZero = (by << 1) == 0u, zZero = (bz << 1) == 0u;
+	constexpr std::uint32_t kOne = 0x3F800000u; // 1.0f; with the sign bit, -1.0f
+	if (yZero && zZero && (bx & 0x7FFFFFFFu) == kOne)
 	{
-		glRotateXi(x > 0.0f ? a : -a);
+		glRotateXi((bx >> 31) ? -a : a);
 		return;
 	}
-	if (x == 0.0f && z == 0.0f && (y == 1.0f || y == -1.0f))
+	if (xZero && zZero && (by & 0x7FFFFFFFu) == kOne)
 	{
-		glRotateYi(y > 0.0f ? a : -a);
+		glRotateYi((by >> 31) ? -a : a);
 		return;
 	}
-	if (x == 0.0f && y == 0.0f && (z == 1.0f || z == -1.0f))
+	if (xZero && yZero && (bz & 0x7FFFFFFFu) == kOne)
 	{
-		glRotateZi(z > 0.0f ? a : -a);
+		glRotateZi((bz >> 31) ? -a : a);
 		return;
 	}
-	glRotatef32i(a, floattof32(x), floattof32(y), floattof32(z));
+	glRotatef32i(a, dsiFloatToF32(x), dsiFloatToF32(y), dsiFloatToF32(z));
 }
-void renderScale(float x, float y, float z) { glScalef(x, y, z); }
+
+// A model part's own transform (ModelRenderer::render()): translate to its
+// rotation point times the model scale, then Z, Y, X rotations by its angles in
+// radians, all from the bit patterns -- the same matrix the float path builds
+// through renderTranslate()/renderRotate() with ~20 libgcc float calls a part.
+// translateBack: undo the translate afterwards (the no-rotation case, which
+// draws in between -- see the caller) instead of rotating.
+void dsiRenderModelPartTransform(float pointX, float pointY, float pointZ, float scale,
+	float angleX, float angleY, float angleZ)
+{
+	const std::uint32_t scaleBits = dsiFloatBits(scale);
+	// A power-of-two scale (the models' 1/16) is an exponent offset; anything
+	// else goes through the integer multiply.
+	if ((scaleBits & 0x7FFFFFu) == 0u && (scaleBits >> 31) == 0u && ((scaleBits >> 23) & 0xFFu) != 0u)
+	{
+		const int extra = 12 + static_cast<int>((scaleBits >> 23) & 0xFFu) - 127;
+		glTranslatef32(dsiFloatBitsToFixed(dsiFloatBits(pointX), extra),
+		               dsiFloatBitsToFixed(dsiFloatBits(pointY), extra),
+		               dsiFloatBitsToFixed(dsiFloatBits(pointZ), extra));
+	}
+	else
+	{
+		glTranslatef32(floattof32(pointX * scale), floattof32(pointY * scale), floattof32(pointZ * scale));
+	}
+	if ((dsiFloatBits(angleZ) << 1) != 0u)
+		glRotateZi(dsiFloatTimesQ16(angleZ, kDsiRadiansToAngleQ16));
+	if ((dsiFloatBits(angleY) << 1) != 0u)
+		glRotateYi(dsiFloatTimesQ16(angleY, kDsiRadiansToAngleQ16));
+	if ((dsiFloatBits(angleX) << 1) != 0u)
+		glRotateXi(dsiFloatTimesQ16(angleX, kDsiRadiansToAngleQ16));
+}
+
+void renderScale(float x, float y, float z)
+{
+	glScalef32(dsiFloatToF32(x), dsiFloatToF32(y), dsiFloatToF32(z));
+}
 void renderScaleDouble(double x, double y, double z)
 {
 	glScalef(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));

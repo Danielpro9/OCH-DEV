@@ -312,6 +312,10 @@ void dsiNoteVBlank();
 // Runtime switch (F3 menu, "Unlock 60 FPS"): on skips the 30 FPS hold, so frames
 // go up on every vblank they are ready for (up to 60 FPS). Off by default; not
 // saved, a fresh boot is back at the steady 30.
+// A model part's translate (rotation point x scale) and Z/Y/X rotations in
+// radians, without libgcc float calls (RenderAPI_DSI.cpp); ModelRenderer.
+void dsiRenderModelPartTransform(float pointX, float pointY, float pointZ, float scale,
+	float angleX, float angleY, float angleZ);
 bool dsiGetFrameUnlock60();
 void dsiSetFrameUnlock60(bool unlocked);
 

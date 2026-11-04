@@ -1,4 +1,9 @@
 #include "ModelRenderer.h"
+#include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include "dsi/DsiNearlyZero.h"
+#include "dsi/DsiEarlyInit.h"
+#endif
 
 #if PLATFORM_PC
 #include "GLAllocation.h"
@@ -199,6 +204,37 @@ void ModelRenderer::render(float scale)
         return;
     if (!compiled)
         compileDisplayList(scale);
+
+#if PLATFORM_DSI
+    // Same transforms as below, with every test on the float bit patterns and
+    // the translate/rotations converted to fixed point by
+    // dsiRenderModelPartTransform(): the float path was ~60% libgcc soft-float
+    // calls (compares, multiplies, conversions) in an ARM-emulated profile of
+    // a pig model render, ~8k instructions a model.
+    if (dsiIsZero(rotateAngleX) && dsiIsZero(rotateAngleY) && dsiIsZero(rotateAngleZ))
+    {
+        if (dsiIsZero(rotationPointX) && dsiIsZero(rotationPointY) && dsiIsZero(rotationPointZ))
+        {
+            drawGeometry(scale);
+            renderChildren(scale);
+        }
+        else
+        {
+            dsiRenderModelPartTransform(rotationPointX, rotationPointY, rotationPointZ, scale, 0.0f, 0.0f, 0.0f);
+            drawGeometry(scale);
+            renderChildren(scale);
+            dsiRenderModelPartTransform(-rotationPointX, -rotationPointY, -rotationPointZ, scale, 0.0f, 0.0f, 0.0f);
+        }
+        return;
+    }
+    renderPushMatrix();
+    dsiRenderModelPartTransform(rotationPointX, rotationPointY, rotationPointZ, scale,
+        rotateAngleX, rotateAngleY, rotateAngleZ);
+    drawGeometry(scale);
+    renderChildren(scale);
+    renderPopMatrix();
+    return;
+#endif
 
     if (rotateAngleX == 0.0f && rotateAngleY == 0.0f && rotateAngleZ == 0.0f)
     {
