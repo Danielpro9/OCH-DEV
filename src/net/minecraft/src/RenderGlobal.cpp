@@ -764,6 +764,10 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 			continue;
 		}
 
+#if PLATFORM_DSI
+		if (dsiMobsDrawn >= DSI_MOB_DRAW_HARD_MAX && entity1->dsiThrottleableMob())
+			continue;
+#endif
 		int_t l = MathHelper::floor_double(entity1->posY);
 		if (l < 0)
 			l = 0;

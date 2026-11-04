@@ -50,6 +50,13 @@ void Explosion::doExplosionA()
     const float originFractionZ = static_cast<float>(explosionZ - static_cast<double>(originBlockZ));
 #endif
 
+#if PLATFORM_DSI && PLATFORM_FLOAT_EXPLOSION_MATH
+    // Each ray step looked the block up through World::getBlockId(), which
+    // walks to the chunk every time (~1350 rays x ~14 steps a blast; log
+    // 649d7539 had a TNT blast stall the tick for 2.5 s). The rays stay within
+    // a couple of chunks, so a caller-held chunk memo answers almost all steps.
+    World::ChunkLookupCache dsiChunkCache;
+#endif
     for (int_t j = 0; j < i; j++)
     {
         for (int_t l = 0; l < i; l++)
@@ -80,7 +87,11 @@ void Explosion::doExplosionA()
                     const int_t j4 = JavaArithmetic::intAdd(originBlockX, MathHelper::floor_float(rayX));
                     const int_t k4 = JavaArithmetic::intAdd(originBlockY, MathHelper::floor_float(rayY));
                     const int_t l4 = JavaArithmetic::intAdd(originBlockZ, MathHelper::floor_float(rayZ));
+#if PLATFORM_DSI
+                    const int_t i5 = worldObj->getBlockIdFast(dsiChunkCache, j4, k4, l4);
+#else
                     const int_t i5 = worldObj->getBlockId(j4, k4, l4);
+#endif
 
                     if (i5 > 0)
                         f1 -= (Block::blocksList[i5]->getExplosionResistance(exploder) + 0.3f) * f2;
@@ -198,7 +209,13 @@ void Explosion::doExplosionB(bool flag)
         int_t l  = blockList[i].z;
         int_t i1 = worldObj->getBlockId(j, k, l);
 
+#if PLATFORM_DSI
+        // One block in three gets its two particles: a blast clears 100+ blocks
+        // and every particle is an object that is updated and drawn for a second.
+        if (flag && (i % 3) == 0)
+#else
         if (flag)
+#endif
         {
 #if PLATFORM_FLOAT_EXPLOSION_MATH
             const float d3 = static_cast<float>(JavaArithmetic::intSub(j, originBlockX)) - originFractionX + random.nextFloat();

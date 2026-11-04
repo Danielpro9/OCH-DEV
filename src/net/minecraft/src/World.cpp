@@ -2741,6 +2741,13 @@ void World::onEntityRemoved(Entity* entity)
     {
         if (loaded == nullptr || loaded == entity)
             continue;
+#if PLATFORM_DSI
+        // Dropped items, arrows and the like are never creatures: a virtual
+        // call instead of a dynamic_cast for each of them (a removal walks the
+        // whole list, and an explosion's drops die together).
+        if (!loaded->isLiving())
+            continue;
+#endif
         EntityCreature *creature = dynamic_cast<EntityCreature *>(loaded);
         if (creature != nullptr && creature->getTarget() == entity)
             creature->setTarget(nullptr);

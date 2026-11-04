@@ -627,6 +627,30 @@ void Block::dropBlockAsItem_do(World *world, int_t i, int_t j, int_t k, ItemStac
 	{
 		return;
 	}
+#if PLATFORM_DSI
+	// A blast or a mined column drops dozens of the same item (log 649d7539:
+	// 11 -> 135 entities in one explosion, each one ticked and drawn). Fold the
+	// drop into a same-kind item lying within 2 blocks when the stack has room.
+	if (itemstack != nullptr && !itemstack->hasTagCompound())
+	{
+		const auto &near = world->getEntitiesWithinAABBExcludingEntity(nullptr,
+			AxisAlignedBB::getBoundingBoxFromPool((double)i - 2.0, (double)j - 2.0, (double)k - 2.0, (double)i + 3.0, (double)j + 3.0, (double)k + 3.0));
+		for (Entity *other : near)
+		{
+			if (other == nullptr || other->isDead || other->getEntityClassID() != EntityItem::CLASS_ID)
+				continue;
+			EntityItem *existing = static_cast<EntityItem *>(other);
+			ItemStack *stack = existing->item;
+			if (stack == nullptr || stack->hasTagCompound() || stack->itemID != itemstack->itemID ||
+			    stack->getItemDamage() != itemstack->getItemDamage() ||
+			    stack->stackSize + itemstack->stackSize > stack->getMaxStackSize())
+				continue;
+			stack->stackSize += itemstack->stackSize;
+			delete itemstack;
+			return;
+		}
+	}
+#endif
 	float f = 0.7f;
 	double d = (double)(world->rand.nextFloat() * f) + (double)(1.0f - f) * 0.5;
 	double d1 = (double)(world->rand.nextFloat() * f) + (double)(1.0f - f) * 0.5;

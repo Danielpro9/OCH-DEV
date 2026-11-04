@@ -200,7 +200,7 @@
 #undef  PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS
 #define PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS     16.0f
 #undef  PLATFORM_ENTITY_PUSH_COLLISION_RADIUS_BLOCKS
-#define PLATFORM_ENTITY_PUSH_COLLISION_RADIUS_BLOCKS 12.0f
+#define PLATFORM_ENTITY_PUSH_COLLISION_RADIUS_BLOCKS 8.0f
 
 // Same class of gap as the two radii just above, missed by that same audit
 // because it lives in RenderSheep.cpp instead of RenderGlobal.cpp/
@@ -1634,17 +1634,21 @@
 // they are past the 16-block render radius and the fog, nobody sees them, and
 // a mob in log 76b9c023 costs ~850 us a tick. They walk at that fraction of
 // their speed until the player comes within range, then at full speed.
-#define DSI_MOB_FAR_BLOCKS                        20.0f
+#define DSI_MOB_FAR_BLOCKS                        16.0f
 // Beyond this they are not updated at all (between FAR and FREEZE: one tick in
 // DSI_MOB_FAR_TICK_DIVISOR).
 #define DSI_MOB_FREEZE_BLOCKS                     28.0f
 // Near mobs updated per tick, at most. More than this near the player and they
 // take turns (each one tick in ceil(count / this)); fewer, and nothing changes.
-#define DSI_MOB_NEAR_UPDATES_PER_TICK             8
+#define DSI_MOB_NEAR_UPDATES_PER_TICK             6
 // Living entities are drawn out to this radius when few are in view; the
 // radius shrinks (to DSI_ENTITY_RENDER_RADIUS_MIN) while more than
 // DSI_MOB_DRAWN_MAX are being drawn, and grows back when fewer are.
 #define DSI_MOB_DRAWN_MAX                         10
+// Hard limit on living mobs drawn in one frame, whatever the radius: a crowd
+// of 100+ around the player (log 649d7539, up to 148 entities) still drew ~17
+// mobs at ~0.83 ms each, 15 ms of the frame.
+#define DSI_MOB_DRAW_HARD_MAX                     12
 #define DSI_ENTITY_RENDER_RADIUS_MIN              7.0f
 #define DSI_MOB_FAR_TICK_DIVISOR                  4
 
