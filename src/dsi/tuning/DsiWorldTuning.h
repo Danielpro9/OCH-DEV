@@ -1687,6 +1687,13 @@
 #define DSI_SPAWN_WEIGHT_ZOMBIE                   24
 #define DSI_SPAWN_WEIGHT_SKELETON                 20
 #define DSI_SPAWN_WEIGHT_OTHER_MONSTER            6
+// At night (World::isDaytime() false): at most this many passive animals (the
+// ones already out stay), a larger monster cap, bigger monster groups, and a
+// hostile spawn attempt every NIGHT_SPAWN_INTERVAL ticks instead of 8.
+#define DSI_NIGHT_CAP_CREATURE                    2
+#define DSI_NIGHT_CAP_MONSTER                     12
+#define DSI_NIGHT_MAX_PER_PASS_MONSTER            3
+#define DSI_NIGHT_SPAWN_INTERVAL_TICKS            4
 #define DSI_WOLF_PACK_MIN                         2
 #define DSI_WOLF_PACK_MAX                         3
 
@@ -1845,6 +1852,12 @@
 #define DSI_MOB_DRAW_HARD_MAX                     4
 #undef  DSI_MOB_NEAR_UPDATES_PER_TICK
 #define DSI_MOB_NEAR_UPDATES_PER_TICK             2
+#undef  DSI_NIGHT_CAP_MONSTER
+#define DSI_NIGHT_CAP_MONSTER                     3
+#undef  DSI_NIGHT_CAP_CREATURE
+#define DSI_NIGHT_CAP_CREATURE                    1
+#undef  DSI_NIGHT_MAX_PER_PASS_MONSTER
+#define DSI_NIGHT_MAX_PER_PASS_MONSTER            1
 #undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
 #define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         2
 // 67 MHz: no caves, ravines, structures, dungeons or lakes in new terrain

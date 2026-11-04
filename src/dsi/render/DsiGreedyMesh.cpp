@@ -695,49 +695,30 @@ static const tess_coord_t kDsiGreedyUvGuard = (tess_coord_t)0.01;
 // much rarer but still visible, most on distant ground.
 static const tess_coord_t kDsiGreedySeamOverlap = (tess_coord_t)0.0625f;
 
-// Atlas tiles whose top faces get the seam overlap: grass top (0), mycelium
-// top (78) and end stone (175).
-//
-// Stone-like ground (stone, dirt, cobblestone, bedrock, sand, gravel, the ores)
-// also takes it on its top AND bottom faces: the floors and ceilings of caves
-// and mines showed the same hairlines of void between merged quads.
-static bool isSeamOverlapTile(int_t tile, int_t face)
+// Which faces get the seam overlap, and towards what. Group 1: the top face of
+// grass (atlas tile 0), mycelium (78) and end stone (175), pushed out over a
+// neighbouring top of any of those. Group 2: plain stone (tile 1), top AND
+// bottom (cave floors and ceilings), pushed out over neighbouring stone only.
+// Nothing else -- not dirt, sand, gravel, cobblestone or ores: next to a block
+// of another kind the overlap shows as the face sticking out of its block.
+static int_t seamGroupOfTile(int_t tile, int_t face)
 {
 	if (face == 1 && (tile == 0 || tile == 78 || tile == 175))
-		return true;
-	switch (tile)
-	{
-	case 1:   // stone
-	case 2:   // dirt (and the underside of grass)
-	case 16:  // cobblestone
-	case 17:  // bedrock
-	case 18:  // sand
-	case 19:  // gravel
-	case 32:  // gold ore
-	case 33:  // iron ore
-	case 34:  // coal ore
-	case 50:  // diamond ore
-	case 51:  // redstone ore
-	case 160: // lapis ore
-		return face == 0 || face == 1;
-	default:
-		return false;
-	}
+		return 1;
+	if (face <= 1 && tile == 1)
+		return 2;
+	return 0;
 }
 
-// The same test from a block id, for a neighbour outside this section's mask.
-static bool isSeamOverlapBlock(int_t id, int_t face)
+// The same, from the block id of a neighbour outside this section's mask.
+static int_t seamGroupOfBlock(int_t id, int_t face)
 {
 	if (face == 1 && (id == Block::grass->blockID || id == Block::mycelium->blockID ||
 			id == Block::whiteStone->blockID))
-		return true;
-	return id == Block::stone->blockID || id == Block::dirt->blockID ||
-		id == Block::cobblestone->blockID || id == Block::bedrock->blockID ||
-		id == Block::sand->blockID || id == Block::gravel->blockID ||
-		id == Block::oreGold->blockID || id == Block::oreIron->blockID ||
-		id == Block::oreCoal->blockID || id == Block::oreDiamond->blockID ||
-		id == Block::oreRedstone->blockID || id == Block::oreLapis->blockID ||
-		(face == 0 && id == Block::grass->blockID);
+		return 1;
+	if (face <= 1 && id == Block::stone->blockID)
+		return 2;
+	return 0;
 }
 
 // Per atlas tile, the t16 texture coordinates emitQuad()'s float path gets for
@@ -1209,7 +1190,8 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				// the face sticking out, and their seams are not noticeable).
 				// Merged runs of any of them -- tiled or not -- have the T-
 				// junctions the overlap hides.
-				const bool grassTop = face <= 1 && isSeamOverlapTile(mask[first].texture, face);
+				const int_t seamGroup = face <= 1 ? seamGroupOfTile(mask[first].texture, face) : 0;
+				const bool grassTop = seamGroup != 0;
 				if (grassTop)
 				{
 					auto grassTopAt = [&](int_t uu, int_t vv) -> bool
@@ -1217,14 +1199,14 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 						if (uu >= 0 && uu < uCount && vv >= 0 && vv < vCount)
 						{
 							return (validRows[vv] >> uu & 1u) != 0u &&
-								isSeamOverlapTile(mask[vv * 16 + uu].texture, face);
+								seamGroupOfTile(mask[vv * 16 + uu].texture, face) == seamGroup;
 						}
 						int_t nx, ny, nz;
 						faceCellCoordinates(face, slice, uu, vv, x0, y0, z0, nx, ny, nz);
 						if (!cc.hasResidentChunkAtBlock(nx, nz))
 							return false;
 						const int_t id = cc.getBlockId(nx, ny, nz);
-						return isSeamOverlapBlock(id, face) &&
+						return seamGroupOfBlock(id, face) == seamGroup &&
 							!isOpaque(cc, nx, face == 1 ? ny + 1 : ny - 1, nz);
 					};
 					for (int_t dv = 0; dv < height && edgeOverlap[0] == 0.0f; ++dv)

@@ -171,7 +171,7 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
     static int_t s_peacefulPhase = 0;
     bool attemptHostile = false;
     bool attemptPeaceful = false;
-    if (++s_spawnPhase >= PLATFORM_MOB_SPAWN_INTERVAL_TICKS)
+    if (++s_spawnPhase >= (world->isDaytime() ? PLATFORM_MOB_SPAWN_INTERVAL_TICKS : DSI_NIGHT_SPAWN_INTERVAL_TICKS))
     {
         s_spawnPhase = 0;
         attemptHostile = true;
@@ -188,7 +188,7 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
     // The global cap only gates the hostile pass here: the per-type caps below
     // already bound each kind, and a night full of zombies must not stop the
     // animals from spawning.
-    if (spawnHostiles && !spawnPeaceful &&
+    if (spawnHostiles && !spawnPeaceful && world->isDaytime() &&
         world->countEntities(EnumCreatureTypeTag::monster_tag) +
         world->countEntities(EnumCreatureTypeTag::creature_tag) +
         world->countEntities(EnumCreatureTypeTag::waterCreature_tag) >= PLATFORM_MAX_LIVE_MOBS)
@@ -329,6 +329,15 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                                                                                  : DSI_SPAWN_CAP_WATER;
             if (typeCap < dsiFloor)
                 typeCap = dsiFloor;
+            // Nights: few passive animals (those already out stay), many more
+            // monsters, as in the original game.
+            if (!world->isDaytime())
+            {
+                if (&creatureType == &EnumCreatureType::creature && typeCap > DSI_NIGHT_CAP_CREATURE)
+                    typeCap = DSI_NIGHT_CAP_CREATURE;
+                else if (&creatureType == &EnumCreatureType::monster)
+                    typeCap = DSI_NIGHT_CAP_MONSTER;
+            }
         }
 #endif
 #if PLATFORM_DSI
@@ -342,7 +351,7 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
         int_t dsiTypeLive = world->countEntities(creatureType.getCreatureTag());
         int_t dsiPassSpawned = 0;
         const int_t dsiPassLimit = &creatureType == &EnumCreatureType::creature ? DSI_SPAWN_MAX_PER_PASS_CREATURE
-                                 : DSI_SPAWN_MAX_PER_PASS_MONSTER;
+                                 : (world->isDaytime() ? DSI_SPAWN_MAX_PER_PASS_MONSTER : DSI_NIGHT_MAX_PER_PASS_MONSTER);
 #endif
         if ((!creatureType.getPeacefulCreature() || spawnPeaceful) &&
             (creatureType.getPeacefulCreature() || spawnHostiles) &&

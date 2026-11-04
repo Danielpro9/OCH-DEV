@@ -41,6 +41,7 @@
 #include <limits>
 #include <algorithm>
 #include <cmath>
+#include "EntityLiving.h"
 #include <unordered_set>
 #include <vector>
 #if PLATFORM_RANDOM_TICK_PROFILE_INTERVAL > 0
@@ -3391,6 +3392,15 @@ namespace
 int g_dsiNearMobsCur = 0;
 int g_dsiNearMobsPrev = 0;
 int g_dsiNearMobGroups = 1;
+
+bool dsiMobNeedsEveryTick(Entity *entity)
+{
+    if (!entity->isLiving())
+        return false;
+    EntityLiving *living = static_cast<EntityLiving *>(entity);
+    return living->hurtTime > 0 || !living->onGround || living->health <= 0 ||
+        std::fabs(living->motionX) > 0.12 || std::fabs(living->motionZ) > 0.12;
+}
 }
 #endif
 
@@ -3798,12 +3808,35 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
                 else
                 {
                     ++g_dsiNearMobsCur;
-                    if (g_dsiNearMobGroups > 1)
+                    // Taking turns is fine for a mob walking about; a mob that
+                    // was hit (knockback), is airborne, in water or dying has to
+                    // run every tick or it falls and flies in slow motion --
+                    // "hits land slowly" with a crowd around. Those are few and
+                    // brief, so this costs next to nothing.
+                    if (g_dsiNearMobGroups > 1 && !dsiMobNeedsEveryTick(entity))
                         dsiSkipFar = (phase % static_cast<std::uint32_t>(g_dsiNearMobGroups)) != 0u;
                 }
             }
             if (!dsiSkipFar)
+            {
                 entity->onUpdate();
+                // A mob that spawned (or was left, when a tree or a block was
+                // placed on top of it as its chunk was decorated) inside solid
+                // blocks is lifted to the first free spot above it. Looked at
+                // once every 20 ticks per mob.
+                if (DSI_MOB_FAR_TICK_DIVISOR > 1 && entity->dsiThrottleableMob() &&
+                    JavaArithmetic::intAdd(entity->ticksExisted, entity->entityId) % 20 == 0 &&
+                    entity->isEntityInsideOpaqueBlock())
+                {
+                    for (int lift = 0; lift < 8; ++lift)
+                    {
+                        entity->setPosition(entity->posX, entity->posY + 1.0, entity->posZ);
+                        if (!entity->isEntityInsideOpaqueBlock())
+                            break;
+                    }
+                    entity->motionY = 0.0;
+                }
+            }
 #else
             entity->onUpdate();
 #endif
