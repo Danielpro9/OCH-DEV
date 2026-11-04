@@ -1,8 +1,12 @@
 #include "platform/GameSettingsBackend.h"
 
 #include <algorithm>
+#include <ostream>
+#include <string>
+#include <unordered_set>
 #include "net/minecraft/src/GameSettings.h"
 #include "platform/PlatformTuning.h"
+#include "dsi/DsiEarlyInit.h"
 
 #ifdef DSI_PLATFORM
 
@@ -71,7 +75,17 @@ void platformGameSettingsUpdateRenderDistanceFromFine(int_t, int_t&) {}
 // accept a request nothing will act on.
 bool platformGameSettingsAnaglyphValue(bool, bool) { return false; }
 
-bool platformGameSettingsLoadOption(GameSettings&, const std::string&, const std::string&) { return false; }
+// "dsiUnlock60": the F3 menu's Unlock 60 FPS switch (LegacyDebugOptions), kept
+// in options.txt like the Wii's 30 FPS lock; off (the steady 30) when absent.
+bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const std::string& value)
+{
+	if (key == "dsiUnlock60")
+	{
+		dsiSetFrameUnlock60(value == "true");
+		return true;
+	}
+	return false;
+}
 
 void platformGameSettingsFinalizeLoad(GameSettings& settings)
 {
@@ -79,7 +93,10 @@ void platformGameSettingsFinalizeLoad(GameSettings& settings)
 }
 
 void platformGameSettingsSyncControllerBindings(const GameSettings&) {}
-void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>&) {}
-void platformGameSettingsWriteOptions(const GameSettings&, std::ostream&) {}
+void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys) { keys.insert("dsiUnlock60"); }
+void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
+{
+	out << "dsiUnlock60:" << (dsiGetFrameUnlock60() ? "true" : "false") << "\n";
+}
 
 #endif // DSI_PLATFORM

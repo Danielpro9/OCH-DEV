@@ -28,6 +28,7 @@ private:
     LegacyOptionCheckbox *showFpsCheckbox;
     LegacyOptionCheckbox *extendedInfoCheckbox;
     LegacyOptionCheckbox *keepInventoryCheckbox;
+    LegacyOptionCheckbox *unlock60Checkbox;
     LegacyGuiButton *setDayButton;
     LegacyGuiButton *gameModeButton;
     LegacyGuiButton *killEntitiesButton;

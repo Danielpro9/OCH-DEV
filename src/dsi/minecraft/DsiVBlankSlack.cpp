@@ -53,6 +53,7 @@ int g_dsiFrames60 = 0;
 int g_dsiPaceRaises = 0;
 int g_dsiPaceDrops = 0;
 bool g_dsiPace60 = false;
+bool g_dsiUnlock60 = false;
 unsigned g_dsiPaceHistory = 0; // bit per frame, newest in bit 0: 1 = bad
 int g_dsiPaceCalmFrames = 0;
 
@@ -147,11 +148,26 @@ void dsiRunVBlankSlackWork()
 // subtracting the time since the most recent vblank start (REG_VCOUNT, exact)
 // from the time since that return and rounding to whole periods, so the
 // interrupt latency behind the timestamp can never be mistaken for a period.
+bool dsiGetFrameUnlock60()
+{
+	return g_dsiUnlock60;
+}
+
+void dsiSetFrameUnlock60(bool unlocked)
+{
+	g_dsiUnlock60 = unlocked;
+}
+
 void dsiPaceFrameBeforeFlush()
 {
 #if DSI_FRAME_PACING_30FPS
 	if (!g_dsiSlackArmed || g_dsiLastVBlankUs == 0)
 		return;
+	if (g_dsiUnlock60)
+	{
+		++g_dsiFrames60;
+		return; // unlocked from the F3 menu: no hold, the swap lands on the next vblank
+	}
 	const long long sinceReturnUs = (long long)(PlatformCompat::getMonotonicMicros() - g_dsiLastVBlankUs);
 	const long long periods = (sinceReturnUs - dsiMicrosSinceVBlankStart() + kDsiVBlankPeriodUs / 2) / kDsiVBlankPeriodUs;
 #if DSI_FRAME_PACING_ADAPTIVE

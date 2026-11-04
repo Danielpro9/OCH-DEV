@@ -15,6 +15,10 @@
 #include "net/minecraft/src/World.h"
 #include "net/minecraft/src/WorldInfo.h"
 #include "pc/lwjgl/Keyboard.h"
+#include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include "dsi/DsiEarlyInit.h"
+#endif
 
 namespace
 {
@@ -26,6 +30,7 @@ enum LegacyDebugButtonId
     BUTTON_GAME_MODE = 703,
     BUTTON_KEEP_INVENTORY = 704,
     BUTTON_KILL_ENTITIES = 705,
+    BUTTON_UNLOCK_60 = 706,
     BUTTON_DONE = 799
 };
 
@@ -36,7 +41,7 @@ constexpr long_t DAY_TIME = 1000LL;
 LegacyDebugOptions::LegacyDebugOptions(GuiScreen *parent, GameSettings *settingsValue,
     LegacyOptionsBackgroundMode backgroundModeValue)
     : LegacyOptionsScreen(parent, settingsValue, backgroundModeValue),
-      showFpsCheckbox(nullptr), extendedInfoCheckbox(nullptr), keepInventoryCheckbox(nullptr),
+      showFpsCheckbox(nullptr), extendedInfoCheckbox(nullptr), keepInventoryCheckbox(nullptr), unlock60Checkbox(nullptr),
       setDayButton(nullptr), gameModeButton(nullptr), killEntitiesButton(nullptr), multiplayer(false)
 {
 }
@@ -54,6 +59,12 @@ void LegacyDebugOptions::initGui()
         "Show FPS", settings->showFps);
     extendedInfoCheckbox = new LegacyOptionCheckbox(BUTTON_EXTENDED_INFO, x, legacyLayout.rowY(1), w, h,
         "F3 Extended Info", settings->showDebugInfo);
+#if PLATFORM_DSI
+    // Row 2 is the "Debug Cheats" label on the other platforms; the nine-row
+    // panel does not fit the DSi's small screen, so the label gives way.
+    unlock60Checkbox = new LegacyOptionCheckbox(BUTTON_UNLOCK_60, x, legacyLayout.rowY(2), w, h,
+        "Unlock 60 FPS", dsiGetFrameUnlock60());
+#endif
     setDayButton = new LegacyGuiButton(BUTTON_SET_DAY, x, legacyLayout.rowY(3), w, h, "Set Day");
     gameModeButton = new LegacyGuiButton(BUTTON_GAME_MODE, x, legacyLayout.rowY(4), w, h, "");
     keepInventoryCheckbox = new LegacyOptionCheckbox(BUTTON_KEEP_INVENTORY, x, legacyLayout.rowY(5), w, h,
@@ -67,6 +78,8 @@ void LegacyDebugOptions::initGui()
 
     controlList.push_back(showFpsCheckbox);
     controlList.push_back(extendedInfoCheckbox);
+    if (unlock60Checkbox != nullptr)
+        controlList.push_back(unlock60Checkbox);
     controlList.push_back(setDayButton);
     controlList.push_back(gameModeButton);
     controlList.push_back(keepInventoryCheckbox);
@@ -84,6 +97,10 @@ void LegacyDebugOptions::syncControls()
         extendedInfoCheckbox->setChecked(settings->showDebugInfo);
     if (keepInventoryCheckbox != nullptr)
         keepInventoryCheckbox->setChecked(settings->debugKeepInventory);
+#if PLATFORM_DSI
+    if (unlock60Checkbox != nullptr)
+        unlock60Checkbox->setChecked(dsiGetFrameUnlock60());
+#endif
     if (gameModeButton != nullptr)
     {
         const bool creative = mc != nullptr && mc->playerController != nullptr &&
@@ -162,6 +179,13 @@ void LegacyDebugOptions::actionPerformed(GuiButton *button)
         settings->showDebugInfo = !settings->showDebugInfo;
         syncControls();
         return;
+#if PLATFORM_DSI
+    case BUTTON_UNLOCK_60:
+        dsiSetFrameUnlock60(!dsiGetFrameUnlock60());
+        settings->saveOptions();
+        syncControls();
+        return;
+#endif
     case BUTTON_SET_DAY:
         setDay();
         return;
@@ -198,8 +222,10 @@ void LegacyDebugOptions::keyTyped(char_t c, int_t key)
 void LegacyDebugOptions::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 {
     drawLegacyBackground(partialTick);
+#if !PLATFORM_DSI
     legacyDrawOptionLabel(fontRenderer, "Debug Cheats", legacyLayout.contentX,
         legacyLayout.rowY(2) + (legacyLayout.rowHeight - 8) / 2);
+#endif
     updateLegacyPointerHover(mouseX, mouseY);
     GuiScreen::drawScreen(mouseX, mouseY, partialTick);
 }

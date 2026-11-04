@@ -309,6 +309,11 @@ void dsiRunVBlankSlackWork();
 // from swiWaitForVBlank() for it.
 void dsiPaceFrameBeforeFlush();
 void dsiNoteVBlank();
+// Runtime switch (F3 menu, "Unlock 60 FPS"): on skips the 30 FPS hold, so frames
+// go up on every vblank they are ready for (up to 60 FPS). Off by default; not
+// saved, a fresh boot is back at the steady 30.
+bool dsiGetFrameUnlock60();
+void dsiSetFrameUnlock60(bool unlocked);
 
 // Per-tile repeating terrain textures for tiled greedy merges (implemented in
 // RenderAPI_DSI.cpp next to DsiTerrainTileCache, whose banner explains why the
