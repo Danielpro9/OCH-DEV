@@ -16,7 +16,13 @@ bool g_storageReady = false;
 // not "fat:/", which is a Slot-1/Slot-2 flashcart's DLDI-patched card. If this
 // ever needs to run from a flashcart too, this is the constant to make a
 // runtime choice instead of a fixed prefix.
+#if defined(DSI_NTR_BUILD)
+// A plain DS reaches its card through the flashcart's DLDI driver: "fat:", not
+// the DSi's own "sd:".
+const char* const kSaveDir = "fat:/OptiCraft";
+#else
 const char* const kSaveDir = "sd:/OptiCraft";
+#endif
 }
 
 bool dsiEnsureStorage()
