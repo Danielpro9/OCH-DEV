@@ -7,6 +7,7 @@
 #include "dsi/system/DsiCrashHandler.h"
 
 #include <nds.h>
+#include <cstdio>
 
 // Unlike WiiBootstrap::initialize(), this does not check for a staged data/
 // tree yet: there is no asset packaging story decided for DSi (NitroFS vs.
@@ -50,10 +51,10 @@ bool initialize()
 		videoSetMode(MODE_0_2D);
 		vramSetBankA(VRAM_A_MAIN_BG);
 		consoleDemoInit();
-		iprintf("OptiCraft: no se pudo montar la tarjeta.\n\n");
-		iprintf("Revisa que la flashcard tenga FAT32 y que\n");
-		iprintf("la carpeta OptiCraft este en la raiz.\n\n");
-		iprintf("Toca cualquier tecla para salir.\n");
+		std::printf("OptiCraft: no se pudo montar la tarjeta.\n\n");
+		std::printf("Revisa que la flashcard tenga FAT32 y que\n");
+		std::printf("la carpeta OptiCraft este en la raiz.\n\n");
+		std::printf("Toca cualquier tecla para salir.\n");
 		for (;;)
 		{
 			swiWaitForVBlank();
