@@ -37,6 +37,8 @@
 
 #include "client/Minecraft.h"
 
+#include "dsi/system/DsiSampleProfiler.h"
+
 namespace
 {
 bool g_created = false;
@@ -56,6 +58,9 @@ void heartbeat()
 {
 	static unsigned int frame = 0;
 	++frame;
+	dsiHangKick();
+	if (frame % 60 == 1)
+		dsiHangReportIfAny();
 	if (frame % 60 != 0)
 		return;
 	MC_LOG_INFO("dsi", "heartbeat frame=%u heap=%u/%uKB\n",

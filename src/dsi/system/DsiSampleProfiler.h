@@ -1,6 +1,8 @@
 #pragma once
 #ifdef DSI_PLATFORM
 
+#include <cstdint>
+
 // Statistical CPU profile from real hardware: timer 3 interrupts ~1000 times a
 // second and records where the ARM9 was (the return address the BIOS IRQ stub
 // saved at the top of the IRQ stack), in 32-byte buckets. The ARM-emulated
@@ -19,8 +21,15 @@
 
 #if DSI_SAMPLE_PROFILER
 void dsiSampleProfilerTick();
+// Hang watchdog (see DsiSampleProfiler.cpp): the frame loop bumps the counter,
+// the profiler's IRQ notices when it stops.
+extern "C" volatile std::uint32_t g_dsiProgress;
+void dsiHangReportIfAny();
+inline void dsiHangKick() { g_dsiProgress = g_dsiProgress + 1u; }
 #else
 inline void dsiSampleProfilerTick() {}
+inline void dsiHangReportIfAny() {}
+inline void dsiHangKick() {}
 #endif
 
 #endif // DSI_PLATFORM

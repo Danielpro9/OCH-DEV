@@ -29,8 +29,21 @@ std::string PlatformResources::audioDir()
 	return baseDir() + "/data/resources";
 }
 
+// SkinManager hands the texture pipeline absolute device paths
+// ("sd:/OptiCraft/skins/<name>.png"). Joining those onto baseDir() made every
+// custom skin fail to load and render as the black/white checkerboard.
+static bool isAbsoluteDevicePath(const std::string& path)
+{
+	return path.rfind("fat:/", 0) == 0 || path.rfind("sd:/", 0) == 0;
+}
+
 std::string PlatformResources::resolveExisting(const std::string& path)
 {
+	if (isAbsoluteDevicePath(path))
+	{
+		std::ifstream abs(path, std::ios::binary);
+		return abs.good() ? path : std::string();
+	}
 	// sd:/OptiCraft/assets.pak, keyed the same way the loose data/assets tree
 	// is ("assets/gui/items.png", "resources/sound/..."). A hit answers with a
 	// "pak://<key>" string that GameResources::openPath() already knows how
@@ -57,6 +70,8 @@ std::string PlatformResources::resolveAsset(const std::string& input)
 	std::string path = input;
 	if (!path.empty() && path[0] == '/')
 		path.erase(path.begin());
+	if (isAbsoluteDevicePath(path))
+		return resolveExisting(path);
 	return resolveExisting("assets/" + path);
 }
 

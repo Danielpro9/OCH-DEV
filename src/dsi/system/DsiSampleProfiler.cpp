@@ -104,9 +104,64 @@ void report(const std::uint32_t *srcKeys, const std::uint16_t *srcCounts, unsign
 }
 } // namespace
 
+// Hang watchdog. The main loop bumps g_dsiProgress once per presented frame
+// (Display_dsi.cpp heartbeat); this 1 kHz IRQ checks it once a second. When it
+// stands still for kStallStart seconds the interrupted pc/lr are recorded each
+// second, and if it is still stuck after kStallDump seconds they are written to
+// the log from here (the only place that still runs in a real hang -- log 6e135d7e
+// ended with no CRASH line, so it was not a CPU exception). A stall that ends by
+// itself is reported by the main loop through dsiHangReportIfAny().
+extern "C" volatile std::uint32_t g_dsiProgress;
+volatile std::uint32_t g_dsiProgress = 0;
+
+namespace
+{
+constexpr unsigned kStallStart = 4;
+constexpr unsigned kStallDump = 9;
+constexpr unsigned kStallSlots = kStallDump - kStallStart + 1;
+std::uint32_t g_wdMs = 0, g_wdLast = 0, g_wdStall = 0, g_wdMaxStall = 0;
+std::uint32_t g_wdPc[kStallSlots], g_wdLr[kStallSlots];
+bool g_wdDumped = false;
+
+void wdLogSlots(const char *what, unsigned seconds)
+{
+	MC_LOG_ERROR("dsi", "*** %s: no frame for %us ***\n", what, seconds);
+	for (unsigned i = 0; i < kStallSlots; ++i)
+		if (g_wdPc[i] != 0u)
+			MC_LOG_ERROR("dsi", "  stall t=%us pc=%08lx lr=%08lx\n", kStallStart + i,
+				(unsigned long)g_wdPc[i], (unsigned long)g_wdLr[i]);
+}
+} // namespace
+
 extern "C" void dsiSampleIrq(const std::uint32_t *interruptedLr)
 {
 	const std::uint32_t pc = *reinterpret_cast<volatile std::uint32_t *>(__sp_irq - 4) - 4u;
+	if (++g_wdMs >= 1000u)
+	{
+		g_wdMs = 0;
+		const std::uint32_t now = g_dsiProgress;
+		if (now != g_wdLast)
+		{
+			g_wdLast = now;
+			g_wdStall = 0;
+		}
+		else
+		{
+			++g_wdStall;
+			if (g_wdStall > g_wdMaxStall)
+				g_wdMaxStall = g_wdStall;
+			if (g_wdStall >= kStallStart && g_wdStall <= kStallDump)
+			{
+				g_wdPc[g_wdStall - kStallStart] = pc;
+				g_wdLr[g_wdStall - kStallStart] = *interruptedLr & ~1u;
+			}
+			if (g_wdStall == kStallDump && !g_wdDumped)
+			{
+				g_wdDumped = true;
+				wdLogSlots("HANG", g_wdStall);
+			}
+		}
+	}
 	++g_samples;
 	if (!insert(g_pc.key, g_pc.count, kPcBuckets, (pc >> kBucketShift) + 1u))
 		++g_dropped;
@@ -116,6 +171,21 @@ extern "C" void dsiSampleIrq(const std::uint32_t *interruptedLr)
 		const std::uint32_t caller = *interruptedLr & ~1u;
 		insert(g_callerKey, g_callerCount, kCallerBuckets, (caller >> 5) + 1u);
 	}
+}
+
+void dsiHangReportIfAny()
+{
+	// Called from the main loop right after it made progress again: a stall of
+	// kStallStart seconds or more that ended on its own (a long load, a slow
+	// save) is still worth one line, with the places it was seen in.
+	if (g_wdMaxStall < kStallStart)
+		return;
+	const unsigned seconds = g_wdMaxStall;
+	g_wdMaxStall = 0;
+	g_wdDumped = false;
+	wdLogSlots("STALL ended", seconds);
+	for (unsigned i = 0; i < kStallSlots; ++i)
+		g_wdPc[i] = g_wdLr[i] = 0;
 }
 
 void dsiSampleProfilerTick()
