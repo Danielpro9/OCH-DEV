@@ -51,7 +51,12 @@ public:
 	jstring toString();
 
 private:
+#if defined(DSI_NTR_BUILD)
+	// 4 MB console: a quarter of the pool (the overflow path allocates).
+	static constexpr int_t POOL_SIZE = 256;
+#else
 	static constexpr int_t POOL_SIZE = 1024;
+#endif
 	static AxisAlignedBB pool[POOL_SIZE];
 	static int_t numBoundingBoxesInUse;
 

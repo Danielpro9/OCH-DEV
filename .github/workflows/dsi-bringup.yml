@@ -260,7 +260,7 @@ jobs:
             -v "$PWD:/repo" \
             -w /repo/src/dsi \
             skylyrac/blocksds:slim-latest \
-            bash -lc "make -f Makefile.game -k VERBOSE=1 VARIANT_NAME=OptiCraftDs NTR_COMPAT=1 OPT=-Os EXTRA_DEFINES=-DDSI_NTR_BUILD=1; \
+            bash -lc "make -f Makefile.game -k VERBOSE=1 VARIANT_NAME=OptiCraftDs NTR_COMPAT=1 OPT=-Os EXTRA_DEFINES='-DDSI_NTR_BUILD=1 -DNO_NETWORK -DDSI_SAMPLE_PROFILER=0'; \
               if [ -f build/OptiCraftDs.elf ]; then \
                 /opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-nm -n -C build/OptiCraftDs.elf | gzip -9 > OptiCraftDs.sym.gz; \
                 /opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-size -A build/OptiCraftDs.elf > OptiCraftDs.size.txt; \

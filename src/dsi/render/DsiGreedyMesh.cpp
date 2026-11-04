@@ -134,7 +134,13 @@ struct SectionSlab
 		return ids[((y - oy + 1) * kSlabSide + (z - oz + 1)) * kSlabSide + (x - ox + 1)];
 	}
 };
+// 2 on the 4 MB console (~16 KB of static memory per slab is half the budget
+// of everything else that file keeps).
+#ifdef DSI_NTR_BUILD
+SectionSlab g_slabs[2];
+#else
 SectionSlab g_slabs[4];
+#endif
 unsigned int g_slabClock = 0;
 
 // a[i] bit j -> a[j] bit i, for a 16x16 bit matrix (row i = a[i], column j =

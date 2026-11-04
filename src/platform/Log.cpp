@@ -30,8 +30,13 @@ const char* levelName(McLog::Level level)
 
 #if MC_LOG_LEVEL > 0
 FILE* g_logFile = nullptr;
+#if defined(DSI_NTR_BUILD)
+alignas(64) char g_fileBuffer[4096];
+alignas(64) char g_earlyLog[4096];
+#else
 alignas(64) char g_fileBuffer[8192];
 alignas(64) char g_earlyLog[16384];
+#endif
 std::size_t g_earlyLogSize = 0;
 bool g_earlyLogTruncated = false;
 
