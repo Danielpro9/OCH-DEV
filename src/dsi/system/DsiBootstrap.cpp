@@ -41,6 +41,27 @@ bool initialize()
 	if (!dsiEnsureStorage())
 	{
 		MC_LOG_ERROR("dsi", "*** no SD card -- cannot continue ***\n");
+#if defined(DSI_NTR_BUILD)
+		// Without storage nothing is logged and nothing is drawn: main() returns
+		// with an error code, and libnds then shuts the console down -- which
+		// looks exactly like "the console turns off when I press start" or a
+		// blank screen. Put the reason on the top screen and wait for a key, so
+		// it can be read and reported.
+		videoSetMode(MODE_0_2D);
+		vramSetBankA(VRAM_A_MAIN_BG);
+		consoleDemoInit();
+		iprintf("OptiCraft: no se pudo montar la tarjeta.\n\n");
+		iprintf("Revisa que la flashcard tenga FAT32 y que\n");
+		iprintf("la carpeta OptiCraft este en la raiz.\n\n");
+		iprintf("Toca cualquier tecla para salir.\n");
+		for (;;)
+		{
+			swiWaitForVBlank();
+			scanKeys();
+			if (keysDown() != 0)
+				break;
+		}
+#endif
 		return false;
 	}
 
