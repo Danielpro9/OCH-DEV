@@ -166,18 +166,6 @@ LegacyOptionsLayout legacyOptionsLayout(int_t screenWidth, int_t screenHeight, i
 
     const LegacySceneLayout scene = legacySceneLayout(safeWidth, safeHeight);
     layout.panelY = legacyCenteredPanelY(safeWidth, safeHeight, layout.panelHeight, profile.footerGap);
-#if PLATFORM_DSI
-    if (preset == LegacyOptionsLayoutPreset::Form)
-    {
-        // The create-world form is drawn without the logo on this console (it
-        // ran into the hint row at the bottom of a 192 px screen, and the banner
-        // is a texture decode per visit): centred between the top edge and the
-        // hint row instead of below a banner that is not there.
-        const int_t footerTop = legacyHintRowY(safeHeight) - std::max<int_t>(0, profile.footerGap);
-        layout.panelY = std::max<int_t>(2, std::min<int_t>((safeHeight - layout.panelHeight) / 2,
-            footerTop - layout.panelHeight));
-    }
-#endif
     layout.firstRowY = layout.panelY + profile.topPadding;
 
     layout.titleY = scene.titleY;

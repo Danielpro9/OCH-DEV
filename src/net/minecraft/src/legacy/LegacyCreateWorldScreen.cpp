@@ -538,11 +538,7 @@ void LegacyCreateWorldScreen::drawLegacyScene(float_t partialTick)
     titleLayout.titleY = layout.titleY;
     titleLayout.titleMaxWidth = layout.titleMaxWidth;
     titleLayout.titleMaxHeight = layout.titleMaxHeight;
-#if !PLATFORM_DSI
     legacyDrawTitleTexture(mc, titleLayout, width, zLevel, nullptr);
-#else
-    (void)titleLayout; // no banner on the console: see legacyOptionsLayout()
-#endif
     panelRenderer.draw(layout);
 }
 
