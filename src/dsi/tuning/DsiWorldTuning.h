@@ -626,8 +626,14 @@
 // 6 -> 12 with DSI_GREEDY_SLICES_PER_STEP 2 -> 1: the same 12-slice ceiling
 // per call, now only an upper bound -- PLATFORM_CHUNK_BUILD_STEP_US (3 ms,
 // no longer 0 on DSi) is what normally ends the call.
+//
+// 12 -> 96 (the whole 6 x 16-slice phase): log 286189b2 had 30-110 build
+// steps per section at ~130-160 us of fixed cost each (setup, chunk cache and
+// RenderBlocks prep, tessellator capture) -- 4-14 ms of a 34-73 ms section.
+// Slices with no exposed face cost almost nothing, so the call count was
+// mostly overhead; PLATFORM_CHUNK_BUILD_STEP_US still ends a call after 3 ms.
 #undef  DSI_GREEDY_BATCHES_PER_CALL
-#define DSI_GREEDY_BATCHES_PER_CALL              12
+#define DSI_GREEDY_BATCHES_PER_CALL              96
 
 // EMERGENCY KILL SWITCH, real-hardware evidence: Config::isConnectedTextures()
 // defaulted to true on DSi for this whole session (GameSettingsBackend_DSI.cpp

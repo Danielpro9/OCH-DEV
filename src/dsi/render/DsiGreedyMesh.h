@@ -78,9 +78,14 @@ bool dsi_greedy_mesh_face(ChunkCache& cc, int face,
 // build starts.
 struct DsiGreedySectionView
 {
-	// 18x18x18, index ((lx + 1) * 18 + (lz + 1)) * 18 + (ly + 1) for local
+	// 18x18x18, index ((ly + 1) * 18 + (lz + 1)) * 18 + (lx + 1) for local
 	// cell (lx, ly, lz); 255 = outside any resident chunk.
 	const unsigned char* ids;
+	// Per section row [ly][lz], bit lx: the cells the per-block loop has to
+	// visit in pass 0 (not a greedy cube, or not resident) and pass 1 (a pass-1
+	// block, or not resident), and the simple opaque cubes it records.
+	const std::uint16_t (*rowDrawable)[16][16];
+	const std::uint16_t (*rowSimpleOpaque)[16];
 	// Per block id: does the greedy pass handle it (dsi_is_greedy_cube)?
 	const bool* greedy;
 	// Per block id, DSI_CELL_* bits: what the per-block loop does with such a

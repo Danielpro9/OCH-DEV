@@ -8,6 +8,7 @@
 #include "platform/PlatformCompat.h"
 #include "platform/PlatformTuning.h"
 
+#include "net/minecraft/src/BiomeGenBase.h"
 #include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/BlockGrass.h"
 #include "net/minecraft/src/BlockLeaves.h"
@@ -110,10 +111,27 @@ struct SectionSlab
 	// makeFaceKey().
 	mutable int_t grassTint[256];
 	mutable int_t foliageTint[256];
+	// Biome grass/foliage colour per column of the slab ([lz][lx], the section
+	// plus a one-column border), filled on the first tint a build needs: the
+	// 3x3 smooth-biome average of every column then reads these instead of
+	// nine biome lookups per column (an ARM-emulated profile of a surface
+	// section build: ~300k of its ~1.8M instructions were those lookups).
+	mutable bool biomeReady;
+	mutable bool biomeUniform; // one biome over the whole grid: every tint is its colour
+	mutable int_t biomeGrass[kSlabSide * kSlabSide];
+	mutable int_t biomeFoliage[kSlabSide * kSlabSide];
 
+	// Per section row (local y, z), bit x, for the per-block pass (see
+	// DsiGreedySectionView): cells it has to visit in pass 0 / pass 1, and the
+	// simple opaque cubes it records for the occlusion map.
+	std::uint16_t rowDrawable[2][16][16];
+	std::uint16_t rowSimpleOpaque[16][16];
+
+	// Layout [ly][lz][lx] (lx fastest): the storages' own row order, so a row of
+	// 16 ids is one copy.
 	inline std::uint8_t at(int_t x, int_t y, int_t z) const
 	{
-		return ids[((x - ox + 1) * kSlabSide + (z - oz + 1)) * kSlabSide + (y - oy + 1)];
+		return ids[((y - oy + 1) * kSlabSide + (z - oz + 1)) * kSlabSide + (x - ox + 1)];
 	}
 };
 SectionSlab g_slabs[4];
@@ -162,6 +180,7 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 		slab.grassTint[i] = -1;
 		slab.foliageTint[i] = -1;
 	}
+	slab.biomeReady = false;
 	// The per-id answers below are the same for every section until a setting
 	// they read changes: Fancy grass and Better Grass (dsi_is_greedy_cube()) and
 	// the leaves' graphics level (their isOpaqueCube()). Working them out was
@@ -210,7 +229,18 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 		// this function at ~60% of a build, nearly all of it in the per-cell row
 		// updates and the bit-by-bit transpose that used to follow the reads.
 		for (int_t id = 0; id < 256; ++id)
-			tables.idFlags[id] = static_cast<std::uint8_t>((tables.opaque[id] ? 1u : 0u) | (tables.greedy[id] ? 2u : 0u));
+		{
+			const unsigned char cf = tables.cellFlags[id];
+			const bool notResident = (cf & DSI_CELL_NOT_RESIDENT) != 0;
+			const bool isBlock = (cf & DSI_CELL_BLOCK) != 0;
+			// bit 0 opaque, 1 greedy cube, 2 pass-0 drawable, 3 pass-1 drawable,
+			// 4 simple opaque cube (the per-block pass's row tests, see
+			// WorldRendererDsi.cpp).
+			tables.idFlags[id] = static_cast<std::uint8_t>((tables.opaque[id] ? 1u : 0u) | (tables.greedy[id] ? 2u : 0u) |
+				((notResident || (isBlock && (cf & DSI_CELL_GREEDY) == 0)) ? 4u : 0u) |
+				((notResident || (isBlock && (cf & DSI_CELL_PASS1) != 0)) ? 8u : 0u) |
+				((isBlock && (cf & DSI_CELL_SIMPLE_OPAQUE) != 0) ? 16u : 0u));
+		}
 		tables.signature = signature;
 		tables.valid = true;
 	}
@@ -218,16 +248,13 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 	std::memcpy(slab.opaque, tables.opaque, sizeof(slab.opaque));
 	std::memcpy(slab.cellFlags, tables.cellFlags, sizeof(slab.cellFlags));
 	const std::uint8_t *const idFlags = tables.idFlags;
-	static std::uint32_t columnOpaque[kSlabSide][kSlabSide]; // [lx][lz], bit ly
-	static std::uint16_t columnCubes[16][16];                 // [x][z], bit y
-	std::memset(columnOpaque, 0, sizeof(columnOpaque));
-	std::memset(columnCubes, 0, sizeof(columnCubes));
+	static std::uint32_t rowOpaque[kSlabSide][kSlabSide]; // [ly][lz], bit lx
+	static std::uint16_t rowCube[16][16];                  // [y][z], bit x
 
 	// The slab covers the section plus a one-block border, so it reads from
 	// the 3x3 chunks around the section and, in each, from the storage below
 	// the section (the bottom border row), the section's own and the one
-	// above (the top border row). Resolve those once: this used to be four
-	// ChunkCache lookups per slab column, 1296 a fill.
+	// above (the top border row). Resolve those once.
 	struct ChunkSlot
 	{
 		bool resident;
@@ -255,12 +282,35 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 		}
 	}
 
-	// Read in the storages' own byte order -- [y << 8 | z << 4 | x], one
-	// x-row of 16 consecutive bytes at a time -- instead of up each column:
-	// a column steps 256 bytes per cell, a new cache line for nearly every
-	// read on an ARM9 with a 4 KB data cache. Same ids, same per-cell rules
-	// as before (outside the world: air; not resident: kNotResident; ids
-	// clamped to 254), same column bit masks.
+	// One cell by the general rules: outside the world air (getBlockId()
+	// answers air there), not resident kNotResident, ids clamped to 254.
+	auto cellId = [&](const ChunkSlot &slot, int_t layer, int_t bx, int_t wy, int_t bz, bool inWorld) -> std::uint8_t
+	{
+		if (!inWorld)
+			return 0;
+		if (!slot.resident)
+			return kNotResident;
+		if (slot.plain[layer] != nullptr)
+		{
+			const std::uint8_t raw = static_cast<std::uint8_t>(slot.plain[layer][(wy & 15) << 8 | bz << 4 | bx]);
+			return raw > 254 ? 254 : raw;
+		}
+		if (slot.storage[layer] != nullptr)
+		{
+			const int_t v = slot.storage[layer]->getExtBlockID(bx, wy & 15, bz);
+			return static_cast<std::uint8_t>(v < 0 ? 0 : (v > 254 ? 254 : v));
+		}
+		return 0;
+	};
+
+	// Rows in the storages' own byte order ([y][z], 16 x-consecutive bytes):
+	// the section's 16 middle cells of a slab row are one 16-byte copy from the
+	// chunk's id bytes, the two border cells come from the neighbour chunks.
+	// The per-cell answers become bit rows (bit lx): opaque cells over the
+	// whole slab row, greedy cubes and the per-block pass's cell classes over
+	// the section's 16. Same ids and the same answers as reading cell by cell
+	// up the columns, which was ~42 instructions a cell (an ARM-emulated
+	// profile: ~245k of a ~500k-instruction build of an all-stone section).
 	std::uint8_t *const ids = slab.ids;
 	for (int_t ly = 0; ly < kSlabSide; ++ly)
 	{
@@ -268,113 +318,145 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 		const bool inWorld = wy >= 0 && wy < Chunk::WORLD_HEIGHT;
 		const int_t layer = ly == 0 ? 0 : (ly == kSlabSide - 1 ? 2 : 1);
 		const int_t rowY = (wy & 15) << 8;
-		const std::uint32_t bit = 1u << ly;
 		const bool sectionRow = ly >= 1 && ly <= 16;
-		const std::uint16_t cubeBit = sectionRow ? static_cast<std::uint16_t>(1u << (ly - 1)) : 0;
 		for (int_t lz = 0; lz < kSlabSide; ++lz)
 		{
 			const int_t czi = lz == 0 ? 0 : (lz == kSlabSide - 1 ? 2 : 1);
 			const int_t bz = (oz - 1 + lz) & 15;
-			for (int_t cxi = 0; cxi < 3; ++cxi)
+			std::uint8_t *const row = ids + (ly * kSlabSide + lz) * kSlabSide;
+			row[0] = cellId(slots[0][czi], layer, 15, wy, bz, inWorld);
+			row[kSlabSide - 1] = cellId(slots[2][czi], layer, 0, wy, bz, inWorld);
+			const ChunkSlot &mid = slots[1][czi];
+			const byte_t *plainRow = inWorld && mid.resident && mid.plain[layer] != nullptr
+				? mid.plain[layer] + (rowY | bz << 4)
+				: nullptr;
+			bool uniformMid = false; // the 16 middle ids all equal
+			if (plainRow != nullptr)
 			{
-				// The slab columns this chunk covers: lx 0 (its x 15), lx 1..16
-				// (x 0..15) or lx 17 (x 0).
-				const int_t lxBegin = cxi == 0 ? 0 : (cxi == 1 ? 1 : kSlabSide - 1);
-				const int_t lxEnd = cxi == 0 ? 1 : (cxi == 1 ? kSlabSide - 1 : kSlabSide);
-				const int_t bxBegin = cxi == 0 ? 15 : 0;
-				const ChunkSlot &slot = slots[cxi][czi];
-				const byte_t *plainRow = inWorld && slot.resident && slot.plain[layer] != nullptr
-					? slot.plain[layer] + (rowY | bz << 4)
-					: nullptr;
-				const ExtendedBlockStorage *storage = slot.storage[layer];
-				const bool innerZ = sectionRow && lz >= 1 && lz <= 16;
-				if (plainRow != nullptr)
+				// The id bytes are word aligned (row offsets are multiples of 16
+				// in a heap array); the slab row is not, so it is written by
+				// bytes. Two out-of-line memcpy calls per row were ~55k
+				// instructions a fill.
+				std::uint32_t w[4];
+				if ((reinterpret_cast<std::uintptr_t>(plainRow) & 3u) == 0)
 				{
-					// The common case: straight from the id bytes.
-					for (int_t lx = lxBegin, bx = bxBegin; lx < lxEnd; ++lx, ++bx)
-					{
-						const std::uint8_t raw = static_cast<std::uint8_t>(plainRow[bx]);
-						const std::uint8_t id = raw > 254 ? 254 : raw;
-						ids[(lx * kSlabSide + lz) * kSlabSide + ly] = id;
-						const std::uint32_t flags = idFlags[id];
-						if (flags & 1u)
-							columnOpaque[lx][lz] |= bit;
-						if ((flags & 2u) && innerZ && lx >= 1 && lx <= 16)
-							columnCubes[lx - 1][lz - 1] |= cubeBit;
-					}
-					continue;
+					const std::uint32_t *src = reinterpret_cast<const std::uint32_t *>(plainRow);
+					w[0] = src[0]; w[1] = src[1]; w[2] = src[2]; w[3] = src[3];
 				}
-				for (int_t lx = lxBegin, bx = bxBegin; lx < lxEnd; ++lx, ++bx)
+				else
 				{
-					std::uint8_t id;
-					if (!inWorld)
-						id = 0; // getBlockId() answers air there; isOpaque() skips residency
-					else if (!slot.resident)
-						id = kNotResident;
-					else if (storage != nullptr)
-					{
-						const int_t v = storage->getExtBlockID(bx, wy & 15, bz);
-						id = static_cast<std::uint8_t>(v < 0 ? 0 : (v > 254 ? 254 : v));
-					}
-					else
-						id = 0;
-					ids[(lx * kSlabSide + lz) * kSlabSide + ly] = id;
-					const std::uint32_t flags = idFlags[id];
-					if (flags & 1u)
-						columnOpaque[lx][lz] |= bit;
-					if ((flags & 2u) && innerZ && lx >= 1 && lx <= 16)
-						columnCubes[lx - 1][lz - 1] |= cubeBit;
+					for (int_t k = 0; k < 4; ++k)
+						w[k] = static_cast<std::uint32_t>(static_cast<std::uint8_t>(plainRow[k * 4])) |
+							static_cast<std::uint32_t>(static_cast<std::uint8_t>(plainRow[k * 4 + 1])) << 8 |
+							static_cast<std::uint32_t>(static_cast<std::uint8_t>(plainRow[k * 4 + 2])) << 16 |
+							static_cast<std::uint32_t>(static_cast<std::uint8_t>(plainRow[k * 4 + 3])) << 24;
 				}
+				uniformMid = w[0] == w[1] && w[0] == w[2] && w[0] == w[3] && w[0] == (w[0] & 0xFFu) * 0x01010101u;
+				for (int_t k = 0; k < 4; ++k)
+				{
+					row[1 + k * 4] = static_cast<std::uint8_t>(w[k]);
+					row[2 + k * 4] = static_cast<std::uint8_t>(w[k] >> 8);
+					row[3 + k * 4] = static_cast<std::uint8_t>(w[k] >> 16);
+					row[4 + k * 4] = static_cast<std::uint8_t>(w[k] >> 24);
+				}
+				// A 255 byte (never a 1.2 block id, but the clamp is the rule):
+				// some byte of ~w is zero exactly when w has a 0xFF byte.
+				bool has255 = false;
+				for (int_t k = 0; k < 4; ++k)
+				{
+					const std::uint32_t inv = ~w[k];
+					has255 |= ((inv - 0x01010101u) & ~inv & 0x80808080u) != 0;
+				}
+				if (has255)
+				{
+					for (int_t k = 1; k <= 16; ++k)
+						if (row[k] == 255)
+							row[k] = 254;
+				}
+			}
+			else
+			{
+				for (int_t bx = 0; bx < 16; ++bx)
+					row[1 + bx] = cellId(mid, layer, bx, wy, bz, inWorld);
+				uniformMid = true;
+				for (int_t k = 2; k <= 16 && uniformMid; ++k)
+					uniformMid = row[k] == row[1];
+			}
+
+			// The row's per-cell flags as bytes, then each flag bit gathered
+			// into a bit row four cells at a time: a byte holding 0 or 1 per
+			// cell, times 0x01020408, lands the four cells in bits 24-27.
+			// A row of one id (solid stone, open air -- most rows underground
+			// and above the terrain) has every flag the same in every cell.
+			const std::uint8_t first = row[0];
+			if (uniformMid && row[1] == first && row[kSlabSide - 1] == first)
+			{
+				const std::uint32_t f = idFlags[first];
+				rowOpaque[ly][lz] = (f & 1u) ? 0x3FFFFu : 0u;
+				if (sectionRow && lz >= 1 && lz <= 16)
+				{
+					rowCube[ly - 1][lz - 1] = (f & 2u) ? 0xFFFFu : 0u;
+					slab.rowDrawable[0][ly - 1][lz - 1] = (f & 4u) ? 0xFFFFu : 0u;
+					slab.rowDrawable[1][ly - 1][lz - 1] = (f & 8u) ? 0xFFFFu : 0u;
+					slab.rowSimpleOpaque[ly - 1][lz - 1] = (f & 16u) ? 0xFFFFu : 0u;
+				}
+				continue;
+			}
+			union { std::uint8_t b[20]; std::uint32_t w[5]; } flags;
+			for (int_t lx = 0; lx < kSlabSide; ++lx)
+				flags.b[lx] = idFlags[row[lx]];
+			flags.b[18] = 0;
+			flags.b[19] = 0;
+			auto gather = [&flags](int_t bit) -> std::uint32_t
+			{
+				std::uint32_t mask = 0;
+				for (int_t k = 0; k < 5; ++k)
+					mask |= ((((flags.w[k] >> bit) & 0x01010101u) * 0x01020408u) >> 24) << (k * 4);
+				return mask;
+			};
+			rowOpaque[ly][lz] = gather(0);
+			if (sectionRow && lz >= 1 && lz <= 16)
+			{
+				rowCube[ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(1) >> 1);
+				slab.rowDrawable[0][ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(2) >> 1);
+				slab.rowDrawable[1][ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(3) >> 1);
+				slab.rowSimpleOpaque[ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(4) >> 1);
 			}
 		}
 	}
 
-	// Exposed-face rows (see SectionSlab::exposed). The greedy pass used to ask
-	// makeFaceKey() about every cell of every slice of every direction --
-	// 6 x 4096 = 24 576 calls per section -- to find the few hundred faces that
-	// are actually visible; underground and in the air nearly every one was an
-	// early out. Here the same answer is a column operation per direction (a
-	// cube whose neighbour on that side is not opaque: the neighbour's column
-	// shifted onto the cube's y), and each direction's columns are then turned
-	// into the rows the face pass reads with 16x16 bit transposes.
-	static std::uint16_t faceColumns[6][16][16]; // [face][x][z], bit y
-	for (int_t x = 0; x < 16; ++x)
+	// Exposed-face rows (see SectionSlab::exposed): a cube whose neighbour on
+	// that side is not opaque. Faces 0-3 ([y][z], bit x) are a row operation
+	// against the neighbouring slab row; faces 4-5 ([x][y], bit z) are the
+	// same against the row shifted by one cell, then transposed per y.
+	for (int_t y = 0; y < 16; ++y)
 	{
 		for (int_t z = 0; z < 16; ++z)
 		{
-			const std::uint32_t cubes = columnCubes[x][z];
-			const std::uint32_t self = columnOpaque[x + 1][z + 1]; // bit ly = cell y - 1
-			faceColumns[0][x][z] = static_cast<std::uint16_t>(cubes & ~self);        // cell y - 1
-			faceColumns[1][x][z] = static_cast<std::uint16_t>(cubes & ~(self >> 2)); // cell y + 1
-			faceColumns[2][x][z] = static_cast<std::uint16_t>(cubes & ~(columnOpaque[x + 1][z] >> 1));
-			faceColumns[3][x][z] = static_cast<std::uint16_t>(cubes & ~(columnOpaque[x + 1][z + 2] >> 1));
-			faceColumns[4][x][z] = static_cast<std::uint16_t>(cubes & ~(columnOpaque[x][z + 1] >> 1));
-			faceColumns[5][x][z] = static_cast<std::uint16_t>(cubes & ~(columnOpaque[x + 2][z + 1] >> 1));
+			const std::uint32_t cube = rowCube[y][z];
+			slab.exposed[0][y][z] = static_cast<std::uint16_t>(cube & ~(rowOpaque[y][z + 1] >> 1));
+			slab.exposed[1][y][z] = static_cast<std::uint16_t>(cube & ~(rowOpaque[y + 2][z + 1] >> 1));
+			slab.exposed[2][y][z] = static_cast<std::uint16_t>(cube & ~(rowOpaque[y + 1][z] >> 1));
+			slab.exposed[3][y][z] = static_cast<std::uint16_t>(cube & ~(rowOpaque[y + 1][z + 2] >> 1));
 		}
 	}
-	std::uint16_t matrix[16];
-	for (int_t face = 0; face < 4; ++face)
+	std::uint16_t matrix4[16];
+	std::uint16_t matrix5[16];
+	for (int_t y = 0; y < 16; ++y)
 	{
-		// Faces 0-3 read [y][z], bit x: per z, rows x of bits y, transposed.
 		for (int_t z = 0; z < 16; ++z)
 		{
-			for (int_t x = 0; x < 16; ++x)
-				matrix[x] = faceColumns[face][x][z];
-			transposeBits16(matrix);
-			for (int_t y = 0; y < 16; ++y)
-				slab.exposed[face][y][z] = matrix[y];
+			const std::uint32_t cube = rowCube[y][z];
+			const std::uint32_t self = rowOpaque[y + 1][z + 1];
+			matrix4[z] = static_cast<std::uint16_t>(cube & ~self);
+			matrix5[z] = static_cast<std::uint16_t>(cube & ~(self >> 2));
 		}
-	}
-	for (int_t face = 4; face < 6; ++face)
-	{
-		// Faces 4-5 read [x][y], bit z: per x, rows z of bits y, transposed.
+		transposeBits16(matrix4);
+		transposeBits16(matrix5);
 		for (int_t x = 0; x < 16; ++x)
 		{
-			for (int_t z = 0; z < 16; ++z)
-				matrix[z] = faceColumns[face][x][z];
-			transposeBits16(matrix);
-			for (int_t y = 0; y < 16; ++y)
-				slab.exposed[face][x][y] = matrix[y];
+			slab.exposed[4][x][y] = matrix4[x];
+			slab.exposed[5][x][y] = matrix5[x];
 		}
 	}
 	slab.valid = true;
@@ -414,6 +496,59 @@ SectionSlab &acquireSlab(ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool star
 // (Static with one call site, GCC inlines it into dsi_greedy_mesh_face(), so
 // PLATFORM_FAST_CODE places no copy of it in ITCM -- nor did it in Thumb
 // builds before this file moved to ARM mode.)
+// The slab's biome colour grid (see SectionSlab::biomeReady).
+static void ensureBiomeGrid(ChunkCache &cc, const SectionSlab &slab)
+{
+	if (slab.biomeReady)
+		return;
+	BiomeGenBase *last = nullptr;
+	int_t grass = 0, foliage = 0;
+	int_t biomesSeen = 0;
+	for (int_t lz = 0; lz < kSlabSide; ++lz)
+	{
+		for (int_t lx = 0; lx < kSlabSide; ++lx)
+		{
+			BiomeGenBase *biome = cc.getBiomeGenForCoords(slab.ox - 1 + lx, slab.oz - 1 + lz);
+			if (biome != last)
+			{
+				if (last != nullptr && biomesSeen < 2)
+					biomesSeen = 2;
+				else if (last == nullptr)
+					biomesSeen = 1;
+				last = biome;
+				grass = biome->getBiomeGrassColor();
+				foliage = biome->getBiomeFoliageColor();
+			}
+			slab.biomeGrass[lz * kSlabSide + lx] = grass;
+			slab.biomeFoliage[lz * kSlabSide + lx] = foliage;
+		}
+	}
+	slab.biomeUniform = biomesSeen == 1;
+	slab.biomeReady = true;
+}
+
+// BlockGrass/BlockLeaves::colorMultiplier() for section column (x, z) from the
+// grid: the biome's colour, or with smooth biomes the 3x3 average with the
+// same integer division (n / 9 == (n * 7282) >> 16 for every n <= 9 * 255).
+static int_t biomeTint(const SectionSlab &slab, const int_t *grid, int_t x, int_t z)
+{
+	const int_t centre = (z + 1) * kSlabSide + (x + 1);
+	if (slab.biomeUniform || !Config::isSmoothBiomes())
+		return grid[centre];
+	int_t red = 0, green = 0, blue = 0;
+	for (int_t dz = -1; dz <= 1; ++dz)
+	{
+		for (int_t dx = -1; dx <= 1; ++dx)
+		{
+			const int_t color = grid[centre + dz * kSlabSide + dx];
+			red += color >> 16 & 255;
+			green += color >> 8 & 255;
+			blue += color & 255;
+		}
+	}
+	return ((red * 7282) >> 16 & 255) << 16 | ((green * 7282) >> 16 & 255) << 8 | ((blue * 7282) >> 16 & 255);
+}
+
 PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
 {
 	FaceKey key = { 0, 0, 0, 0, 0, false };
@@ -481,11 +616,16 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab 
 		}
 		if (cacheSlot != nullptr && *cacheSlot >= 0)
 			tint = *cacheSlot;
+		else if (cacheSlot != nullptr)
+		{
+			ensureBiomeGrid(cc, slab);
+			tint = biomeTint(slab, block == static_cast<Block *>(Block::grass) ? slab.biomeGrass : slab.biomeFoliage,
+				x - slab.ox, z - slab.oz);
+			*cacheSlot = tint & 0xffffff;
+		}
 		else
 		{
 			tint = block->colorMultiplier(&cc, x, y, z);
-			if (cacheSlot != nullptr)
-				*cacheSlot = tint & 0xffffff;
 		}
 	}
 	// Directional shade 0.5/1.0/0.8/0.8/0.6/0.6 as exact integer ratios: the
@@ -856,6 +996,8 @@ bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedy
 			out.ids = slab.ids;
 			out.greedy = slab.greedy;
 			out.cellFlags = slab.cellFlags;
+			out.rowDrawable = slab.rowDrawable;
+			out.rowSimpleOpaque = slab.rowSimpleOpaque;
 			return true;
 		}
 	}

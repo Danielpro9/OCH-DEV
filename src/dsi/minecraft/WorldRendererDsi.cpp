@@ -966,24 +966,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				{
 					const int_t rowZ = (dsiBuildCursor >> 4) & 15;
 					const int_t rowY = dsiBuildCursor >> 8;
-					std::uint32_t drawable = 0;
-					std::uint32_t opaqueRow = 0;
-					for (int_t cellX = 0; cellX < 16; ++cellX)
-					{
-						const unsigned char flags = dsiSectionView.cellFlags[
-							dsiSectionView.ids[((cellX + 1) * 18 + (rowZ + 1)) * 18 + (rowY + 1)]];
-						if (flags & DSI_CELL_NOT_RESIDENT)
-						{
-							drawable |= 1u << cellX;
-						}
-						else if (flags & DSI_CELL_BLOCK)
-						{
-							if (dsiBuildPass == 0 ? (flags & DSI_CELL_GREEDY) == 0 : (flags & DSI_CELL_PASS1) != 0)
-								drawable |= 1u << cellX;
-							if (flags & DSI_CELL_SIMPLE_OPAQUE)
-								opaqueRow |= 1u << cellX;
-						}
-					}
+					// Worked out per row while the slab was filled.
+					const std::uint32_t drawable = dsiSectionView.rowDrawable[dsiBuildPass == 0 ? 0 : 1][rowY][rowZ];
+					const std::uint32_t opaqueRow = dsiSectionView.rowSimpleOpaque[rowY][rowZ];
 					if (drawable == 0)
 					{
 #if DSI_CPU_SECTION_OCCLUSION
@@ -995,7 +980,11 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						}
 #endif
 						dsiBuildCursor += 16;
-						processed += 16;
+						// One unit, not sixteen, toward the step's block budget:
+						// a settled row costs a table read, and charging it as 16
+						// cells split even an all-stone section's pass into 8+8
+						// steps of almost pure step overhead.
+						++processed;
 						if ((processed & 15) == 0 && PLATFORM_CHUNK_BUILD_STEP_US > 0)
 						{
 							const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
@@ -1030,7 +1019,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				bool dsiGreedyCubeKnown = false;
 				if (dsiHaveSectionView)
 				{
-					const unsigned char raw = dsiSectionView.ids[((lx + 1) * 18 + (lz + 1)) * 18 + (ly + 1)];
+					const unsigned char raw = dsiSectionView.ids[((ly + 1) * 18 + (lz + 1)) * 18 + (lx + 1)];
 					if (raw != 255)
 					{
 						id = raw;
