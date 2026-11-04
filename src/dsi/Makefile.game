@@ -131,6 +131,7 @@ CC		:= $(PREFIX)gcc
 CXX		:= $(PREFIX)g++
 LD		:= $(PREFIX)gcc
 OBJDUMP		:= $(PREFIX)objdump
+OBJCOPY		:= $(PREFIX)objcopy
 MKDIR		:= mkdir
 RM		:= rm -rf
 
@@ -307,7 +308,20 @@ OBJS_SOURCES	:= $(addsuffix .o,$(addprefix $(BUILDDIR)/,$(SOURCES_S))) \
 		   $(addsuffix .o,$(addprefix $(BUILDDIR)/,$(SOURCES_C))) \
 		   $(addsuffix .o,$(addprefix $(BUILDDIR)/,$(SOURCES_CPP)))
 
-OBJS		:= $(OBJS_SOURCES)
+# libgcc's soft-float and divide helpers (called from everywhere on a core
+# with no FPU; ~10% of the mob tick's instruction-cache misses) copied out of
+# libgcc.a as standalone objects whose code section is renamed .itcm.text.*:
+# the linker takes the explicit object before it looks in the archive.
+# ~3.2 KB of ITCM.
+ITCM_LIBGCC_DIR		:= $(BUILDDIR)/itcm_libgcc
+ITCM_LIBGCC_OBJS	:= $(addprefix $(ITCM_LIBGCC_DIR)/,_arm_addsubdf3.o _arm_addsubsf3.o _arm_muldivsf3.o _arm_cmpsf2.o _divsi3.o)
+$(ITCM_LIBGCC_DIR)/%.o :
+	@echo "  ITCM    $(@F)"
+	@$(MKDIR) -p $(@D)
+	$(V)cd $(@D) && $(PREFIX)ar x "$$($(CC) $(ARCH) -print-libgcc-file-name)" $(@F)
+	$(V)$(OBJCOPY) --rename-section .text=.itcm.text.libgcc$* $@
+
+OBJS		:= $(OBJS_SOURCES) $(ITCM_LIBGCC_OBJS)
 
 DEPS		:= $(OBJS:.o=.d)
 
@@ -388,9 +402,22 @@ $(BUILDDIR)/%.c.o : %.c
 	@$(MKDIR) -p $(@D)
 	$(V)$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
-$(BUILDDIR)/%.cpp.o : %.cpp
+# Hot functions into ITCM (itcm_hot.txt, one mangled name per line). The 8 KB
+# instruction cache is far smaller than the ~60 KB of code one mob tick walks
+# through, so a cache model of the mob tick missed on ~13% of line fetches and
+# spent about half its cycles on those misses; ITCM never misses and only ~4 KB
+# of its 32 KB was in use. Renaming a function's own -ffunction-sections
+# section to .itcm.text.<name> is all the linker script (*(.itcm.*)) needs.
+ITCM_LIST	:= itcm_hot.txt
+ITCM_ARGS	:= $(BUILDDIR)/itcm_rename.args
+$(ITCM_ARGS) : $(ITCM_LIST)
+	@$(MKDIR) -p $(@D)
+	$(V)sed 's|.*|--rename-section=.text.&=.itcm.text.&|' $< > $@
+
+$(BUILDDIR)/%.cpp.o : %.cpp $(ITCM_ARGS)
 	@echo "  CXX     $<"
 	@$(MKDIR) -p $(@D)
 	$(V)$(CXX) $(CXXFLAGS) -MMD -MP -c -o $@ $<
+	$(V)$(OBJCOPY) @$(ITCM_ARGS) $@
 
 -include $(DEPS)
