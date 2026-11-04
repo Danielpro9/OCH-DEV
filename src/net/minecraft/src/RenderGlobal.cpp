@@ -631,6 +631,9 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 		renderEntitiesStartupCounter--;
 		return;
 	}
+#if PLATFORM_DSI && PLATFORM_PROFILE_RENDER_PHASES
+	const std::uint32_t cycEntPrep = platformProfileRenderPhaseBegin();
+#endif
 
 	TileEntityRenderer::instance.cacheActiveRenderInfo(worldObj, renderEngine, mc->fontRenderer, mc->renderViewEntity, f);
 	RenderManager::instance->cacheActiveRenderInfo(worldObj, renderEngine, mc->fontRenderer, mc->renderViewEntity, mc->gameSettings, f);
@@ -690,6 +693,10 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 		}
 	}
 
+#if PLATFORM_DSI && PLATFORM_PROFILE_RENDER_PHASES
+	platformProfileRenderPhaseEnd(cycEntPrep, PlatformRenderPhase::EntityPrep);
+	const std::uint32_t cycEntLoop = platformProfileRenderPhaseBegin();
+#endif
 #if PLATFORM_DSI
 	// Radius living entities are drawn within this frame: the nominal
 	// PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS while at most DSI_MOB_DRAWN_MAX were
@@ -813,6 +820,9 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 		}
 	}
 
+#if PLATFORM_DSI && PLATFORM_PROFILE_RENDER_PHASES
+	platformProfileRenderPhaseEnd(cycEntLoop, PlatformRenderPhase::EntityLoop);
+#endif
 #if PLATFORM_DSI
 	if (dsiMobsDrawn > DSI_MOB_DRAWN_MAX)
 	{
@@ -2557,6 +2567,14 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	MeshBudget meshBudget;
 	meshBudget.maxUpdates = effectiveUpdateLimit;
 	long long urgentBudgetUs = (long long)PLATFORM_URGENT_MESH_BUDGET_MS * 1000LL;
+#ifdef DSI_PLATFORM
+	// 60 FPS unlocked runs this once per 16.7 ms frame instead of once per
+	// 33 ms one: the same budget per call would double the time per second
+	// spent building (and the frames that go over their period fall back to
+	// 30). Halved, the in-frame time per second is what it was at 30 FPS.
+	if (dsiGetFrameUnlock60())
+		meshBudget.budgetUs /= 2;
+#endif
 #ifdef DSI_PLATFORM
 	if (dsiMeshBudgetOverrideUs > 0)
 	{

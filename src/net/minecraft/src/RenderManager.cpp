@@ -1,4 +1,8 @@
 #include "dsi/system/DsiMobDrawProfile.h"
+#include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include "dsi/DsiEarlyInit.h"
+#endif
 #include "RenderManager.h"
 #include "Render.h"
 #include "World.h"
@@ -435,7 +439,13 @@ void RenderManager::renderEntity(Entity* entity, float f) {
     if (dsiMobDraw::g_active)
         dsiMobDraw::g_acc.mgr += dsiMobDraw::now() - dsiMobT0;
 #endif
+#if PLATFORM_DSI
+    dsiSetMobDrawDmaCategory(entity->isLiving());
+#endif
     renderEntityWithPosYaw(entity, d - renderPosX, d1 - renderPosY, d2 - renderPosZ, f1, f);
+#if PLATFORM_DSI
+    dsiSetMobDrawDmaCategory(false);
+#endif
 #if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
     if (dsiMobDraw::g_active)
     {

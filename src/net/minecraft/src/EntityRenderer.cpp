@@ -56,6 +56,9 @@
 #include "java/Math.h"
 #include "MathHelper.h"
 #include "platform/PlatformCompat.h"
+#if PLATFORM_DSI
+#include "dsi/DsiEarlyInit.h"
+#endif
 #include "platform/Profiler.h"
 #include "platform/ExtendedProfiler.h"
 #include "Profiler.h"
@@ -1621,11 +1624,27 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_DSI
     // ~0.5 ms a trace on this CPU, and the tick traces too: a frame that follows
     // a tick (two frames in three at 30 FPS) keeps the tick's result.
+    // With 60 FPS unlocked the frame after the tick's trace (or after a trace
+    // of its own) keeps that result too -- a block outline one 16 ms frame
+    // behind -- so a trace runs on one frame in three there, not two.
+    static int s_dsiFramesSinceMouseOver = 0;
     if (mc->mouseOverFreshFromTick)
+    {
         mc->mouseOverFreshFromTick = false;
+        s_dsiFramesSinceMouseOver = 0;
+    }
+    else if (dsiGetFrameUnlock60() && s_dsiFramesSinceMouseOver < 1)
+    {
+        ++s_dsiFramesSinceMouseOver;
+    }
     else
-#endif
+    {
+        s_dsiFramesSinceMouseOver = 0;
+        getMouseOver(partialTicks);
+    }
+#else
     getMouseOver(partialTicks);
+#endif
 #if PLATFORM_PROFILE_RENDER_PHASES
     platformProfileRenderPhaseEnd(cycMouseOver, PlatformRenderPhase::MouseOver);
 #endif

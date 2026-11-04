@@ -56,6 +56,8 @@ bool g_dsiPace60 = false;
 bool g_dsiUnlock60 = false;
 unsigned g_dsiPaceHistory = 0; // bit per frame, newest in bit 0: 1 = bad
 int g_dsiPaceCalmFrames = 0;
+// Frames by CPU work time (to the flush): <8 ms, <12, <16.7 (one period), <33, more.
+int g_dsiWorkBuckets[5] = {};
 
 // When the last swiWaitForVBlank() returned, i.e. (to within interrupt
 // latency) when the vblank the previous frame was presented on started.
@@ -85,9 +87,12 @@ void dsiReportVBlankSlackIfDue()
 {
 	if (++g_dsiSlackFrames < 300)
 		return;
-	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d paced30=%d fps60frames=%d raises=%d drops=%d\n",
+	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d paced30=%d fps60frames=%d raises=%d drops=%d work<8ms=%d <12=%d <16.7=%d <33=%d more=%d\n",
 		(long)(g_dsiSlackUsedUs / g_dsiSlackFrames), g_dsiSlackWorkCalls, g_dsiSlackFrames, g_dsiSlackOverruns,
-		g_dsiPacedFrames, g_dsiFrames60, g_dsiPaceRaises, g_dsiPaceDrops);
+		g_dsiPacedFrames, g_dsiFrames60, g_dsiPaceRaises, g_dsiPaceDrops,
+		g_dsiWorkBuckets[0], g_dsiWorkBuckets[1], g_dsiWorkBuckets[2], g_dsiWorkBuckets[3], g_dsiWorkBuckets[4]);
+	for (int &bucket : g_dsiWorkBuckets)
+		bucket = 0;
 	g_dsiFrames60 = 0;
 	g_dsiPaceRaises = 0;
 	g_dsiPaceDrops = 0;
@@ -163,6 +168,13 @@ void dsiPaceFrameBeforeFlush()
 #if DSI_FRAME_PACING_30FPS
 	if (!g_dsiSlackArmed || g_dsiLastVBlankUs == 0)
 		return;
+	{
+		// How long this frame's CPU work took, from the vblank it started on to
+		// here (the flush): the share that fits one display period decides
+		// whether a frame can go up on the next vblank.
+		const long long workUs = (long long)(PlatformCompat::getMonotonicMicros() - g_dsiLastVBlankUs);
+		++g_dsiWorkBuckets[workUs < 8000 ? 0 : workUs < 12000 ? 1 : workUs < kDsiVBlankPeriodUs ? 2 : workUs < 2 * kDsiVBlankPeriodUs ? 3 : 4];
+	}
 	if (g_dsiUnlock60)
 	{
 		++g_dsiFrames60;

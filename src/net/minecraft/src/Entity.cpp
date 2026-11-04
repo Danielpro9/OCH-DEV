@@ -1532,6 +1532,22 @@ void Entity::addToPlayerScore(Entity *entity, int_t i)
 
 bool Entity::isInRangeToRenderVec3D(Vec3D *vec3d)
 {
+#if PLATFORM_DSI
+	// Every mob inside the draw radius asks this every frame: ~20 soft-float
+	// double operations, one of them a division (~2500 instructions). A living
+	// entity's box is its width, height and width (setSize), so the average
+	// edge is (2 * width + height) / 3, and the distance test needs no more
+	// than single precision. (No living entity overrides isInRangeToRenderDist.)
+	if (isLiving())
+	{
+		const float averageEdge = (width + width + height) * (1.0f / 3.0f);
+		const float range = averageEdge * (64.0f * static_cast<float>(renderDistanceWeight));
+		const float fx = static_cast<float>(posX - vec3d->xCoord);
+		const float fy = static_cast<float>(posY - vec3d->yCoord);
+		const float fz = static_cast<float>(posZ - vec3d->zCoord);
+		return fx * fx + fy * fy + fz * fz < range * range;
+	}
+#endif
 	double d = posX - vec3d->xCoord;
 	double d1 = posY - vec3d->yCoord;
 	double d2 = posZ - vec3d->zCoord;

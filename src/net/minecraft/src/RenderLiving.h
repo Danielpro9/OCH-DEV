@@ -38,6 +38,15 @@ protected:
     virtual bool drawsSpecialRender() const { return false; }
     void renderLivingLabel(EntityLiving* entityliving, std::string s, double d, double d1, double d2, int i);
 
+    // The rare parts of doRenderLiving(): kept out of line so the common path
+    // (a mob with no armour glint, not hurt) is a small, dense run of code
+    // the 8 KB instruction cache can hold between mobs.
+    void renderArmorGlint(EntityLiving* entityliving, float limbSwing, float limbAmount, float age,
+                          float headYawDelta, float pitch, float scale, float partialTick);
+    void renderHurtAndColorOverlays(EntityLiving* entityliving, float limbSwing, float limbAmount, float age,
+                                    float headYawDelta, float pitch, float scale, float partialTick,
+                                    float brightness, int colorMultiplier);
+
     ModelBase* mainModel;
     ModelBase* renderPassModel;
 };

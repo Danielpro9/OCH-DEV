@@ -316,6 +316,10 @@ void dsiNoteVBlank();
 // radians, without libgcc float calls (RenderAPI_DSI.cpp); ModelRenderer.
 void dsiRenderModelPartTransform(float pointX, float pointY, float pointZ, float scale,
 	float angleX, float angleY, float angleZ);
+// Marks the entity-drawing window for the dmawait log line (RenderAPI_DSI.cpp):
+// the burst waits inside it are also summed on their own.
+void dsiSetMobDrawDmaCategory(bool inMobDraw);
+
 bool dsiGetFrameUnlock60();
 void dsiSetFrameUnlock60(bool unlocked);
 

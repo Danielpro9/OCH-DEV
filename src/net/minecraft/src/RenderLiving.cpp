@@ -89,6 +89,9 @@ void RenderLiving::doRenderLiving(EntityLiving* entityliving, double d, double d
         renderPassModel->isChild = mainModel->isChild;
     }
 
+#if PLATFORM_DSI
+    bool dsiOverlay = false;
+#endif
     try {
         auto interpolateRotation = [](float previous, float current, float partialTick) {
             float delta = current - previous;
@@ -140,42 +143,7 @@ void RenderLiving::doRenderLiving(EntityLiving* entityliving, double d, double d
 #ifndef PS2_PLATFORM
                 // Enchanted armor glint, see RenderItem::renderItemIntoGUI.
                 if (passResult == 15) {
-                    float glintTime = static_cast<float>(entityliving->ticksExisted) + f1;
-                    // Cached rather than looked up fresh every frame -- this runs
-                    // once per enchanted-armor-wearing entity rendered (including
-                    // the player's own armor), and loadTexture() underneath is an
-                    // uncached RenderEngine::getTexture() hash-map lookup every call.
-                    static CachedTextureId cachedGlintTextureId;
-                    renderBindTexture(cachedGlintTextureId.get(renderManager->renderEngine, "%blur%/misc/glint.png"));
-                    renderEnable(RenderCapability::Blend);
-                    renderColor4f(0.5f, 0.5f, 0.5f, 1.0f);
-                    renderDepthFunc(RenderCompare::Equal);
-                    renderDepthMask(false);
-
-                    for (int glintPass = 0; glintPass < 2; ++glintPass) {
-                        renderDisable(RenderCapability::Lighting);
-                        const float tint = 0.76f;
-                        renderColor4f(0.5f * tint, 0.25f * tint, 0.8f * tint, 1.0f);
-                        renderBlendFunc(RenderBlendFactor::SrcColor, RenderBlendFactor::One);
-                        renderMatrixMode(RenderMatrixMode::Texture);
-                        renderLoadIdentity();
-                        float offset = glintTime * (0.001f + static_cast<float>(glintPass) * 0.003f) * 20.0f;
-                        const float textureScale = 1.0f / 3.0f;
-                        renderScale(textureScale, textureScale, textureScale);
-                        renderRotate(30.0f - static_cast<float>(glintPass) * 60.0f, 0.0f, 0.0f, 1.0f);
-                        renderTranslate(0.0f, offset, 0.0f);
-                        renderMatrixMode(RenderMatrixMode::ModelView);
-                        renderPassModel->render(entityliving, limbSwing, limbAmount, age, headYaw - bodyYaw, pitch, scale);
-                    }
-
-                    renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-                    renderMatrixMode(RenderMatrixMode::Texture);
-                    renderDepthMask(true);
-                    renderLoadIdentity();
-                    renderMatrixMode(RenderMatrixMode::ModelView);
-                    renderEnable(RenderCapability::Lighting);
-                    renderDisable(RenderCapability::Blend);
-                    renderDepthFunc(RenderCompare::LessEqual);
+                    renderArmorGlint(entityliving, limbSwing, limbAmount, age, headYaw - bodyYaw, pitch, scale, f1);
                 }
 #endif
 
@@ -197,48 +165,29 @@ void RenderLiving::doRenderLiving(EntityLiving* entityliving, double d, double d
 #endif
         int colorMultiplier = getColorMultiplier(entityliving, brightness, f1);
 
+#if PLATFORM_DSI
+        // The lightmap-unit switch around Texture2D only matters to the
+        // overlay passes below (on this backend it is one flag plus a unit
+        // variable that ends up in the same state either way); a mob with no
+        // overlay -- nearly all of them -- skips the six calls.
+        dsiOverlay = (colorMultiplier >> 24 & 0xff) > 0 || entityliving->hurtTime > 0 || entityliving->deathTime > 0;
+        if (dsiOverlay) {
+            OpenGlHelper::setActiveTexture(OpenGlHelper::lightmapTexUnit);
+            renderDisable(RenderCapability::Texture2D);
+            OpenGlHelper::setActiveTexture(OpenGlHelper::defaultTexUnit);
+            renderHurtAndColorOverlays(entityliving, limbSwing, limbAmount, age, headYaw - bodyYaw, pitch, scale, f1,
+                                       brightness, colorMultiplier);
+        }
+#else
         OpenGlHelper::setActiveTexture(OpenGlHelper::lightmapTexUnit);
         renderDisable(RenderCapability::Texture2D);
         OpenGlHelper::setActiveTexture(OpenGlHelper::defaultTexUnit);
 
         if ((colorMultiplier >> 24 & 0xff) > 0 || entityliving->hurtTime > 0 || entityliving->deathTime > 0) {
-            renderDisable(RenderCapability::Texture2D);
-            renderDisable(RenderCapability::AlphaTest);
-            renderEnable(RenderCapability::Blend);
-            renderBlendFunc(RenderBlendFactor::SrcAlpha, RenderBlendFactor::OneMinusSrcAlpha);
-            renderDepthFunc(RenderCompare::Equal);
-
-            if (entityliving->hurtTime > 0 || entityliving->deathTime > 0) {
-                renderColor4f(brightness, 0.0f, 0.0f, 0.4f);
-                mainModel->render(entityliving, limbSwing, limbAmount, age, headYaw - bodyYaw, pitch, scale);
-                for (int pass = 0; pass < 4; ++pass) {
-                    if (inheritRenderPass(entityliving, pass, f1) >= 0 && renderPassModel != nullptr) {
-                        renderColor4f(brightness, 0.0f, 0.0f, 0.4f);
-                        renderPassModel->render(entityliving, limbSwing, limbAmount, age, headYaw - bodyYaw, pitch, scale);
-                    }
-                }
-            }
-
-            if ((colorMultiplier >> 24 & 0xff) > 0) {
-                float red = static_cast<float>(colorMultiplier >> 16 & 0xff) / 255.0f;
-                float green = static_cast<float>(colorMultiplier >> 8 & 0xff) / 255.0f;
-                float blue = static_cast<float>(colorMultiplier & 0xff) / 255.0f;
-                float alpha = static_cast<float>(colorMultiplier >> 24 & 0xff) / 255.0f;
-                renderColor4f(red, green, blue, alpha);
-                mainModel->render(entityliving, limbSwing, limbAmount, age, headYaw - bodyYaw, pitch, scale);
-                for (int pass = 0; pass < 4; ++pass) {
-                    if (inheritRenderPass(entityliving, pass, f1) >= 0 && renderPassModel != nullptr) {
-                        renderColor4f(red, green, blue, alpha);
-                        renderPassModel->render(entityliving, limbSwing, limbAmount, age, headYaw - bodyYaw, pitch, scale);
-                    }
-                }
-            }
-
-            renderDepthFunc(RenderCompare::LessEqual);
-            renderDisable(RenderCapability::Blend);
-            renderEnable(RenderCapability::AlphaTest);
-            renderEnable(RenderCapability::Texture2D);
+            renderHurtAndColorOverlays(entityliving, limbSwing, limbAmount, age, headYaw - bodyYaw, pitch, scale, f1,
+                                       brightness, colorMultiplier);
         }
+#endif
 
         renderDisable(RenderCapability::RescaleNormal);
     }
@@ -249,9 +198,19 @@ void RenderLiving::doRenderLiving(EntityLiving* entityliving, double d, double d
     dsiLap(dsiMobDraw::g_acc.passes);
 #endif
 
+#if PLATFORM_DSI
+    if (dsiOverlay) {
+        OpenGlHelper::setActiveTexture(OpenGlHelper::lightmapTexUnit);
+        renderEnable(RenderCapability::Texture2D);
+        OpenGlHelper::setActiveTexture(OpenGlHelper::defaultTexUnit);
+    } else {
+        renderEnable(RenderCapability::Texture2D);
+    }
+#else
     OpenGlHelper::setActiveTexture(OpenGlHelper::lightmapTexUnit);
     renderEnable(RenderCapability::Texture2D);
     OpenGlHelper::setActiveTexture(OpenGlHelper::defaultTexUnit);
+#endif
     renderEnable(RenderCapability::CullFace);
     renderPopMatrix();
 #if PLATFORM_DSI
@@ -271,6 +230,91 @@ void RenderLiving::doRenderLiving(EntityLiving* entityliving, double d, double d
 #if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
     dsiLap(dsiMobDraw::g_acc.post);
 #endif
+}
+
+#ifndef PS2_PLATFORM
+void RenderLiving::renderArmorGlint(EntityLiving* entityliving, float limbSwing, float limbAmount, float age,
+                                    float headYawDelta, float pitch, float scale, float partialTick) {
+    float glintTime = static_cast<float>(entityliving->ticksExisted) + partialTick;
+    // Cached rather than looked up fresh every frame -- this runs
+    // once per enchanted-armor-wearing entity rendered (including
+    // the player's own armor), and loadTexture() underneath is an
+    // uncached RenderEngine::getTexture() hash-map lookup every call.
+    static CachedTextureId cachedGlintTextureId;
+    renderBindTexture(cachedGlintTextureId.get(renderManager->renderEngine, "%blur%/misc/glint.png"));
+    renderEnable(RenderCapability::Blend);
+    renderColor4f(0.5f, 0.5f, 0.5f, 1.0f);
+    renderDepthFunc(RenderCompare::Equal);
+    renderDepthMask(false);
+
+    for (int glintPass = 0; glintPass < 2; ++glintPass) {
+        renderDisable(RenderCapability::Lighting);
+        const float tint = 0.76f;
+        renderColor4f(0.5f * tint, 0.25f * tint, 0.8f * tint, 1.0f);
+        renderBlendFunc(RenderBlendFactor::SrcColor, RenderBlendFactor::One);
+        renderMatrixMode(RenderMatrixMode::Texture);
+        renderLoadIdentity();
+        float offset = glintTime * (0.001f + static_cast<float>(glintPass) * 0.003f) * 20.0f;
+        const float textureScale = 1.0f / 3.0f;
+        renderScale(textureScale, textureScale, textureScale);
+        renderRotate(30.0f - static_cast<float>(glintPass) * 60.0f, 0.0f, 0.0f, 1.0f);
+        renderTranslate(0.0f, offset, 0.0f);
+        renderMatrixMode(RenderMatrixMode::ModelView);
+        renderPassModel->render(entityliving, limbSwing, limbAmount, age, headYawDelta, pitch, scale);
+    }
+
+    renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    renderMatrixMode(RenderMatrixMode::Texture);
+    renderDepthMask(true);
+    renderLoadIdentity();
+    renderMatrixMode(RenderMatrixMode::ModelView);
+    renderEnable(RenderCapability::Lighting);
+    renderDisable(RenderCapability::Blend);
+    renderDepthFunc(RenderCompare::LessEqual);
+}
+#else
+void RenderLiving::renderArmorGlint(EntityLiving*, float, float, float, float, float, float, float) {}
+#endif
+
+void RenderLiving::renderHurtAndColorOverlays(EntityLiving* entityliving, float limbSwing, float limbAmount, float age,
+                                              float headYawDelta, float pitch, float scale, float partialTick,
+                                              float brightness, int colorMultiplier) {
+    const float f1 = partialTick;
+    renderDisable(RenderCapability::Texture2D);
+    renderDisable(RenderCapability::AlphaTest);
+    renderEnable(RenderCapability::Blend);
+    renderBlendFunc(RenderBlendFactor::SrcAlpha, RenderBlendFactor::OneMinusSrcAlpha);
+    renderDepthFunc(RenderCompare::Equal);
+    if (entityliving->hurtTime > 0 || entityliving->deathTime > 0) {
+        renderColor4f(brightness, 0.0f, 0.0f, 0.4f);
+        mainModel->render(entityliving, limbSwing, limbAmount, age, headYawDelta, pitch, scale);
+        for (int pass = 0; pass < 4; ++pass) {
+            if (inheritRenderPass(entityliving, pass, f1) >= 0 && renderPassModel != nullptr) {
+                renderColor4f(brightness, 0.0f, 0.0f, 0.4f);
+                renderPassModel->render(entityliving, limbSwing, limbAmount, age, headYawDelta, pitch, scale);
+            }
+        }
+    }
+
+    if ((colorMultiplier >> 24 & 0xff) > 0) {
+        float red = static_cast<float>(colorMultiplier >> 16 & 0xff) / 255.0f;
+        float green = static_cast<float>(colorMultiplier >> 8 & 0xff) / 255.0f;
+        float blue = static_cast<float>(colorMultiplier & 0xff) / 255.0f;
+        float alpha = static_cast<float>(colorMultiplier >> 24 & 0xff) / 255.0f;
+        renderColor4f(red, green, blue, alpha);
+        mainModel->render(entityliving, limbSwing, limbAmount, age, headYawDelta, pitch, scale);
+        for (int pass = 0; pass < 4; ++pass) {
+            if (inheritRenderPass(entityliving, pass, f1) >= 0 && renderPassModel != nullptr) {
+                renderColor4f(red, green, blue, alpha);
+                renderPassModel->render(entityliving, limbSwing, limbAmount, age, headYawDelta, pitch, scale);
+            }
+        }
+    }
+
+    renderDepthFunc(RenderCompare::LessEqual);
+    renderDisable(RenderCapability::Blend);
+    renderEnable(RenderCapability::AlphaTest);
+    renderEnable(RenderCapability::Texture2D);
 }
 
 void RenderLiving::translateEntity(EntityLiving* entityliving, double d, double d1, double d2) {

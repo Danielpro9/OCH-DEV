@@ -89,12 +89,23 @@ namespace
 long long g_dsiDmaWaitSumUs = 0;
 long long g_dsiDmaWaitMaxUs = 0;
 int g_dsiDmaWaitFrames = 0;
+// The part of it spent inside entity drawing (RenderManager::renderEntity):
+// each model part is its own short burst, so this is what the CPU loses
+// waiting on the geometry engine while mobs are drawn.
+bool g_dsiDmaInMobDraw = false;
+long long g_dsiMobDmaWaitSumUs = 0;
+int g_dsiMobDmaBursts = 0;
 
 void dsiRecordDmaWait(long long elapsedUs)
 {
 	g_dsiDmaWaitSumUs += elapsedUs;
 	if (elapsedUs > g_dsiDmaWaitMaxUs)
 		g_dsiDmaWaitMaxUs = elapsedUs;
+	if (g_dsiDmaInMobDraw)
+	{
+		g_dsiMobDmaWaitSumUs += elapsedUs;
+		++g_dsiMobDmaBursts;
+	}
 }
 
 // Called once per frame from renderSubmitFrame() below.
@@ -102,8 +113,11 @@ void dsiReportDmaWaitIfDue()
 {
 	if (++g_dsiDmaWaitFrames < 100) // window: see ClientProfilerBackend_DSI.cpp
 		return;
-	MC_LOG_INFO("dsi.perf", "dmawait avgUsPerFrame=%ld maxSingleCallUs=%ld n=%d\n",
-		(long)(g_dsiDmaWaitSumUs / g_dsiDmaWaitFrames), (long)g_dsiDmaWaitMaxUs, g_dsiDmaWaitFrames);
+	MC_LOG_INFO("dsi.perf", "dmawait avgUsPerFrame=%ld maxSingleCallUs=%ld n=%d mobs=%ldus/frame in %d bursts/frame\n",
+		(long)(g_dsiDmaWaitSumUs / g_dsiDmaWaitFrames), (long)g_dsiDmaWaitMaxUs, g_dsiDmaWaitFrames,
+		(long)(g_dsiMobDmaWaitSumUs / g_dsiDmaWaitFrames), g_dsiMobDmaBursts / g_dsiDmaWaitFrames);
+	g_dsiMobDmaWaitSumUs = 0;
+	g_dsiMobDmaBursts = 0;
 	g_dsiDmaWaitSumUs = 0;
 	g_dsiDmaWaitMaxUs = 0;
 	g_dsiDmaWaitFrames = 0;
@@ -3777,7 +3791,32 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 // RenderStaticMesh path without that extra step -- RenderGlobal.cpp's sky/
 // star meshes, GuiIngame.cpp's HUD caches -- which still carries plain
 // float position and needs the same conversion drawInterleavedMesh() does.
-bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
+// The common case on its own, small enough to sit in ITCM (itcm_hot.txt): a
+// compiled quad mesh with no cull groups -- every entity-model part, drawn a
+// dozen times a frame per mob. Same operations, in the same order, as the
+// start of drawCapturedMeshFast() and its compiled branch below.
+__attribute__((noinline)) bool dsiDrawCompiledQuadsSimple(const RenderCapturedMesh& mesh)
+{
+	if (mesh.hasColor)
+	{
+		g_poly.alpha31 = mesh.compiledAlpha31;
+		markPolyDirty();
+	}
+
+	dsiApplyDrawState();
+
+	glPushMatrix();
+	glScalef32(kVertexScaleFixed, kVertexScaleFixed, kVertexScaleFixed);
+
+	DsiGxBurstWriter burst(GL_QUADS);
+	burst.send(mesh.compiledCommands.data(), static_cast<std::uint32_t>(mesh.compiledCommands.size()));
+	burst.end();
+	glPopMatrix(1);
+	dsiRecordCapturedMeshReplay(true, mesh.vertexCount);
+	return true;
+}
+
+__attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
 {
 	if (mesh.empty())
 		return false;
@@ -3985,6 +4024,10 @@ bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
 
 bool renderDrawCaptured(const RenderCapturedMesh& mesh)
 {
+	// A compiled, ungrouped quad mesh (an entity-model part) takes the short
+	// path; everything else the full function.
+	if (mesh.primitive == RenderPrimitive::Quads && !mesh.compiledCommands.empty() && mesh.dsiGroups.empty())
+		return dsiDrawCompiledQuadsSimple(mesh);
 	return drawCapturedMeshFast(mesh);
 }
 
@@ -5144,6 +5187,12 @@ void renderSetLegacyPresentationGamma(bool)
 	// up here yet; the DS 3D engine's own gamma/brightness fade registers
 	// (see nds/arm9/video.h) are the place to add it if the Legacy Look
 	// preset needs it later.
+}
+
+// Marks the entity-drawing window for the dmawait log line (dsi/DsiEarlyInit.h).
+void dsiSetMobDrawDmaCategory(bool inMobDraw)
+{
+	g_dsiDmaInMobDraw = inMobDraw;
 }
 
 #endif // DSI_PLATFORM

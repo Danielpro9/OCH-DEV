@@ -58,6 +58,7 @@
 #include "java/Runtime.h"
 #include "platform/RenderAPI.h"
 #include "platform/Input.h"
+#include "platform/PlatformCompat.h"
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
@@ -331,6 +332,57 @@ GuiIngame::~GuiIngame()
 	rand = nullptr;
 }
 
+#ifdef DSI_PLATFORM
+namespace
+{
+// A block of HUD text captured once into a mesh and replayed by one draw per
+// frame: the overlays below formatted their strings (the F3 one converts
+// doubles with std::to_string) and drew every glyph through the tessellator on
+// every single frame, ~1 ms the player pays just to read the frame rate.
+struct DsiTextCache
+{
+	RenderCapturedMesh mesh;
+	bool valid = false;
+	std::string key;
+	int font = 0;
+	unsigned int epoch = 0;
+	int stage = 0, cursor = 0, retries = 0;
+	std::uint64_t builtUs = 0;
+};
+
+// True when the cached block must be (re)built: nothing cached yet, the font
+// texture changed, the text key changed, or (refreshUs > 0) it is that old.
+bool dsiTextCacheStale(const DsiTextCache &c, FontRenderer *fr, const std::string *key, long long refreshUs)
+{
+	if (!c.valid || c.font != fr->fontTextureName || c.epoch != RenderEngine::textureEpoch())
+		return true;
+	if (key != nullptr && c.key != *key)
+		return true;
+	return refreshUs > 0 &&
+		static_cast<long long>(PlatformCompat::getMonotonicMicros() - c.builtUs) >= refreshUs;
+}
+
+// After the caller drew into a text batch (fr->beginTextBatch() ... ): stores it.
+void dsiTextCacheStore(DsiTextCache &c, FontRenderer *fr, const std::string *key)
+{
+	c.valid = fr->captureTextBatch(c.mesh);
+	c.key = key != nullptr ? *key : std::string();
+	c.font = fr->fontTextureName;
+	c.epoch = RenderEngine::textureEpoch();
+	c.stage = c.cursor = c.retries = 0;
+	c.builtUs = PlatformCompat::getMonotonicMicros();
+}
+
+// Finishes the repack (a few frames) and draws; false -> caller draws directly.
+bool dsiTextCacheDraw(DsiTextCache &c, FontRenderer *fr)
+{
+	if (c.valid && c.stage < 2)
+		(void)dsiRepackCapturedMeshStep(c.mesh, static_cast<int>(fr->fontTextureName), 256, c.stage, c.cursor, c.retries);
+	return c.valid && fr->drawCapturedText(c.mesh);
+}
+}
+#endif
+
 void GuiIngame::renderFpsOverlay(FontRenderer *fontRenderer)
 {
 	if (fontRenderer == nullptr || mc == nullptr)
@@ -345,6 +397,16 @@ void GuiIngame::renderFpsOverlay(FontRenderer *fontRenderer)
 
 #ifdef PS2_PLATFORM
 	fontRenderer->drawString(fpsLine, 2, 2, 0xe0e0e0);
+#elif defined(DSI_PLATFORM)
+	static DsiTextCache fpsCache;
+	if (dsiTextCacheStale(fpsCache, fontRenderer, &fpsLine, 0))
+	{
+		fontRenderer->beginTextBatch();
+		fontRenderer->drawStringWithShadow(fpsLine, 2, 2, 0xffffff);
+		dsiTextCacheStore(fpsCache, fontRenderer, &fpsLine);
+	}
+	if (!dsiTextCacheDraw(fpsCache, fontRenderer))
+		fontRenderer->drawStringWithShadow(fpsLine, 2, 2, 0xffffff);
 #else
 	fontRenderer->drawStringWithShadow(fpsLine, 2, 2, 0xffffff);
 #endif
@@ -385,6 +447,18 @@ void GuiIngame::renderDebugOverlay(FontRenderer *fontRenderer, int_t screenWidth
 	fontRenderer->drawString(positionLine, 2, 52, color);
 	fontRenderer->endTextBatch();
 #else
+#ifdef DSI_PLATFORM
+	// Rebuilt four times a second: the lines are strings built from live
+	// counters (and double -> text conversions, soft-float on this CPU).
+	static DsiTextCache debugCache;
+	const bool dsiDebugCached = !dsiTextCacheStale(debugCache, fontRenderer, nullptr, 250000);
+	if (dsiDebugCached && dsiTextCacheDraw(debugCache, fontRenderer))
+	{
+		renderPopMatrix();
+		return;
+	}
+	fontRenderer->beginTextBatch();
+#endif
 	fontRenderer->drawStringWithShadow("OptiCraft (" + mc->debug + ")", 2, 2, 0xffffff);
 	fontRenderer->drawStringWithShadow(mc->getDebugLine1(), 2, 12, 0xffffff);
 	fontRenderer->drawStringWithShadow(mc->getDebugLine2(), 2, 22, 0xffffff);
@@ -409,6 +483,14 @@ void GuiIngame::renderDebugOverlay(FontRenderer *fontRenderer, int_t screenWidth
 	drawString(fontRenderer, "y: " + std::to_string(mc->thePlayer->posY), 2, 72, 0xe0e0e0);
 	drawString(fontRenderer, "z: " + std::to_string(mc->thePlayer->posZ), 2, 80, 0xe0e0e0);
 	drawString(fontRenderer, "f: " + std::to_string(MathHelper::floor_float((mc->thePlayer->rotationYaw * 4.0f) / 360.0f + 0.5f) & 3), 2, 88, 0xe0e0e0);
+#ifdef DSI_PLATFORM
+	dsiTextCacheStore(debugCache, fontRenderer, nullptr);
+	if (!dsiTextCacheDraw(debugCache, fontRenderer))
+	{
+		// The batch was captured instead of drawn: not drawable as a mesh yet
+		// (e.g. its repack failed) -- nothing more to show this frame.
+	}
+#endif
 #ifdef WII_PLATFORM
 	drawString(fontRenderer, platformInputDebugLine(), 2, 96, 0xe0e0e0);
 	WorldClient *multiplayerWorld = dynamic_cast<WorldClient *>(mc->theWorld);
@@ -1121,6 +1203,9 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 #endif
 #if PLATFORM_PROFILE_RENDER_PHASES
 	platformProfileRenderPhaseEnd(cycHudItems, PlatformRenderPhase::HudItems);
+#if defined(DSI_PLATFORM)
+	const std::uint32_t cycHudMisc = platformProfileRenderPhaseBegin();
+#endif
 #endif
 	renderDisable(RenderCapability::RescaleNormal);
 
@@ -1228,6 +1313,9 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 		}
 	}
 
+#if PLATFORM_PROFILE_RENDER_PHASES && defined(DSI_PLATFORM)
+	platformProfileRenderPhaseEnd(cycHudMisc, PlatformRenderPhase::HudMisc);
+#endif
 	int_t chatLines = 10;
 	bool chatOpen = false;
 	if (dynamic_cast<GuiChat *>(mc->currentScreen) != nullptr)

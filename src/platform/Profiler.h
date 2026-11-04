@@ -64,6 +64,13 @@ enum class PlatformRenderPhase
     HudFx,
     HudHotbar,
     HudStatus,
+    // DSi only (the other backends size their tables to the values above):
+    // EntityPrep: renderEntities() before its entity loop; EntityLoop: that
+    // loop with its draws (EntityDraw is nested in it); HudMisc: the HUD from
+    // the hotbar items to the chat -- sleep tint, XP number, FPS/F3 overlays.
+    EntityPrep,
+    EntityLoop,
+    HudMisc,
 };
 
 enum class PlatformPopulatePhase
