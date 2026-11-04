@@ -324,6 +324,13 @@ public:
 	// True for mobs that may be updated at a lower rate while far from the
 	// player (World::updateEntityWithOptionalForce(), DSI_MOB_FAR_BLOCKS).
 	virtual bool dsiThrottleableMob() const { return false; }
+	// True for the only entities with a collision box other entities collide
+	// with (boats, minecarts); see World::collectCollisionSweep.
+	virtual bool dsiHasCollisionBox() const { return false; }
+	// Render* RenderManager::getEntityRenderObject() resolved for this entity (its
+	// class never changes and the manager lives for the whole run): skips a
+	// type_index hash of the mangled class name on every draw.
+	void *dsiRenderCache = nullptr;
 	// Last brightness the renderer worked out for this entity, reused for a
 	// few ticks (RenderManager::renderEntity()).
 	int_t dsiBrightValue = 0;

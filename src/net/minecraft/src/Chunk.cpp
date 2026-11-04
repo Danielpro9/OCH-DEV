@@ -1313,6 +1313,14 @@ int_t Chunk::getBlockLightValue(int_t i, int_t j, int_t k, int_t l)
 	return std::max(blockLight, skyLight);
 }
 
+#if PLATFORM_DSI
+// Set once a boat or minecart has been added to any chunk this session, and
+// never cleared: until then no entity has a collision box (only those two
+// override getBoundingBox()/getCollisionBox()), so World::collectCollisionSweep
+// skips its entity scan. Conservative -- it only ever turns the skip off.
+bool g_dsiCollidableEntitySeen = false;
+#endif
+
 void Chunk::addEntity(Entity *entity)
 {
 	if (entity == nullptr)
@@ -1331,6 +1339,10 @@ void Chunk::addEntity(Entity *entity)
 		MC_LOG_INFO("chunk", "Wrong entity location for chunk (%d,%d): entity belongs to (%d,%d)\n", xPosition, zPosition, chunkX, chunkZ);
 
 	int_t section = clampSectionIndex(MathHelper::floor_double(entity->posY / 16.0));
+#if PLATFORM_DSI
+	if (entity->dsiHasCollisionBox())
+		g_dsiCollidableEntitySeen = true;
+#endif
 	entity->addedToChunk = true;
 	entity->chunkCoordX = xPosition;
 	entity->chunkCoordY = section;

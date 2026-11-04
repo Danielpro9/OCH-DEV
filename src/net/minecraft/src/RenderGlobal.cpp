@@ -717,7 +717,14 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 			platformProfileEntitySpecialBypass();
 #endif
 #if PLATFORM_LIMIT_ENTITY_RENDER_DISTANCE
+		#if PLATFORM_DSI
+		// isLiving() is true exactly for EntityLiving and subclasses: the
+		// dynamic_cast it replaces (std::type_info::__do_catch) ran for every
+		// entity, every frame.
+		if (entity1 != mc->renderViewEntity && !entity1->ignoreFrustumCheck && entity1->isLiving())
+#else
 		if (entity1 != mc->renderViewEntity && !entity1->ignoreFrustumCheck && dynamic_cast<EntityLiving *>(entity1) != nullptr)
+#endif
 		{
 			const float dx = static_cast<float>(entity1->posX - vec3d->xCoord);
 			const float dz = static_cast<float>(entity1->posZ - vec3d->zCoord);

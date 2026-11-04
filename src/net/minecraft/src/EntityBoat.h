@@ -24,6 +24,9 @@ protected:
 
 public:
 	AxisAlignedBB *getCollisionBox(Entity *entity) override;
+#if PLATFORM_DSI
+	bool dsiHasCollisionBox() const override { return true; }
+#endif
 	AxisAlignedBB *getBoundingBox() override { return boundingBox; }
 	bool canBeCollidedWith() override;
 	bool attackEntityFrom(Entity *entity, int_t i) override;

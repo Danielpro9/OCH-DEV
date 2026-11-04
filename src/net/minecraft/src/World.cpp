@@ -118,6 +118,9 @@
 #if PLATFORM_FAST_BLOCK_COLLISIONS || PLATFORM_EARLY_COLLISION_EXIT || PLATFORM_FLOAT_COLLISION_SWEEP
 #include "platform/world/PlatformBlockCollisionSweeper.h"
 #include "platform/world/StreamingFrameBudget.h"
+#if PLATFORM_DSI
+extern bool g_dsiCollidableEntitySeen; // Chunk.cpp
+#endif
 #endif
 
 #if PLATFORM_BOUNDED_WORLD
@@ -2894,6 +2897,14 @@ void World::collectCollisionSweep(Entity *entity, AxisAlignedBB *aabb, PlatformC
 {
     platformCollectBlockCollisionSweep(this, aabb, sweep);
 
+#if PLATFORM_DSI
+    // Only boats and minecarts have a collision box (Entity::getBoundingBox()
+    // and getCollisionBox() are null for everything else), so with none ever
+    // loaded and a mover that is neither, the scan below cannot add a box. It
+    // was ~4% of a mob tick (a chunk walk and an AABB test per neighbour).
+    if (!g_dsiCollidableEntitySeen && !entity->dsiHasCollisionBox())
+        return;
+#endif
     const double d = 0.25;
     const auto &list = getEntitiesWithinAABBExcludingEntity(entity, aabb->expand(d, d, d));
 

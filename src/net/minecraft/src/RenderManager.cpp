@@ -298,9 +298,17 @@ Render* RenderManager::getEntityClassRenderObject(std::type_index classType) {
 
 Render* RenderManager::getEntityRenderObject(Entity* entity) {
     if (entity == nullptr) return nullptr;
+#if PLATFORM_DSI
+    if (entity->dsiRenderCache != nullptr) return static_cast<Render*>(entity->dsiRenderCache);
+#endif
     const std::type_index type(typeid(*entity));
     auto exact = entityRenderMap.find(type);
-    if (exact != entityRenderMap.end()) return exact->second;
+    if (exact != entityRenderMap.end()) {
+#if PLATFORM_DSI
+        entity->dsiRenderCache = exact->second;
+#endif
+        return exact->second;
+    }
 
     // Java recursively walks the superclass chain and caches the first renderer
     // found. Reproduce that behavior for subclasses not explicitly registered.
@@ -355,6 +363,9 @@ Render* RenderManager::getEntityRenderObject(Entity* entity) {
     RESOLVE_BASE(Entity);
 #undef RESOLVE_BASE
     entityRenderMap[type] = resolved;
+#if PLATFORM_DSI
+    entity->dsiRenderCache = resolved;
+#endif
     return resolved;
 }
 
@@ -386,7 +397,7 @@ void RenderManager::cacheActiveRenderInfo(World* world, RenderEngine* renderengi
 
 void RenderManager::renderEntity(Entity* entity, float f) {
 #if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
-    dsiMobDraw::g_active = !entity->isPlayer() && dynamic_cast<EntityLiving*>(entity) != nullptr;
+    dsiMobDraw::g_active = !entity->isPlayer() && entity->isLiving();
     const std::uint64_t dsiMobT0 = dsiMobDraw::g_active ? dsiMobDraw::now() : 0;
 #endif
     double d = entity->lastTickPosX + (entity->posX - entity->lastTickPosX) * (double)f;

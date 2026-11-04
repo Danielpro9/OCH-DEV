@@ -30,6 +30,9 @@ protected:
 
 public:
 	AxisAlignedBB *getCollisionBox(Entity *entity) override;
+#if PLATFORM_DSI
+	bool dsiHasCollisionBox() const override { return true; }
+#endif
 	AxisAlignedBB *getBoundingBox() override;
 	bool canBePushed() override { return true; }
 	double getMountedYOffset() override;
