@@ -1757,7 +1757,7 @@
 //    bad (1.5 s at 30 FPS);
 //  - 60 -> 30 once DSI_PACE_DROP_BAD_FRAMES of the last 16 frames were bad.
 // 0 keeps the fixed 30 FPS hold.
-#define DSI_FRAME_PACING_ADAPTIVE                 1
+#define DSI_FRAME_PACING_ADAPTIVE                 0
 #define DSI_PACE_BUDGET_US                        15000
 #define DSI_PACE_RAISE_CALM_FRAMES                45
 #define DSI_PACE_DROP_BAD_FRAMES                  3
