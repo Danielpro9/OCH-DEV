@@ -1746,5 +1746,20 @@
 // later than it would otherwise be presented; the held time builds meshes.
 // Only the main loop's swaps are paced, never loading screens.
 #define DSI_FRAME_PACING_30FPS                    1
+// Adaptive 60/30: the 30 FPS hold above is skipped (frames go up on every
+// vblank, 60 FPS) while the game keeps up, and comes back as soon as it does
+// not. Log 649d7539 had a quiet frame at ~13 ms of render + ~5 ms of tick (the
+// tick runs on one frame in three), so only frames with nothing to load or
+// build fit a 16.7 ms period; everything else stays at the steady 30.
+//  - a frame is "bad" if a vblank passed before it was ready, or it took more
+//    than DSI_PACE_BUDGET_US from the previous return to the pacing call;
+//  - 30 -> 60 after DSI_PACE_RAISE_CALM_FRAMES frames in a row that were not
+//    bad (1.5 s at 30 FPS);
+//  - 60 -> 30 once DSI_PACE_DROP_BAD_FRAMES of the last 16 frames were bad.
+// 0 keeps the fixed 30 FPS hold.
+#define DSI_FRAME_PACING_ADAPTIVE                 1
+#define DSI_PACE_BUDGET_US                        15000
+#define DSI_PACE_RAISE_CALM_FRAMES                45
+#define DSI_PACE_DROP_BAD_FRAMES                  3
 
 #endif // PLATFORM_DSI

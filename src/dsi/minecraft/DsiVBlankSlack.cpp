@@ -49,6 +49,12 @@ int g_dsiSlackWorkCalls = 0;
 int g_dsiSlackOverruns = 0;
 int g_dsiSlackFrames = 0;
 int g_dsiPacedFrames = 0;
+int g_dsiFrames60 = 0;
+int g_dsiPaceRaises = 0;
+int g_dsiPaceDrops = 0;
+bool g_dsiPace60 = false;
+unsigned g_dsiPaceHistory = 0; // bit per frame, newest in bit 0: 1 = bad
+int g_dsiPaceCalmFrames = 0;
 
 // When the last swiWaitForVBlank() returned, i.e. (to within interrupt
 // latency) when the vblank the previous frame was presented on started.
@@ -78,9 +84,12 @@ void dsiReportVBlankSlackIfDue()
 {
 	if (++g_dsiSlackFrames < 300)
 		return;
-	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d paced30=%d\n",
+	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d paced30=%d fps60frames=%d raises=%d drops=%d\n",
 		(long)(g_dsiSlackUsedUs / g_dsiSlackFrames), g_dsiSlackWorkCalls, g_dsiSlackFrames, g_dsiSlackOverruns,
-		g_dsiPacedFrames);
+		g_dsiPacedFrames, g_dsiFrames60, g_dsiPaceRaises, g_dsiPaceDrops);
+	g_dsiFrames60 = 0;
+	g_dsiPaceRaises = 0;
+	g_dsiPaceDrops = 0;
 	g_dsiSlackUsedUs = 0;
 	g_dsiSlackWorkCalls = 0;
 	g_dsiSlackOverruns = 0;
@@ -145,6 +154,36 @@ void dsiPaceFrameBeforeFlush()
 		return;
 	const long long sinceReturnUs = (long long)(PlatformCompat::getMonotonicMicros() - g_dsiLastVBlankUs);
 	const long long periods = (sinceReturnUs - dsiMicrosSinceVBlankStart() + kDsiVBlankPeriodUs / 2) / kDsiVBlankPeriodUs;
+#if DSI_FRAME_PACING_ADAPTIVE
+	{
+		const bool bad = periods > 0 || sinceReturnUs > DSI_PACE_BUDGET_US;
+		g_dsiPaceHistory = (g_dsiPaceHistory << 1) | (bad ? 1u : 0u);
+		if (g_dsiPace60)
+		{
+			if (__builtin_popcount(g_dsiPaceHistory & 0xFFFFu) >= DSI_PACE_DROP_BAD_FRAMES)
+			{
+				g_dsiPace60 = false;
+				g_dsiPaceCalmFrames = 0;
+				++g_dsiPaceDrops;
+			}
+		}
+		else
+		{
+			g_dsiPaceCalmFrames = bad ? 0 : g_dsiPaceCalmFrames + 1;
+			if (g_dsiPaceCalmFrames >= DSI_PACE_RAISE_CALM_FRAMES)
+			{
+				g_dsiPace60 = true;
+				g_dsiPaceHistory = 0;
+				++g_dsiPaceRaises;
+			}
+		}
+		if (g_dsiPace60)
+		{
+			++g_dsiFrames60;
+			return; // no hold: the swap lands on the very next vblank
+		}
+	}
+#endif
 	if (periods > 0)
 		return;
 	dsiRunVBlankSlackWork();
