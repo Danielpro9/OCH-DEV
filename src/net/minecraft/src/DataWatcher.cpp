@@ -124,6 +124,22 @@ void DataWatcher::updateObject(int_t id, std::any obj)
     }
 }
 
+void DataWatcher::updateObjectByte(int_t id, byte_t value)
+{
+    const byte_t *current = std::any_cast<byte_t>(&getSlot(id)->getObject());
+    if (current != nullptr && *current == value)
+        return;
+    updateObject(id, value);
+}
+
+void DataWatcher::updateObjectShort(int_t id, short_t value)
+{
+    const short_t *current = std::any_cast<short_t>(&getSlot(id)->getObject());
+    if (current != nullptr && *current == value)
+        return;
+    updateObject(id, value);
+}
+
 void DataWatcher::writeWatchableObject(std::ostream &os, WatchableObject *wo)
 {
     int_t header = ((wo->getObjectType() << 5) | (wo->getDataValueId() & 0x1f)) & 0xff;

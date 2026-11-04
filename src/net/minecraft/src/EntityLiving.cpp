@@ -625,7 +625,13 @@ void EntityLiving::onEntityUpdate()
 	}
 #if PLATFORM_DSI
 	const bool dsiIdleProbe = dsiIdleProbeSkippable();
-	if (!dsiIdleProbe && isEntityAlive() && isEntityInsideOpaqueBlock())
+	// The suffocation probe (eight eye-box corners, soft-float double adds) is
+	// run on every second tick for animals and monsters, staggered by entity
+	// id: the damage it deals is gated by the 20-tick hurt cooldown anyway, so
+	// a mob stuck in a wall takes it half a tick later at most.
+	const bool dsiProbeNow = !dsiThrottleableMob() ||
+		(JavaArithmetic::intAdd(ticksExisted, entityId) & 1) == 0;
+	if (!dsiIdleProbe && dsiProbeNow && isEntityAlive() && isEntityInsideOpaqueBlock())
 #else
 	if (isEntityAlive() && isEntityInsideOpaqueBlock())
 #endif
@@ -856,7 +862,7 @@ void EntityLiving::onUpdate()
 		f3 = 1.0f;
 		f2 = f * 3.0f;
 #if PLATFORM_FLOAT_ENTITY_AI_MATH
-		f1 = (std::atan2(d1, d) * 180.0f) / 3.1415927f - 90.0f;
+		f1 = MathHelper::atan2Degrees(d1, d) - 90.0f;
 #else
 		f1 = ((float)JavaMath::atan2(d1, d) * 180.0f) / 3.1415927f - 90.0f;
 #endif

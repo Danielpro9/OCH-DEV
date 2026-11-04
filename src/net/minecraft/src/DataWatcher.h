@@ -37,6 +37,11 @@ public:
     std::string getWatchableObjectString(int_t id);
 
     void updateObject(int_t id, std::any obj);
+    // updateObject() for a byte / short that most often is unchanged (the fire
+    // and air flags every entity writes each tick): compared in place, without
+    // building a std::any and running its generic type-name comparison.
+    void updateObjectByte(int_t id, byte_t value);
+    void updateObjectShort(int_t id, short_t value);
 
     static void writeObjectsInListToStream(const std::vector<WatchableObject*> &list, std::ostream &os);
     void writeWatchableObjects(std::ostream &os);

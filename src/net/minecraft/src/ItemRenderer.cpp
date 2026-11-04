@@ -66,6 +66,11 @@ bool drawCachedHeldBlock(RenderBlocks* renderBlocks, Block* block, int damage);
 }
 #endif
 
+#ifdef DSI_PLATFORM
+// See appendItemFlat() below: set while a mob's held item is drawn.
+static bool g_dsiSimpleHeldItem = false;
+#endif
+
 void ItemRenderer::renderItem(EntityLiving* entityliving, ItemStack* itemstack) {
     renderItem(entityliving, itemstack, 0);
 }
@@ -111,7 +116,13 @@ void ItemRenderer::renderItem(EntityLiving* entityliving, ItemStack* itemstack, 
         renderRotate(50.0f, 0.0f, 1.0f, 0.0f);
         renderRotate(335.0f, 0.0f, 0.0f, 1.0f);
         renderTranslate(-0.9375f, -0.0625f, 0.0f);
+#ifdef DSI_PLATFORM
+        g_dsiSimpleHeldItem = entityliving != nullptr && entityliving != mc->thePlayer;
+#endif
         renderItemIn2D(tessellator, maxU, minV, minU, maxV);
+#ifdef DSI_PLATFORM
+        g_dsiSimpleHeldItem = false;
+#endif
 
 #ifndef PS2_PLATFORM
         // Enchantment glint, see RenderItem::renderItemIntoGUI.
@@ -219,6 +230,28 @@ static void appendItemIn2D(Tessellator* tessellator, float maxU, float minV, flo
 }
 
 #ifdef DSI_PLATFORM
+// A bow, sword or tool in a mob's hand is a few pixels on the screen: the
+// player's item is extruded into 66 quads (front, back and 64 one-pixel
+// strips for the edge), a mob's is only its two faces. 264 vertices became 8
+// per skeleton per frame -- fewer GX commands to compose and send, and 64
+// fewer polygons out of the frame's 2048. Set around the mob-held draw below.
+static void appendItemFlat(Tessellator* tessellator, float maxU, float minV, float minU, float maxV) {
+    const float size = 1.0f;
+    const float thickness = 0.0625f;
+    tessellator->setNormal(0.0f, 0.0f, 1.0f);
+    tessellator->addVertexWithUV(0.0, 0.0, 0.0, maxU, maxV);
+    tessellator->addVertexWithUV(size, 0.0, 0.0, minU, maxV);
+    tessellator->addVertexWithUV(size, 1.0, 0.0, minU, minV);
+    tessellator->addVertexWithUV(0.0, 1.0, 0.0, maxU, minV);
+    tessellator->setNormal(0.0f, 0.0f, -1.0f);
+    tessellator->addVertexWithUV(0.0, 1.0, -thickness, maxU, minV);
+    tessellator->addVertexWithUV(size, 1.0, -thickness, minU, minV);
+    tessellator->addVertexWithUV(size, 0.0, -thickness, minU, maxV);
+    tessellator->addVertexWithUV(0.0, 0.0, -thickness, maxU, maxV);
+}
+#endif
+
+#ifdef DSI_PLATFORM
 // Held 2D items (tools, swords, food...) were rebuilt through the Tessellator
 // every frame: 264 vertices of soft-float position/UV math plus the capture,
 // about 3-4 ms of a frame whenever one is in the hand (log 6ee69d93: hand=
@@ -256,7 +289,7 @@ bool drawCachedItemIn2D(Tessellator* tessellator, float maxU, float minV, float 
     // apart by its extent.
     const int keyU = static_cast<int>(minU * 256.0f + 0.5f) & 0xFF;
     const int keyV = static_cast<int>(minV * 256.0f + 0.5f) & 0xFF;
-    const int key = (keyU << 8) | keyV | ((maxU - minU) > 0.5f ? 0x10000 : 0);
+    const int key = (keyU << 8) | keyV | ((maxU - minU) > 0.5f ? 0x10000 : 0) | (g_dsiSimpleHeldItem ? 0x20000 : 0);
 
     HeldItemMesh* entry = nullptr;
     for (HeldItemMesh& candidate : g_heldItemMeshes)
@@ -277,7 +310,10 @@ bool drawCachedItemIn2D(Tessellator* tessellator, float maxU, float minV, float 
         renderStaticMeshDestroy(entry->mesh);
         entry->valid = false;
         tessellator->startDrawingQuads();
-        appendItemIn2D(tessellator, maxU, minV, minU, maxV);
+        if (g_dsiSimpleHeldItem)
+            appendItemFlat(tessellator, maxU, minV, minU, maxV);
+        else
+            appendItemIn2D(tessellator, maxU, minV, minU, maxV);
         if (!tessellator->finishStaticMesh(entry->mesh))
         {
             tessellator->cancelDrawing();

@@ -7,6 +7,10 @@
 
 #include <cmath>
 #include <cstdint>
+#if PLATFORM_DSI
+#include <nds.h>
+#include "dsi/world/DsiExactFloat.h"
+#endif
 #include <cstring>
 
 // DSi only (PLATFORM_FAST_RODATA is a no-op everywhere else): sin()/cos()
@@ -146,10 +150,108 @@ PLATFORM_FAST_CODE float MathHelper::cos(float f)
 	return SIN_TABLE[JavaArithmetic::floatToInt(f * SIN_TABLE_SCALE + SIN_TABLE_QUARTER) & SIN_TABLE_MASK];
 }
 
+#if PLATFORM_DSI
+namespace
+{
+// atan(i / 256) in degrees * 65536, i = 0..256 (one repeated entry at the end
+// so the interpolation never reads past the table).
+const std::int32_t kAtanDegTable[258] = {
+	0, 14668, 29335, 44001, 58666, 73329, 87990, 102648,
+	117304, 131955, 146603, 161246, 175884, 190517, 205144, 219765,
+	234379, 248986, 263585, 278177, 292760, 307334, 321899, 336454,
+	350999, 365534, 380058, 394570, 409070, 423558, 438034, 452496,
+	466945, 481380, 495801, 510207, 524598, 538973, 553333, 567676,
+	582003, 596312, 610605, 624879, 639135, 653372, 667591, 681790,
+	695970, 710129, 724268, 738387, 752484, 766560, 780613, 794645,
+	808654, 822641, 836604, 850544, 864460, 878352, 892219, 906062,
+	919879, 933671, 947438, 961178, 974893, 988580, 1002241, 1015875,
+	1029481, 1043060, 1056611, 1070133, 1083627, 1097092, 1110529, 1123936,
+	1137313, 1150661, 1163979, 1177267, 1190524, 1203751, 1216947, 1230111,
+	1243245, 1256347, 1269417, 1282455, 1295461, 1308435, 1321376, 1334285,
+	1347161, 1360004, 1372813, 1385590, 1398332, 1411041, 1423717, 1436358,
+	1448965, 1461538, 1474076, 1486580, 1499049, 1511483, 1523882, 1536246,
+	1548575, 1560868, 1573127, 1585349, 1597536, 1609687, 1621803, 1633882,
+	1645926, 1657933, 1669904, 1681839, 1693738, 1705600, 1717426, 1729215,
+	1740967, 1752683, 1764362, 1776004, 1787610, 1799179, 1810710, 1822205,
+	1833663, 1845084, 1856467, 1867814, 1879123, 1890396, 1901631, 1912829,
+	1923990, 1935113, 1946200, 1957249, 1968261, 1979236, 1990173, 2001074,
+	2011937, 2022763, 2033552, 2044303, 2055018, 2065695, 2076336, 2086939,
+	2097505, 2108034, 2118526, 2128981, 2139399, 2149780, 2160125, 2170432,
+	2180703, 2190937, 2201134, 2211295, 2221419, 2231507, 2241558, 2251572,
+	2261551, 2271492, 2281398, 2291267, 2301101, 2310898, 2320659, 2330384,
+	2340074, 2349727, 2359345, 2368927, 2378474, 2387985, 2397460, 2406901,
+	2416306, 2425675, 2435010, 2444310, 2453574, 2462804, 2471999, 2481159,
+	2490285, 2499376, 2508433, 2517455, 2526443, 2535397, 2544317, 2553203,
+	2562055, 2570873, 2579658, 2588409, 2597126, 2605811, 2614461, 2623079,
+	2631664, 2640215, 2648734, 2657220, 2665673, 2674093, 2682482, 2690837,
+	2699161, 2707452, 2715711, 2723939, 2732134, 2740298, 2748430, 2756531,
+	2764600, 2772638, 2780644, 2788620, 2796564, 2804478, 2812361, 2820213,
+	2828035, 2835826, 2843587, 2851318, 2859019, 2866690, 2874330, 2881941,
+	2889523, 2897075, 2904597, 2912090, 2919554, 2926989, 2934395, 2941772,
+	2949120, 2949120,
+};
+}
+#endif
+
+float MathHelper::atan2Degrees(float y, float x)
+{
+#if PLATFORM_DSI
+	std::uint32_t by, bx;
+	std::memcpy(&by, &y, sizeof(by));
+	std::memcpy(&bx, &x, sizeof(bx));
+	const std::uint32_t ay = by & 0x7fffffffu;
+	const std::uint32_t ax = bx & 0x7fffffffu;
+	if (ay == 0u && ax == 0u)
+		return 0.0f;
+	// Magnitude bits of non-negative floats order like the values.
+	const bool swapped = ay > ax;
+	const std::uint32_t num = swapped ? ax : ay;
+	const std::uint32_t den = swapped ? ay : ax;
+	std::uint32_t t = 0; // num / den in 16.16, 0..65536
+	const std::uint32_t en = num >> 23;
+	if (en != 0u)
+	{
+		const std::uint32_t ed = den >> 23;
+		const std::uint32_t mn = (num & 0x7fffffu) | 0x800000u;
+		const std::uint32_t md = (den & 0x7fffffu) | 0x800000u;
+		// 14 significant bits each: (mn / md) in 16.16 with the ARM9's divider.
+		const std::uint32_t q = static_cast<std::uint32_t>(
+			div32(static_cast<std::int32_t>((mn >> 9) << 16), static_cast<std::int32_t>(md >> 9)));
+		const std::uint32_t shift = ed - en;
+		t = shift >= 31u ? 0u : (q >> shift);
+		if (t > 65536u)
+			t = 65536u;
+	}
+	const std::uint32_t index = t >> 8;
+	const std::int32_t frac = static_cast<std::int32_t>(t & 255u);
+	const std::int32_t a0 = kAtanDegTable[index];
+	const std::int32_t a1 = kAtanDegTable[index + 1];
+	std::int32_t angle = a0 + (((a1 - a0) * frac) >> 8);
+	if (swapped)
+		angle = (90 << 16) - angle;
+	if (bx >> 31)
+		angle = (180 << 16) - angle;
+	if (by >> 31)
+		angle = -angle;
+	return static_cast<float>(angle) * (1.0f / 65536.0f);
+#else
+	return std::atan2(y, x) * (180.0f / 3.1415927410125732f);
+#endif
+}
+
 PLATFORM_FAST_CODE float MathHelper::sqrt_float(float f)
 {
 #if PLATFORM_PS2
 	return std::sqrt(f);
+#elif PLATFORM_DSI
+	// The ARM9's integer square-root unit, through the correctly rounded
+	// float square root already used by the cave generator: ~40 instructions
+	// instead of the inverse-sqrt bit hack's two Newton steps (8 soft-float
+	// multiplies and 3 adds, ~600 instructions). It runs for every pathfinding
+	// edge, every look/move normalisation and distance check of every mob.
+	if (f <= 0.0f)
+		return 0.0f;
+	return DsiExactFloat::sqrtPositive(f);
 #else
 	return fastSqrtApprox(f);
 #endif
@@ -168,7 +270,12 @@ PLATFORM_FAST_CODE float MathHelper::sqrt_double(double d)
 #else
 	// Same narrow-before-root reasoning as the PS2 branch above: the result
 	// is a float either way, and fastSqrtApprox() only takes one.
+#if PLATFORM_DSI
+	const float narrowed = (float)d;
+	return narrowed <= 0.0f ? 0.0f : DsiExactFloat::sqrtPositive(narrowed);
+#else
 	return fastSqrtApprox((float)d);
+#endif
 #endif
 }
 

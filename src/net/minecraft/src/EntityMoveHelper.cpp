@@ -51,7 +51,7 @@ void EntityMoveHelper::onUpdateMoveHelper()
 	const float distanceSq = dx * dx + dy * dy + dz * dz;
 	if (distanceSq < 2.5000003e-7f)
 		return;
-	const float targetYaw = std::atan2(dz, dx) * (180.0f / 3.1415927410125732f) - 90.0f;
+	const float targetYaw = MathHelper::atan2Degrees(dz, dx) - 90.0f;
 #else
 	const double dx = posX - entity->posX;
 	const double dz = posZ - entity->posZ;

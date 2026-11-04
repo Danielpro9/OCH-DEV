@@ -1117,8 +1117,8 @@ bool World::isChunkRetainedByEntity(int_t chunkX, int_t chunkZ) const
         if (radius < 0)
             continue;
 
-        const int_t entityChunkX = MathHelper::floor_double(entity->posX / 16.0);
-        const int_t entityChunkZ = MathHelper::floor_double(entity->posZ / 16.0);
+        const int_t entityChunkX = MathHelper::floor_double(entity->posX * 0.0625);
+        const int_t entityChunkZ = MathHelper::floor_double(entity->posZ * 0.0625);
         const long_t dx = static_cast<long_t>(chunkX) - static_cast<long_t>(entityChunkX);
         const long_t dz = static_cast<long_t>(chunkZ) - static_cast<long_t>(entityChunkZ);
         if (dx >= -radius && dx <= radius && dz >= -radius && dz <= radius)
@@ -1139,8 +1139,8 @@ bool World::isChunkRequiredByRetainedEntity(int_t chunkX, int_t chunkZ) const
         if (entity == nullptr || entity->isDead || entity->getChunkRetentionRadius() < 0)
             continue;
 
-        const int_t entityChunkX = MathHelper::floor_double(entity->posX / 16.0);
-        const int_t entityChunkZ = MathHelper::floor_double(entity->posZ / 16.0);
+        const int_t entityChunkX = MathHelper::floor_double(entity->posX * 0.0625);
+        const int_t entityChunkZ = MathHelper::floor_double(entity->posZ * 0.0625);
         if (chunkX == entityChunkX && chunkZ == entityChunkZ)
             return true;
     }
@@ -2674,8 +2674,8 @@ bool World::addWeatherEffect(Entity* entity)
 
 bool World::entityJoinedWorld(Entity* entity)
 {
-    int chunkX = MathHelper::floor_double(entity->posX / 16.0);
-    int chunkZ = MathHelper::floor_double(entity->posZ / 16.0);
+    int chunkX = MathHelper::floor_double(entity->posX * 0.0625);
+    int chunkZ = MathHelper::floor_double(entity->posZ * 0.0625);
     bool flag = false;
     
     if (entity->isPlayer())
@@ -3675,8 +3675,8 @@ void World::ensureEntityChunkRetention(Entity *entity)
     if (entity == nullptr || entity->isDead || entity->getChunkRetentionRadius() < 0)
         return;
 
-    const int_t chunkX = MathHelper::floor_double(entity->posX / 16.0);
-    const int_t chunkZ = MathHelper::floor_double(entity->posZ / 16.0);
+    const int_t chunkX = MathHelper::floor_double(entity->posX * 0.0625);
+    const int_t chunkZ = MathHelper::floor_double(entity->posZ * 0.0625);
     if (!chunkExists(chunkX, chunkZ))
         getChunkFromChunkCoords(chunkX, chunkZ);
 #else
@@ -3691,10 +3691,10 @@ void World::prefetchEntityChunkRetention(Entity *entity)
         return;
 
     const double lookAheadTicks = 8.0;
-    const int_t chunkX = MathHelper::floor_double((entity->posX + entity->motionX * lookAheadTicks) / 16.0);
-    const int_t chunkZ = MathHelper::floor_double((entity->posZ + entity->motionZ * lookAheadTicks) / 16.0);
-    const int_t currentChunkX = MathHelper::floor_double(entity->posX / 16.0);
-    const int_t currentChunkZ = MathHelper::floor_double(entity->posZ / 16.0);
+    const int_t chunkX = MathHelper::floor_double((entity->posX + entity->motionX * lookAheadTicks) * 0.0625);
+    const int_t chunkZ = MathHelper::floor_double((entity->posZ + entity->motionZ * lookAheadTicks) * 0.0625);
+    const int_t currentChunkX = MathHelper::floor_double(entity->posX * 0.0625);
+    const int_t currentChunkZ = MathHelper::floor_double(entity->posZ * 0.0625);
     if ((chunkX != currentChunkX || chunkZ != currentChunkZ) &&
         !chunkExists(chunkX, chunkZ) && isChunkInLoadRadius(chunkX, chunkZ))
     {
@@ -3892,9 +3892,9 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
     }
 #endif
 
-    int k = MathHelper::floor_double(entity->posX / 16.0);
-    int l = MathHelper::floor_double(entity->posY / 16.0);
-    int i1 = MathHelper::floor_double(entity->posZ / 16.0);
+    int k = MathHelper::floor_double(entity->posX * 0.0625);
+    int l = MathHelper::floor_double(entity->posY * 0.0625);
+    int i1 = MathHelper::floor_double(entity->posZ * 0.0625);
 #if PLATFORM_ENTITY_CHUNK_RETENTION
     if (flag && entity->getChunkRetentionRadius() >= 0)
     {
@@ -5220,8 +5220,8 @@ void World::func_48461_r()
             if (player == nullptr)
                 continue;
 
-            const int_t chunkX = MathHelper::floor_double(player->posX / 16.0);
-            const int_t chunkZ = MathHelper::floor_double(player->posZ / 16.0);
+            const int_t chunkX = MathHelper::floor_double(player->posX * 0.0625);
+            const int_t chunkZ = MathHelper::floor_double(player->posZ * 0.0625);
             const std::uint64_t key = packChunkCoordKey(chunkX, chunkZ);
             if (playerChunkIndex >= positionsToUpdatePlayerChunkKeys.size() ||
                 positionsToUpdatePlayerChunkKeys[playerChunkIndex] != key)
@@ -5246,8 +5246,8 @@ void World::func_48461_r()
             if (player == nullptr)
                 continue;
 
-            const int_t chunkX = MathHelper::floor_double(player->posX / 16.0);
-            const int_t chunkZ = MathHelper::floor_double(player->posZ / 16.0);
+            const int_t chunkX = MathHelper::floor_double(player->posX * 0.0625);
+            const int_t chunkZ = MathHelper::floor_double(player->posZ * 0.0625);
             positionsToUpdatePlayerChunkKeys.push_back(packChunkCoordKey(chunkX, chunkZ));
             for (int_t dx = -range; dx <= range; ++dx)
                 for (int_t dz = -range; dz <= range; ++dz)
@@ -5264,8 +5264,8 @@ void World::func_48461_r()
     {
         if (player == nullptr)
             continue;
-        const int_t chunkX = MathHelper::floor_double(player->posX / 16.0);
-        const int_t chunkZ = MathHelper::floor_double(player->posZ / 16.0);
+        const int_t chunkX = MathHelper::floor_double(player->posX * 0.0625);
+        const int_t chunkZ = MathHelper::floor_double(player->posZ * 0.0625);
         for (int_t dx = -range; dx <= range; ++dx)
             for (int_t dz = -range; dz <= range; ++dz)
                 positionsToUpdate.add(ChunkCoordIntPair(JavaArithmetic::intAdd(chunkX, dx), JavaArithmetic::intAdd(chunkZ, dz)));
@@ -5760,10 +5760,10 @@ std::vector<Entity*> &World::getEntitiesWithinAABBExcludingEntity(Entity* entity
 {
     entitiesWithinAABBExcludingEntity.clear();
     
-    int minChunkX = MathHelper::floor_double((aabb->minX - 2.0) / 16.0);
-    int maxChunkX = MathHelper::floor_double((aabb->maxX + 2.0) / 16.0);
-    int minChunkZ = MathHelper::floor_double((aabb->minZ - 2.0) / 16.0);
-    int maxChunkZ = MathHelper::floor_double((aabb->maxZ + 2.0) / 16.0);
+    int minChunkX = MathHelper::floor_double((aabb->minX - 2.0) * 0.0625);
+    int maxChunkX = MathHelper::floor_double((aabb->maxX + 2.0) * 0.0625);
+    int minChunkZ = MathHelper::floor_double((aabb->minZ - 2.0) * 0.0625);
+    int maxChunkZ = MathHelper::floor_double((aabb->maxZ + 2.0) * 0.0625);
     
     for (int cx = minChunkX; cx <= maxChunkX; cx++)
     {
@@ -5793,10 +5793,10 @@ std::vector<Entity*> &World::getEntitiesWithinAABB(const std::type_info& classTy
     // same assumption the sibling function above already relies on.
     entitiesWithinAABB.clear();
 
-    int minChunkX = MathHelper::floor_double((aabb->minX - 2.0) / 16.0);
-    int maxChunkX = MathHelper::floor_double((aabb->maxX + 2.0) / 16.0);
-    int minChunkZ = MathHelper::floor_double((aabb->minZ - 2.0) / 16.0);
-    int maxChunkZ = MathHelper::floor_double((aabb->maxZ + 2.0) / 16.0);
+    int minChunkX = MathHelper::floor_double((aabb->minX - 2.0) * 0.0625);
+    int maxChunkX = MathHelper::floor_double((aabb->maxX + 2.0) * 0.0625);
+    int minChunkZ = MathHelper::floor_double((aabb->minZ - 2.0) * 0.0625);
+    int maxChunkZ = MathHelper::floor_double((aabb->maxZ + 2.0) * 0.0625);
 
     for (int cx = minChunkX; cx <= maxChunkX; cx++)
     {
@@ -6357,8 +6357,8 @@ void World::setSpawnPoint(ChunkCoordinates* coordinates)
 
 void World::joinEntityInSurroundings(Entity* entity)
 {
-    int chunkX = MathHelper::floor_double(entity->posX / 16.0);
-    int chunkZ = MathHelper::floor_double(entity->posZ / 16.0);
+    int chunkX = MathHelper::floor_double(entity->posX * 0.0625);
+    int chunkZ = MathHelper::floor_double(entity->posZ * 0.0625);
     // Vanilla's 5x5. This used to be PLATFORM_CHUNK_CACHE_RADIUS under the
     // console profile, which happened to be 2 on the PS2 and so changed nothing;
     // on a platform with a larger cache it would have GROWN the swept area past

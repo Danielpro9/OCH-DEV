@@ -15,6 +15,9 @@ public:
 	static float sin(float f);
 	static float cos(float f);
 	static float sqrt_float(float f);
+	// atan2(y, x) in degrees; on the DSi a table lookup with integer work instead
+	// of fdlibm's soft-float kernel (~1000 instructions), good to ~0.004 degrees.
+	static float atan2Degrees(float y, float x);
 	static float sqrt_double(double d);
 	static int_t floor_float(float f);
 	static int_t func_40346_b(double d);

@@ -1332,7 +1332,7 @@ void Entity::setAir(int_t value)
 {
 	air = value;
 	if (dataWatcher != nullptr && dataWatcher->hasObject(1))
-		dataWatcher->updateObject(1, (short_t)value);
+		dataWatcher->updateObjectShort(1, (short_t)value);
 }
 
 void Entity::setInWeb()
@@ -1933,11 +1933,11 @@ void Entity::setEntityFlag(int_t i, bool flag)
 	byte_t byte0 = dataWatcher->getWatchableObjectByte(0);
 	if (flag)
 	{
-		dataWatcher->updateObject(0, (byte_t)(byte0 | JavaArithmetic::intShl(1, i)));
+		dataWatcher->updateObjectByte(0, (byte_t)(byte0 | JavaArithmetic::intShl(1, i)));
 	}
 	else
 	{
-		dataWatcher->updateObject(0, (byte_t)(byte0 & ~JavaArithmetic::intShl(1, i)));
+		dataWatcher->updateObjectByte(0, (byte_t)(byte0 & ~JavaArithmetic::intShl(1, i)));
 	}
 }
 

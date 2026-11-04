@@ -1333,12 +1333,12 @@ void Chunk::addEntity(Entity *entity)
 	// entry so vertical moves/reloads cannot leave a second copy behind.
 	removeEntityFromAllSections(entity);
 	hasEntities = true;
-	const int_t chunkX = MathHelper::floor_double(entity->posX / 16.0);
-	const int_t chunkZ = MathHelper::floor_double(entity->posZ / 16.0);
+	const int_t chunkX = MathHelper::floor_double(entity->posX * 0.0625);
+	const int_t chunkZ = MathHelper::floor_double(entity->posZ * 0.0625);
 	if (chunkX != xPosition || chunkZ != zPosition)
 		MC_LOG_INFO("chunk", "Wrong entity location for chunk (%d,%d): entity belongs to (%d,%d)\n", xPosition, zPosition, chunkX, chunkZ);
 
-	int_t section = clampSectionIndex(MathHelper::floor_double(entity->posY / 16.0));
+	int_t section = clampSectionIndex(MathHelper::floor_double(entity->posY * 0.0625));
 #if PLATFORM_DSI
 	if (entity->dsiHasCollisionBox())
 		g_dsiCollidableEntitySeen = true;
@@ -1595,8 +1595,8 @@ void Chunk::getEntitiesWithinAABBForEntity(Entity *entity, AxisAlignedBB *axisal
 {
 	if (axisalignedbb == nullptr || !hasAnyEntity())
 		return;
-	int_t minSection = MathHelper::floor_double((axisalignedbb->minY - 2.0) / 16.0);
-	int_t maxSection = MathHelper::floor_double((axisalignedbb->maxY + 2.0) / 16.0);
+	int_t minSection = MathHelper::floor_double((axisalignedbb->minY - 2.0) * 0.0625);
+	int_t maxSection = MathHelper::floor_double((axisalignedbb->maxY + 2.0) * 0.0625);
 	minSection = clampSectionIndex(minSection);
 	maxSection = clampSectionIndex(maxSection);
 	if (maxSection < minSection)
@@ -1657,8 +1657,8 @@ void Chunk::getEntitiesOfTypeWithinAAAB(const std::type_info &type, AxisAlignedB
 {
 	if (axisalignedbb == nullptr || !hasAnyEntity())
 		return;
-	int_t minSection = clampSectionIndex(MathHelper::floor_double((axisalignedbb->minY - 2.0) / 16.0));
-	int_t maxSection = clampSectionIndex(MathHelper::floor_double((axisalignedbb->maxY + 2.0) / 16.0));
+	int_t minSection = clampSectionIndex(MathHelper::floor_double((axisalignedbb->minY - 2.0) * 0.0625));
+	int_t maxSection = clampSectionIndex(MathHelper::floor_double((axisalignedbb->maxY + 2.0) * 0.0625));
 	if (maxSection < minSection)
 		return;
 	for (int_t section = minSection; section <= maxSection; ++section)

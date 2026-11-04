@@ -54,8 +54,8 @@ void EntityLookHelper::onUpdateLook()
 		const float dy = posY - (static_cast<float>(entity->posY) + entity->getEyeHeight());
 		const float dz = posZ - static_cast<float>(entity->posZ);
 		const float horizontal = MathHelper::sqrt_float(dx * dx + dz * dz);
-		const float targetYaw = std::atan2(dz, dx) * (180.0f / 3.1415927410125732f) - 90.0f;
-		const float targetPitch = -std::atan2(dy, horizontal) * (180.0f / 3.1415927410125732f);
+		const float targetYaw = MathHelper::atan2Degrees(dz, dx) - 90.0f;
+		const float targetPitch = -MathHelper::atan2Degrees(dy, horizontal);
 #else
 		const double dx = posX - entity->posX;
 		const double dy = posY - (entity->posY + static_cast<double>(entity->getEyeHeight()));

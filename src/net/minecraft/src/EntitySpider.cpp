@@ -158,7 +158,7 @@ bool EntitySpider::isBesideClimbableBlock() const
 void EntitySpider::setBesideClimbableBlock(bool climbing)
 {
 	byte_t value = dataWatcher->getWatchableObjectByte(16);
-	dataWatcher->updateObject(16, climbing ? (byte_t)(value | 1) : (byte_t)(value & 0xfe));
+	dataWatcher->updateObjectByte(16, climbing ? (byte_t)(value | 1) : (byte_t)(value & 0xfe));
 }
 
 EnumCreatureAttribute EntitySpider::getCreatureAttribute() const
