@@ -617,6 +617,7 @@ void Minecraft::startGame()
     standardGalacticFontRenderer = new FontRenderer(gameSettings, "/font/alternate.png", renderEngine);
 #endif
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " FontRenderer ready\n");
+    platformMemoryCheckpoint("startGame FontRenderer");
 
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " Colorizers begin\n");
     {
@@ -655,6 +656,7 @@ void Minecraft::startGame()
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " startup presentation begin\n");
     LegacyStartup::run(this);
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " startup presentation done\n");
+    platformMemoryCheckpoint("startGame startup presentation");
 
     mouseHelper = new MouseHelper(nullptr);
 

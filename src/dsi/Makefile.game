@@ -31,6 +31,8 @@ ifneq ($(VARIANT_NAME),)
 NAME		:= $(VARIANT_NAME)
 endif
 EXTRA_DEFINES	?=
+# Optimisation level; the NTR build (4 MB of RAM for the whole image) uses -Os.
+OPT		?= -O2
 
 # DSi/TWiLight Menu++ home-menu banner. icon.bmp is a hand-built 32x32, 4bpp
 # (16-colour indexed) BMP -- the format ndstool's -b flag expects (see
@@ -278,7 +280,7 @@ ASFLAGS		+= -x assembler-with-cpp $(INCLUDEFLAGS) $(DEFINES) \
 LTOFLAGS	:=
 
 CFLAGS		+= $(WARNFLAGS) $(INCLUDEFLAGS) $(DEFINES) \
-		   $(ARCH) -O2 -ffunction-sections -fdata-sections $(LTOFLAGS) \
+		   $(ARCH) $(OPT) -ffunction-sections -fdata-sections $(LTOFLAGS) \
 		   -specs=$(SPECS)
 
 # No -fno-exceptions/-fno-rtti: unlike libnds's own build, the shared engine
@@ -287,7 +289,7 @@ CFLAGS		+= $(WARNFLAGS) $(INCLUDEFLAGS) $(DEFINES) \
 # them either -- see cmake/ps2.cmake, cmake/wii.cmake). See the DsiBringup
 # Makefile's own history for why this was tried and reverted.
 CXXFLAGS	+= $(WARNFLAGS) $(INCLUDEFLAGS) $(DEFINES) \
-		   $(ARCH) -O2 -ffunction-sections -fdata-sections $(LTOFLAGS) \
+		   $(ARCH) $(OPT) -ffunction-sections -fdata-sections $(LTOFLAGS) \
 		   -std=gnu++17 \
 		   -specs=$(SPECS)
 

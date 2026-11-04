@@ -1773,4 +1773,33 @@
 #define DSI_PACE_RAISE_CALM_FRAMES                45
 #define DSI_PACE_DROP_BAD_FRAMES                  3
 
+// ---------------------------------------------------------------------------
+// NTR build (OptiCraftDs.nds: a plain DS, or a DSi started in DS mode -- 4 MB of
+// RAM, ARM9 at 67 MHz). Built by CI with NTR_COMPAT=1 -Os -DDSI_NTR_BUILD=1.
+// Only where the DSi build has a choice that costs memory or cycles the DS does
+// not have; the view distance is NOT touched (3x3 chunks is already the
+// smallest this engine streams). DSi-mode builds are unaffected.
+// ---------------------------------------------------------------------------
+#ifdef DSI_NTR_BUILD
+// Fewer live mobs: each one is ~1.7 ms of a frame at 134 MHz, twice that here.
+#undef  PLATFORM_MAX_LIVE_MOBS
+#define PLATFORM_MAX_LIVE_MOBS                    8
+#undef  DSI_SPAWN_CAP_CREATURE
+#define DSI_SPAWN_CAP_CREATURE                    4
+#undef  DSI_SPAWN_CAP_MONSTER
+#define DSI_SPAWN_CAP_MONSTER                     3
+#undef  DSI_SPAWN_MAX_PER_PASS_CREATURE
+#define DSI_SPAWN_MAX_PER_PASS_CREATURE           2
+#undef  DSI_SPAWN_MAX_PER_PASS_MONSTER
+#define DSI_SPAWN_MAX_PER_PASS_MONSTER            1
+#undef  DSI_MOB_DRAWN_MAX
+#define DSI_MOB_DRAWN_MAX                         5
+#undef  DSI_MOB_DRAW_HARD_MAX
+#define DSI_MOB_DRAW_HARD_MAX                     6
+#undef  DSI_MOB_NEAR_UPDATES_PER_TICK
+#define DSI_MOB_NEAR_UPDATES_PER_TICK             3
+#undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
+#define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         4
+#endif // DSI_NTR_BUILD
+
 #endif // PLATFORM_DSI

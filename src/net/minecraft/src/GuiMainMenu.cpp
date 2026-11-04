@@ -1,5 +1,6 @@
 #include "GuiMainMenu.h"
 #include "platform/Log.h"
+#include "platform/Diagnostics.h"
 #include "platform/PlatformConfig.h"
 #include "java/String.h"
 #include "java/BufferedImage.h"
@@ -615,6 +616,16 @@ void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 {
 #if PLATFORM_DSI
     long_t dsiPhaseStart = System::nanoTime();
+    {
+        // Heap at the title screen once its textures are in (log line "heap
+        // checkpoint"), twice: just after the first frame and a second later.
+        static int s_menuFrames = 0;
+        ++s_menuFrames;
+        if (s_menuFrames == 2)
+            platformMemoryCheckpoint("title screen, first frames");
+        else if (s_menuFrames == 90)
+            platformMemoryCheckpoint("title screen, settled");
+    }
 #endif
     const bool legacyUi = mc->gameSettings != nullptr && mc->gameSettings->legacyUI;
     hoveredControlIndex = legacyUi ? legacyHoveredSelectableButton(controlList, mouseX, mouseY) : -1;

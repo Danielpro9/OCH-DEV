@@ -118,7 +118,9 @@ public:
 private:
 	std::vector<int_t> getImagePixelsARGB(BufferedImage *bufferedimage);
 	void copyImagePixelsARGB(BufferedImage *bufferedimage, std::vector<int_t> &ai);
-	std::unique_ptr<BufferedImage> readTextureImage(std::istream *inputstream);
+	// scaleFor: the texture's normalized path; the DSi decoder then produces the
+	// size legacyPreparePanoramaForUpload() wants directly. Others: nullptr.
+	std::unique_ptr<BufferedImage> readTextureImage(std::istream *inputstream, const std::string *scaleFor = nullptr);
 	std::unique_ptr<BufferedImage> unwrapImageByColumns(BufferedImage *bufferedimage);
 	std::unique_ptr<BufferedImage> createMissingTexture();
 

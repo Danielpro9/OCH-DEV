@@ -115,8 +115,8 @@ int_t roundUpToPowerOfTwo(int_t value)
 
 }
 
-std::unique_ptr<BufferedImage> legacyPreparePanoramaForUpload(
-	const std::string &name, std::unique_ptr<BufferedImage> image)
+bool legacyPanoramaTargetSize(const std::string &name, int_t sourceWidth, int_t sourceHeight,
+	int_t &targetWidth, int_t &targetHeight)
 {
 	// Real-hardware data (GuiMainMenu.cpp's per-section [dsi.perf] timing,
 	// added specifically to find this): the menu's "title" section alone was
@@ -230,20 +230,18 @@ std::unique_ptr<BufferedImage> legacyPreparePanoramaForUpload(
 		false;
 #endif
 
-	if (!image || (!isDsiLegacyDecorativeTexture && !isDsiLegacyUiSprite && !isDsiVanillaPanoramaAsset))
-		return image;
+	if (!isDsiLegacyDecorativeTexture && !isDsiLegacyUiSprite && !isDsiVanillaPanoramaAsset)
+		return false;
 
-	const int_t sourceWidth = image->getWidth();
-	const int_t sourceHeight = image->getHeight();
 	if (sourceWidth <= 0 || sourceHeight <= 0)
-		return image;
+		return false;
 
 	// Defaults mean "no resize needed"; only a platform branch below that
 	// actually wants a resize overwrites them. Declaring these unconditionally
 	// (rather than inside each #if arm) keeps the shared resample call below
 	// building on every platform, including ones that take neither branch.
-	int_t targetWidth = sourceWidth;
-	int_t targetHeight = sourceHeight;
+	targetWidth = sourceWidth;
+	targetHeight = sourceHeight;
 
 #if defined(PS2_PLATFORM) || defined(WII_PLATFORM)
 	const int_t maxWidth =
@@ -355,6 +353,21 @@ std::unique_ptr<BufferedImage> legacyPreparePanoramaForUpload(
 		targetHeight = roundDownToPowerOfTwo(scaledHeight);
 	}
 #endif
+
+	return true;
+}
+
+std::unique_ptr<BufferedImage> legacyPreparePanoramaForUpload(
+	const std::string &name, std::unique_ptr<BufferedImage> image)
+{
+	if (!image)
+		return image;
+	const int_t sourceWidth = image->getWidth();
+	const int_t sourceHeight = image->getHeight();
+	int_t targetWidth = sourceWidth;
+	int_t targetHeight = sourceHeight;
+	if (!legacyPanoramaTargetSize(name, sourceWidth, sourceHeight, targetWidth, targetHeight))
+		return image;
 
 	if (targetWidth == sourceWidth && targetHeight == sourceHeight)
 		return image;

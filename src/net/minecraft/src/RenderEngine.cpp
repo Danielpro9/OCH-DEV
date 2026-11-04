@@ -447,6 +447,7 @@ bool RenderEngine::loadTextureInto(const std::string &s, int_t texture, bool app
 
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/java/DsiPngStream.h"
 #include "dsi/render/DsiGreedyMesh.h"
 #include "dsi/tuning/DsiWorldTuning.h"
 #include "platform/PlatformCompat.h"
@@ -659,6 +660,7 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 	try
 	{
 		std::unique_ptr<BufferedImage> image;
+		const std::string normalizedPath = normalizedTexturePath(s);
 		if (s.rfind("##", 0) == 0)
 		{
 			image = unwrapImageByColumns(readTextureImage(inputstream).get());
@@ -666,19 +668,18 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 		else if (s.rfind("%clamp%", 0) == 0)
 		{
 			clampTexture = true;
-			image = readTextureImage(inputstream);
+			image = readTextureImage(inputstream, &normalizedPath);
 		}
 		else if (s.rfind("%blur%", 0) == 0)
 		{
 			blurTexture = true;
-			image = readTextureImage(inputstream);
+			image = readTextureImage(inputstream, &normalizedPath);
 		}
 		else
 		{
-			image = readTextureImage(inputstream);
+			image = readTextureImage(inputstream, &normalizedPath);
 		}
 
-		const std::string normalizedPath = normalizedTexturePath(s);
 		image = legacyPreparePanoramaForUpload(normalizedPath, std::move(image));
 #if PLATFORM_DSI
 		// terrain.png (the same shape of problem, confirmed first) plus every
@@ -2669,11 +2670,39 @@ std::unique_ptr<BufferedImage> RenderEngine::dsiDecodeTextureById(int_t texture)
 }
 #endif
 
-std::unique_ptr<BufferedImage> RenderEngine::readTextureImage(std::istream *inputstream)
+std::unique_ptr<BufferedImage> RenderEngine::readTextureImage(std::istream *inputstream, const std::string *scaleFor)
 {
 	if (inputstream == nullptr || !*inputstream)
 		return nullptr;
 	std::unique_ptr<std::istream> guard(inputstream);
+#if PLATFORM_DSI
+	// Scanline-at-a-time PNG decode straight into the final buffer (no stb
+	// buffers, no second copy), and for the big menu photos straight into the
+	// size they are going to be resampled to anyway. See dsi/java/DsiPngStream.h.
+	{
+		int sourceWidth = 0, sourceHeight = 0;
+		if (dsiPngPeekSize(*inputstream, sourceWidth, sourceHeight))
+		{
+			int_t wantWidth = 0, wantHeight = 0;
+			if (scaleFor != nullptr)
+			{
+				int_t tw = 0, th = 0;
+				if (legacyPanoramaTargetSize(*scaleFor, sourceWidth, sourceHeight, tw, th) &&
+					tw <= sourceWidth && th <= sourceHeight)
+				{
+					wantWidth = tw;
+					wantHeight = th;
+				}
+			}
+			std::unique_ptr<unsigned char[]> pixels;
+			int decodedWidth = 0, decodedHeight = 0;
+			if (dsiPngDecodeRgba(*inputstream, wantWidth, wantHeight, pixels, decodedWidth, decodedHeight))
+				return std::unique_ptr<BufferedImage>(new BufferedImage(decodedWidth, decodedHeight, std::move(pixels)));
+		}
+	}
+#else
+	(void)scaleFor;
+#endif
 	return std::unique_ptr<BufferedImage>(new BufferedImage(BufferedImage::ImageIO_read(*inputstream)));
 }
 
