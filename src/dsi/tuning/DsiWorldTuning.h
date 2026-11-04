@@ -259,11 +259,12 @@
 // 675115d2 shows the lane using 10-23ms of a frame per edit). What an edit
 // waits for is now mostly made smaller by cheaper section builds (block ids read
 // once per build, DsiGreedyMesh.cpp) rather than by giving it more time per
-// frame. A little above the original to help building/mining in bursts.
+// frame. Back to the original 8 ms / 24 steps: the 10 ms / 28 "a little above"
+// trial cost ~2 FPS on every block placed (real-hardware report, log 52eef065).
 #undef  PLATFORM_URGENT_MESH_BUDGET_MS
-#define PLATFORM_URGENT_MESH_BUDGET_MS            10
+#define PLATFORM_URGENT_MESH_BUDGET_MS            8
 #undef  PLATFORM_URGENT_MESH_STEP_CAP
-#define PLATFORM_URGENT_MESH_STEP_CAP             28
+#define PLATFORM_URGENT_MESH_STEP_CAP             24
 
 // Used by WorldRendererDsi.cpp's decorative-only distance cull (grass/
 // flowers/crops -- the purely decorative crossed-quad render types) to skip
@@ -1607,7 +1608,7 @@
 // view), and a generated chunk gets an animal group with
 // DSI_WORLDGEN_ANIMAL_CHANCE instead of vanilla's 10%.
 #undef  PLATFORM_MAX_LIVE_MOBS
-#define PLATFORM_MAX_LIVE_MOBS                    16
+#define PLATFORM_MAX_LIVE_MOBS                    20
 // A* path searches were unbounded on the DSi (the generic defaults are
 // 0x7fffffff): in an ARM-emulated run, six wander searches were 9.6% of all
 // mob tick instructions -- about 520k instructions (several ms) each, ~5.6k per
@@ -1619,8 +1620,8 @@
 #define PLATFORM_PATHFIND_MAX_NODES               48
 #undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
 #define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         10
-#define DSI_SPAWN_CAP_CREATURE                    8
-#define DSI_SPAWN_CAP_MONSTER                     5
+#define DSI_SPAWN_CAP_CREATURE                    11
+#define DSI_SPAWN_CAP_MONSTER                     7
 #define DSI_SPAWN_CAP_WATER                       2
 #define DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE         16.0
 #define DSI_WORLDGEN_ANIMAL_CHANCE                0.3f
@@ -1678,10 +1679,14 @@
 
 // Biome spawn weights (vanilla: sheep 12, pig 10, chicken 10, cow 8): fewer
 // sheep, more pigs and cows. Wolf packs 4 -> 2..3.
-#define DSI_SPAWN_WEIGHT_SHEEP                    4
-#define DSI_SPAWN_WEIGHT_PIG                      12
-#define DSI_SPAWN_WEIGHT_CHICKEN                  6
-#define DSI_SPAWN_WEIGHT_COW                      12
+#define DSI_SPAWN_WEIGHT_SHEEP                    3
+#define DSI_SPAWN_WEIGHT_PIG                      18
+#define DSI_SPAWN_WEIGHT_CHICKEN                  4
+#define DSI_SPAWN_WEIGHT_COW                      18
+// Hostile weights: zombies and skeletons most, the rest rarer (vanilla 10 each).
+#define DSI_SPAWN_WEIGHT_ZOMBIE                   24
+#define DSI_SPAWN_WEIGHT_SKELETON                 20
+#define DSI_SPAWN_WEIGHT_OTHER_MONSTER            6
 #define DSI_WOLF_PACK_MIN                         2
 #define DSI_WOLF_PACK_MAX                         3
 

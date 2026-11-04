@@ -1101,6 +1101,9 @@ void EntityRenderer::setupCameraTransform(float partialTicks, int anaglyphPass)
         mc->displayWidth, mc->displayHeight, mc->gameSettings->widescreen);
 #endif
     
+#ifdef DSI_PLATFORM
+    dsiSetFrontDepthSlice(false);
+#endif
     renderMatrixMode(RenderMatrixMode::Projection);
     renderLoadIdentity();
     
@@ -1188,6 +1191,10 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
         mc->displayWidth, mc->displayHeight, mc->gameSettings->widescreen);
 #endif
 
+#ifdef DSI_PLATFORM
+    // Drawn in front of whatever the world left in the depth buffer.
+    dsiSetFrontDepthSlice(true);
+#endif
     renderMatrixMode(RenderMatrixMode::Projection);
     renderLoadIdentity();
 
@@ -2539,6 +2546,11 @@ void EntityRenderer::setupOverlayRendering(const ScaledResolution &scaledResolut
     // runs unlit -- and those are exactly the draws that fail. FontRenderer
     // disables lighting too, and its text is missing all the same.
     renderClear(RenderClearMask::Depth);  // 256
+#ifdef DSI_PLATFORM
+    // In a world, the HUD and any open screen sit in front of the 3D scene still
+    // in the depth buffer; with no world (title screen) nothing is behind them.
+    dsiSetFrontDepthSlice(mc->theWorld != nullptr);
+#endif
     renderMatrixMode(RenderMatrixMode::Projection);
     renderLoadIdentity();
 

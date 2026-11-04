@@ -110,11 +110,19 @@ BiomeGenBase::BiomeGenBase()
     spawnableCreatureList.push_back(SpawnListEntry(std::type_index(typeid(EntityChicken)), 10, 4, 4));
     spawnableCreatureList.push_back(SpawnListEntry(std::type_index(typeid(EntityCow)), 8, 4, 4));
 #endif
+#if PLATFORM_DSI
+    spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntitySpider)), DSI_SPAWN_WEIGHT_OTHER_MONSTER, 4, 4));
+    spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntityZombie)), DSI_SPAWN_WEIGHT_ZOMBIE, 4, 4));
+    spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntitySkeleton)), DSI_SPAWN_WEIGHT_SKELETON, 4, 4));
+    spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntityCreeper)), DSI_SPAWN_WEIGHT_OTHER_MONSTER, 4, 4));
+    spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntitySlime)), DSI_SPAWN_WEIGHT_OTHER_MONSTER, 4, 4));
+#else
     spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntitySpider)), 10, 4, 4));
     spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntityZombie)), 10, 4, 4));
     spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntitySkeleton)), 10, 4, 4));
     spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntityCreeper)), 10, 4, 4));
     spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntitySlime)), 10, 4, 4));
+#endif
     spawnableMonsterList.push_back(SpawnListEntry(std::type_index(typeid(EntityEnderman)), 1, 1, 4));
     spawnableWaterCreatureList.push_back(SpawnListEntry(std::type_index(typeid(EntitySquid)), 10, 4, 4));
     biomeDecorator = createBiomeDecorator();

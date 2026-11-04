@@ -319,6 +319,10 @@ void dsiRenderModelPartTransform(float pointX, float pointY, float pointZ, float
 // Marks the entity-drawing window for the dmawait log line (RenderAPI_DSI.cpp):
 // the burst waits inside it are also summed on their own.
 void dsiSetMobDrawDmaCategory(bool inMobDraw);
+// While on, projection matrices start in the nearest quarter of the depth range
+// (RenderAPI_DSI.cpp): the held item and the HUD/menus are drawn in front of the
+// world already in the depth buffer instead of being hidden by it.
+void dsiSetFrontDepthSlice(bool on);
 
 bool dsiGetFrameUnlock60();
 void dsiSetFrameUnlock60(bool unlocked);

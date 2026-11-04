@@ -91,6 +91,16 @@ void dsiReportVBlankSlackIfDue()
 		(long)(g_dsiSlackUsedUs / g_dsiSlackFrames), g_dsiSlackWorkCalls, g_dsiSlackFrames, g_dsiSlackOverruns,
 		g_dsiPacedFrames, g_dsiFrames60, g_dsiPaceRaises, g_dsiPaceDrops,
 		g_dsiWorkBuckets[0], g_dsiWorkBuckets[1], g_dsiWorkBuckets[2], g_dsiWorkBuckets[3], g_dsiWorkBuckets[4]);
+	{
+		unsigned ioN = 0, commitN = 0, ioMax = 0, commitMax = 0;
+		unsigned long long ioUs = 0, commitUs = 0;
+		McLog::takeIoStats(ioN, ioUs, ioMax);
+		McLog::takeCommitStats(commitN, commitUs, commitMax);
+		// What writing this very log costs: if these are large, hitches in the
+		// frame lines of the same window are the log, not the game.
+		MC_LOG_INFO("dsi.perf", "logio slowwrites=%u/%llums(max %ums) commits=%u/%llums(max %ums)\n",
+			ioN, ioUs / 1000ULL, ioMax / 1000U, commitN, commitUs / 1000ULL, commitMax / 1000U);
+	}
 	for (int &bucket : g_dsiWorkBuckets)
 		bucket = 0;
 	g_dsiFrames60 = 0;

@@ -1102,7 +1102,7 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 					if (static_cast<unsigned long long>(dsiStepUs) > slot->maxUs)
 						slot->maxUs = static_cast<unsigned long long>(dsiStepUs);
 				}
-				if (++totalSteps >= 48)
+				if (++totalSteps >= 192)
 				{
 					// static: keeps ~700 bytes off the 16KB DTCM stack on this path.
 					static char text[704];
@@ -1122,7 +1122,7 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 						if (len < static_cast<int>(sizeof(text)) - 100)
 							len += static_cast<int>(dsiTakeChunkBuildBreakdown(text + len, sizeof(text) - static_cast<std::size_t>(len)));
 					}
-					MC_LOG_INFO("dsi", "generation stages (48 steps):%s\n", text);
+					MC_LOG_INFO("dsi", "generation stages (192 steps):%s\n", text);
 					totalSteps = 0;
 				}
 			}

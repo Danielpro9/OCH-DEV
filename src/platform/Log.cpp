@@ -10,6 +10,7 @@ extern "C" void wiiPlatformLogWrite(const char* line);
 
 #ifdef DSI_PLATFORM
 #include <nds.h>
+#include <unistd.h>
 #endif
 
 namespace
@@ -74,6 +75,13 @@ int g_sinceCommit = 0;
 // Closing and reopening in append mode commits the directory entry. It is not
 // free, so it is amortised over MC_LOG_COMMIT_EVERY lines, and forced for the
 // errors and warnings that matter most.
+// Writes into the file that took long enough to be felt (the FILE buffer is
+// 8 KB: the write that overflows it goes to the SD card, whose latency is tens
+// to hundreds of ms): count, total and worst, reported with the other perf
+// lines (takeIoStats()).
+unsigned g_slowIoCount = 0;
+unsigned long long g_slowIoTotalUs = 0;
+unsigned g_slowIoMaxUs = 0;
 unsigned g_commitCount = 0;
 unsigned long long g_commitTotalUs = 0;
 unsigned g_commitMaxUs = 0;
@@ -87,6 +95,22 @@ void commitFile()
     const unsigned long long startTicks = systemCounterGetTicks();
 #endif
     std::fflush(g_logFile);
+#ifdef DSI_PLATFORM
+    // fsync updates the directory entry and the FAT in place; closing and
+    // reopening the file did the same plus a path lookup, and cost 200-550 ms
+    // in the middle of a frame (log 52eef065). Only if the filesystem refuses
+    // does it fall back to the old way.
+    if (::fsync(fileno(g_logFile)) == 0)
+    {
+        g_sinceCommit = 0;
+        const unsigned long long us = ((systemCounterGetTicks() - startTicks) * 1000000ULL) / (BUS_CLOCK / 64);
+        ++g_commitCount;
+        g_commitTotalUs += us;
+        if (us > g_commitMaxUs)
+            g_commitMaxUs = static_cast<unsigned>(us);
+        return;
+    }
+#endif
     std::fclose(g_logFile);
     g_sinceCommit = 0;
 
@@ -129,7 +153,20 @@ void writeFile(const char* line, McLog::Level level, const char* category)
     if (!g_logFile || !line)
         return;
 
+#ifdef DSI_PLATFORM
+    const unsigned long long putStart = systemCounterGetTicks();
     std::fputs(line, g_logFile);
+    const unsigned long long putUs = ((systemCounterGetTicks() - putStart) * 1000000ULL) / (BUS_CLOCK / 64);
+    if (putUs >= 3000)
+    {
+        ++g_slowIoCount;
+        g_slowIoTotalUs += putUs;
+        if (putUs > g_slowIoMaxUs)
+            g_slowIoMaxUs = static_cast<unsigned>(putUs);
+    }
+#else
+    std::fputs(line, g_logFile);
+#endif
 
     const bool urgent = level == McLog::Level::Error || level == McLog::Level::Warning;
     if (urgent)
@@ -144,6 +181,22 @@ void writeFile(const char* line, McLog::Level level, const char* category)
     if (++g_sinceCommit >= MC_LOG_COMMIT_EVERY)
         commitFile();
 }
+#endif
+}
+
+void McLog::takeIoStats(unsigned& count, unsigned long long& totalUs, unsigned& maxUs)
+{
+#if MC_LOG_LEVEL > 0
+    count = g_slowIoCount;
+    totalUs = g_slowIoTotalUs;
+    maxUs = g_slowIoMaxUs;
+    g_slowIoCount = 0;
+    g_slowIoTotalUs = 0;
+    g_slowIoMaxUs = 0;
+#else
+    count = 0;
+    totalUs = 0;
+    maxUs = 0;
 #endif
 }
 

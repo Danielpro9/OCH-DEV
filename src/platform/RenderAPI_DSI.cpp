@@ -4996,8 +4996,29 @@ void renderFogHint(RenderHintMode)
 	// No fastest/nicest fog quality switch on this hardware.
 }
 
+// Front depth slice (dsiSetFrontDepthSlice, dsi/DsiEarlyInit.h). The DS has no
+// mid-frame depth clear, so the held item, the HUD and the pause menu were
+// depth-tested against the world drawn earlier in the same frame: a block
+// right in front of the camera hid them. While this is on, every projection
+// matrix that is started from "identity" starts from S instead, with
+//   z' = z/4 + (1/4 - 1) w
+// i.e. clip depth -1..1 maps to -1..-0.5 after the divide by w: everything
+// drawn afterwards lands in the nearest quarter of the depth range, in front of
+// anything the world wrote except a block within ~1.3x the near plane of the
+// eye, and keeps its own ordering inside that quarter (8192 levels of the 15-bit
+// buffer). The matrix stack multiplies on the right, so S stays the leftmost
+// factor of whatever frustum/ortho the caller applies next.
+static bool g_dsiFrontDepthSlice = false;
+static RenderMatrixMode g_dsiMatrixMode = RenderMatrixMode::ModelView;
+
+void dsiSetFrontDepthSlice(bool on)
+{
+	g_dsiFrontDepthSlice = on;
+}
+
 void renderMatrixMode(RenderMatrixMode mode)
 {
+	g_dsiMatrixMode = mode;
 	switch (mode)
 	{
 		case RenderMatrixMode::ModelView:  glMatrixMode(GL_MODELVIEW); break;
@@ -5006,7 +5027,20 @@ void renderMatrixMode(RenderMatrixMode mode)
 	}
 }
 
-void renderLoadIdentity() { glLoadIdentity(); }
+void renderLoadIdentity()
+{
+	if (g_dsiFrontDepthSlice && g_dsiMatrixMode == RenderMatrixMode::Projection)
+	{
+		static const m4x4 kFrontSlice = {{
+			4096, 0, 0, 0,
+			0, 4096, 0, 0,
+			0, 0, 1024, 0,
+			0, 0, 1024 - 4096, 4096 }};
+		glLoadMatrix4x4(&kFrontSlice);
+		return;
+	}
+	glLoadIdentity();
+}
 void renderPushMatrix() { glPushMatrix(); }
 // glPopMatrix() takes a count (how many matrices to pop); RenderAPI.h's
 // renderPopMatrix() always pops exactly one, matching every call site in the

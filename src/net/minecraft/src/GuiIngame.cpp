@@ -374,11 +374,64 @@ void dsiTextCacheStore(DsiTextCache &c, FontRenderer *fr, const std::string *key
 }
 
 // Finishes the repack (a few frames) and draws; false -> caller draws directly.
+// Only for a cache that is never drawn while it is being rebuilt (see
+// DsiTextOverlay below): a half-repacked mesh is a mix of float and fixed-point
+// vertices and draws as garbage.
 bool dsiTextCacheDraw(DsiTextCache &c, FontRenderer *fr)
 {
 	if (c.valid && c.stage < 2)
 		(void)dsiRepackCapturedMeshStep(c.mesh, static_cast<int>(fr->fontTextureName), 256, c.stage, c.cursor, c.retries);
 	return c.valid && fr->drawCapturedText(c.mesh);
+}
+
+// Two buffers: the block on screen (shown) keeps being drawn, untouched, while
+// its replacement (pending) is captured and repacked over a few frames; they
+// swap once the new one is complete. Rebuilding into the one cache that is also
+// being drawn blanked or garbled the text for every frame of the repack, which
+// is the flicker the F3 text and the FPS counter showed.
+struct DsiTextOverlay
+{
+	DsiTextCache shown;
+	DsiTextCache pending;
+	bool building = false;
+};
+
+bool dsiTextOverlayCurrent(const DsiTextOverlay &o, FontRenderer *fr)
+{
+	return o.shown.valid && o.shown.font == fr->fontTextureName && o.shown.epoch == RenderEngine::textureEpoch();
+}
+
+// True when the caller must now draw the text into a fresh batch and hand it to
+// dsiTextOverlayStore().
+bool dsiTextOverlayNeedsBuild(const DsiTextOverlay &o, FontRenderer *fr, const std::string *key, long long refreshUs)
+{
+	if (o.building)
+		return false;
+	return dsiTextCacheStale(o.shown, fr, key, refreshUs);
+}
+
+void dsiTextOverlayStore(DsiTextOverlay &o, FontRenderer *fr, const std::string *key)
+{
+	dsiTextCacheStore(o.pending, fr, key);
+	o.building = o.pending.valid;
+}
+
+// Draws the shown block; false when nothing could be drawn (caller falls back).
+bool dsiTextOverlayDraw(DsiTextOverlay &o, FontRenderer *fr)
+{
+	if (o.building)
+	{
+		if (o.pending.stage < 2)
+			(void)dsiRepackCapturedMeshStep(o.pending.mesh, static_cast<int>(fr->fontTextureName), 256,
+				o.pending.stage, o.pending.cursor, o.pending.retries);
+		if (o.pending.stage >= 2)
+		{
+			std::swap(o.shown, o.pending);
+			o.pending.valid = false;
+			o.building = false;
+		}
+	}
+	return dsiTextOverlayCurrent(o, fr) && fr->drawCapturedText(o.shown.mesh);
 }
 }
 #endif
@@ -398,14 +451,16 @@ void GuiIngame::renderFpsOverlay(FontRenderer *fontRenderer)
 #ifdef PS2_PLATFORM
 	fontRenderer->drawString(fpsLine, 2, 2, 0xe0e0e0);
 #elif defined(DSI_PLATFORM)
-	static DsiTextCache fpsCache;
-	if (dsiTextCacheStale(fpsCache, fontRenderer, &fpsLine, 0))
+	static DsiTextOverlay fpsOverlay;
+	if (dsiTextOverlayNeedsBuild(fpsOverlay, fontRenderer, &fpsLine, 0))
 	{
 		fontRenderer->beginTextBatch();
 		fontRenderer->drawStringWithShadow(fpsLine, 2, 2, 0xffffff);
-		dsiTextCacheStore(fpsCache, fontRenderer, &fpsLine);
+		dsiTextOverlayStore(fpsOverlay, fontRenderer, &fpsLine);
 	}
-	if (!dsiTextCacheDraw(fpsCache, fontRenderer))
+	// While the new block is still being prepared the previous one stays on
+	// screen; only the very first frames (nothing cached) draw directly.
+	if (!dsiTextOverlayDraw(fpsOverlay, fontRenderer))
 		fontRenderer->drawStringWithShadow(fpsLine, 2, 2, 0xffffff);
 #else
 	fontRenderer->drawStringWithShadow(fpsLine, 2, 2, 0xffffff);
@@ -450,12 +505,21 @@ void GuiIngame::renderDebugOverlay(FontRenderer *fontRenderer, int_t screenWidth
 #ifdef DSI_PLATFORM
 	// Rebuilt four times a second: the lines are strings built from live
 	// counters (and double -> text conversions, soft-float on this CPU).
-	static DsiTextCache debugCache;
-	const bool dsiDebugCached = !dsiTextCacheStale(debugCache, fontRenderer, nullptr, 250000);
-	if (dsiDebugCached && dsiTextCacheDraw(debugCache, fontRenderer))
+	static DsiTextOverlay debugOverlay;
+	if (!dsiTextOverlayNeedsBuild(debugOverlay, fontRenderer, nullptr, 250000))
 	{
-		renderPopMatrix();
-		return;
+		if (dsiTextOverlayDraw(debugOverlay, fontRenderer))
+		{
+			renderPopMatrix();
+			return;
+		}
+		if (debugOverlay.building)
+		{
+			// Nothing shown yet and the first block is not ready: skip the frame
+			// rather than paying for a direct draw of the whole screen of text.
+			renderPopMatrix();
+			return;
+		}
 	}
 	fontRenderer->beginTextBatch();
 #endif
@@ -484,12 +548,8 @@ void GuiIngame::renderDebugOverlay(FontRenderer *fontRenderer, int_t screenWidth
 	drawString(fontRenderer, "z: " + std::to_string(mc->thePlayer->posZ), 2, 80, 0xe0e0e0);
 	drawString(fontRenderer, "f: " + std::to_string(MathHelper::floor_float((mc->thePlayer->rotationYaw * 4.0f) / 360.0f + 0.5f) & 3), 2, 88, 0xe0e0e0);
 #ifdef DSI_PLATFORM
-	dsiTextCacheStore(debugCache, fontRenderer, nullptr);
-	if (!dsiTextCacheDraw(debugCache, fontRenderer))
-	{
-		// The batch was captured instead of drawn: not drawable as a mesh yet
-		// (e.g. its repack failed) -- nothing more to show this frame.
-	}
+	dsiTextOverlayStore(debugOverlay, fontRenderer, nullptr);
+	(void)dsiTextOverlayDraw(debugOverlay, fontRenderer);
 #endif
 #ifdef WII_PLATFORM
 	drawString(fontRenderer, platformInputDebugLine(), 2, 96, 0xe0e0e0);

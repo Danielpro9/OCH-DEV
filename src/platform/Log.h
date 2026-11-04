@@ -116,6 +116,8 @@ bool syncWrites();
 // crossed the threshold, so its cost shows up as a random spike in
 // generation steps, saves and ticks -- this says how large it is.
 void takeCommitStats(unsigned& count, unsigned long long& totalUs, unsigned& maxUs);
+// Slow (>= 3 ms) writes into the log file since the last call; see Log.cpp.
+void takeIoStats(unsigned& count, unsigned long long& totalUs, unsigned& maxUs);
 
 // Closes the file sink and clears the early buffer. Kept mainly for tests or a
 // future soft-restart path; normal console startup does not need to call it.
