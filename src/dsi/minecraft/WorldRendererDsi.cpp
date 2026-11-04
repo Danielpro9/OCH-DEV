@@ -119,6 +119,16 @@
 #include <cstdint>
 #include <utility>
 
+// The elapsed-time ceiling of one build step (dsiSetBuildStepLimitUs(),
+// dsi/DsiEarlyInit.h): PLATFORM_CHUNK_BUILD_STEP_US unless the scheduler is
+// spending the last of a budget, when it is what remains of that budget.
+static long g_dsiBuildStepLimitUs = PLATFORM_CHUNK_BUILD_STEP_US;
+
+void dsiSetBuildStepLimitUs(long limitUs)
+{
+	g_dsiBuildStepLimitUs = limitUs > 0 && limitUs < PLATFORM_CHUNK_BUILD_STEP_US ? limitUs : PLATFORM_CHUNK_BUILD_STEP_US;
+}
+
 namespace
 {
 	// How many source ChunkCache columns (of the up to 3x3 a section's 1-block
@@ -863,7 +873,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				if (PLATFORM_CHUNK_BUILD_STEP_US > 0)
 				{
 					const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-					if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
+					if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)g_dsiBuildStepLimitUs)
 						break;
 				}
 			}
@@ -988,7 +998,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						if ((processed & 15) == 0 && PLATFORM_CHUNK_BUILD_STEP_US > 0)
 						{
 							const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-							if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
+							if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)g_dsiBuildStepLimitUs)
 								break;
 						}
 						continue;
@@ -1125,7 +1135,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				if ((processed & 15) == 0 && PLATFORM_CHUNK_BUILD_STEP_US > 0)
 				{
 					const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-					if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
+					if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)g_dsiBuildStepLimitUs)
 						break;
 				}
 			}
@@ -1297,7 +1307,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		if (PLATFORM_CHUNK_BUILD_STEP_US > 0)
 		{
 			const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-			if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
+			if (nowUs > stepStartUs && nowUs - stepStartUs >= (uint64_t)g_dsiBuildStepLimitUs)
 				return false;
 		}
 	}

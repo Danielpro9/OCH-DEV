@@ -2088,6 +2088,22 @@ bool RenderGlobal::dsiUpdateRenderersWithin(EntityLiving *entityliving, long lon
 	return idle;
 }
 
+namespace
+{
+// Set for one frame-deadline call (dsiUpdateRenderersByDeadline()): each
+// build step's own clock is cut at what is left of the budget.
+bool g_dsiDeadlineStepCap = false;
+}
+
+bool RenderGlobal::dsiUpdateRenderersByDeadline(EntityLiving *entityliving, long long budgetUs)
+{
+	g_dsiDeadlineStepCap = true;
+	const bool idle = dsiUpdateRenderersWithin(entityliving, budgetUs);
+	g_dsiDeadlineStepCap = false;
+	dsiSetBuildStepLimitUs(0);
+	return idle;
+}
+
 void RenderGlobal::dsiSweepStuckTerrainRetries()
 {
 	const int_t totalRenderers = renderChunksWide * renderChunksTall * renderChunksDeep;
@@ -2485,6 +2501,11 @@ namespace
 		// should be charged.
 		bool run(WorldRenderer *wr)
 		{
+#ifdef DSI_PLATFORM
+			// Never below 300 us: a step that only pays its setup is waste.
+			if (g_dsiDeadlineStepCap)
+				dsiSetBuildStepLimitUs(std::max(300L, (long)(budgetUs - spentUs)));
+#endif
 			const uint64_t t0 = PlatformCompat::getMonotonicMicros();
 			wr->updateRenderer();
 			const uint64_t t1 = PlatformCompat::getMonotonicMicros();

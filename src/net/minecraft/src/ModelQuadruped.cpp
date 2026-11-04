@@ -1,6 +1,7 @@
 #include "ModelQuadruped.h"
 
 #include "MathHelper.h"
+#include "platform/PlatformConfig.h"
 #include "ModelRenderer.h"
 #include "platform/RenderAPI.h"
 
@@ -81,6 +82,19 @@ void ModelQuadruped::render(float f, float f1, float f2, float f3, float f4, flo
 
 void ModelQuadruped::setRotationAngles(float f, float f1, float f2, float f3, float f4, float f5)
 {
+#if PLATFORM_DSI
+	// One table cosine instead of four (cos(x + pi) = -cos(x)) and multiplies
+	// instead of soft-float divides: per mob, per frame.
+	constexpr float kRadiansPerDegree = 1.0f / 57.295776f;
+	head->rotateAngleX = f4 * kRadiansPerDegree;
+	head->rotateAngleY = f3 * kRadiansPerDegree;
+	body->rotateAngleX = 1.5707964f;
+	const float swing = MathHelper::cos(f * 0.6662f) * 1.4f * f1;
+	leg1->rotateAngleX = swing;
+	leg2->rotateAngleX = -swing;
+	leg3->rotateAngleX = -swing;
+	leg4->rotateAngleX = swing;
+#else
 	head->rotateAngleX = f4 / 57.295776f;
 	head->rotateAngleY = f3 / 57.295776f;
 	body->rotateAngleX = 1.5707964f;
@@ -88,4 +102,5 @@ void ModelQuadruped::setRotationAngles(float f, float f1, float f2, float f3, fl
 	leg2->rotateAngleX = MathHelper::cos(f * 0.6662f + 3.1415927f) * 1.4f * f1;
 	leg3->rotateAngleX = MathHelper::cos(f * 0.6662f + 3.1415927f) * 1.4f * f1;
 	leg4->rotateAngleX = MathHelper::cos(f * 0.6662f) * 1.4f * f1;
+#endif
 }

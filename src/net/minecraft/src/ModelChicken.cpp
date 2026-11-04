@@ -1,6 +1,7 @@
 #include "ModelChicken.h"
 
 #include "MathHelper.h"
+#include "platform/PlatformConfig.h"
 #include "ModelRenderer.h"
 #include "platform/RenderAPI.h"
 
@@ -90,15 +91,26 @@ void ModelChicken::render(float f, float f1, float f2, float f3, float f4, float
 
 void ModelChicken::setRotationAngles(float f, float f1, float f2, float f3, float f4, float f5)
 {
+#if PLATFORM_DSI
+	constexpr float kRadiansPerDegree = 1.0f / 57.295776f; // multiplies, not soft-float divides
+	head->rotateAngleX = -(f4 * kRadiansPerDegree);
+	head->rotateAngleY = f3 * kRadiansPerDegree;
+#else
 	head->rotateAngleX = -(f4 / 57.295776f);
 	head->rotateAngleY = f3 / 57.295776f;
+#endif
 	bill->rotateAngleX = head->rotateAngleX;
 	bill->rotateAngleY = head->rotateAngleY;
 	chin->rotateAngleX = head->rotateAngleX;
 	chin->rotateAngleY = head->rotateAngleY;
 	body->rotateAngleX = 1.5707964f;
+#if PLATFORM_DSI
+	rightLeg->rotateAngleX = MathHelper::cos(f * 0.6662f) * 1.4f * f1;
+	leftLeg->rotateAngleX = -rightLeg->rotateAngleX; // cos(x + pi) = -cos(x)
+#else
 	rightLeg->rotateAngleX = MathHelper::cos(f * 0.6662f) * 1.4f * f1;
 	leftLeg->rotateAngleX = MathHelper::cos(f * 0.6662f + 3.1415927f) * 1.4f * f1;
+#endif
 	rightWing->rotateAngleZ = f2;
 	leftWing->rotateAngleZ = -f2;
 }

@@ -1,4 +1,6 @@
 #include "ModelRenderer.h"
+#include <cstdint>
+#include <cstring>
 #include "platform/PlatformConfig.h"
 #if PLATFORM_DSI
 #include "dsi/DsiNearlyZero.h"
@@ -179,9 +181,22 @@ void ModelRenderer::drawGeometry(float scale)
     // invoked at a scale other than the one it was compiled at, or with no
     // cached mesh at all (a pure pivot box with only child boxes), falls
     // back to rebuilding its vertices immediately.
-    if (scale == compiledScale)
+#if PLATFORM_DSI
+    // Bit compare: the scale is always the same literal (0.0625f), and two
+    // soft-float compares a part a frame were ~4% of a mob's draw.
+    // (Copied to a local first: memcpy straight from the member compiled to
+    // a real memcpy call in Thumb.)
+    const float compiledLocal = compiledScale;
+    std::uint32_t scaleBits, compiledBits;
+    std::memcpy(&scaleBits, &scale, sizeof(scaleBits));
+    std::memcpy(&compiledBits, &compiledLocal, sizeof(compiledBits));
+    const bool sameScale = scaleBits == compiledBits;
+#else
+    const bool sameScale = scale == compiledScale;
+#endif
+    if (sameScale)
         dsiAdvanceMeshRepack(immediateMeshRepack, immediateMesh, false);
-    if (scale != compiledScale || !renderStaticMeshDraw(immediateMesh))
+    if (!sameScale || !renderStaticMeshDraw(immediateMesh))
         renderImmediate(scale);
 #else
     if (displayList != 0)

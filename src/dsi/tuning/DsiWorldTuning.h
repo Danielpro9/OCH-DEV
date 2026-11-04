@@ -1583,6 +1583,20 @@
 // and chunks loaded visibly slower (build ae03d1f).
 #define DSI_VBLANK_SLACK_GUARD_US                 7000
 
+// Frame deadline with 60 FPS unlocked (DsiVBlankSlack.cpp, "deadline" fields
+// of the vblankslack line). Only shortens or defers terrain work: mesh
+// building is cut to the time left before the vblank once the rest of the
+// frame is set aside (GUARD_US more for the GX FIFO to drain), skipped below
+// MIN_BUILD_US, and its steps are cut at that budget -- the shorter steps pay
+// the per-step setup more often (see GUARD_US above), the price of keeping
+// the frame. A generation step that does not fit waits, at most MAX_DEFERS
+// times in a row. Frames that miss the vblank anyway are left alone. 30 FPS
+// mode is unaffected. 0 turns it off.
+#define DSI_FRAME_DEADLINE                        1
+#define DSI_DEADLINE_GUARD_US                     800
+#define DSI_DEADLINE_MIN_BUILD_US                 700
+#define DSI_DEADLINE_GEN_MAX_DEFERS               4
+
 // Soft-dirty settling for sections that already show a mesh (RenderGlobal::
 // updateRenderers(), DSi branch). A non-player change -- light spreading out
 // of a freshly generated chunk, flowing water, a neighbour's decoration --
@@ -1687,7 +1701,7 @@
 
 // "mobtick" log line: average microseconds per mob update, by phase
 // (EntityLiving.cpp). 0 removes the timer reads.
-#define DSI_MOB_TICK_PROFILE                      1
+#define DSI_MOB_TICK_PROFILE                      0
 
 // Container-screen backgrounds (inventory, crafting, furnace, chest, ...) are
 // halved to 128x128 (RenderEngine.cpp, dsiIsDownscalableGuiBackground) because

@@ -17,14 +17,19 @@ namespace
 
 	inline float readFloat(const std::int32_t *p)
 	{
+		// Through a local word: memcpy straight from the pointer compiled to
+		// a real memcpy call in Thumb.
+		const std::int32_t word = *p;
 		float f;
-		std::memcpy(&f, p, sizeof(f));
+		std::memcpy(&f, &word, sizeof(f));
 		return f;
 	}
 
 	inline void writeFloat(std::int32_t *p, float f)
 	{
-		std::memcpy(p, &f, sizeof(f));
+		std::int32_t word;
+		std::memcpy(&word, &f, sizeof(word));
+		*p = word;
 	}
 
 	// 0 = eligible shape+material, 1 = wrong shape (not this function's quad

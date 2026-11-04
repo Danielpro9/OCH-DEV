@@ -1014,6 +1014,7 @@ void Minecraft::run()
                 // startup swaps) spend its wait for the vblank building chunk
                 // meshes; see dsi/minecraft/DsiVBlankSlack.cpp.
                 dsiArmVBlankSlackWork(theWorld != nullptr && !skipRenderWorld);
+                dsiSetFrameDeadlineInWorld(theWorld != nullptr && !skipRenderWorld && currentScreen == nullptr);
 #endif
                 if (!lwjgl::Keyboard::isKeyDown(0x41))
                     lwjgl::Display::update();

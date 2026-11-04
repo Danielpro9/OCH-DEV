@@ -81,13 +81,83 @@ long dsiMicrosSinceVBlankStart()
 	return (long)((line + 263 - 192) % 263) * 6356L / 100L;
 }
 
+// --- Frame deadline (60 FPS unlocked) -------------------------------------
+// At 60 FPS a frame has one display period. Its fixed work (tick, camera,
+// drawing, HUD) is what it is; the terrain work -- a generation step, chunk-
+// mesh building -- can wait a frame. Each such stage learns how much of the
+// frame still follows it (its reserve: from where it ended to the flush,
+// minus the later terrain stages, which size themselves), and before running
+// asks how much time is left before the vblank once that reserve is set
+// aside. Mesh building is cut to fit; a generation step that does not fit is
+// put off (a few times at most, so it can never starve). A frame whose fixed
+// work alone already misses the vblank aims at the following one instead and
+// runs its terrain work at the normal size: it costs nothing extra there.
+constexpr int kDsiDeadlineStages = 3;
+std::uint64_t g_dsiStageEndUs[kDsiDeadlineStages] = {};
+long g_dsiStageUsedUs[kDsiDeadlineStages] = {};
+long g_dsiStageReserveUs[kDsiDeadlineStages] = {11000, 9000, 7000};
+long g_dsiGenStepEstUs = 4000;
+int g_dsiGenDeferredCalls = 0;
+int g_dsiDeadlineBuildCaps = 0;
+int g_dsiDeadlineBuildSkips = 0;
+int g_dsiDeadlineGenDefers = 0;
+
+// Set by the game loop at each swap (dsiSetFrameDeadlineInWorld()): the frame
+// being built belongs to the world loop. (g_dsiSlackArmed only covers the
+// swap itself.)
+bool g_dsiDeadlineInWorld = false;
+
+bool dsiDeadlineActive()
+{
+	return g_dsiDeadlineInWorld && (g_dsiUnlock60 || g_dsiPace60);
+}
+
+// Time left for a stage's own work: to the next vblank start, minus what of
+// the frame still follows the stage and a guard for the GX FIFO to drain. If
+// that is already negative the frame misses this vblank whatever the stage
+// does, so the target becomes the following one.
+long dsiDeadlineLeftUs(int stage)
+{
+	long left = dsiMicrosUntilVBlank() - g_dsiStageReserveUs[stage] - DSI_DEADLINE_GUARD_US;
+	while (left < 0)
+		left += kDsiVBlankPeriodUs;
+	return left;
+}
+
+// At the flush: each stage that ran this frame learns the time from its end
+// to here, less the later terrain stages (they size themselves). Rises
+// halfway to a larger sample at once, decays by an eighth per frame.
+void dsiLearnDeadlineReserves()
+{
+	const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+	long laterUsed = 0;
+	for (int stage = kDsiDeadlineStages - 1; stage >= 0; --stage)
+	{
+		if (g_dsiStageEndUs[stage] == 0)
+			continue;
+		long sample = (long)(nowUs - g_dsiStageEndUs[stage]) - laterUsed;
+		if (sample < 0)
+			sample = 0;
+		long &reserve = g_dsiStageReserveUs[stage];
+		reserve += sample > reserve ? (sample - reserve) / 2 : (sample - reserve) / 8;
+		laterUsed += g_dsiStageUsedUs[stage];
+		g_dsiStageEndUs[stage] = 0;
+		g_dsiStageUsedUs[stage] = 0;
+	}
+}
+
 void dsiReportVBlankSlackIfDue()
 {
 	if (++g_dsiSlackFrames < 300)
 		return;
-	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d paced30=%d fps60frames=%d raises=%d drops=%d\n",
+	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d paced30=%d fps60frames=%d raises=%d drops=%d deadline buildCaps=%d buildSkips=%d genDefers=%d reserve=%ld/%ld/%ldus genStep=%ldus\n",
 		(long)(g_dsiSlackUsedUs / g_dsiSlackFrames), g_dsiSlackWorkCalls, g_dsiSlackFrames, g_dsiSlackOverruns,
-		g_dsiPacedFrames, g_dsiFrames60, g_dsiPaceRaises, g_dsiPaceDrops);
+		g_dsiPacedFrames, g_dsiFrames60, g_dsiPaceRaises, g_dsiPaceDrops,
+		g_dsiDeadlineBuildCaps, g_dsiDeadlineBuildSkips, g_dsiDeadlineGenDefers,
+		g_dsiStageReserveUs[0], g_dsiStageReserveUs[1], g_dsiStageReserveUs[2], g_dsiGenStepEstUs);
+	g_dsiDeadlineBuildCaps = 0;
+	g_dsiDeadlineBuildSkips = 0;
+	g_dsiDeadlineGenDefers = 0;
 	g_dsiFrames60 = 0;
 	g_dsiPaceRaises = 0;
 	g_dsiPaceDrops = 0;
@@ -97,6 +167,71 @@ void dsiReportVBlankSlackIfDue()
 	g_dsiSlackFrames = 0;
 	g_dsiPacedFrames = 0;
 }
+}
+
+long long dsiFrameBuildBudgetUs(long long defaultUs)
+{
+#if DSI_FRAME_DEADLINE
+	if (!dsiDeadlineActive())
+		return defaultUs;
+	const long left = dsiDeadlineLeftUs(DSI_DEADLINE_BUILD);
+	if (left >= defaultUs)
+		return defaultUs;
+	if (left < DSI_DEADLINE_MIN_BUILD_US)
+	{
+		++g_dsiDeadlineBuildSkips;
+		return 0;
+	}
+	++g_dsiDeadlineBuildCaps;
+	return left;
+#else
+	return defaultUs;
+#endif
+}
+
+bool dsiGenerationStepFits(int stage)
+{
+#if DSI_FRAME_DEADLINE
+	if (!dsiDeadlineActive())
+		return true;
+	if (dsiDeadlineLeftUs(stage) >= g_dsiGenStepEstUs || g_dsiGenDeferredCalls >= DSI_DEADLINE_GEN_MAX_DEFERS)
+	{
+		g_dsiGenDeferredCalls = 0;
+		return true;
+	}
+	++g_dsiGenDeferredCalls;
+	++g_dsiDeadlineGenDefers;
+	return false;
+#else
+	(void)stage;
+	return true;
+#endif
+}
+
+void dsiNoteDeadlineStage(int stage, long usedUs)
+{
+	if (stage < 0 || stage >= kDsiDeadlineStages)
+		return;
+	g_dsiStageEndUs[stage] = PlatformCompat::getMonotonicMicros();
+	g_dsiStageUsedUs[stage] += usedUs > 0 ? usedUs : 0;
+	// A generation step that did work teaches the step estimate.
+	if (stage != DSI_DEADLINE_BUILD && usedUs > 200)
+		g_dsiGenStepEstUs += (usedUs - g_dsiGenStepEstUs) / 4;
+}
+
+void dsiSetFrameDeadlineInWorld(bool inWorld)
+{
+	if (inWorld && !g_dsiDeadlineInWorld)
+	{
+		// Stage stamps from outside the game loop (loading, menus) would
+		// teach the reserves a bogus whole-screen duration.
+		for (int stage = 0; stage < kDsiDeadlineStages; ++stage)
+		{
+			g_dsiStageEndUs[stage] = 0;
+			g_dsiStageUsedUs[stage] = 0;
+		}
+	}
+	g_dsiDeadlineInWorld = inWorld;
 }
 
 void dsiArmVBlankSlackWork(bool armed)
@@ -163,6 +298,7 @@ void dsiPaceFrameBeforeFlush()
 #if DSI_FRAME_PACING_30FPS
 	if (!g_dsiSlackArmed || g_dsiLastVBlankUs == 0)
 		return;
+	dsiLearnDeadlineReserves();
 	if (g_dsiUnlock60)
 	{
 		++g_dsiFrames60;

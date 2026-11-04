@@ -5,6 +5,7 @@
 #include "MathHelper.h"
 #include "OpenGlHelper.h"
 #include "RenderManager.h"
+#include "RenderEngine.h"
 #include "Tessellator.h"
 #include "FontRenderer.h"
 #include "platform/PlatformConfig.h"
@@ -184,7 +185,16 @@ void RenderLiving::doRenderLiving(EntityLiving* entityliving, double d, double d
         }
 
         renderEquippedItems(entityliving, f1);
+#if PLATFORM_DSI
+        // Only the hurt/death tint below reads the brightness (no renderer's
+        // getColorMultiplier() uses its brightness argument), and the lookup
+        // is a position floor, a chunk lookup and a light read: ~800
+        // instructions a mob a frame for a value almost never used.
+        const bool dsiTinted = entityliving->hurtTime > 0 || entityliving->deathTime > 0;
+        float brightness = dsiTinted ? entityliving->getEntityBrightness(f1) : 1.0f;
+#else
         float brightness = entityliving->getEntityBrightness(f1);
+#endif
         int colorMultiplier = getColorMultiplier(entityliving, brightness, f1);
 
         OpenGlHelper::setActiveTexture(OpenGlHelper::lightmapTexUnit);
@@ -305,13 +315,28 @@ void RenderLiving::renderModel(EntityLiving* entityliving, float f, float f1, fl
     static const char *cachedTexturePtr = nullptr;
     static std::string cachedTextureStr;
     const char *texturePtr = entityliving->getEntityTexture();
+#if PLATFORM_DSI
+    // Mixed herds (pig, cow, chicken, ...) changed the literal on nearly
+    // every call, so the string copy below ran per mob; the DSi bind path
+    // only needs it when its id cache misses.
+    auto texturePath = [&]() -> const std::string & {
+        if (texturePtr != cachedTexturePtr)
+        {
+            cachedTexturePtr = texturePtr;
+            cachedTextureStr = texturePtr;
+        }
+        return cachedTextureStr;
+    };
+#else
     if (texturePtr != cachedTexturePtr)
     {
         cachedTexturePtr = texturePtr;
         cachedTextureStr = texturePtr;
     }
     const std::string &baseTexture = cachedTextureStr;
-#if PLATFORM_OPTIFINE_RANDOM_MOBS
+#endif
+#if PLATFORM_DSI
+#elif PLATFORM_OPTIFINE_RANDOM_MOBS
     const std::string renderTexture = RandomMobs::getTexture(entityliving, baseTexture,
         renderManager != nullptr ? renderManager->renderEngine : nullptr);
 #else
@@ -320,8 +345,47 @@ void RenderLiving::renderModel(EntityLiving* entityliving, float f, float f1, fl
 #if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
     const std::uint64_t dsiBindT0 = dsiMobDraw::g_active ? dsiMobDraw::now() : 0;
 #endif
+#if PLATFORM_DSI
+    // Mobs never have a skin URL, so the bind was always the fallback: a
+    // getTexture() hash lookup of the texture path, ~45 us a mob a frame on
+    // hardware. Resolved once per texture literal and texture epoch instead.
+    if (entityliving->skinUrl.empty() && renderManager != nullptr && renderManager->renderEngine != nullptr)
+    {
+        struct Slot { const char *ptr; int_t id; unsigned epoch; };
+        static Slot slots[8] = {};
+        static unsigned nextSlot = 0;
+        const unsigned epoch = RenderEngine::textureEpoch();
+        int_t id = -1;
+        for (Slot &slot : slots)
+        {
+            if (slot.ptr == texturePtr && slot.epoch == epoch)
+            {
+                id = slot.id;
+                break;
+            }
+        }
+        if (id < 0)
+        {
+            id = renderManager->renderEngine->getTexture(texturePath());
+            if (id >= 0 && !RenderEngine::isDsiCanvasSheet(id))
+            {
+                Slot &slot = slots[nextSlot++ & 7u];
+                slot.ptr = texturePtr;
+                slot.id = id;
+                slot.epoch = epoch;
+            }
+        }
+        renderManager->renderEngine->bindTexture(id);
+    }
+    else
+    {
+        const bool bound = loadDownloadableImageTexture(entityliving->skinUrl, texturePath());
+        (void)bound;
+    }
+#else
     const bool bound = loadDownloadableImageTexture(entityliving->skinUrl, renderTexture);
     (void)bound;
+#endif
 #if PLATFORM_DSI && DSI_MOB_TICK_PROFILE
     const std::uint64_t dsiPartsT0 = dsiMobDraw::g_active ? dsiMobDraw::now() : 0;
 #endif
