@@ -397,7 +397,11 @@ DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   ../platform/RenderAPI_DSI.cpp \
 		   minecraft/WorldRendererDsi.cpp \
 		   render/DsiGreedyMesh.cpp
+# ARM code is ~30% larger than Thumb: the NTR build (4 MB for everything) keeps
+# these in Thumb with the rest.
+ifneq ($(NTR_COMPAT),1)
 $(addsuffix .o,$(addprefix $(BUILDDIR)/,$(DSI_ARM_MODE_CPP))) : CXXFLAGS += -marm
+endif
 
 $(BUILDDIR)/%.c.o : %.c
 	@echo "  CC      $<"

@@ -263,6 +263,8 @@ jobs:
             bash -lc "make -f Makefile.game -k VERBOSE=1 VARIANT_NAME=OptiCraftDs NTR_COMPAT=1 OPT=-Os EXTRA_DEFINES=-DDSI_NTR_BUILD=1; \
               if [ -f build/OptiCraftDs.elf ]; then \
                 /opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-nm -n -C build/OptiCraftDs.elf | gzip -9 > OptiCraftDs.sym.gz; \
+                /opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-size -A build/OptiCraftDs.elf > OptiCraftDs.size.txt; \
+                /opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-nm --size-sort -S -C build/OptiCraftDs.elf | tail -300 >> OptiCraftDs.size.txt; \
               fi"
 
       - name: Upload OptiCraftDsi build log
@@ -298,6 +300,10 @@ jobs:
           # lines of a debug.log offline (src/dsi/system/DsiHeapProfile.h).
           if [ -f src/dsi/OptiCraftDs.sym.gz ]; then
             cp src/dsi/OptiCraftDs.sym.gz dist/dsi/OptiCraftDs.sym.gz
+          fi
+          if [ -f src/dsi/OptiCraftDs.size.txt ]; then
+            cp src/dsi/OptiCraftDs.size.txt dist/dsi/OptiCraftDs.size.txt
+            git add dist/dsi/OptiCraftDs.size.txt
           fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

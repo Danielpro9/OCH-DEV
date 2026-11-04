@@ -1781,25 +1781,86 @@
 // smallest this engine streams). DSi-mode builds are unaffected.
 // ---------------------------------------------------------------------------
 #ifdef DSI_NTR_BUILD
-// Fewer live mobs: each one is ~1.7 ms of a frame at 134 MHz, twice that here.
+// Memory first. The OptiCraft DS v6.43 fork ran in this same 4 MB with these
+// values (its ARM9 image was ~2.35 MB, which left a ~1.6 MB heap); they are
+// taken from its DsOriginalTuning.h and raised again one step at a time once a
+// log of this build says how much heap is left.
+//
+// ONE chunk column resident (the player's), 16x16 renderer footprint, nothing
+// preloaded or prefetched: a 3x3 area is ~0.7 MB of chunk data alone.
+#undef  PLATFORM_VISIBLE_CHUNK_DIAMETER
+#define PLATFORM_VISIBLE_CHUNK_DIAMETER           1
+#undef  PLATFORM_CHUNK_CACHE_RADIUS
+#define PLATFORM_CHUNK_CACHE_RADIUS               0
+#undef  PLATFORM_CHUNK_UNLOAD_RADIUS
+#define PLATFORM_CHUNK_UNLOAD_RADIUS              0
+#undef  PLATFORM_CHUNK_MAP_RESERVE
+#define PLATFORM_CHUNK_MAP_RESERVE                2
+#undef  PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS
+#define PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS     0
+#undef  PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS
+#define PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS    0
+#undef  PLATFORM_RANDOM_TICK_CHUNK_RADIUS
+#define PLATFORM_RANDOM_TICK_CHUNK_RADIUS         0
+#undef  PLATFORM_MOB_SPAWN_CHUNK_RADIUS
+#define PLATFORM_MOB_SPAWN_CHUNK_RADIUS           0
+#undef  PLATFORM_PRELOAD_RADIUS_BLOCKS
+#define PLATFORM_PRELOAD_RADIUS_BLOCKS            0
+#undef  PLATFORM_ENABLE_CHUNK_PREFETCH
+#define PLATFORM_ENABLE_CHUNK_PREFETCH            0
+#undef  PLATFORM_MIN_UNUSED_TICKS_BEFORE_UNLOAD
+#define PLATFORM_MIN_UNUSED_TICKS_BEFORE_UNLOAD   0
+#undef  PLATFORM_MAX_CHUNK_UNLOADS_PER_TICK
+#define PLATFORM_MAX_CHUNK_UNLOADS_PER_TICK       2
+#undef  PLATFORM_EMERGENCY_CHUNK_UNLOADS_PER_TICK
+#define PLATFORM_EMERGENCY_CHUNK_UNLOADS_PER_TICK 2
+#undef  PLATFORM_BOUNDED_DECODED_TEXTURE_CACHE
+#define PLATFORM_BOUNDED_DECODED_TEXTURE_CACHE    1
+// 3072 ints (12 KB) initial tessellator buffers; they grow when a batch needs it.
+#undef  PLATFORM_TESSELLATOR_BUFFER_INTS
+#define PLATFORM_TESSELLATOR_BUFFER_INTS          3072
+// Lighting backlog: 28 bytes a job, and the vector doubles while it grows.
+#undef  PLATFORM_LIGHTING_QUEUE_HARD_CAP
+#define PLATFORM_LIGHTING_QUEUE_HARD_CAP          768
+// Fewer entities and particles.
+#undef  PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS
+#define PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS      8.0f
+#undef  PLATFORM_MAX_PARTICLES_PER_LAYER
+#define PLATFORM_MAX_PARTICLES_PER_LAYER          4
+#undef  PLATFORM_SKIP_WORLD_PARTICLES
+#define PLATFORM_SKIP_WORLD_PARTICLES             1
 #undef  PLATFORM_MAX_LIVE_MOBS
-#define PLATFORM_MAX_LIVE_MOBS                    8
+#define PLATFORM_MAX_LIVE_MOBS                    2
 #undef  DSI_SPAWN_CAP_CREATURE
-#define DSI_SPAWN_CAP_CREATURE                    4
+#define DSI_SPAWN_CAP_CREATURE                    2
 #undef  DSI_SPAWN_CAP_MONSTER
-#define DSI_SPAWN_CAP_MONSTER                     3
+#define DSI_SPAWN_CAP_MONSTER                     1
 #undef  DSI_SPAWN_MAX_PER_PASS_CREATURE
-#define DSI_SPAWN_MAX_PER_PASS_CREATURE           2
+#define DSI_SPAWN_MAX_PER_PASS_CREATURE           1
 #undef  DSI_SPAWN_MAX_PER_PASS_MONSTER
 #define DSI_SPAWN_MAX_PER_PASS_MONSTER            1
 #undef  DSI_MOB_DRAWN_MAX
-#define DSI_MOB_DRAWN_MAX                         5
+#define DSI_MOB_DRAWN_MAX                         3
 #undef  DSI_MOB_DRAW_HARD_MAX
-#define DSI_MOB_DRAW_HARD_MAX                     6
+#define DSI_MOB_DRAW_HARD_MAX                     4
 #undef  DSI_MOB_NEAR_UPDATES_PER_TICK
-#define DSI_MOB_NEAR_UPDATES_PER_TICK             3
+#define DSI_MOB_NEAR_UPDATES_PER_TICK             2
 #undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
-#define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         4
+#define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         2
+// 67 MHz: no caves, ravines, structures, dungeons or lakes in new terrain
+// (heightmap, trees, ores and the rest of the decoration stay).
+#undef  PLATFORM_SKIP_CAVE_GENERATION
+#define PLATFORM_SKIP_CAVE_GENERATION             1
+#undef  PLATFORM_SKIP_RAVINE_GENERATION
+#define PLATFORM_SKIP_RAVINE_GENERATION           1
+#undef  PLATFORM_GENERATE_MAP_FEATURES
+#define PLATFORM_GENERATE_MAP_FEATURES            0
+#undef  PLATFORM_POPULATE_DUNGEONS
+#define PLATFORM_POPULATE_DUNGEONS                0
+#undef  PLATFORM_POPULATE_LAKES
+#define PLATFORM_POPULATE_LAKES                   0
+#undef  PLATFORM_POPULATE_WORLDGEN_ANIMALS
+#define PLATFORM_POPULATE_WORLDGEN_ANIMALS        0
 #endif // DSI_NTR_BUILD
 
 #endif // PLATFORM_DSI
