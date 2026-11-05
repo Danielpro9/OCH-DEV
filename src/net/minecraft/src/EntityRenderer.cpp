@@ -1591,7 +1591,7 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         // On-screen keyboard overlay (drawn on top of the focused text screen).
         if (VirtualKeyboard::instance().isActive())
             VirtualKeyboard::instance().render(mc->fontRenderer,
-                mc->currentScreen->width, mc->currentScreen->height);
+                mc->currentScreen->width, mc->currentScreen->height, mc);
 #endif
 
         if (mc->currentScreen != nullptr && mc->currentScreen->guiParticles != nullptr)

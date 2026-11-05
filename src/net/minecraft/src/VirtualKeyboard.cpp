@@ -8,7 +8,32 @@
 #include "FontRenderer.h"
 #include "lwjgl/Keyboard.h"
 #include "platform/Input.h"
+#ifdef DSI_PLATFORM
+#include "Minecraft.h"
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#endif
 
+
+#ifdef DSI_PLATFORM
+namespace
+{
+	// Bottom-screen layout, in the canvas' own 256x192 pixels. The 4x11 letter
+	// grid is the same one the buttons navigate; a row of larger touch keys
+	// sits under it.
+	constexpr int DSI_GRID_X = 7, DSI_GRID_Y = 28, DSI_KEY_W = 22, DSI_KEY_H = 22;
+	constexpr int DSI_SPECIAL_Y = 120, DSI_SPECIAL_H = 22;
+	enum { DSI_HIT_SHIFT = 100, DSI_HIT_SPACE, DSI_HIT_DELETE, DSI_HIT_CLEAR, DSI_HIT_ENTER, DSI_HIT_OK };
+	struct DsiSpecialKey { const char* label; int x; int w; int code; };
+	const DsiSpecialKey DSI_SPECIAL[] = {
+		{ "Aa",    14, 30, DSI_HIT_SHIFT  },
+		{ "Space", 46, 68, DSI_HIT_SPACE  },
+		{ "Del",  116, 30, DSI_HIT_DELETE },
+		{ "Clr",  148, 30, DSI_HIT_CLEAR  },
+		{ "Ent",  180, 30, DSI_HIT_ENTER  },
+		{ "OK",   212, 30, DSI_HIT_OK     },
+	};
+}
+#endif
 
 namespace
 {
@@ -79,6 +104,55 @@ void VirtualKeyboard::tick()
 	pressed = pad.pressed;
 	lastHeld = held;
 
+#ifdef DSI_PLATFORM
+	// Touch panel = the keys of the bottom-screen keyboard. A tap types; Del and
+	// Space repeat while held.
+	if (pad.pointerValid && pad.pointerWidth == 256 && pad.pointerHeight == 192)
+	{
+		int hit = -1;
+		const int tx = pad.pointerX, ty = pad.pointerY;
+		if (tx >= DSI_GRID_X && ty >= DSI_GRID_Y &&
+			tx < DSI_GRID_X + KB_COLS * DSI_KEY_W && ty < DSI_GRID_Y + KB_ROWCOUNT * DSI_KEY_H)
+		{
+			hit = ((ty - DSI_GRID_Y) / DSI_KEY_H) * KB_COLS + (tx - DSI_GRID_X) / DSI_KEY_W;
+		}
+		else if (ty >= DSI_SPECIAL_Y && ty < DSI_SPECIAL_Y + DSI_SPECIAL_H)
+		{
+			for (const DsiSpecialKey& key : DSI_SPECIAL)
+			{
+				if (tx >= key.x && tx < key.x + key.w)
+				{
+					hit = key.code;
+					break;
+				}
+			}
+		}
+		const int nowTouchMs = nowMs();
+		if (pad.pointerPressed)
+		{
+			touchHit = hit;
+			touchNextRepeatMs = nowTouchMs + 400;
+			touchKey(hit);
+		}
+		else if (hit >= 0 && hit == touchHit && (hit == DSI_HIT_DELETE || hit == DSI_HIT_SPACE) &&
+			nowTouchMs >= touchNextRepeatMs)
+		{
+			touchNextRepeatMs = nowTouchMs + 80;
+			touchKey(hit);
+		}
+		if (hit >= 0 && hit < KB_COLS * KB_ROWCOUNT)
+		{
+			selX = hit % KB_COLS;
+			selY = hit / KB_COLS;
+		}
+		if (!isActive())
+			return;
+	}
+	else
+	{
+		touchHit = -1;
+	}
+#else
 	// Pointer coordinates use the physical framebuffer while this overlay uses
 	// Minecraft's scaled GUI canvas. Convert them before hit-testing the keys.
 	if (pad.pointerValid && pad.pointerWidth > 0 && pad.pointerHeight > 0 &&
@@ -103,6 +177,7 @@ void VirtualKeyboard::tick()
 			selY = row;
 		}
 	}
+#endif
 
 	int moveX = 0, moveY = 0;
 	const unsigned int keyLeft = PLATFORM_TEXT_LEFT, keyRight = PLATFORM_TEXT_RIGHT;
@@ -183,10 +258,110 @@ void VirtualKeyboard::tick()
 	}
 }
 
-void VirtualKeyboard::render(FontRenderer* font, int_t screenWidth, int_t screenHeight)
+#ifdef DSI_PLATFORM
+void VirtualKeyboard::touchKey(int hit)
+{
+	if (hit < 0 || focusedField == nullptr)
+		return;
+	if (hit < KB_COLS * KB_ROWCOUNT)
+	{
+		char c = KB_ROWS[hit / KB_COLS][hit % KB_COLS];
+		if (shift && c >= 'a' && c <= 'z')
+			c = (char)(c - 'a' + 'A');
+		lwjgl::Keyboard::detail::pushChar((int)(unsigned char)c);
+		return;
+	}
+	switch (hit)
+	{
+		case DSI_HIT_SHIFT:
+			shift = !shift;
+			break;
+		case DSI_HIT_SPACE:
+			lwjgl::Keyboard::detail::pushChar((int)' ');
+			break;
+		case DSI_HIT_DELETE:
+			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_BACK, true);
+			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_BACK, false);
+			break;
+		case DSI_HIT_CLEAR:
+			focusedField->setText("");
+			break;
+		case DSI_HIT_ENTER:
+			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_RETURN, true);
+			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_RETURN, false);
+			break;
+		case DSI_HIT_OK:
+			focusedField->setFocused(false);
+			break;
+		default:
+			break;
+	}
+}
+
+bool VirtualKeyboard::renderBottom(FontRenderer* font, Minecraft* mc)
+{
+	if (mc == nullptr || !dsiBottomCanvasBegin(mc, 256, 192))
+		return false;
+
+	drawRect(0, 0, 256, 192, 0xff202020);
+
+	// What is being typed, scrolled so the end stays in view.
+	jstring preview = focusedField->getText() + "_";
+	const int previewW = 236;
+	bool clipped = false;
+	while (String::utf16Length(preview) > 1 && font->getStringWidth(preview) > previewW)
+	{
+		preview = String::substringUtf16(preview, 1, String::utf16Length(preview));
+		clipped = true;
+	}
+	if (clipped)
+		preview = "<" + String::substringUtf16(preview, 1, String::utf16Length(preview));
+	drawRect(4, 4, 252, 24, 0xff707070);
+	drawRect(5, 5, 251, 23, 0xff000000);
+	drawString(font, preview, 9, 10, shift ? 0xffff80 : 0xffffff);
+
+	for (int row = 0; row < KB_ROWCOUNT; row++)
+	{
+		for (int col = 0; col < KB_COLS; col++)
+		{
+			const int x0 = DSI_GRID_X + col * DSI_KEY_W;
+			const int y0 = DSI_GRID_Y + row * DSI_KEY_H;
+			const bool sel = (touchHit == row * KB_COLS + col);
+			drawRect(x0, y0, x0 + DSI_KEY_W - 2, y0 + DSI_KEY_H - 2, sel ? 0xffffffff : 0xff707070);
+			drawRect(x0 + 1, y0 + 1, x0 + DSI_KEY_W - 3, y0 + DSI_KEY_H - 3, sel ? 0xff606060 : 0xff101010);
+			char ch = KB_ROWS[row][col];
+			if (shift && ch >= 'a' && ch <= 'z')
+				ch = (char)(ch - 'a' + 'A');
+			const char s[2] = { ch, 0 };
+			drawString(font, std::string(s), x0 + (DSI_KEY_W - 2 - font->getStringWidth(s)) / 2, y0 + 7, 0xffffff);
+		}
+	}
+
+	for (const DsiSpecialKey& key : DSI_SPECIAL)
+	{
+		const bool sel = (touchHit == key.code) || (key.code == DSI_HIT_SHIFT && shift);
+		drawRect(key.x, DSI_SPECIAL_Y, key.x + key.w, DSI_SPECIAL_Y + DSI_SPECIAL_H, sel ? 0xffffffff : 0xff707070);
+		drawRect(key.x + 1, DSI_SPECIAL_Y + 1, key.x + key.w - 1, DSI_SPECIAL_Y + DSI_SPECIAL_H - 1, sel ? 0xff606060 : 0xff101010);
+		drawString(font, key.label, key.x + (key.w - font->getStringWidth(key.label)) / 2, DSI_SPECIAL_Y + 7,
+			key.code == DSI_HIT_OK ? 0x80ff80 : 0xffffff);
+	}
+
+	drawString(font, "Tap the keys to type", 14, 152, 0xaaaaaa);
+	drawString(font, "Ent = next line / confirm, OK = close", 14, 164, 0xaaaaaa);
+	dsiBottomCanvasEnd();
+	return true;
+}
+#endif
+
+void VirtualKeyboard::render(FontRenderer* font, int_t screenWidth, int_t screenHeight, Minecraft* mc)
 {
 	if (!isActive() || font == nullptr)
 		return;
+#ifdef DSI_PLATFORM
+	// On the touch screen, where the keys can be tapped.
+	if (renderBottom(font, mc))
+		return;
+#endif
 
 	lastScreenWidth = screenWidth;
 	lastScreenHeight = screenHeight;

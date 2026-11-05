@@ -2572,7 +2572,7 @@ void Minecraft::usePortal(int_t targetDimension)
 
 #if PLATFORM_DSI
     MC_LOG_INFO("dsi", "portal: dimension %d -> %d begins\n", (int)previousDimension, (int)targetDimension);
-    McLog::flushNow();
+    McLog::flush();
 #endif
     thePlayer->dimension = targetDimension;
     theWorld->setEntityDead(thePlayer);
@@ -2648,12 +2648,12 @@ void Minecraft::usePortal(int_t targetDimension)
 
 #if PLATFORM_DSI
     MC_LOG_INFO("dsi", "portal: destination world built, old world released, loading '%s'\n", transitionMessage.c_str());
-    McLog::flushNow();
+    McLog::flush();
 #endif
     changeWorld(destinationWorld, transitionMessage, thePlayer);
 #if PLATFORM_DSI
     MC_LOG_INFO("dsi", "portal: dimension %d loaded\n", (int)targetDimension);
-    McLog::flushNow();
+    McLog::flush();
 #endif
     thePlayer->worldObj = theWorld;
     // Same reason as startWorld()'s second call: the portal transition's own
@@ -3156,7 +3156,7 @@ void Minecraft::preloadWorld(const std::string &s)
         if (thePlayer != nullptr && thePlayer->dimension != 0)
         {
             MC_LOG_INFO("dsi", "preload column %d,%d (dimension %d)\n", (int)(x >> 4), (int)(z >> 4), (int)thePlayer->dimension);
-            McLog::flushNow();
+            McLog::flush();
         }
 #endif
         theWorld->getBlockId(x, 64, z);

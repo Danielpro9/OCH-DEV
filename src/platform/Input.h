@@ -43,6 +43,8 @@ struct PlatformTextInputSnapshot
     int pointerY = 0;
     int pointerWidth = 0;
     int pointerHeight = 0;
+    // DSi: the touch panel went down this frame (pointerValid is "is down").
+    bool pointerPressed = false;
 };
 
 struct PlatformGamepadSnapshot

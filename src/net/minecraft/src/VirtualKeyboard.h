@@ -7,6 +7,7 @@
 
 class GuiTextField;
 class FontRenderer;
+class Minecraft;
 
 // On-screen keyboard for PS2 and Wii. It behaves like SDL2 text input: it pops up while a
 // GuiTextField is focused (chat, world name/seed, rename, sign...), is navigated
@@ -26,11 +27,18 @@ public:
 	// Per-frame while active: read the pad and inject input events.
 	void tick();
 	// Draw the keyboard panel (call after the screen is drawn, in scaled coords).
-	void render(FontRenderer* font, int_t screenWidth, int_t screenHeight);
+	// `mc` (optional): on DSi the keyboard is drawn on the bottom screen through it.
+	void render(FontRenderer* font, int_t screenWidth, int_t screenHeight, Minecraft* mc = nullptr);
 
 private:
 	VirtualKeyboard() = default;
 	void resetSelection();
+#ifdef DSI_PLATFORM
+	// DSi: the keyboard is drawn on the bottom screen (DsiBottomCanvas.h) and
+	// typed by tapping; false when the canvas is unavailable (top-screen panel).
+	bool renderBottom(FontRenderer* font, Minecraft* mc);
+	void touchKey(int hit);
+#endif
 
 	GuiTextField*  focusedField = nullptr;
 	int_t          selX = 0;
@@ -40,6 +48,8 @@ private:
 	int            nextRepeatMs = 0;
 	int_t          lastScreenWidth = 0;
 	int_t          lastScreenHeight = 0;
+	int            touchHit = -1;
+	int            touchNextRepeatMs = 0;
 };
 
 #endif // PS2_PLATFORM || WII_PLATFORM

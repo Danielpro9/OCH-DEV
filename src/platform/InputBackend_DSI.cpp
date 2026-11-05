@@ -240,6 +240,19 @@ PlatformTextInputSnapshot platformTextInputSnapshot(int)
 	out.connected = true; // The D-pad/buttons are built into the hardware, always "there".
 	out.held = mapTextButtons(keysHeld());
 	out.pressed = mapTextButtons(keysDown());
+	// The touch panel, in the bottom screen's own 256x192 pixels: the on-screen
+	// keyboard (VirtualKeyboard.cpp) is drawn there and typed by tapping.
+	if (keysHeld() & KEY_TOUCH)
+	{
+		touchPosition touch;
+		touchRead(&touch);
+		out.pointerValid = true;
+		out.pointerX = touch.px;
+		out.pointerY = touch.py;
+		out.pointerWidth = 256;
+		out.pointerHeight = 192;
+		out.pointerPressed = (keysDown() & KEY_TOUCH) != 0;
+	}
 	return out;
 }
 
@@ -349,6 +362,14 @@ void dsiUpdateMenuPointer(bool inMenu)
 		// camera instead -- see dsiUpdateTouchCameraDelta() above).
 		g_dsiMenuInputOwner = DsiMenuInputOwner::Pad;
 		g_dsiMenuTouchWasDown = false;
+		return;
+	}
+
+	// The on-screen keyboard owns the touch panel while a text field is focused
+	// (its keys are on this same bottom screen): no menu cursor, no click.
+	if (platformTextInputExclusive())
+	{
+		g_dsiMenuTouchWasDown = (keysHeld() & KEY_TOUCH) != 0;
 		return;
 	}
 
