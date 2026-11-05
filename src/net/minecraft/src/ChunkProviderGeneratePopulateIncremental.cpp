@@ -19,6 +19,7 @@
 #include "java/Arithmetic.h"
 #include "java/System.h"
 #include "platform/Profiler.h"
+#include "platform/Log.h"
 #include "platform/PlatformTuning.h"
 
 namespace
@@ -85,6 +86,9 @@ bool ChunkProviderGenerate::advancePopulateTask()
         const long long startNs = System::nanoTime();
         PlatformPopulatePhase profilePhase = PlatformPopulatePhase::Decoration;
         bool didWork = true;
+#if PLATFORM_DSI
+        const int dsiRanStage = static_cast<int>(task.stage);
+#endif
 
         switch (task.stage)
         {
@@ -296,6 +300,18 @@ bool ChunkProviderGenerate::advancePopulateTask()
 
         const long long elapsedNs = System::nanoTime() - startNs;
         task.totalNs += elapsedNs;
+#if PLATFORM_DSI
+        // Which populate stage is behind a "populate drain took" line: logged
+        // when one step alone is a visible hitch (8 ms = half a 60 FPS frame).
+        if (elapsedNs >= 8000000LL)
+        {
+            static const char *const kStageNames[] = {"Structures", "WaterLake", "LavaLake", "Dungeons",
+                "BiomeDecoration(springs)", "BiomeDecorationExtras", "Spawning", "Snow", "Done"};
+            MC_LOG_INFO("dsi", "populate stage %s at %d,%d took %lldus\n",
+                dsiRanStage >= 0 && dsiRanStage < 9 ? kStageNames[dsiRanStage] : "?",
+                (int)task.chunkX, (int)task.chunkZ, elapsedNs / 1000LL);
+        }
+#endif
 #if defined(PS2_RENDER_STATS) || (defined(WII_PLATFORM) && MC_LOG_LEVEL >= 2)
         platformProfilePopulatePhase(profilePhase, elapsedNs);
 #endif
