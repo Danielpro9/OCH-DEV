@@ -1033,13 +1033,23 @@ void RenderGlobal::markRenderersForNewPosition(int_t i, int_t j, int_t k)
 	for (int_t j1 = 0; j1 < renderChunksWide; j1++)
 	{
 		int_t k1 = j1 * 16;
-		int_t l1 = (k1 + i1) - i;
+#if defined(DSI_NTR_BUILD)
+		// One-column grid (the plain DS): follow the player's actual column. The
+		// modulo centring below is for 3x3 and shifts a 1x1 grid to the previous
+		// column at some coordinates (notably x = 0). Same fix as the v6.43 fork.
+		if (renderChunksWide == 1)
+			k1 = JavaArithmetic::intShr(i + 8, 4) * 16;
+		else
+#endif
+		{
+			int_t l1 = (k1 + i1) - i;
 
-		if (l1 < 0)
-			l1 -= l - 1;
+			if (l1 < 0)
+				l1 -= l - 1;
 
-		l1 /= l;
-		k1 -= l1 * l;
+			l1 /= l;
+			k1 -= l1 * l;
+		}
 
 		if (k1 < minBlockX)
 			minBlockX = k1;
@@ -1049,13 +1059,20 @@ void RenderGlobal::markRenderersForNewPosition(int_t i, int_t j, int_t k)
 		for (int_t i2 = 0; i2 < renderChunksDeep; i2++)
 		{
 			int_t j2 = i2 * 16;
-			int_t k2 = (j2 + i1) - k;
+#if defined(DSI_NTR_BUILD)
+			if (renderChunksDeep == 1)
+				j2 = JavaArithmetic::intShr(k + 8, 4) * 16;
+			else
+#endif
+			{
+				int_t k2 = (j2 + i1) - k;
 
-			if (k2 < 0)
-				k2 -= l - 1;
+				if (k2 < 0)
+					k2 -= l - 1;
 
-			k2 /= l;
-			j2 -= k2 * l;
+				k2 /= l;
+				j2 -= k2 * l;
+			}
 
 			if (j2 < minBlockZ)
 				minBlockZ = j2;

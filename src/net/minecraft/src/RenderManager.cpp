@@ -124,6 +124,11 @@
 #include "EntitySmallFireball.h"
 #include "OpenGlHelper.h"
 #include <unordered_set>
+#if defined(DSI_NTR_BUILD)
+#include <new>
+#include "dsi/DsiEarlyInit.h"
+#include "platform/Log.h"
+#endif
 
 RenderManager* RenderManager::instance = nullptr;
 double RenderManager::renderPosX = 0.0;
@@ -231,7 +236,32 @@ bool RenderManager::lookupRenderer(std::type_index type, Render *&out) {
     }
     auto f = lazyFactory.find(type);
     if (f == lazyFactory.end()) return false;
-    Render *r = f->second(this);
+    // Never take the last of the heap for a prettier model (the v6.43 fork keeps
+    // 96 KB for chunk streaming and audio): a mob that does not fit is drawn with
+    // the generic humanoid renderer, and tried again the next time one is looked
+    // up. Players, items and the generic renderer itself are always built.
+    const bool essential = type == std::type_index(typeid(EntityPlayer)) ||
+        type == std::type_index(typeid(EntityLiving)) || type == std::type_index(typeid(EntityItem)) ||
+        type == std::type_index(typeid(Entity));
+    const unsigned ceiling = (unsigned)dsiGetHeapCeiling();
+    const unsigned committed = (unsigned)dsiGetHeapCommitted();
+    const unsigned headroom = ceiling > committed ? ceiling - committed : 0u;
+    Render *r = nullptr;
+    bool built = false;
+    if (essential || headroom >= 96u * 1024u) {
+        try {
+            r = f->second(this);
+            built = true;
+        } catch (const std::bad_alloc &) {
+            MC_LOG_WARN("ntr.mob", "renderer allocation failed, generic fallback\n");
+        }
+    }
+    if (!built) {
+        Render *generic = nullptr;
+        if (type != std::type_index(typeid(EntityLiving))) lookupRenderer(std::type_index(typeid(EntityLiving)), generic);
+        out = generic;
+        return true;
+    }
     entityRenderMap[type] = r;
     if (r != nullptr) r->setRenderManager(this);
     out = r;

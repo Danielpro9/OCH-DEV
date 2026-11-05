@@ -340,8 +340,15 @@ Minecraft::Minecraft(int_t width, int_t height, bool flag) :
     guiAchievement = new GuiAchievement(this);
     field_9242_w   = new ModelBiped(0.0f);
     sndManager     = new SoundManager();
+#if defined(DSI_NTR_BUILD)
+    // Plain DS (OptiCraft DS v6.43 does the same): no animated-texture objects,
+    // static textures only -- their tables and atlas buffers do not fit in 1.4 MB.
+    textureWaterFX = nullptr;
+    textureLavaFX  = nullptr;
+#else
     textureWaterFX = new TextureWaterFX();
     textureLavaFX  = new TextureLavaFX();
+#endif
 
     StatList::initStats();
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " ctor: done\n");
@@ -627,6 +634,11 @@ void Minecraft::startGame()
     platformMemoryCheckpoint("startGame FontRenderer");
 
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " Colorizers begin\n");
+#if defined(DSI_NTR_BUILD)
+    // Plain DS: three 256x256 colormap decodes (256 KB each, one at a time) are a
+    // startup peak the 1.4 MB heap cannot spare; the built-in fallback tint is
+    // used for water, grass and foliage (the v6.43 fork skips them too).
+#else
     {
         std::vector<int_t> colorMap = renderEngine->readTextureImageData("/misc/watercolor.png");
         MC_LOG_DEBUG("client.resources", "water colormap=%u (expected 65536)\n", (unsigned)colorMap.size());
@@ -642,6 +654,7 @@ void Minecraft::startGame()
         MC_LOG_DEBUG("client.resources", "foliage colormap=%u (expected 65536)\n", (unsigned)colorMap.size());
         ColorizerFoliage::setFoliageBiomeColorizer(colorMap);
     }
+#endif
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " Colorizers ready\n");
     platformMemoryCheckpoint("startGame Colorizers");
 
@@ -689,6 +702,9 @@ void Minecraft::startGame()
     // OptiFine C6 keeps the standard dynamic texture objects registered even
     // when their animation category is disabled. RenderEngine decides whether
     // generated frames advance or a custom texture remains on its static frame.
+#if defined(DSI_NTR_BUILD)
+    // Plain DS: static textures only (see the constructor).
+#else
     renderEngine->registerTextureFX(textureLavaFX, false);
     renderEngine->registerTextureFX(textureWaterFX, false);
     renderEngine->registerTextureFX(new TexturePortalFX());
@@ -699,6 +715,7 @@ void Minecraft::startGame()
     renderEngine->registerTextureFX(new TextureLavaFlowFX());
     renderEngine->registerTextureFX(new TextureFlamesFX(0));
     renderEngine->registerTextureFX(new TextureFlamesFX(1));
+#endif
 
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " texture FX ready\n");
     platformMemoryCheckpoint("startGame textureFX");
