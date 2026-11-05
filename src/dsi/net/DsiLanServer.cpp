@@ -15,6 +15,17 @@
 #include "net/minecraft/src/ItemStack.h"
 #include "net/minecraft/src/MathHelper.h"
 #include "net/minecraft/src/Packet.h"
+#include "net/minecraft/src/EntityLiving.h"
+#include "net/minecraft/src/EntityPlayer.h"
+#include "net/minecraft/src/InventoryPlayer.h"
+#include "net/minecraft/src/Packet107CreativeSetSlot.h"
+#include "net/minecraft/src/Packet16BlockItemSwitch.h"
+#include "net/minecraft/src/Packet24MobSpawn.h"
+#include "net/minecraft/src/Packet30Entity.h"
+#include "net/minecraft/src/Packet31RelEntityMove.h"
+#include "net/minecraft/src/Packet33RelEntityMoveLook.h"
+#include "net/minecraft/src/Packet38EntityStatus.h"
+#include "net/minecraft/src/Packet7UseEntity.h"
 #include "net/minecraft/src/Packet0KeepAlive.h"
 #include "net/minecraft/src/Packet10Flying.h"
 #include "net/minecraft/src/Packet13PlayerLookMove.h"
@@ -55,6 +66,8 @@ constexpr int kUnloadRadius = kViewRadius + 2;
 constexpr int kMaxBlockChangesPerTick = 96;
 constexpr std::size_t kBulkBacklogLimit = 6 * 1024; // don't queue another chunk beyond this
 constexpr int kLoginTimeoutTicks = 20 * 15;
+constexpr int kMobRadius = 28;           // blocks around the guest whose mobs it sees
+constexpr std::size_t kMaxTrackedMobs = 20;
 
 enum class Phase { Handshake, Login, Playing };
 
@@ -103,6 +116,18 @@ struct LanSession
     std::deque<std::vector<std::uint8_t>> urgent; // small packets, always first
     std::deque<std::vector<std::uint8_t>> bulk;   // chunk packets
     std::size_t urgentOffset = 0, bulkOffset = 0;
+
+    struct TrackedMob
+    {
+        int id = 0;
+        int x = 0, y = 0, z = 0;       // last sent position, 1/32 block
+        int yaw = 0, pitch = 0, head = 0;
+        int hurtSeen = 0;
+        bool deathSent = false;
+        int sinceFull = 0;
+    };
+    std::vector<TrackedMob> mobs;
+    int mobTick = 0;
 
     std::set<std::uint32_t> sentChunks;
     bool positionSent = false;
@@ -309,12 +334,14 @@ void handlePacket(Minecraft *mc, Packet &packet)
     {
         if (g->phase != Phase::Handshake)
             return;
+        MC_LOG_INFO("lan", "server: handshake received\n");
         Packet2Handshake reply(jstring("-"));
         queuePacket(reply);
         g->phase = Phase::Login;
         return;
     }
     case 1:
+        MC_LOG_INFO("lan", "server: login packet received\n");
         if (g->phase == Phase::Login)
             beginLogin(mc, static_cast<Packet1Login &>(packet));
         return;
@@ -372,6 +399,36 @@ void handlePacket(Minecraft *mc, Packet &packet)
     case 18:
         g->entity->swingItem();
         return;
+    case 7:
+    {
+        // The guest hit something: apply it with the guest's (mirrored) held item.
+        Packet7UseEntity &use = static_cast<Packet7UseEntity &>(packet);
+        if (use.isLeftClick == 0)
+            return;
+        Entity *target = g->world->getEntityByID(use.targetEntity);
+        if (target == nullptr || target->isDead || !target->isLiving() || dynamic_cast<EntityPlayer *>(target) != nullptr)
+            return;
+        const double dx = target->posX - g->entity->posX, dy = target->posY - g->entity->posY, dz = target->posZ - g->entity->posZ;
+        if (dx * dx + dy * dy + dz * dz > 8.0 * 8.0)
+            return;
+        g->entity->attackTargetEntityWithCurrentItem(target);
+        return;
+    }
+    case 16:
+    {
+        const int slot = static_cast<Packet16BlockItemSwitch &>(packet).id;
+        if (slot >= 0 && slot < 9)
+            g->entity->inventory->currentItem = slot;
+        return;
+    }
+    case 107:
+    {
+        // Creative inventory: window slots 36..44 are the hotbar.
+        Packet107CreativeSetSlot &set = static_cast<Packet107CreativeSetSlot &>(packet);
+        if (set.slot >= 36 && set.slot <= 44)
+            g->entity->inventory->setInventorySlotContents(set.slot - 36, set.itemStack != nullptr ? set.itemStack->copy() : nullptr);
+        return;
+    }
     case 3:
     {
         const std::string text = static_cast<Packet3Chat &>(packet).message;
@@ -521,6 +578,140 @@ void streamChunks(Minecraft *mc)
     (void)mc;
 }
 
+int toFixed(double v) { return MathHelper::floor_double(v * 32.0); }
+int toAngle(float degrees) { return static_cast<int>(degrees * 256.0f / 360.0f) & 0xFF; }
+
+void sendMobMove(LanSession::TrackedMob &t, EntityLiving *e, bool forceFull)
+{
+    const int x = toFixed(e->posX), y = toFixed(e->posY), z = toFixed(e->posZ);
+    const int yaw = toAngle(e->rotationYaw), pitch = toAngle(e->rotationPitch);
+    const int dx = x - t.x, dy = y - t.y, dz = z - t.z;
+    const bool moved = dx != 0 || dy != 0 || dz != 0;
+    const bool turned = yaw != t.yaw || pitch != t.pitch;
+    const bool fits = dx >= -127 && dx <= 127 && dy >= -127 && dy <= 127 && dz >= -127 && dz <= 127;
+    if (forceFull || (moved && !fits))
+    {
+        Packet34EntityTeleport tp(e);
+        tp.yPosition = y;
+        queuePacket(tp);
+        t.sinceFull = 0;
+    }
+    else if (moved || turned)
+    {
+        if (turned)
+        {
+            Packet33RelEntityMoveLook p;
+            p.entityId = e->entityId;
+            p.xPosition = static_cast<byte_t>(dx);
+            p.yPosition = static_cast<byte_t>(dy);
+            p.zPosition = static_cast<byte_t>(dz);
+            p.yaw = static_cast<byte_t>(yaw);
+            p.pitch = static_cast<byte_t>(pitch);
+            queuePacket(p);
+        }
+        else
+        {
+            Packet31RelEntityMove p;
+            p.entityId = e->entityId;
+            p.xPosition = static_cast<byte_t>(dx);
+            p.yPosition = static_cast<byte_t>(dy);
+            p.zPosition = static_cast<byte_t>(dz);
+            queuePacket(p);
+        }
+    }
+    t.x = x; t.y = y; t.z = z; t.yaw = yaw; t.pitch = pitch;
+
+    const int head = toAngle(e->rotationYawHead);
+    if (head != t.head)
+    {
+        Packet35EntityHeadRotation hp;
+        hp.entityId = e->entityId;
+        hp.headRotationYaw = static_cast<byte_t>(head);
+        queuePacket(hp);
+        t.head = head;
+    }
+}
+
+// Mirrors the host world's mobs near the guest: spawn when they come within
+// range, move/turn/head packets as they walk, hurt and death animations,
+// destroy when they leave range or die. The host's world is authoritative;
+// the guest only draws them (and asks to hit them, see handlePacket case 7).
+void syncMobs()
+{
+    const double gx = g->entity->posX, gz = g->entity->posZ;
+    std::vector<EntityLiving *> near;
+    for (Entity *e : g->world->loadedEntityList)
+    {
+        if (e == nullptr || e == g->entity || e->isDead || !e->isLiving() || dynamic_cast<EntityPlayer *>(e) != nullptr)
+            continue;
+        const double dx = e->posX - gx, dz = e->posZ - gz;
+        if (dx * dx + dz * dz > static_cast<double>(kMobRadius) * kMobRadius)
+            continue;
+        if (g->sentChunks.count(chunkKey(MathHelper::floor_double(e->posX) >> 4, MathHelper::floor_double(e->posZ) >> 4)) == 0)
+            continue;
+        near.push_back(static_cast<EntityLiving *>(e));
+        if (near.size() >= kMaxTrackedMobs)
+            break;
+    }
+
+    // Destroy what is no longer near (or no longer alive).
+    for (std::size_t i = 0; i < g->mobs.size();)
+    {
+        bool still = false;
+        for (EntityLiving *e : near)
+            if (e->entityId == g->mobs[i].id) { still = true; break; }
+        if (!still)
+        {
+            Packet29DestroyEntity destroy;
+            destroy.entityId = g->mobs[i].id;
+            queuePacket(destroy);
+            g->mobs.erase(g->mobs.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        else
+            ++i;
+    }
+
+    for (EntityLiving *e : near)
+    {
+        LanSession::TrackedMob *track = nullptr;
+        for (LanSession::TrackedMob &t : g->mobs)
+            if (t.id == e->entityId) { track = &t; break; }
+        if (track == nullptr)
+        {
+            Packet24MobSpawn spawn(e);
+            queuePacket(spawn);
+            LanSession::TrackedMob t;
+            t.id = e->entityId;
+            t.x = toFixed(e->posX); t.y = toFixed(e->posY); t.z = toFixed(e->posZ);
+            t.yaw = toAngle(e->rotationYaw); t.pitch = toAngle(e->rotationPitch);
+            t.head = toAngle(e->rotationYawHead);
+            g->mobs.push_back(t);
+            continue;
+        }
+        if (++track->sinceFull >= 40)
+            sendMobMove(*track, e, true);
+        else
+            sendMobMove(*track, e, false);
+
+        if (e->hurtTime > 0 && track->hurtSeen == 0)
+        {
+            Packet38EntityStatus status;
+            status.entityId = e->entityId;
+            status.entityStatus = 2;
+            queuePacket(status);
+        }
+        track->hurtSeen = e->hurtTime;
+        if (e->health <= 0 && !track->deathSent)
+        {
+            Packet38EntityStatus status;
+            status.entityId = e->entityId;
+            status.entityStatus = 3;
+            queuePacket(status);
+            track->deathSent = true;
+        }
+    }
+}
+
 void flushBlockChanges()
 {
     int sent = 0;
@@ -658,6 +849,9 @@ void DsiLanServer::tick(Minecraft *mc)
                 }
             }
         }
+
+        if (g->positionSent && (g->mobTick++ & 1) == 0)
+            syncMobs();
 
         if (++g->sinceTime >= 40)
         {

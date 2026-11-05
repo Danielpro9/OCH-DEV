@@ -912,6 +912,22 @@ void Minecraft::shutdownMinecraftApplet()
 
 // ─── Main game loop ──────────────────────────────────────────────────────────
 
+#if PLATFORM_DSI
+// After a portal trip the log used to end at "dimension loaded" with nothing to
+// say where the game stopped (Info lines are only committed to the SD card every
+// few hundred lines). For the first frames in the new dimension every phase of
+// every frame is logged as a Warning, which commits at once.
+static int g_dsiPostPortalFrames = 0;
+static const int kDsiPostPortalFrameCount = 240;
+static inline bool dsiPostPortalTrace(int &n)
+{
+    if (g_dsiPostPortalFrames <= 0)
+        return false;
+    n = kDsiPostPortalFrameCount - g_dsiPostPortalFrames;
+    return n < 40 || n % 10 == 0;
+}
+#endif
+
 void Minecraft::run()
 {
     running = true;
@@ -977,6 +993,11 @@ void Minecraft::run()
                 // serviced every rendered frame, not just once per 20 Hz tick.
                 if (DsiLocalLink::active())
                     DsiLocalLink::tick();
+                {
+                    int traceN = 0;
+                    if (dsiPostPortalTrace(traceN))
+                        MC_LOG_WARN("nether", "post-portal frame %d: begin (ticks to run %d)\n", traceN, (int)timer->elapsedTicks);
+                }
 #endif
                 long_t l1 = System::nanoTime();
                 const int_t clientTicksThisFrame = timer->elapsedTicks;
@@ -1000,6 +1021,13 @@ void Minecraft::run()
                     // here would intercept it first and, even rethrown, bypass that handler
                     // instead of falling through to it.
                     const long_t dsiTickStartNs = System::nanoTime();
+#endif
+#if PLATFORM_DSI
+                    {
+                        int traceN = 0;
+                        if (dsiPostPortalTrace(traceN) && traceN < 40)
+                            MC_LOG_WARN("nether", "post-portal frame %d: runTick %d\n", traceN, (int)j);
+                    }
 #endif
                     try
                     {
@@ -1073,7 +1101,23 @@ void Minecraft::run()
                         validateProcessHeap("before world render");
 
                     const long_t clientRenderStartNs = System::nanoTime();
+#if PLATFORM_DSI
+                    {
+                        int traceN = 0;
+                        if (dsiPostPortalTrace(traceN) && traceN < 40)
+                            MC_LOG_WARN("nether", "post-portal frame %d: render\n", traceN);
+                    }
+#endif
                     entityRenderer->updateCameraAndRender(timer->renderPartialTicks);
+#if PLATFORM_DSI
+                    {
+                        int traceN = 0;
+                        if (dsiPostPortalTrace(traceN) && traceN < 40)
+                            MC_LOG_WARN("nether", "post-portal frame %d: render done\n", traceN);
+                        if (g_dsiPostPortalFrames > 0)
+                            --g_dsiPostPortalFrames;
+                    }
+#endif
                     clientRenderNs = System::nanoTime() - clientRenderStartNs;
                     ClientProfiler::render(clientRenderNs);
 
@@ -2667,6 +2711,7 @@ void Minecraft::usePortal(int_t targetDimension)
 #if PLATFORM_DSI
     MC_LOG_INFO("dsi", "portal: dimension %d loaded\n", (int)targetDimension);
     McLog::flush();
+    g_dsiPostPortalFrames = kDsiPostPortalFrameCount;
 #endif
     thePlayer->worldObj = theWorld;
     // Same reason as startWorld()'s second call: the portal transition's own

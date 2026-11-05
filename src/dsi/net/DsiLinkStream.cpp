@@ -33,6 +33,7 @@ void DsiLinkStream::reset()
     dupAcks = 0;
     resendNow = false;
     resendCount = 0;
+    counters = Stats();
 }
 
 std::size_t DsiLinkStream::write(const void *data, std::size_t length)
@@ -100,20 +101,44 @@ bool DsiLinkStream::sendFrame(int slot, bool carriesData)
     frame[3] = static_cast<std::uint8_t>(seq >> 8);
     frame[4] = static_cast<std::uint8_t>(recvExpected & 0xFF);
     frame[5] = static_cast<std::uint8_t>(recvExpected >> 8);
+    std::size_t payload = carriesData ? lens[(slotBase + slot) % kWindow] : 0;
+    frame[6] = static_cast<std::uint8_t>(payload & 0xFF);
+    frame[7] = static_cast<std::uint8_t>(payload >> 8);
     std::size_t length = kHeader;
     if (carriesData)
     {
-        const std::size_t len = lens[(slotBase + slot) % kWindow];
+        const std::size_t len = payload;
         std::memcpy(frame + kHeader, txBuf.data() + txHead + offsetOfSlot(slot), len);
         length += len;
     }
-    return txFn != nullptr && txFn(txContext, frame, length);
+    const bool ok = txFn != nullptr && txFn(txContext, frame, length);
+    if (ok)
+    {
+        ++counters.framesOut;
+        counters.dataBytesOut += static_cast<unsigned>(payload);
+    }
+    else
+        ++counters.txRefused;
+    return ok;
 }
 
 void DsiLinkStream::onFrame(const std::uint8_t *frame, std::size_t length)
 {
     if (length < kHeader || frame[0] != 0xC8)
+    {
+        ++counters.badFrames;
         return;
+    }
+    ++counters.framesIn;
+    // The radio may hand frames over with trailing bytes (the 802.11 FCS):
+    // only the length the sender wrote is payload.
+    const std::size_t declared = static_cast<std::size_t>(frame[6] | (frame[7] << 8));
+    if (kHeader + declared > length)
+    {
+        ++counters.badFrames;
+        return;
+    }
+    length = kHeader + declared;
     const std::uint16_t seq = static_cast<std::uint16_t>(frame[2] | (frame[3] << 8));
     const std::uint16_t ack = static_cast<std::uint16_t>(frame[4] | (frame[5] << 8));
 
@@ -150,6 +175,13 @@ void DsiLinkStream::onFrame(const std::uint8_t *frame, std::size_t length)
     if (frame[1] & 1)
     {
         const std::size_t len = length - kHeader;
+        if (seq != recvExpected)
+        {
+            if (static_cast<std::uint16_t>(recvExpected - seq) < 0x8000)
+                ++counters.duplicates;
+            else
+                ++counters.outOfOrder;
+        }
         if (seq == recvExpected && len != 0 && available() + len <= rxCap)
         {
             if (rxHead > 0 && rxBuf.size() + len > rxCap)
@@ -158,6 +190,7 @@ void DsiLinkStream::onFrame(const std::uint8_t *frame, std::size_t length)
                 rxHead = 0;
             }
             rxBuf.insert(rxBuf.end(), frame + kHeader, frame + length);
+            counters.dataBytesIn += static_cast<unsigned>(len);
             ++recvExpected;
         }
         needAck = true; // in order, duplicate or ahead: always say what we expect

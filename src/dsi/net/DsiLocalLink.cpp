@@ -49,19 +49,33 @@ constexpr int kRingSlots = 16;
 struct RxSlot
 {
     std::uint16_t len;
-    std::uint8_t data[DsiLinkStream::kFrameMax + 2];
+    std::uint8_t data[DsiLinkStream::kFrameMax + DsiLinkStream::kRadioSlack + 2];
 };
 RxSlot s_ring[kRingSlots];
 volatile std::uint8_t s_ringHead = 0; // next slot to write
 volatile std::uint8_t s_ringTail = 0; // next slot to read
 
+// Diagnostic counters (the log line in pumpStream()); written from the
+// interrupt handlers, read from the main thread.
+volatile unsigned s_rxIrqFrames = 0, s_rxIrqRejected = 0, s_rxIrqRingFull = 0, s_rxIrqLastLen = 0;
+unsigned s_txOk = 0, s_txFail = 0, s_logPhase = 0, s_logLines = 0;
+
 void ringPushFromPacket(int base, int len)
 {
-    if (len < static_cast<int>(DsiLinkStream::kHeader) || len > static_cast<int>(DsiLinkStream::kFrameMax))
+    ++s_rxIrqFrames;
+    s_rxIrqLastLen = static_cast<unsigned>(len);
+    if (len < static_cast<int>(DsiLinkStream::kHeader) ||
+        len > static_cast<int>(DsiLinkStream::kFrameMax + DsiLinkStream::kRadioSlack))
+    {
+        ++s_rxIrqRejected;
         return;
+    }
     const std::uint8_t next = static_cast<std::uint8_t>((s_ringHead + 1) % kRingSlots);
     if (next == s_ringTail)
-        return; // full: the stream layer re-requests whatever was lost
+    {
+        ++s_rxIrqRingFull; // the stream layer re-requests whatever was lost
+        return;
+    }
     RxSlot &slot = s_ring[s_ringHead];
     Wifi_RxRawReadPacket(static_cast<u32>(base), static_cast<u32>((len + 1) & ~1), slot.data);
     slot.len = static_cast<std::uint16_t>(len);
@@ -170,7 +184,7 @@ bool initRadio()
 }
 
 // DsiLinkStream's transmit hook: one frame to the peer.
-bool linkTx(void *, const std::uint8_t *frame, std::size_t length)
+bool linkTxRaw(const std::uint8_t *frame, std::size_t length)
 {
     if (s_isHost)
     {
@@ -183,6 +197,16 @@ bool linkTx(void *, const std::uint8_t *frame, std::size_t length)
         return false;
     }
     return Wifi_MultiplayerClientToHostDataTxFrame(frame, length) >= 0;
+}
+
+bool linkTx(void *, const std::uint8_t *frame, std::size_t length)
+{
+    const bool ok = linkTxRaw(frame, length);
+    if (ok)
+        ++s_txOk;
+    else
+        ++s_txFail;
+    return ok;
 }
 
 void streamStart()
@@ -252,6 +276,10 @@ void pumpStream()
         s_stream.reset();
         s_streamUp = true;
         ++s_peerGeneration;
+        s_logPhase = 0;
+        s_logLines = 0;
+        s_txOk = s_txFail = 0;
+        s_rxIrqFrames = s_rxIrqRejected = s_rxIrqRingFull = 0;
         MC_LOG_INFO("lan", "stream up (peer #%u)\n", s_peerGeneration);
     }
     else if (peers == 0 && s_streamUp)
@@ -270,6 +298,21 @@ void pumpStream()
     }
     if (s_streamUp)
         s_stream.tick();
+
+    // One diagnostic line every ~2 s while a peer is attached (first 40 only):
+    // which direction carries frames, and what the stream layer makes of them.
+    if (s_streamUp && s_logLines < 40 && ++s_logPhase >= 120)
+    {
+        s_logPhase = 0;
+        ++s_logLines;
+        const DsiLinkStream::Stats &st = s_stream.stats();
+        MC_LOG_WARN("lan", "stats %s: radioTx ok=%u fail=%u | radioRx irq=%u rej=%u ringFull=%u lastLen=%u | "
+                           "stream in=%u/%uB out=%u/%uB bad=%u dup=%u ooo=%u refused=%u rexmit=%u inflight=%d backlog=%u exp=%u base=%u\n",
+            s_isHost ? "host" : "guest", s_txOk, s_txFail, s_rxIrqFrames, s_rxIrqRejected, s_rxIrqRingFull, s_rxIrqLastLen,
+            st.framesIn, st.dataBytesIn, st.framesOut, st.dataBytesOut, st.badFrames, st.duplicates, st.outOfOrder,
+            st.txRefused, s_stream.retransmits(), s_stream.framesInFlight(), (unsigned)s_stream.txBacklog(),
+            (unsigned)s_stream.expectedSeq(), (unsigned)s_stream.baseSeq());
+    }
 }
 } // namespace
 

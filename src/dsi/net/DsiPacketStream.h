@@ -54,6 +54,16 @@ public:
 
 protected:
     int_type underflow() override;
+
+    // istream::tellg() asks the streambuf for its position; the default
+    // implementation answers -1, which made "how many bytes did that packet
+    // use" unanswerable. Report how far the get pointer has advanced.
+    pos_type seekoff(off_type off, std::ios_base::seekdir dir, std::ios_base::openmode which) override
+    {
+        if (off == 0 && dir == std::ios_base::cur && (which & std::ios_base::in))
+            return pos_type(off_type(gptr() - eback()));
+        return pos_type(off_type(-1));
+    }
 };
 
 // The send-side counterpart. Packet::writePacketData() serializes into this
