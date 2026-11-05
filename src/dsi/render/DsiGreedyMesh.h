@@ -102,6 +102,16 @@ enum
 };
 bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedySectionView& out);
 
+// True when the 16x16x16 section at (ox, oy, oz) can produce no geometry at
+// all: it holds 4096 blocks, every one an opaque simple cube (and not a block
+// with a tile entity), and the cell on the far side of each of its six faces is
+// opaque too (a chunk that is not resident counts as opaque, as everywhere in
+// the mesher; the world's floor and ceiling count as air). Such a section --
+// the solid rock below the caves -- has all its faces hidden, so building it
+// would only run the whole pipeline to arrive at an empty mesh.
+class ChunkCache;
+bool dsi_section_buried(ChunkCache& cc, int ox, int oy, int oz);
+
 // Number of face directions dsi_greedy_mesh_face accepts.
 enum { DSI_GREEDY_FACE_COUNT = 6 };
 

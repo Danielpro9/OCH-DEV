@@ -47,6 +47,8 @@ public:
 	}
 
 	bool getIsEmpty() const;
+	// Non-air cells (maintained on every set); 4096 for a section with no air.
+	int_t getBlockCount() const { return blockRefCount; }
 	bool getNeedsRandomTick() const;
 	int_t getYLocation() const;
 

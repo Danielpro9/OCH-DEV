@@ -176,6 +176,87 @@ static void transposeBits16(std::uint16_t a[16])
 	}
 }
 
+// Per id answers for dsi_section_buried(), refreshed when the leaves' opacity
+// (graphics level) changes, the only setting isOpaqueBlockId() reads.
+bool sectionBuriedImpl(ChunkCache &cc, int ox, int oy, int oz)
+{
+	static struct
+	{
+		bool valid = false;
+		unsigned signature = 0;
+		bool inside[256];  // opaque simple cube, no tile entity: allowed inside
+		bool opaque[256];  // opaque (a neighbour's cell)
+	} t;
+	const unsigned signature = (Block::leaves != nullptr && static_cast<Block *>(Block::leaves)->isOpaqueCube()) ? 1u : 2u;
+	if (!t.valid || t.signature != signature)
+	{
+		t.inside[0] = false;
+		t.opaque[0] = false;
+		for (int_t id = 1; id < 256; ++id)
+		{
+			const bool opaque = id != kNotResident && isOpaqueBlockId(id);
+			t.opaque[id] = opaque;
+			t.inside[id] = opaque && id < Block::BLOCK_REGISTRY_SIZE && Block::blocksList[id] != nullptr &&
+				dsiGetBlockRenderInfo(id).simpleOpaqueCube && !Block::isBlockContainer[id];
+		}
+		t.signature = signature;
+		t.valid = true;
+	}
+
+	if (oy < 16 || oy + 16 >= Chunk::WORLD_HEIGHT)
+		return false; // floor/ceiling neighbours are air
+	if (!cc.hasResidentChunkAtBlock(ox, oz))
+		return false;
+	const ExtendedBlockStorage *self = cc.getResidentBlockStorageAt(ox, oy, oz);
+	if (self == nullptr || self->getIsEmpty())
+		return false;
+	const byte_t *ids = self->plainBlockIds();
+	if (ids == nullptr)
+		return false;
+	for (int_t i = 0; i < 4096; ++i)
+	{
+		if (!t.inside[static_cast<std::uint8_t>(ids[i])])
+			return false;
+	}
+
+	// Far side of each face. Layer index [y << 8 | z << 4 | x] of the
+	// neighbouring storage; a missing storage in a resident chunk is air.
+	for (int_t face = 0; face < 6; ++face)
+	{
+		int_t bx = ox, by = oy, bz = oz;
+		if (face == 0) by = oy - 1;
+		else if (face == 1) by = oy + 16;
+		else if (face == 2) bz = oz - 1;
+		else if (face == 3) bz = oz + 16;
+		else if (face == 4) bx = ox - 1;
+		else bx = ox + 16;
+		if (face >= 2 && !cc.hasResidentChunkAtBlock(bx, bz))
+			continue; // not resident: counts as opaque
+		const ExtendedBlockStorage *far = cc.getResidentBlockStorageAt(bx, by, bz);
+		if (far == nullptr)
+			return false;
+		const byte_t *fids = far->plainBlockIds();
+		if (fids == nullptr)
+			return false;
+		for (int_t a = 0; a < 16; ++a)
+		{
+			for (int_t b = 0; b < 16; ++b)
+			{
+				int_t index;
+				if (face < 2)
+					index = ((face == 0 ? 15 : 0) << 8) | (a << 4) | b;       // y fixed; a = z, b = x
+				else if (face < 4)
+					index = (a << 8) | ((face == 2 ? 15 : 0) << 4) | b;       // z fixed; a = y, b = x
+				else
+					index = (a << 8) | (b << 4) | (face == 4 ? 15 : 0);       // x fixed; a = y, b = z
+				if (!t.opaque[static_cast<std::uint8_t>(fids[index])])
+					return false;
+			}
+		}
+	}
+	return true;
+}
+
 void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 {
 	slab.ox = ox;
@@ -962,6 +1043,11 @@ static void faceCellCoordinates(int_t face, int_t slice, int_t u, int_t v,
 	}
 }
 } // namespace
+
+bool dsi_section_buried(ChunkCache &cc, int ox, int oy, int oz)
+{
+	return sectionBuriedImpl(cc, ox, oy, oz);
+}
 
 void dsi_set_greedy_max_merge_override(int maxMergeOrNonPositiveForDefault)
 {

@@ -760,6 +760,11 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// and the empty slices at ~400k instructions a section otherwise. The
 		// per-block pass below reaches the same conclusion on its own
 		// (sectionConfirmedEmpty) with the same test.
+		// A section that is solid rock inside and has solid rock (or unloaded
+		// chunks) on all six sides has every face hidden: skipped the same way,
+		// with the opacity map the full build would have recorded (all 4096
+		// cells opaque cubes) so the published visibility is the same.
+		bool dsiBuriedSkip = false;
 		if (dsiAllowGreedyMesh && dsiBuildPass == 0 && dsiBuildGreedyFace == 0 && dsiBuildGreedySlice == 0 &&
 			dsiBuildCursor == 0)
 		{
@@ -771,6 +776,16 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 					dsiEmptyCheckChunk->getBlockStorage(JavaArithmetic::intShr(y0, 4));
 				if (dsiEmptyCheckSection == nullptr || dsiEmptyCheckSection->getIsEmpty())
 					dsiBuildGreedyFace = RENDER_TERRAIN_GREEDY_FACE_COUNT;
+				else if (dsiEmptyCheckSection->getBlockCount() == 4096 &&
+					dsi_section_buried(chunkcache, (int)x0, (int)y0, (int)z0))
+				{
+					dsiBuildGreedyFace = RENDER_TERRAIN_GREEDY_FACE_COUNT;
+					dsiBuriedSkip = true;
+#if DSI_CPU_SECTION_OCCLUSION
+					dsiBuildOpaqueBits.fill(~std::uint64_t{0});
+					dsiBuildOpaqueCount = 4096;
+#endif
+				}
 			}
 		}
 		if (dsiAllowGreedyMesh && dsiBuildPass == 0 && dsiBuildGreedyFace < RENDER_TERRAIN_GREEDY_FACE_COUNT)
@@ -933,7 +948,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				const ExtendedBlockStorage *selfSection = selfChunk != nullptr
 					? selfChunk->getBlockStorage(JavaArithmetic::intShr(y0, 4))
 					: nullptr;
-				sectionConfirmedEmpty = selfSection == nullptr || selfSection->getIsEmpty();
+				sectionConfirmedEmpty = selfSection == nullptr || selfSection->getIsEmpty() || dsiBuriedSkip;
 			}
 
 			if (sectionConfirmedEmpty)
