@@ -1880,6 +1880,13 @@ void RenderEngine::rebuildDefaultTerrainFxTiles()
 	defaultTerrainFxTileWidth = Config::getIconWidthTerrain();
 	if (defaultTerrainFxTileWidth <= 0)
 		return;
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: there are no animated-texture objects (Minecraft.cpp), so the
+	// fallback tiles are never used, and decoding the whole 256x256 RGBA terrain
+	// atlas here (256 KB + its copy) is what exhausted the heap before the menu
+	// in the v6.43 fork too.
+	return;
+#endif
 
 	std::unique_ptr<BufferedImage> terrain = readTextureImage(getResourceAsStream("/terrain.png"));
 	if (!terrain || terrain->getWidth() <= 0 || terrain->getHeight() <= 0)
