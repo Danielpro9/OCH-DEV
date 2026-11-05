@@ -1138,6 +1138,31 @@ void Entity::setFire(int_t seconds)
 		fire = ticks;
 }
 
+#if PLATFORM_DSI
+void Entity::dsiTickFireWhileSkipped()
+{
+	if (fire <= 0 || worldObj == nullptr || worldObj->multiplayerWorld)
+		return;
+	// The same step onEntityUpdate() takes each tick.
+	if (immuneToFire)
+	{
+		fire -= 4;
+		if (fire < 0)
+			fire = 0;
+	}
+	else
+	{
+		if (fire % 20 == 0)
+			attackEntityFrom(DamageSource::onFire, 1);
+		fire--;
+	}
+	// The burning flag is only refreshed by the mob's own update: drop it now so
+	// a mob whose fire ran out stops being drawn on fire.
+	if (fire <= 0)
+		setEntityFlag(0, false);
+}
+#endif
+
 void Entity::extinguish()
 {
 	fire = 0;

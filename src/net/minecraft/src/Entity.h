@@ -324,6 +324,12 @@ public:
 	// True for mobs that may be updated at a lower rate while far from the
 	// player (World::updateEntityWithOptionalForce(), DSI_MOB_FAR_BLOCKS).
 	virtual bool dsiThrottleableMob() const { return false; }
+	// One game tick of burning for a mob whose update was skipped by the
+	// throttling above: the fire counter (and its 1 damage a second) only ever
+	// advanced inside the mob's own update, so a mob set alight and then skipped
+	// kept burning many times longer than the 8 seconds it is meant to (and a
+	// mob frozen out of range burned until the player came back).
+	void dsiTickFireWhileSkipped();
 	// True for the only entities with a collision box other entities collide
 	// with (boats, minecarts); see World::collectCollisionSweep.
 	virtual bool dsiHasCollisionBox() const { return false; }

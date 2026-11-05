@@ -3877,6 +3877,8 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
                         dsiSkipFar = (phase % static_cast<std::uint32_t>(g_dsiNearMobGroups)) != 0u;
                 }
             }
+            if (dsiSkipFar)
+                entity->dsiTickFireWhileSkipped();
             if (!dsiSkipFar)
             {
                 entity->onUpdate();
