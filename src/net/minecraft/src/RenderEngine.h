@@ -177,6 +177,11 @@ private:
 	// runs unbounded and touches limited hardware resources on every
 	// repetition.
 	static constexpr int_t DSI_TEXTURE_MAX_RETRIES = 3;
+	// Frees every texture that reloads by name on its next getTexture()
+	// (mob skins, armor, paintings, entity item sheets) except `keep`, so a
+	// refused upload can retry into the holes they leave. Rate limited.
+	// Returns whether anything was released.
+	bool dsiEvictReloadableTextures(const std::string &keep);
 #endif
 	std::map<std::string, std::vector<int_t>> field_28151_c;
 	std::map<int_t, std::shared_ptr<BufferedImage>> textureNameToImageMap;

@@ -54,11 +54,26 @@ static std::string normalizedTexturePath(const std::string &name)
 		path.erase(0, 7);
 	else if (path.rfind("%blur%", 0) == 0)
 		path.erase(0, 6);
+	else if (path.rfind("%crop=", 0) == 0)
+	{
+		const std::size_t close = path.find('%', 6);
+		path.erase(0, close == std::string::npos ? path.size() : close + 1);
+	}
 	else if (path.rfind("##", 0) == 0)
 		path.erase(0, 2);
 	if (!path.empty() && path[0] != '/')
 		path.insert(path.begin(), '/');
 	return path;
+}
+
+// "%crop=X,Y,W,H%/path.png": load only that rectangle of the sheet (W and H
+// powers of two). For sheets of which the game draws one small corner but
+// whose full power-of-two size would cost tens of KB of texture VRAM.
+static bool parseCropPrefix(const std::string &name, int &x, int &y, int &w, int &h)
+{
+	if (name.rfind("%crop=", 0) != 0)
+		return false;
+	return std::sscanf(name.c_str() + 6, "%d,%d,%d,%d%%", &x, &y, &w, &h) == 4 && w > 0 && h > 0;
 }
 
 static bool isTileAtlasResource(const std::string &name)
@@ -150,6 +165,15 @@ static bool isTileAtlasResource(const std::string &name)
 // to the full-size item atlas and the particle sheet (log e68b7599: 404 of
 // 512KB resident, particles.png refused for lack of room). The menu-only
 // textures below stay as they are: nothing else is resident with them.
+// World textures that must never be abandoned to the checkerboard: they fail
+// only for lack of (fragmented) VRAM, and they reload from the SD card.
+static bool dsiIsReloadableWorldTexture(const std::string &s)
+{
+	return s.compare(0, 5, "/mob/") == 0 || s.compare(0, 7, "/armor/") == 0 ||
+		s.compare(0, 5, "/art/") == 0 || s.compare(0, 6, "/item/") == 0 ||
+		s.compare(0, 6, "%crop=") == 0;
+}
+
 static bool dsiNeedsRealAlphaTransparency(const std::string &name)
 {
 	const std::string path = normalizedTexturePath(name);
@@ -682,6 +706,19 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 
 		image = legacyPreparePanoramaForUpload(normalizedPath, std::move(image));
 #if PLATFORM_DSI
+		// See parseCropPrefix(): keep just the requested rectangle.
+		{
+			int cropX = 0, cropY = 0, cropW = 0, cropH = 0;
+			if (image && parseCropPrefix(s, cropX, cropY, cropW, cropH) && cropX >= 0 && cropY >= 0 &&
+				cropX + cropW <= image->getWidth() && cropY + cropH <= image->getHeight())
+			{
+				std::unique_ptr<unsigned char[]> strip(new unsigned char[(std::size_t)cropW * cropH * 4u]);
+				image->getRGB(cropX, cropY, cropW, cropH, strip.get());
+				image.reset(new BufferedImage(cropW, cropH, std::move(strip)));
+			}
+		}
+#endif
+#if PLATFORM_DSI
 		// terrain.png (the same shape of problem, confirmed first) plus every
 		// container-screen background panel -- see dsiDownscaleAtlasHalf()'s
 		// and dsiIsDownscalableGuiBackground()'s own comments for the full why
@@ -1003,6 +1040,26 @@ int_t RenderEngine::getTexture(const std::string &s)
 			retriedLoad = true;
 			const std::uint32_t textureRetryStart = platformProfileRenderPhaseBegin();
 #endif
+#if PLATFORM_DSI
+			// The countdown ticks per getTexture() call, which for a mob skin
+			// means per mob per frame; pace the real SD decode + upload attempt
+			// by time instead (one try per ~3 s per name).
+			if (dsiIsReloadableWorldTexture(s))
+			{
+				static std::map<std::string, std::uint64_t> s_nextRetryUs;
+				const std::uint64_t retryNowUs = PlatformCompat::getMonotonicMicros();
+				std::uint64_t &nextUs = s_nextRetryUs[s];
+				if (retryNowUs < nextUs)
+				{
+					failedIt->second = 30;
+					return it->second;
+				}
+				nextUs = retryNowUs + 3000000ull;
+			}
+			// Fragmented VRAM is the usual reason a retry fails: free the
+			// reloadable textures first so the retry has room to land in.
+			dsiEvictReloadableTextures(s);
+#endif
 			const bool retryLoaded = loadTextureInto(s, it->second);
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
 			platformProfileTextureLookup(s.c_str(), false, retryLoaded && renderTextureIsValid(it->second),
@@ -1018,7 +1075,15 @@ int_t RenderEngine::getTexture(const std::string &s)
 			else
 			{
 #ifdef DSI_PLATFORM
-				if (++dsiTextureRetryAttempts[s] >= DSI_TEXTURE_MAX_RETRIES)
+				// Textures of the game world (mob skins -- the blaze's
+				// /mob/fire.png is 2 KB --, armor, paintings, entity sheets,
+				// the achievement toast) never give up: they fail only for a
+				// transient lack of VRAM, and giving up left a checkerboard
+				// bound for the rest of the session. Retry them slowly.
+				const bool dsiNeverGiveUp = dsiIsReloadableWorldTexture(s);
+				if (dsiNeverGiveUp)
+					failedIt->second = TEXTURE_RETRY_INTERVAL * 2;
+				else if (++dsiTextureRetryAttempts[s] >= DSI_TEXTURE_MAX_RETRIES)
 				{
 					// Give up on this name for good: leave the checkerboard
 					// bound and stop re-touching VRAM/the SD card for it
@@ -1134,8 +1199,10 @@ int_t RenderEngine::getTexture(const std::string &s)
 	// entirely and fall straight into the same checkerboard-fallback branch
 	// a fresh failure would reach, exactly as if loadTextureInto() had just
 	// failed again -- same bound result, none of the repeated SD/VRAM cost.
-	const bool dsiAlreadyGaveUp = dsiTextureRetryAttempts[s] >= DSI_TEXTURE_MAX_RETRIES;
+	const bool dsiAlreadyGaveUp = !dsiIsReloadableWorldTexture(s) && dsiTextureRetryAttempts[s] >= DSI_TEXTURE_MAX_RETRIES;
 	bool loaded = dsiAlreadyGaveUp ? false : loadTextureInto(s, texture);
+	if (!dsiAlreadyGaveUp && !renderTextureIsValid(texture) && dsiEvictReloadableTextures(s))
+		loaded = loadTextureInto(s, texture);
 #else
 	bool loaded = loadTextureInto(s, texture);
 #endif
@@ -2308,6 +2375,31 @@ void RenderEngine::releaseTexturesWithPrefix(const std::string &prefix, const st
 }
 
 #if PLATFORM_DSI
+bool RenderEngine::dsiEvictReloadableTextures(const std::string &keep)
+{
+	// A refused upload with plenty of VRAM nominally free (381/512 KB
+	// resident, 64 KB asked) is fragmentation: dozens of 2 KB mob skins and
+	// 256 B terrain tiles sit between the free runs, so no single hole is big
+	// enough. Mob skins and the like are the cheap thing to drop -- they
+	// reload from the SD card on their next bind, and their holes coalesce.
+	// Rate limited so a texture that can never fit cannot make this a
+	// per-frame reload storm.
+	static std::uint64_t s_lastEvictUs = 0;
+	const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+	if (s_lastEvictUs != 0 && nowUs - s_lastEvictUs < 1500000ull)
+		return false;
+	s_lastEvictUs = nowUs;
+
+	const std::size_t before = dsiTotalTextureVramBytes();
+	static const char *const kPrefixes[] = { "/mob/", "/armor/", "/art/", "/item/" };
+	for (const char *prefix : kPrefixes)
+		releaseTexturesWithPrefix(prefix, keep);
+	const std::size_t after = dsiTotalTextureVramBytes();
+	MC_LOG_INFO("dsi", "VRAM evict for '%s': %uKB -> %uKB resident\n", keep.c_str(),
+		(unsigned)(before / 1024u), (unsigned)(after / 1024u));
+	return after < before;
+}
+
 void RenderEngine::dsiLogResidentTextures(const char *when)
 {
 	std::size_t tracked = 0;

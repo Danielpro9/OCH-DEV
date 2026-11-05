@@ -39,6 +39,13 @@ FontRenderer::FontRenderer(GameSettings *gamesettings, const std::string &s, Ren
 	refresh(renderengine);
 }
 
+int_t FontRenderer::currentFontTexture()
+{
+	if (lazyEngine != nullptr)
+		return lazyEngine->getTexture(fontTexturePath);
+	return fontTextureName;
+}
+
 void FontRenderer::refresh(RenderEngine *renderEngine)
 {
 	if (renderEngine == nullptr)
@@ -94,6 +101,15 @@ void FontRenderer::refresh(RenderEngine *renderEngine)
 
 #if PLATFORM_OPTIFINE_CUSTOM_FONTS
 	readCustomCharWidths(fontTexturePath, renderEngine);
+#endif
+
+#ifdef DSI_PLATFORM
+	if (fontTexturePath == "/font/alternate.png")
+	{
+		renderEngine->releaseTexture(fontTexturePath);
+		lazyEngine = renderEngine;
+		fontTextureName = 0;
+	}
 #endif
 
 #if PLATFORM_FONT_IMMEDIATE
@@ -212,7 +228,7 @@ void FontRenderer::beginTextBatch()
 	if (textBatchActive)
 		return;
 
-	renderBindTexture(fontTextureName);
+	renderBindTexture(currentFontTexture());
 	renderEnable(RenderCapability::Texture2D);
 	renderDisable(RenderCapability::Lighting);
 	renderDisable(RenderCapability::Fog);
@@ -267,7 +283,7 @@ bool FontRenderer::drawCapturedText(const RenderCapturedMesh &mesh)
 	if (mesh.empty())
 		return false;
 
-	renderBindTexture(fontTextureName);
+	renderBindTexture(currentFontTexture());
 	renderEnable(RenderCapability::Texture2D);
 	renderDisable(RenderCapability::Lighting);
 	renderDisable(RenderCapability::Fog);
@@ -370,9 +386,9 @@ float_t FontRenderer::dsiRenderStringToCanvas(const std::string &s, float_t x, f
 			continue;
 		const int_t glyph = charIndex + 32;
 		const int_t advance = static_cast<int_t>(charWidth[glyph]) + (bold ? 1 : 0);
-		dsiBottomCanvasGlyph(fontTextureName, glyph, originX + cursor, originY, static_cast<unsigned int>(colour));
+		dsiBottomCanvasGlyph(currentFontTexture(), glyph, originX + cursor, originY, static_cast<unsigned int>(colour));
 		if (bold)
-			dsiBottomCanvasGlyph(fontTextureName, glyph, originX + cursor + 1, originY, static_cast<unsigned int>(colour));
+			dsiBottomCanvasGlyph(currentFontTexture(), glyph, originX + cursor + 1, originY, static_cast<unsigned int>(colour));
 		if (strikethrough)
 			dsiBottomCanvasFill(originX + cursor, originY + 4, originX + cursor + advance, originY + 5, static_cast<unsigned int>(colour) | 0xff000000u);
 		if (underline)
@@ -553,7 +569,7 @@ float_t FontRenderer::renderStringScaled(const std::string &s, float_t x, float_
 		endTextBatch();
 	return x + cursor;
 #else
-	renderBindTexture(fontTextureName);
+	renderBindTexture(currentFontTexture());
 	renderColor4f(baseR, baseG, baseB, baseA);
 	renderPushMatrix();
 	renderTranslate(x, y, 0.0f);

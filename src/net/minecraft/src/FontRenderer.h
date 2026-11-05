@@ -58,6 +58,11 @@ private:
 
 public:
 	int_t fontTextureName;
+	// DSi: the "Standard Galactic" font (/font/alternate.png, 16 KB of VRAM) is
+	// only ever drawn by the enchanting table, so its texture is released right
+	// after the glyph widths are read and re-acquired by name when it is used.
+	RenderEngine *lazyEngine = nullptr;
+	int_t currentFontTexture();
 	Random fontRandom;
 
 private:

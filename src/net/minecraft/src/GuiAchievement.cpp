@@ -10,6 +10,8 @@
 #include "platform/RenderAPI.h"
 #include "java/Arithmetic.h"
 #include "java/System.h"
+#include "Tessellator.h"
+#include "platform/PlatformConfig.h"
 
 GuiAchievement::GuiAchievement(Minecraft *minecraft)
 	: theGame(minecraft)
@@ -120,12 +122,33 @@ void GuiAchievement::updateAchievementWindow()
 	d1 *= d1;
 	int_t i = achievementWindowWidth - 160;
 	int_t j = 0 - (int_t)(d1 * 36.0f);
+#if PLATFORM_DSI
+	// Only rows 202..233 of bg.png are ever drawn: load just that strip
+	// (256x32, 8 KB of texture VRAM instead of 64 KB; see RenderEngine's
+	// "%crop=" prefix) and map the quad onto it directly.
+	int_t k = theGame->renderEngine->getTexture("%crop=0,202,256,32%/achievement/bg.png");
+	renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+	renderEnable(RenderCapability::Texture2D);
+	renderBindTexture(k);
+	renderDisable(RenderCapability::Lighting);
+	{
+		const float_t u0 = 96.0f / 256.0f, u1 = 256.0f / 256.0f;
+		Tessellator *tess = &Tessellator::instance;
+		tess->startDrawingQuads();
+		tess->addVertexWithUV(i + 0,   j + 32, zLevel, u0, 1.0f);
+		tess->addVertexWithUV(i + 160, j + 32, zLevel, u1, 1.0f);
+		tess->addVertexWithUV(i + 160, j + 0,  zLevel, u1, 0.0f);
+		tess->addVertexWithUV(i + 0,   j + 0,  zLevel, u0, 0.0f);
+		tess->draw();
+	}
+#else
 	int_t k = theGame->renderEngine->getTexture("/achievement/bg.png");
 	renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 	renderEnable(RenderCapability::Texture2D);
 	renderBindTexture(k);
 	renderDisable(RenderCapability::Lighting);
 	drawTexturedModalRect(i, j, 96, 202, 160, 32);
+#endif
 	if (field_27103_i)
 	{
 		theGame->fontRenderer->drawSplitString(field_25084_e, i + 30, j + 7, 120, -1);
