@@ -351,8 +351,8 @@ void McLog::write(Level level, const char* category, const char* fmt, ...)
 {
 #if MC_LOG_LEVEL > 0
 #if defined(DSI_PLATFORM) && !DSI_PERF_LOG
-    // Periodic performance lines are off unless DSI_PERF_LOG: every SD write
-    // they caused was a 0.1-0.8 s stall on real hardware (log a3f443ce).
+    // Periodic performance lines can be compiled out with DSI_PERF_LOG=0: the
+    // SD writes they cause are occasional 0.1-0.8 s stalls on real hardware.
     if (level == Level::Info && category != nullptr && category[0] == 'd' &&
         std::strcmp(category, "dsi.perf") == 0)
         return;

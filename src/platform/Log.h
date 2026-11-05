@@ -12,10 +12,12 @@
 // is the difference between a log that names the last thing that ran and a log
 // that stops 8KB early. Desktop keeps the buffered path.
 // DSi: periodic "dsi.perf" lines (frame/tick/render phase tables, GPU, DMA,
-// sample profile, memory trend, chunk save/generation timings). Off by default:
-// writing them is itself the biggest source of hitches on a slow SD card.
+// sample profile, memory trend, chunk save/generation timings). On by default
+// -- the logs are how every real-hardware problem gets found. Their SD commits
+// cost 0.1-0.8 s now and then (the log's own logio line reports them); build
+// with -DDSI_PERF_LOG=0 for a quiet ROM.
 #ifndef DSI_PERF_LOG
-#    define DSI_PERF_LOG 0
+#    define DSI_PERF_LOG 1
 #endif
 
 #ifndef MC_LOG_SYNC_WRITES

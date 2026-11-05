@@ -168,6 +168,23 @@ int_t Random::next(int_t bits)
 	return JavaArithmetic::intFromBits(static_cast<uint_t>(static_cast<ulong_t>(seed) >> (48 - bits)));
 }
 
+void Random::advance(ulong_t mul, ulong_t add)
+{
+	seed = static_cast<long_t>((static_cast<ulong_t>(seed) * mul + add) & RANDOM_AND);
+}
+
+void Random::lcgJump(unsigned steps, ulong_t &mul, ulong_t &add)
+{
+	ulong_t a = 1ULL, c = 0ULL;
+	for (unsigned i = 0; i < steps; ++i)
+	{
+		a = (a * RANDOM_MUL) & RANDOM_AND;
+		c = (c * RANDOM_MUL + RANDOM_ADD) & RANDOM_AND;
+	}
+	mul = a;
+	add = c;
+}
+
 bool Random::nextBoolean()
 {
 	return next(1) == 1;

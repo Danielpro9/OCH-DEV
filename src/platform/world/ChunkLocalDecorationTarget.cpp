@@ -1,3 +1,5 @@
+#include <cstring>
+#include <cstdint>
 #include "platform/world/ChunkLocalDecorationTarget.h"
 
 #include "net/minecraft/src/Block.h"
@@ -13,6 +15,7 @@ void ChunkLocalDecorationTarget::bind(int_t chunkX, int_t chunkZ, byte_t *blockI
     metadata = blockMetadata;
     structureBounds = reservedStructureBounds;
     structureAvoidanceEnabled = false;
+    cachedHighestY = -2;
 }
 
 void ChunkLocalDecorationTarget::reset()
@@ -21,6 +24,42 @@ void ChunkLocalDecorationTarget::reset()
     metadata = nullptr;
     structureBounds = nullptr;
     structureAvoidanceEnabled = false;
+    cachedHighestY = -2;
+}
+
+int_t ChunkLocalDecorationTarget::highestNonAirY() const
+{
+    if (blocks == nullptr)
+        return -1;
+    if (cachedHighestY != -2)
+        return cachedHighestY;
+    // Each column is 128 consecutive bytes (y lowest). Top-down per column a
+    // word at a time, and only down to the best y found so far. Columns are
+    // 128-byte aligned, so the words are aligned whenever the buffer is.
+    int_t best = -1;
+    const bool aligned = (reinterpret_cast<std::uintptr_t>(blocks) & 3u) == 0u;
+    for (int_t column = 0; column < 256; ++column)
+    {
+        const std::uint8_t *col = reinterpret_cast<const std::uint8_t *>(blocks) + (static_cast<std::size_t>(column) << 7);
+        for (int_t y = BUFFER_HEIGHT - 4; y + 3 > best; y -= 4)
+        {
+            std::uint32_t w;
+            if (aligned)
+                w = *reinterpret_cast<const std::uint32_t *>(col + y);
+            else
+                std::memcpy(&w, col + y, sizeof(w));
+            if (w == 0u)
+                continue;
+            int_t top = y + 3;
+            while (col[top] == 0)
+                --top;
+            if (top > best)
+                best = top;
+            break;
+        }
+    }
+    cachedHighestY = best;
+    return best;
 }
 
 bool ChunkLocalDecorationTarget::contains(int_t x, int_t z) const

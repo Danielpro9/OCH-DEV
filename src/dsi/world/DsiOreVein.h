@@ -32,6 +32,10 @@ struct SizeTables
     int blocks = 0;
     int32_t fraction[kMaxBlocks + 1];   // l / n, Q16
     int32_t sine[kMaxBlocks + 1];       // sin(l * pi / n), Q16
+    // LCG jump over the 2 * (n + 1) draws carve() makes (a vein that cannot
+    // touch any stone only has to consume them): seed' = seed * jumpMul + jumpAdd.
+    uint64_t jumpMul = 1;
+    uint64_t jumpAdd = 0;
 };
 
 // One table per distinct vein size (clay 32, dirt 32, gravel 32, coal 16, iron
@@ -53,6 +57,17 @@ const SizeTables *tablesFor(int blocks, SineFn sineOf)
         return nullptr;
     SizeTables &slot = cache[used < 8 ? used++ : (next = (next + 1) & 7)];
     slot.blocks = blocks;
+    {
+        const uint64_t mask = (1ULL << 48) - 1ULL;
+        uint64_t a = 1, c = 0;
+        for (int i = 0; i < 2 * (blocks + 1); ++i)
+        {
+            a = (a * 0x5DEECE66DULL) & mask;
+            c = (c * 0x5DEECE66DULL + 0xBULL) & mask;
+        }
+        slot.jumpMul = a;
+        slot.jumpAdd = c;
+    }
     const float inverseCount = 1.0f / static_cast<float>(blocks);
     for (int l = 0; l <= blocks; ++l)
     {

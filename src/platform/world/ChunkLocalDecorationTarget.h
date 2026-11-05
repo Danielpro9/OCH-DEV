@@ -75,6 +75,12 @@ public:
     // World::getTopSolidOrLiquidBlock equivalent: one above the highest block
     // whose material is solid and not leaves. Outside the chunk: -1.
     int_t getTopSolidOrLiquidBlock(int_t x, int_t z) const;
+    // Upper bound for the highest stone in the buffer: the highest y holding
+    // any non-air block, -1 for an empty buffer. Worked out on the first call
+    // after bind() and kept. Ore veins only ever replace stone, so one lying
+    // entirely above this changes nothing (placing blocks never lowers it
+    // below real stone, so a stale value is still a valid bound).
+    int_t highestNonAirY() const;
 
 private:
     std::size_t index(int_t localX, int_t y, int_t localZ) const
@@ -87,6 +93,7 @@ private:
     byte_t *blocks = nullptr;
     bool isStructureReserved(int_t x, int_t y, int_t z) const;
 
+    mutable int_t cachedHighestY = -2;
     byte_t *metadata = nullptr;
     const std::vector<StructureBoundingBox> *structureBounds = nullptr;
     bool structureAvoidanceEnabled = false;

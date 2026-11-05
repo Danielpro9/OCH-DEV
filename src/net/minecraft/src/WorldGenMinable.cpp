@@ -87,6 +87,21 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 			const int_t boxMaxZ = GEN_FLOOR(z0 < z1 ? z1 : z0) + 3 + window.baseZ;
 			const int_t boxMinY = (d4Int < d5Int ? d4Int : d5Int) - 3;
 			const int_t boxMaxY = (d4Int < d5Int ? d5Int : d4Int) + 3;
+			// A vein lying wholly above the highest block of the chunk (about a
+			// third of the dirt, gravel and coal veins: y is uniform over 0..127
+			// and the surface sits near 64-80) replaces nothing -- the radius
+			// never exceeds 3, so no step reaches below boxMinY. Its 2 draws a
+			// step are skipped with one LCG jump instead of 33 carve steps:
+			// same random state afterwards, same blocks.
+			if (boxMinY > target->highestNonAirY())
+			{
+				if (const DsiOreVein::SizeTables *tables = DsiOreVein::tablesFor(numberOfBlocks,
+						[](float v) { return MathHelper::sin(v); }))
+				{
+					random.advance(tables->jumpMul, tables->jumpAdd);
+					return true;
+				}
+			}
 			if (!target->reservationMayIntersect(boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ))
 			{
 				struct Draws

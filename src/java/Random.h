@@ -15,6 +15,12 @@ public:
 
 	int_t next(int_t bits);
 
+	// Applies seed = seed * mul + add (mod 2^48): the LCG state after any number
+	// of next() calls in one step, for a (mul, add) pair built by lcgJump().
+	void advance(ulong_t mul, ulong_t add);
+	// The (mul, add) that advance() needs to skip `steps` calls of next().
+	static void lcgJump(unsigned steps, ulong_t &mul, ulong_t &add);
+
 	bool nextBoolean();
 
 	int_t nextInt();

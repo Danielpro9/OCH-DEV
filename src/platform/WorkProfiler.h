@@ -44,7 +44,7 @@ void platformLogWorkProfileAndReset(int frame);
 inline void platformProfileLoadWork(std::uint32_t, PlatformLoadWork) {}
 inline void platformProfileEntityDraw(std::uint32_t, Entity *) {}
 #ifndef DSI_PERF_LOG
-#define DSI_PERF_LOG 0
+#define DSI_PERF_LOG 1
 #endif
 #if defined(DSI_PLATFORM) && DSI_PERF_LOG
 // DSi: accumulated per stage name (pointer identity, like the PS2 table above)
