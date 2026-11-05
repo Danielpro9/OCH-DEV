@@ -410,6 +410,7 @@ void receive(Minecraft *mc)
     {
         s_recvBuf.rebind(reinterpret_cast<const byte_t *>(g->recv.data()), g->recv.size());
         std::istream is(&s_recvBuf);
+        is.exceptions(std::ios::badbit); // lets DsiPacketIncomplete out of get()/read()
         std::unique_ptr<Packet> packet;
         try
         {

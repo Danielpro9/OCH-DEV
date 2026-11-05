@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "IChunkProvider.h"
+#include "IncrementalGenerator.h"
 #include "java/Type.h"
 #include "java/Random.h"
 #include "java/String.h"
@@ -31,7 +32,12 @@ class IProgressUpdate;
 class WorldChunkManager;
 
 // net.minecraft.src.ChunkProviderGenerate
-class ChunkProviderGenerate : public IChunkProvider
+#if PLATFORM_INCREMENTAL_CHUNK_GENERATION
+#define MC_INCREMENTAL_GENERATOR_BASE , public IncrementalGenerator
+#else
+#define MC_INCREMENTAL_GENERATOR_BASE
+#endif
+class ChunkProviderGenerate : public IChunkProvider MC_INCREMENTAL_GENERATOR_BASE
 {
 public:
 	ChunkProviderGenerate(World *world, long_t l, bool mapFeaturesEnabled = true,
@@ -73,17 +79,17 @@ public:
 	ChunkPosition *findClosestStructure(World *world, const jstring &name, int_t x, int_t y, int_t z) override;
 
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
-	bool beginGenerationTask(int_t chunkX, int_t chunkZ);
-	bool advanceGenerationTask();
-	void cancelGenerationTask();
-	bool hasGenerationTask() const;
-	int_t generationTaskX() const;
-	int_t generationTaskZ() const;
+	bool beginGenerationTask(int_t chunkX, int_t chunkZ) override;
+	bool advanceGenerationTask() override;
+	void cancelGenerationTask() override;
+	bool hasGenerationTask() const override;
+	int_t generationTaskX() const override;
+	int_t generationTaskZ() const override;
 	// Name of the stage advanceGenerationTask() is about to run (not the one it
 	// just finished); diagnostic only, for attributing per-stage cost in the
 	// DSi "generation step" log.
-	const char *generationTaskStageName() const;
-	Chunk *takeGeneratedChunk();
+	const char *generationTaskStageName() const override;
+	Chunk *takeGeneratedChunk() override;
 #endif
 
 private:

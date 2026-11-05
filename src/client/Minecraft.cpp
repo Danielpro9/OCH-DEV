@@ -2709,7 +2709,13 @@ void Minecraft::changeWorld(World *world, const std::string &s, EntityPlayerSP *
     // Open to LAN: the guest's world is the one being replaced. Tell it and
     // drop its entity while the old world is still alive.
     if (oldWorld != nullptr)
+    {
         DsiLanServer::shutdown(true);
+        // Leaving the world altogether (Save & Quit) also closes the room and
+        // powers the Wi-Fi chip down; a portal trip keeps it open.
+        if (world == nullptr && DsiLocalLink::active() && DsiLocalLink::isHost())
+            DsiLocalLink::stop();
+    }
 #endif
     statFileWriter->prepareStatsForSync();
     statFileWriter->syncStats();

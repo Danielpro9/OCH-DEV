@@ -50,17 +50,30 @@ ChunkProviderHell::~ChunkProviderHell()
 void ChunkProviderHell::generateHellTerrain(int_t i, int_t j, byte_t *abyte0)
 {
 	const int_t byte0 = 4;
-	const int_t byte1 = 32;
 	int_t k = byte0 + 1;
 	const int_t byte2 = 17;
 	int_t l = byte0 + 1;
 	field_4163_o = generateNoiseField(field_4163_o, i * byte0, 0, j * byte0, k, byte2, l);
+	interpolateHellTerrain(abyte0, 0, byte0);
+}
 
-	for (int_t i1 = 0; i1 < byte0; i1++)
+// The interpolation half of generateHellTerrain(): expands the 5x17x5 noise
+// grid in field_4163_o into blocks, one x slab (4 columns of blocks) at a
+// time. slabBegin..slabEnd are slab indices, 0..4.
+void ChunkProviderHell::interpolateHellTerrain(byte_t *abyte0, int_t slabBegin, int_t slabEnd, int_t layerBegin, int_t layerEnd)
+{
+	const int_t byte0 = 4;
+	const int_t byte1 = 32;
+	int_t k = byte0 + 1;
+	const int_t byte2 = 17;
+	int_t l = byte0 + 1;
+	(void)k;
+
+	for (int_t i1 = slabBegin; i1 < slabEnd; i1++)
 	{
 		for (int_t j1 = 0; j1 < byte0; j1++)
 		{
-			for (int_t k1 = 0; k1 < 16; k1++)
+			for (int_t k1 = layerBegin; k1 < layerEnd; k1++)
 			{
 				const terrain_noise_real_t d = static_cast<terrain_noise_real_t>(0.125f);
 				terrain_noise_real_t d1 = field_4163_o[((i1 + 0) * l + (j1 + 0)) * byte2 + (k1 + 0)];
@@ -114,22 +127,57 @@ void ChunkProviderHell::generateHellTerrain(int_t i, int_t j, byte_t *abyte0)
 
 void ChunkProviderHell::replaceHellBlocks(int_t i, int_t j, byte_t *abyte0)
 {
-	const int_t byte0 = 64;
+	for (int_t which = 0; which < 3; ++which)
+		replaceHellNoise(i, j, which);
+	replaceHellColumns(i, j, abyte0, 0, 16);
+}
+
+// The three surface noise fields (soul sand, gravel, depth), one per call.
+// half 0/1 computes just the first/second 8 columns of x (sliced generation:
+// the fields are laid out x-major, so each half is one contiguous run).
+void ChunkProviderHell::replaceHellNoise(int_t i, int_t j, int_t which, int_t half)
+{
+	const int_t sizeX = half < 0 ? 16 : 8;
+	const int_t xShift = half > 0 ? 8 : 0;
 #if PLATFORM_FLOAT_TERRAIN_NOISE
 	const terrain_coord_real_t d = static_cast<terrain_coord_real_t>(0.03125f);
-	const terrain_coord_real_t blockX = static_cast<terrain_coord_real_t>(JavaArithmetic::intMul(i, 16));
+	const terrain_coord_real_t blockX = static_cast<terrain_coord_real_t>(JavaArithmetic::intMul(i, 16) + xShift);
 	const terrain_coord_real_t blockZ = static_cast<terrain_coord_real_t>(JavaArithmetic::intMul(j, 16));
-	field_4162_p = field_4166_l.generateNoiseOctavesFloat(field_4162_p, blockX, blockZ, 0.0f, 16, 16, 1, d, d, 1.0f);
-	field_4161_q = field_4166_l.generateNoiseOctavesFloat(field_4161_q, blockX, 109.0f, blockZ, 16, 1, 16, d, 1.0f, d);
-	field_4160_r = field_4165_m.generateNoiseOctavesFloat(field_4160_r, blockX, blockZ, 0.0f, 16, 16, 1, d * 2.0f, d * 2.0f, d * 2.0f);
+	TerrainNoiseBuffer &whole = which == 0 ? field_4162_p : (which == 1 ? field_4161_q : field_4160_r);
+	TerrainNoiseBuffer &out = half < 0 ? whole : noiseSlice;
+	if (which == 0)
+		out = field_4166_l.generateNoiseOctavesFloat(out, blockX, blockZ, 0.0f, sizeX, 16, 1, d, d, 1.0f);
+	else if (which == 1)
+		out = field_4166_l.generateNoiseOctavesFloat(out, blockX, 109.0f, blockZ, sizeX, 1, 16, d, 1.0f, d);
+	else
+		out = field_4165_m.generateNoiseOctavesFloat(out, blockX, blockZ, 0.0f, sizeX, 16, 1, d * 2.0f, d * 2.0f, d * 2.0f);
+	if (half >= 0)
+	{
+		if (whole.size() != 256)
+			whole.resize(256);
+		for (std::size_t n = 0; n < 128; ++n)
+			whole[static_cast<std::size_t>(half) * 128u + n] = noiseSlice[n];
+	}
 #else
+	(void)xShift;
 	double d = 0.03125;
-	field_4162_p = field_4166_l.generateNoiseOctaves(field_4162_p, (double)JavaArithmetic::intMul(i, 16), (double)JavaArithmetic::intMul(j, 16), 0.0, 16, 16, 1, d, d, 1.0);
-	field_4161_q = field_4166_l.generateNoiseOctaves(field_4161_q, (double)JavaArithmetic::intMul(i, 16), 109.0, (double)JavaArithmetic::intMul(j, 16), 16, 1, 16, d, 1.0, d);
-	field_4160_r = field_4165_m.generateNoiseOctaves(field_4160_r, (double)JavaArithmetic::intMul(i, 16), (double)JavaArithmetic::intMul(j, 16), 0.0, 16, 16, 1, d * 2.0, d * 2.0, d * 2.0);
+	if (which == 0)
+		field_4162_p = field_4166_l.generateNoiseOctaves(field_4162_p, (double)JavaArithmetic::intMul(i, 16), (double)JavaArithmetic::intMul(j, 16), 0.0, 16, 16, 1, d, d, 1.0);
+	else if (which == 1)
+		field_4161_q = field_4166_l.generateNoiseOctaves(field_4161_q, (double)JavaArithmetic::intMul(i, 16), 109.0, (double)JavaArithmetic::intMul(j, 16), 16, 1, 16, d, 1.0, d);
+	else
+		field_4160_r = field_4165_m.generateNoiseOctaves(field_4160_r, (double)JavaArithmetic::intMul(i, 16), (double)JavaArithmetic::intMul(j, 16), 0.0, 16, 16, 1, d * 2.0, d * 2.0, d * 2.0);
+	(void)sizeX; (void)half;
 #endif
+}
 
-	for (int_t k = 0; k < 16; k++)
+// The block-replacement sweep over rows rowBegin..rowEnd-1 (of 16). Consumes
+// hellRNG in the stock order, so the rows must be done in order.
+void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int_t rowBegin, int_t rowEnd)
+{
+	(void)i; (void)j;
+	const int_t byte0 = 64;
+	for (int_t k = rowBegin; k < rowEnd; k++)
 	{
 		for (int_t l = 0; l < 16; l++)
 		{
@@ -221,16 +269,26 @@ Chunk *ChunkProviderHell::prepareChunk(int_t i, int_t j)
 	return provideChunk(i, j);
 }
 
+ulong_t ChunkProviderHell::chunkSeedBits(int_t i, int_t j) const
+{
+	return static_cast<ulong_t>(static_cast<long_t>(i)) * 0x4f9939f508ULL
+	     + static_cast<ulong_t>(static_cast<long_t>(j)) * 0x1ef1565bd5ULL;
+}
+
 Chunk *ChunkProviderHell::provideChunk(int_t i, int_t j)
 {
-	const ulong_t chunkSeedBits = static_cast<ulong_t>(static_cast<long_t>(i)) * 0x4f9939f508ULL
-	                            + static_cast<ulong_t>(static_cast<long_t>(j)) * 0x1ef1565bd5ULL;
-	hellRNG.setSeed(JavaArithmetic::longFromBits(chunkSeedBits));
+	hellRNG.setSeed(JavaArithmetic::longFromBits(chunkSeedBits(i, j)));
 	std::vector<byte_t> abyte0(32768, 0);
 	generateHellTerrain(i, j, abyte0.data());
 	replaceHellBlocks(i, j, abyte0.data());
 	caveGenerator->generate(this, worldObj, i, j, abyte0.data());
 	netherBridgeGenerator->generate(this, worldObj, i, j, abyte0.data());
+	return buildChunkFromBlocks(i, j, abyte0);
+}
+
+// Wraps the finished block column in a Chunk: biomes and relight bookkeeping.
+Chunk *ChunkProviderHell::buildChunkFromBlocks(int_t i, int_t j, std::vector<byte_t> &abyte0)
+{
 	Chunk *chunk = new Chunk(worldObj, abyte0, i, j);
 	worldObj->getWorldChunkManager()->loadBlockGeneratorData(
 		biomesForGeneration, JavaArithmetic::intMul(i, 16), JavaArithmetic::intMul(j, 16), 16, 16);
@@ -276,6 +334,14 @@ TerrainNoiseBuffer &ChunkProviderHell::generateNoiseField(TerrainNoiseBuffer &ad
 	field_4173_e = field_4168_j.generateNoiseOctaves(field_4173_e, (double)i, (double)j, (double)k, l, i1, j1, d, d1, d);
 #endif
 
+	shapeNoiseField(ad, i1, l, j1);
+	return ad;
+}
+
+// The second half of generateNoiseField(): turns the five raw noise octave
+// fields into the shaped 5x17x5 density grid in `ad`.
+void ChunkProviderHell::shapeNoiseField(TerrainNoiseBuffer &ad, int_t i1, int_t l, int_t j1)
+{
 	int_t k1 = 0;
 	int_t l1 = 0;
 
@@ -352,8 +418,8 @@ TerrainNoiseBuffer &ChunkProviderHell::generateNoiseField(TerrainNoiseBuffer &ad
 			}
 		}
 	}
-	return ad;
 }
+
 
 bool ChunkProviderHell::chunkExists(int_t i, int_t j)
 {
@@ -453,3 +519,193 @@ jstring ChunkProviderHell::makeString()
 {
 	return "HellRandomLevelSource";
 }
+
+
+#if PLATFORM_INCREMENTAL_CHUNK_GENERATION
+bool ChunkProviderHell::beginGenerationTask(int_t chunkX, int_t chunkZ)
+{
+	if (task.active)
+		return false;
+	delete task.chunk;
+	task.chunk = nullptr;
+	task.blocks.assign(32768, 0);
+	task.x = chunkX;
+	task.z = chunkZ;
+	task.stage = StageSeed;
+	task.cursor = 0;
+	task.active = true;
+	return true;
+}
+
+const char *ChunkProviderHell::generationTaskStageName() const
+{
+	switch (task.stage)
+	{
+	case StageSeed: return "HellSeed";
+	case StageNoise2D: return "HellNoise2D";
+	case StageNoise3D: return "HellNoise3D";
+	case StageShape: return "HellShape";
+	case StageInterp: return "HellInterp";
+	case StageReplaceNoise: return "HellReplaceNoise";
+	case StageReplaceColumns: return "HellReplaceRows";
+	case StageCaves: return "HellCaves";
+	case StageBridge: return "HellBridge";
+	case StageFinish: return "HellFinish";
+	default: return "HellDone";
+	}
+}
+
+bool ChunkProviderHell::advanceGenerationTask()
+{
+	if (!task.active || task.stage == StageDone)
+		return false;
+
+	const int_t cx = task.x, cz = task.z;
+	switch (task.stage)
+	{
+	case StageSeed:
+		hellRNG.setSeed(JavaArithmetic::longFromBits(chunkSeedBits(cx, cz)));
+		task.stage = StageNoise2D;
+		break;
+
+	case StageNoise2D:
+	{
+		// The two small 2D fields (5x1x5): cheap, one step.
+#if PLATFORM_FLOAT_TERRAIN_NOISE
+		const terrain_coord_real_t nx = static_cast<terrain_coord_real_t>(cx * 4);
+		const terrain_coord_real_t nz = static_cast<terrain_coord_real_t>(cz * 4);
+		field_4172_f = field_4177_a.generateNoiseOctavesFloat(field_4172_f, nx, 0.0f, nz, 5, 1, 5, 1.0f, 0.0f, 1.0f);
+		field_4171_g = field_4176_b.generateNoiseOctavesFloat(field_4171_g, nx, 0.0f, nz, 5, 1, 5, 100.0f, 0.0f, 100.0f);
+#else
+		field_4172_f = field_4177_a.generateNoiseOctaves(field_4172_f, (double)(cx * 4), 0.0, (double)(cz * 4), 5, 1, 5, 1.0, 0.0, 1.0);
+		field_4171_g = field_4176_b.generateNoiseOctaves(field_4171_g, (double)(cx * 4), 0.0, (double)(cz * 4), 5, 1, 5, 100.0, 0.0, 100.0);
+#endif
+		if (field_4163_o.empty())
+			field_4163_o.resize(checkedNoiseVolumeSize(5, 17, 5));
+		task.stage = StageNoise3D;
+		task.cursor = 0;
+		break;
+	}
+
+	case StageNoise3D:
+	{
+		// 25 (x,z) cells x 3 generators, each a 1x17x1 column of the 5x17x5 grid
+		// (array layout (x*5 + z)*17 + y, as generateNoiseField() writes it).
+		const int_t cell = task.cursor / 3;
+		const int_t which = task.cursor % 3;
+		const int_t ix = cell / 5, iz = cell % 5;
+		TerrainNoiseBuffer &dst = which == 0 ? field_4175_c : (which == 1 ? field_4174_d : field_4173_e);
+		if (dst.size() != 5 * 17 * 5)
+			dst.resize(5 * 17 * 5);
+#if PLATFORM_FLOAT_TERRAIN_NOISE
+		const terrain_coord_real_t d = static_cast<terrain_coord_real_t>(684.412f);
+		const terrain_coord_real_t d1 = static_cast<terrain_coord_real_t>(2053.236f);
+		const terrain_coord_real_t nx = static_cast<terrain_coord_real_t>(cx * 4 + ix);
+		const terrain_coord_real_t nz = static_cast<terrain_coord_real_t>(cz * 4 + iz);
+		if (which == 0)
+			noiseSlice = field_4167_k.generateNoiseOctavesFloat(noiseSlice, nx, 0.0f, nz, 1, 17, 1, d / 80.0f, d1 / 60.0f, d / 80.0f);
+		else if (which == 1)
+			noiseSlice = field_4169_i.generateNoiseOctavesFloat(noiseSlice, nx, 0.0f, nz, 1, 17, 1, d, d1, d);
+		else
+			noiseSlice = field_4168_j.generateNoiseOctavesFloat(noiseSlice, nx, 0.0f, nz, 1, 17, 1, d, d1, d);
+#else
+		const double d = 684.412, d1 = 2053.236;
+		const double nx = (double)(cx * 4 + ix), nz = (double)(cz * 4 + iz);
+		if (which == 0)
+			noiseSlice = field_4167_k.generateNoiseOctaves(noiseSlice, nx, 0.0, nz, 1, 17, 1, d / 80.0, d1 / 60.0, d / 80.0);
+		else if (which == 1)
+			noiseSlice = field_4169_i.generateNoiseOctaves(noiseSlice, nx, 0.0, nz, 1, 17, 1, d, d1, d);
+		else
+			noiseSlice = field_4168_j.generateNoiseOctaves(noiseSlice, nx, 0.0, nz, 1, 17, 1, d, d1, d);
+#endif
+		const std::size_t base = static_cast<std::size_t>(ix * 5 + iz) * 17u;
+		for (std::size_t y = 0; y < 17; ++y)
+			dst[base + y] = noiseSlice[y];
+		if (++task.cursor >= 25 * 3)
+			task.stage = StageShape;
+		break;
+	}
+
+	case StageShape:
+		shapeNoiseField(field_4163_o, 17, 5, 5);
+		task.stage = StageInterp;
+		task.cursor = 0;
+		break;
+
+	case StageInterp:
+		// 4 x slabs, each in two halves of 8 layers.
+		interpolateHellTerrain(task.blocks.data(), task.cursor / 2, task.cursor / 2 + 1,
+			(task.cursor % 2) * 8, (task.cursor % 2) * 8 + 8);
+		if (++task.cursor >= 8)
+		{
+			task.stage = StageReplaceNoise;
+			task.cursor = 0;
+		}
+		break;
+
+	case StageReplaceNoise:
+		// 3 fields x 2 halves of the 16 columns.
+		replaceHellNoise(cx, cz, task.cursor / 2, task.cursor % 2);
+		if (++task.cursor >= 6)
+		{
+			// The stock flow seeds hellRNG once per chunk and the surface sweep
+			// is the only thing that draws from it: start the sweep from that
+			// seed and carry the state between its steps (a one-shot
+			// provideChunk() on another chunk may reseed hellRNG in between).
+			hellRNG.setSeed(JavaArithmetic::longFromBits(chunkSeedBits(cx, cz)));
+			task.rng = hellRNG;
+			task.stage = StageReplaceColumns;
+			task.cursor = 0;
+		}
+		break;
+
+	case StageReplaceColumns:
+		hellRNG = task.rng;
+		replaceHellColumns(cx, cz, task.blocks.data(), task.cursor * 4, task.cursor * 4 + 4);
+		task.rng = hellRNG;
+		if (++task.cursor >= 4)
+			task.stage = StageCaves;
+		break;
+
+	case StageCaves:
+		caveGenerator->generate(this, worldObj, cx, cz, task.blocks.data());
+		task.stage = StageBridge;
+		break;
+
+	case StageBridge:
+		netherBridgeGenerator->generate(this, worldObj, cx, cz, task.blocks.data());
+		task.stage = StageFinish;
+		break;
+
+	case StageFinish:
+		task.chunk = buildChunkFromBlocks(cx, cz, task.blocks);
+		task.stage = StageDone;
+		break;
+
+	default:
+		return false;
+	}
+	return true;
+}
+
+void ChunkProviderHell::cancelGenerationTask()
+{
+	delete task.chunk;
+	task.chunk = nullptr;
+	task.active = false;
+	task.stage = StageSeed;
+	task.cursor = 0;
+}
+
+Chunk *ChunkProviderHell::takeGeneratedChunk()
+{
+	if (!task.active || task.stage != StageDone)
+		return nullptr;
+	Chunk *chunk = task.chunk;
+	task.chunk = nullptr;
+	task.active = false;
+	task.stage = StageSeed;
+	task.cursor = 0;
+	return chunk;
+}
+#endif

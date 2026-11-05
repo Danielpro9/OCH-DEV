@@ -51,6 +51,12 @@ NetworkManager::NetworkManager(const std::string &host, int_t port, const std::s
 
 	remoteSocketAddress = dsiSocket.remoteAddress();
 	socketInputStream = std::make_unique<std::istream>(&dsiRecvStreamBuf);
+	// DsiRecvStreamBuf::underflow() throws DsiPacketIncomplete when the rest of a
+	// packet has not arrived yet. istream::get()/read() only let that exception
+	// out when badbit is in the exception mask; without it they swallow it and
+	// the caller sees a bogus "unexpected end" error instead, which would drop
+	// the connection on every packet split across two reads (map chunks always).
+	socketInputStream->exceptions(std::ios::badbit);
 	socketOutputStream = std::make_unique<std::ostream>(&dsiSendStreamBuf);
 	socketOutputStream->exceptions(std::ios::badbit | std::ios::failbit);
 	// No read/write threads to start: dsiPumpNetwork() drives both sides

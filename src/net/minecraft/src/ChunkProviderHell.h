@@ -4,6 +4,8 @@
 #include <vector>
 
 #include "IChunkProvider.h"
+#include "IncrementalGenerator.h"
+#include "platform/PlatformTuning.h"
 #include "java/Type.h"
 #include "java/Random.h"
 #include "java/String.h"
@@ -17,7 +19,12 @@ class MapGenNetherBridge;
 class IProgressUpdate;
 
 // net.minecraft.src.ChunkProviderHell
-class ChunkProviderHell : public IChunkProvider
+#if PLATFORM_INCREMENTAL_CHUNK_GENERATION
+#define MC_HELL_INCREMENTAL_BASE , public IncrementalGenerator
+#else
+#define MC_HELL_INCREMENTAL_BASE
+#endif
+class ChunkProviderHell : public IChunkProvider MC_HELL_INCREMENTAL_BASE
 {
 public:
 	ChunkProviderHell(World *world, long_t l);
@@ -38,7 +45,31 @@ public:
 	std::vector<SpawnListEntry> *getPossibleCreatures(const EnumCreatureType &type, int_t x, int_t y, int_t z) override;
 	ChunkPosition *findClosestStructure(World *world, const jstring &name, int_t x, int_t y, int_t z) override;
 
+#if PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	// One Nether chunk takes ~60M instructions (~0.7 s on a DSi) in a single
+	// provideChunk(), 80% of it the soft-float terrain noise. These build the
+	// same chunk in ~100 pieces of well under 1M instructions each: the noise
+	// per (x,z) cell and generator, the interpolation per x slab, the surface
+	// replacement per row block, then caves, fortresses and the Chunk itself.
+	bool beginGenerationTask(int_t chunkX, int_t chunkZ) override;
+	bool advanceGenerationTask() override;
+	void cancelGenerationTask() override;
+	bool hasGenerationTask() const override { return task.active; }
+	int_t generationTaskX() const override { return task.x; }
+	int_t generationTaskZ() const override { return task.z; }
+	const char *generationTaskStageName() const override;
+	Chunk *takeGeneratedChunk() override;
+#endif
+
 private:
+	// Pieces of the stock generation, shared by the one-shot and sliced paths.
+	void shapeNoiseField(TerrainNoiseBuffer &ad, int_t i1, int_t l, int_t j1);
+	void interpolateHellTerrain(byte_t *abyte0, int_t slabBegin, int_t slabEnd, int_t layerBegin = 0, int_t layerEnd = 16);
+	void replaceHellNoise(int_t i, int_t j, int_t which, int_t half = -1);
+	void replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int_t rowBegin, int_t rowEnd);
+	Chunk *buildChunkFromBlocks(int_t i, int_t j, std::vector<byte_t> &blocks);
+	ulong_t chunkSeedBits(int_t i, int_t j) const;
+
 	TerrainNoiseBuffer &generateNoiseField(TerrainNoiseBuffer &ad, int_t i, int_t j, int_t k,
 	                                        int_t l, int_t i1, int_t j1); // func_4057_a
 
@@ -72,4 +103,23 @@ private:
 	TerrainNoiseBuffer field_4173_e;
 	TerrainNoiseBuffer field_4172_f;
 	TerrainNoiseBuffer field_4171_g;
+
+#if PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	enum HellStage { StageSeed, StageNoise2D, StageNoise3D, StageShape, StageInterp,
+	                 StageReplaceNoise, StageReplaceColumns, StageCaves, StageBridge,
+	                 StageFinish, StageDone };
+	struct HellTask
+	{
+		bool active = false;
+		int_t x = 0, z = 0;
+		HellStage stage = StageSeed;
+		int_t cursor = 0;
+		std::vector<byte_t> blocks;
+		Chunk *chunk = nullptr;
+		Random rng;     // hellRNG between replaceHellColumns() steps
+		HellTask() : rng(0LL) {}
+	};
+	HellTask task;
+	TerrainNoiseBuffer noiseSlice;
+#endif
 };
