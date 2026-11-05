@@ -58,6 +58,17 @@ int RenderSpider::setSpiderEyeBrightness(EntitySpider* entitySpider, int i, floa
 {
     if (i != 0 || entitySpider == nullptr)
         return -1;
+#if PLATFORM_DSI
+    // The eyes are a second full draw of the spider model (plus two texture
+    // binds); past 8 blocks they are a couple of pixels. Drawn near only.
+    if (renderManager != nullptr && renderManager->livingPlayer != nullptr)
+    {
+        const float dx = static_cast<float>(entitySpider->posX - renderManager->livingPlayer->posX);
+        const float dz = static_cast<float>(entitySpider->posZ - renderManager->livingPlayer->posZ);
+        if (dx * dx + dz * dz > 64.0f)
+            return -1;
+    }
+#endif
     // i == 0 is the normal first render pass, i.e. this fires every frame for
     // every visible spider -- cache the lookup instead of hashing the same
     // texture name every time.
