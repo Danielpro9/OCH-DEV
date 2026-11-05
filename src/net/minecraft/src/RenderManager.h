@@ -43,6 +43,13 @@ public:
     // pass -- are order-independent). std::type_index already has a
     // std::hash specialization, so this is a pure container-type swap.
     std::unordered_map<std::type_index, Render*> entityRenderMap;
+#if defined(DSI_NTR_BUILD)
+    // Renderers built on first use (see RenderManager.cpp registerRenderers()).
+    std::unordered_map<std::type_index, Render *(*)(RenderManager *)> lazyFactory;
+    bool lookupRenderer(std::type_index type, Render *&out);
+    Render *materialize(std::type_index type);
+#endif
+    Render *renderForBase(std::type_index type);
     FontRenderer* fontRenderer;
     static double renderPosX;
     static double renderPosY;

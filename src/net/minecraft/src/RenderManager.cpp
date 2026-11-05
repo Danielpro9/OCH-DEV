@@ -164,6 +164,86 @@ RenderManager::~RenderManager()
 }
 
 
+#if defined(DSI_NTR_BUILD)
+// Plain-DS build: ~60 renderers with their models are far more than the 1.4 MB
+// heap can hold up front (std::bad_alloc in startGame on a real DS, 2026-11-05).
+// Each one is built the first time an entity of its class is drawn.
+#define DSI_LAZY_RENDERER(T, EXPR) lazyFactory[std::type_index(typeid(T))] = [](RenderManager *m) -> Render * { (void)m; return (EXPR); }
+
+void RenderManager::registerRenderers() {
+    DSI_LAZY_RENDERER(EntitySpider, new RenderSpider());
+    DSI_LAZY_RENDERER(EntityCaveSpider, new RenderSpider());
+    DSI_LAZY_RENDERER(EntityPig, new RenderPig(new ModelPig(), new ModelPig(0.5f), 0.7f));
+    DSI_LAZY_RENDERER(EntitySheep, new RenderSheep(new ModelSheep2(), new ModelSheep1(), 0.7f));
+    DSI_LAZY_RENDERER(EntityCow, new RenderCow(new ModelCow(), 0.7f));
+    DSI_LAZY_RENDERER(EntityWolf, new RenderWolf(new ModelWolf(), 0.5f));
+    DSI_LAZY_RENDERER(EntityOcelot, new RenderOcelot(new ModelOcelot(), 0.4f));
+    DSI_LAZY_RENDERER(EntityChicken, new RenderChicken(new ModelChicken(), 0.3f));
+    DSI_LAZY_RENDERER(EntityCreeper, new RenderCreeper());
+    DSI_LAZY_RENDERER(EntitySkeleton, new RenderBiped(new ModelSkeleton(), 0.5f));
+    DSI_LAZY_RENDERER(EntityZombie, new RenderBiped(new ModelZombie(), 0.5f));
+    DSI_LAZY_RENDERER(EntityPigZombie, m->materialize(std::type_index(typeid(EntityZombie))));
+    DSI_LAZY_RENDERER(EntitySlime, new RenderSlime(new ModelSlime(16), new ModelSlime(0), 0.25f));
+    DSI_LAZY_RENDERER(EntityMagmaCube, new RenderMagmaCube());
+    DSI_LAZY_RENDERER(EntityBlaze, new RenderBlaze());
+    DSI_LAZY_RENDERER(EntitySilverfish, new RenderSilverfish());
+    DSI_LAZY_RENDERER(EntitySnowman, new RenderSnowMan());
+    DSI_LAZY_RENDERER(EntityVillager, new RenderVillager());
+    DSI_LAZY_RENDERER(EntityMooshroom, new RenderMooshroom(new ModelCow(), 0.7f));
+    DSI_LAZY_RENDERER(EntityEnderman, new RenderEnderman());
+    DSI_LAZY_RENDERER(EntityIronGolem, new RenderIronGolem());
+    DSI_LAZY_RENDERER(EntityXPOrb, new RenderXPOrb());
+    DSI_LAZY_RENDERER(EntityDragon, new RenderDragon());
+    DSI_LAZY_RENDERER(EntityPlayer, new RenderPlayer());
+    DSI_LAZY_RENDERER(EntityPlayerSP, m->materialize(std::type_index(typeid(EntityPlayer))));
+    DSI_LAZY_RENDERER(EntityClientPlayerMP, m->materialize(std::type_index(typeid(EntityPlayer))));
+    DSI_LAZY_RENDERER(EntityOtherPlayerMP, m->materialize(std::type_index(typeid(EntityPlayer))));
+    DSI_LAZY_RENDERER(EntityGiantZombie, new RenderGiantZombie(new ModelZombie(), 0.5f, 6.0f));
+    DSI_LAZY_RENDERER(EntityGhast, new RenderGhast());
+    DSI_LAZY_RENDERER(EntitySquid, new RenderSquid(new ModelSquid(), 0.7f));
+    DSI_LAZY_RENDERER(EntityLiving, new RenderLiving(new ModelBiped(), 0.5f));
+    DSI_LAZY_RENDERER(Entity, new RenderEntity());
+    DSI_LAZY_RENDERER(EntityPainting, new RenderPainting());
+    DSI_LAZY_RENDERER(EntityArrow, new RenderArrow());
+    DSI_LAZY_RENDERER(EntitySnowball, new RenderSnowball(Item::snowball->getIconFromDamage(0)));
+    DSI_LAZY_RENDERER(EntityEnderPearl, new RenderSnowball(Item::enderPearl->getIconFromDamage(0)));
+    DSI_LAZY_RENDERER(EntityEnderEye, new RenderSnowball(Item::eyeOfEnder->getIconFromDamage(0)));
+    DSI_LAZY_RENDERER(EntityEgg, new RenderSnowball(Item::egg->getIconFromDamage(0)));
+    DSI_LAZY_RENDERER(EntityPotion, new RenderSnowball(154));
+    DSI_LAZY_RENDERER(EntityExpBottle, new RenderSnowball(Item::expBottle->getIconFromDamage(0)));
+    DSI_LAZY_RENDERER(EntityFireball, new RenderFireball(2.0f));
+    DSI_LAZY_RENDERER(EntitySmallFireball, new RenderFireball(0.5f));
+    DSI_LAZY_RENDERER(EntityItem, new RenderItem());
+    DSI_LAZY_RENDERER(EntityTNTPrimed, new RenderTNTPrimed());
+    DSI_LAZY_RENDERER(EntityFallingSand, new RenderFallingSand());
+    DSI_LAZY_RENDERER(EntityMinecart, new RenderMinecart());
+    DSI_LAZY_RENDERER(EntityBoat, new RenderBoat());
+    DSI_LAZY_RENDERER(EntityFish, new RenderFish());
+    DSI_LAZY_RENDERER(EntityLightningBolt, new RenderLightningBolt());
+    DSI_LAZY_RENDERER(EntityEnderCrystal, new RenderEnderCrystal());
+}
+
+bool RenderManager::lookupRenderer(std::type_index type, Render *&out) {
+    auto it = entityRenderMap.find(type);
+    if (it != entityRenderMap.end()) {
+        out = it->second;
+        return true;
+    }
+    auto f = lazyFactory.find(type);
+    if (f == lazyFactory.end()) return false;
+    Render *r = f->second(this);
+    entityRenderMap[type] = r;
+    if (r != nullptr) r->setRenderManager(this);
+    out = r;
+    return true;
+}
+
+Render *RenderManager::materialize(std::type_index type) {
+    Render *r = nullptr;
+    lookupRenderer(type, r);
+    return r;
+}
+#else
 void RenderManager::registerRenderers() {
     entityRenderMap[std::type_index(typeid(EntitySpider))] = new RenderSpider();
     entityRenderMap[std::type_index(typeid(EntityCaveSpider))] = new RenderSpider();
@@ -222,6 +302,8 @@ void RenderManager::registerRenderers() {
         pair.second->setRenderManager(this);
     }
 }
+
+#endif
 
 namespace
 {
@@ -288,9 +370,21 @@ std::type_index parentEntityType(std::type_index type)
 }
 }
 
+Render *RenderManager::renderForBase(std::type_index type) {
+#if defined(DSI_NTR_BUILD)
+    return materialize(type);
+#else
+    return entityRenderMap[type];
+#endif
+}
+
 Render* RenderManager::getEntityClassRenderObject(std::type_index classType) {
+#if defined(DSI_NTR_BUILD)
+    { Render *found = nullptr; if (lookupRenderer(classType, found)) return found; }
+#else
     auto it = entityRenderMap.find(classType);
     if (it != entityRenderMap.end()) return it->second;
+#endif
     if (classType == std::type_index(typeid(Entity))) return nullptr;
 
     const std::type_index parent = parentEntityType(classType);
@@ -306,6 +400,15 @@ Render* RenderManager::getEntityRenderObject(Entity* entity) {
     if (entity->dsiRenderCache != nullptr) return static_cast<Render*>(entity->dsiRenderCache);
 #endif
     const std::type_index type(typeid(*entity));
+#if defined(DSI_NTR_BUILD)
+    {
+        Render *found = nullptr;
+        if (lookupRenderer(type, found)) {
+            entity->dsiRenderCache = found;
+            return found;
+        }
+    }
+#else
     auto exact = entityRenderMap.find(type);
     if (exact != entityRenderMap.end()) {
 #if PLATFORM_DSI
@@ -313,11 +416,12 @@ Render* RenderManager::getEntityRenderObject(Entity* entity) {
 #endif
         return exact->second;
     }
+#endif
 
     // Java recursively walks the superclass chain and caches the first renderer
     // found. Reproduce that behavior for subclasses not explicitly registered.
     Render *resolved = nullptr;
-#define RESOLVE_BASE(T) if (resolved == nullptr && dynamic_cast<T*>(entity) != nullptr) resolved = entityRenderMap[std::type_index(typeid(T))]
+#define RESOLVE_BASE(T) if (resolved == nullptr && dynamic_cast<T*>(entity) != nullptr) resolved = renderForBase(std::type_index(typeid(T)))
     RESOLVE_BASE(EntityCaveSpider);
     RESOLVE_BASE(EntitySpider);
     RESOLVE_BASE(EntityPig);
