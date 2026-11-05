@@ -9,6 +9,12 @@
 #include <nds.h>
 #if defined(DSI_NTR_BUILD)
 #include <filesystem.h>
+#include <nds/memory.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cstring>
+#include <string>
 #endif
 
 namespace
@@ -40,6 +46,108 @@ const char* const kSaveDir = "sd:/OptiCraft";
 #endif
 }
 
+#if defined(DSI_NTR_BUILD)
+namespace
+{
+// True when the file at `path` is this ROM with its NitroFS appended: same game
+// code/title as the header the loader left in RAM (when it left one), and the
+// "NitroFS!" marker right after its FAT.
+bool looksLikeOurRom(const std::string &path)
+{
+	const int fd = ::open(path.c_str(), O_RDONLY);
+	if (fd < 0)
+		return false;
+	unsigned char head[0x200];
+	bool ok = ::read(fd, head, sizeof(head)) == (ssize_t)sizeof(head);
+	if (ok)
+	{
+		const tNDSHeader *ram = __NDSHeader;
+		if (ram->gameCode[0] != 0 &&
+			(std::memcmp(head + 12, ram->gameCode, 4) != 0 || std::memcmp(head, ram->gameTitle, 12) != 0))
+			ok = false;
+	}
+	if (ok)
+	{
+		unsigned fatOff = head[0x48] | (head[0x49] << 8) | (head[0x4a] << 16) | ((unsigned)head[0x4b] << 24);
+		unsigned fatSize = head[0x4c] | (head[0x4d] << 8) | (head[0x4e] << 16) | ((unsigned)head[0x4f] << 24);
+		unsigned char magic[8];
+		ok = fatOff >= 0x8000 && fatSize > 0 && ::lseek(fd, fatOff + fatSize, SEEK_SET) >= 0 &&
+			::read(fd, magic, 8) == 8 && std::memcmp(magic, "NitroFS!", 8) == 0;
+	}
+	::close(fd);
+	return ok;
+}
+
+bool endsWithNds(const char *name)
+{
+	const std::size_t n = std::strlen(name);
+	if (n < 5)
+		return false;
+	const char *e = name + n - 4;
+	return e[0] == '.' && (e[1] | 32) == 'n' && (e[2] | 32) == 'd' && (e[3] | 32) == 's';
+}
+
+// Many flashcart kernels start a ROM without telling it where it came from
+// (no argv[0]). Look for our own file on the card: root and up to three levels
+// of folders, a few hundred directory entries at most.
+bool scanForOwnRom(const std::string &dir, int depth, int &budget, std::string &found)
+{
+	DIR *d = ::opendir(dir.c_str());
+	if (!d)
+		return false;
+	std::string subdirs[24];
+	int subCount = 0;
+	while (budget > 0)
+	{
+		const struct dirent *e = ::readdir(d);
+		if (!e)
+			break;
+		--budget;
+		if (e->d_name[0] == '.')
+			continue;
+		if (e->d_type == DT_DIR)
+		{
+			if (depth > 0 && subCount < 24)
+				subdirs[subCount++] = dir + (dir.back() == '/' ? "" : "/") + e->d_name;
+		}
+		else if (endsWithNds(e->d_name))
+		{
+			const std::string full = dir + (dir.back() == '/' ? "" : "/") + e->d_name;
+			if (looksLikeOurRom(full))
+			{
+				found = full;
+				::closedir(d);
+				return true;
+			}
+		}
+	}
+	::closedir(d);
+	for (int i = 0; i < subCount && budget > 0; ++i)
+		if (scanForOwnRom(subdirs[i], depth - 1, budget, found))
+			return true;
+	return false;
+}
+
+// Mounts the ROM's NitroFS from the card (needs FAT up). Never issues raw
+// cartridge commands: on a flashcart those can wait forever for a card that is
+// not there, which is a black screen.
+bool mountRomData()
+{
+	if (__system_argv->argvMagic == ARGV_MAGIC && __system_argv->argc >= 1 && __system_argv->argv[0])
+	{
+		const std::string path = __system_argv->argv[0];
+		if (looksLikeOurRom(path) && nitroFSInit(path.c_str()))
+			return true;
+	}
+	std::string found;
+	int budget = 400;
+	if (scanForOwnRom("fat:/", 3, budget, found) || scanForOwnRom("sd:/", 3, budget, found))
+		return nitroFSInit(found.c_str());
+	return false;
+}
+}
+#endif
+
 bool dsiEnsureStorage()
 {
 	if (g_storageTried)
@@ -49,17 +157,19 @@ bool dsiEnsureStorage()
 #if defined(DSI_NTR_BUILD)
 	if (isDSiMode())
 		kSaveDir = "sd:/OptiCraft";
-	// ROM-embedded data first: it answers through the cartridge/loader's own
-	// card-read path and needs no FAT. Failing is fine (a build without the
-	// packed data, or a loader that cannot serve it): the SD pack still works.
-	if (!g_nitroTried)
-	{
-		g_nitroTried = true;
-		g_nitroReady = nitroFSInit(nullptr);
-	}
 #endif
 	MC_LOG_INFO("dsi", "mounting sd card...\n");
 	g_storageReady = fatInitDefault();
+#if defined(DSI_NTR_BUILD)
+	// The game data inside the ROM is read through the card (the ROM file
+	// itself); no card, no ROM data -- see mountRomData() for why cartridge
+	// commands are not tried.
+	if (g_storageReady && !g_nitroTried)
+	{
+		g_nitroTried = true;
+		g_nitroReady = mountRomData();
+	}
+#endif
 	if (!g_storageReady)
 	{
 		MC_LOG_WARN("dsi", "*** fatInitDefault() FAILED -- no SD card ***\n");

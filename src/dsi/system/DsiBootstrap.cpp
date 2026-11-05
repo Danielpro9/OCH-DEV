@@ -17,12 +17,35 @@
 // DsiEarlyVideo.cpp), which rules out the kind of text screen
 // WiiBootstrap.cpp's showMissingAssetsScreen() draws. Revisit once that
 // packaging exists.
+#if defined(DSI_NTR_BUILD)
+// Plain-DS build, boot progress on the bottom screen. A black screen with
+// nothing else says only "somewhere before the game's own video" -- these lines
+// say where, and the next stage's text replaces a crash with a visible pc (the
+// crash handler prints on the same screen).
+static void bootNote(const char *text)
+{
+	static bool consoleUp = false;
+	if (!consoleUp)
+	{
+		videoSetModeSub(MODE_0_2D);
+		vramSetBankC(VRAM_C_SUB_BG);
+		consoleDemoInit();
+		consoleUp = true;
+	}
+	std::printf("%s\n", text);
+}
+#endif
+
 namespace DsiBootstrap
 {
 
 bool initialize()
 {
 	MC_LOG_INFO("dsi", "main() entered\n");
+#if defined(DSI_NTR_BUILD)
+	dsiInstallCrashHandler();
+	bootNote("OptiCraft DS - iniciando");
+#endif
 
 	// DSi-exclusive: doubles the ARM9 clock from the DS-compatible 67.03MHz
 	// to 134.06MHz (setCpuClock()'s own doc comment, nds/system.h) -- pure
@@ -50,6 +73,10 @@ bool initialize()
 	const bool storageOk = dsiEnsureStorage();
 	const bool nitroOk = dsiNitroMounted();
 	(void)nitroOk;
+#if defined(DSI_NTR_BUILD)
+	bootNote(storageOk ? "tarjeta: OK" : "tarjeta: NO");
+	bootNote(nitroOk ? "datos en la ROM: OK" : "datos en la ROM: NO");
+#endif
 #if defined(DSI_NTR_BUILD)
 	// Plain-DS build: the game data is inside the ROM; the card is optional
 	// (saves and log only). Say what was found whenever either is missing, so a
@@ -107,10 +134,12 @@ bool initialize()
 	// cause of a session that just stops with zero warning) gets its CPU
 	// state written to it instead of vanishing silently -- see
 	// DsiCrashHandler.cpp for the real-hardware log that motivated this.
-	if (storageOk)
-		dsiInstallCrashHandler();
+	dsiInstallCrashHandler();
 
 	MC_LOG_INFO("dsi", "starting display/render...\n");
+#if defined(DSI_NTR_BUILD)
+	bootNote("iniciando video...");
+#endif
 	lwjgl::Display::create();
 	return true;
 }

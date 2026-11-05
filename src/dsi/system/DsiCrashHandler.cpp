@@ -31,6 +31,7 @@
 #include <nds/cpu_asm.h>
 
 #include <cstdint>
+#include <cstdio>
 
 namespace
 {
@@ -55,6 +56,20 @@ void logCrashAndHalt()
 	else if (currentMode == CPSR_MODE_UNDEFINED)
 		description = "Undefined instruction";
 
+#if defined(DSI_NTR_BUILD)
+	// Plain-DS build: nobody can read a log that is not there, and a black
+	// screen says nothing. Put the fault on the screen first (a photo of it is
+	// enough to resolve pc against dist/dsi/OptiCraftDs.sym.gz), then try the log.
+	videoSetModeSub(MODE_0_2D);
+	vramSetBankC(VRAM_C_SUB_BG);
+	consoleDemoInit();
+	std::printf("CRASH: %s\npc=%08lx thumb=%d\n", description, (unsigned long)faultPc, thumbState ? 1 : 0);
+	std::printf("r0=%08lx r1=%08lx\nr2=%08lx r3=%08lx\n", (unsigned long)exceptionRegisters[0],
+		(unsigned long)exceptionRegisters[1], (unsigned long)exceptionRegisters[2], (unsigned long)exceptionRegisters[3]);
+	std::printf("r4=%08lx r5=%08lx\nr6=%08lx r7=%08lx\n", (unsigned long)exceptionRegisters[4],
+		(unsigned long)exceptionRegisters[5], (unsigned long)exceptionRegisters[6], (unsigned long)exceptionRegisters[7]);
+	std::printf("sp=%08lx lr=%08lx\n", (unsigned long)exceptionRegisters[13], (unsigned long)exceptionRegisters[14]);
+#endif
 	MC_LOG_ERROR("dsi", "*** CRASH: %s at pc=0x%08lx (thumb=%d) ***\n",
 		description, (unsigned long)faultPc, thumbState ? 1 : 0);
 	MC_LOG_ERROR("dsi", "  r0=%08lx r1=%08lx r2=%08lx r3=%08lx\n",
