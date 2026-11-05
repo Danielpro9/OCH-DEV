@@ -1,3 +1,4 @@
+#include "platform/PlatformConfig.h"
 #include "ClippingHelperImpl.h"
 
 #include "MathHelper.h"
@@ -24,10 +25,19 @@ ClippingHelper *ClippingHelperImpl::getInstance()
 void ClippingHelperImpl::normalize(float af[16][16], int i)
 {
 	float f = MathHelper::sqrt_float(af[i][0] * af[i][0] + af[i][1] * af[i][1] + af[i][2] * af[i][2]);
+#if PLATFORM_DSI
+	// One soft-float division per plane instead of four (every frame, 6 planes).
+	const float inv = 1.0f / f;
+	af[i][0] *= inv;
+	af[i][1] *= inv;
+	af[i][2] *= inv;
+	af[i][3] *= inv;
+#else
 	af[i][0] /= f;
 	af[i][1] /= f;
 	af[i][2] /= f;
 	af[i][3] /= f;
+#endif
 }
 
 void ClippingHelperImpl::init()

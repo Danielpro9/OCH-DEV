@@ -3873,7 +3873,13 @@ void RenderGlobal::playAuxSFX(EntityPlayer *entityplayer, int_t i, int_t j, int_
 	}
 
 	case 2004:
+#if PLATFORM_DSI
+		// Mob spawner burst: 40 particles per spawned mob otherwise (see
+		// EntityLiving::spawnExplosionParticle).
+		for (int_t n = 0; n < 5; ++n)
+#else
 		for (int_t n = 0; n < 20; ++n)
+#endif
 		{
 			double px = (double)j + 0.5 + ((double)worldObj->rand.nextFloat() - 0.5) * 2.0;
 			double py = (double)k + 0.5 + ((double)worldObj->rand.nextFloat() - 0.5) * 2.0;

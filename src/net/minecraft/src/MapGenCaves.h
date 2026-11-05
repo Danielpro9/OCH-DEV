@@ -98,6 +98,13 @@ private:
         std::vector<CaveSegmentRecord> segments;
         std::vector<CaveNodeRecord> nodes;
         std::vector<std::uint32_t> roots;
+        // Recording is resumable: a column with dozens of tunnels used to be
+        // walked in one go (single "Caves" steps of 40-48 ms). The column's
+        // root tunnels are planned first, then recorded one at a time within
+        // the step budget; replay starts once the record is complete.
+        bool complete = false;
+        std::vector<CaveJob> plannedRoots;
+        std::uint32_t nextRoot = 0;
     };
     struct CaveReplayJob
     {
@@ -113,6 +120,10 @@ private:
     std::vector<CaveReplayJob> replayJobs;
 
     int sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, long_t worldSeed);
+    // Records the column's tunnels until done or overBudget(); true when the
+    // record is complete (it always records at least one tunnel per call).
+    template <class OverBudget>
+    bool continueSourceRecord(CaveSourceRecord &record, const OverBudget &overBudget);
     std::uint32_t recordCaveNode(CaveSourceRecord &record, long_t seed,
                                  MapGenCaveReal x, MapGenCaveReal y, MapGenCaveReal z,
                                  float width, float yaw, float pitch, int_t startStep,

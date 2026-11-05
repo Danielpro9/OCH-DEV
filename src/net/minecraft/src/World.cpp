@@ -41,6 +41,7 @@
 #include <limits>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include "EntityLiving.h"
 #include <unordered_set>
 #include <vector>
@@ -3843,6 +3844,47 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
         }
     }
 
+#if PLATFORM_DSI
+    // Same tests on the IEEE bits (exponent all ones = NaN or infinity): the
+    // library isnan/isinf/isfinite on doubles are soft-float compares here, ~18
+    // helper calls per entity update (ARM-emulated mob tick profile).
+    {
+        const auto nonFinite = [](double v) {
+            std::uint64_t bits;
+            std::memcpy(&bits, &v, sizeof bits);
+            return (bits & 0x7FF0000000000000ull) == 0x7FF0000000000000ull;
+        };
+        const auto nonFiniteF = [](float v) {
+            std::uint32_t bits;
+            std::memcpy(&bits, &v, sizeof bits);
+            return (bits & 0x7F800000u) == 0x7F800000u;
+        };
+        if (nonFinite(entity->posX))
+            entity->posX = entity->lastTickPosX;
+        if (nonFinite(entity->posY))
+            entity->posY = entity->lastTickPosY;
+        if (nonFinite(entity->posZ))
+            entity->posZ = entity->lastTickPosZ;
+        if (nonFiniteF(entity->rotationPitch))
+            entity->rotationPitch = entity->prevRotationPitch;
+        if (nonFiniteF(entity->rotationYaw))
+            entity->rotationYaw = entity->prevRotationYaw;
+        if (nonFinite(entity->motionX) || nonFinite(entity->motionY) || nonFinite(entity->motionZ))
+        {
+            entity->motionX = 0.0;
+            entity->motionY = 0.0;
+            entity->motionZ = 0.0;
+        }
+        const AxisAlignedBB *box = entity->boundingBox;
+        if (nonFinite(box->minX) || nonFinite(box->maxX) || nonFinite(box->minY) ||
+            nonFinite(box->maxY) || nonFinite(box->minZ) || nonFinite(box->maxZ))
+            entity->setPosition(entity->posX, entity->posY, entity->posZ);
+    }
+    // floor(p / 16) == floor(p) >> 4 for every double: no soft multiply.
+    int k = JavaArithmetic::intShr(MathHelper::floor_double(entity->posX), 4);
+    int l = JavaArithmetic::intShr(MathHelper::floor_double(entity->posY), 4);
+    int i1 = JavaArithmetic::intShr(MathHelper::floor_double(entity->posZ), 4);
+#else
     if (std::isnan(entity->posX) || std::isinf(entity->posX))
     {
         entity->posX = entity->lastTickPosX;
@@ -3895,6 +3937,7 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
     int k = MathHelper::floor_double(entity->posX * 0.0625);
     int l = MathHelper::floor_double(entity->posY * 0.0625);
     int i1 = MathHelper::floor_double(entity->posZ * 0.0625);
+#endif
 #if PLATFORM_ENTITY_CHUNK_RETENTION
     if (flag && entity->getChunkRetentionRadius() >= 0)
     {

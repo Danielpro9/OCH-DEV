@@ -773,7 +773,14 @@ int_t EntityLiving::getExperiencePoints(EntityPlayer *player)
 
 void EntityLiving::spawnExplosionParticle()
 {
+#if PLATFORM_DSI
+	// Spawner puffs, death puffs: 20 particle entities created in one tick per
+	// mob (a mob spawner releasing four is 80, plus its 40 smoke/flame). Five
+	// read the same on a 256x192 screen.
+	for (int_t i = 0; i < 5; i++)
+#else
 	for (int_t i = 0; i < 20; i++)
+#endif
 	{
 		double d  = rand.nextGaussian() * 0.02;
 		double d1 = rand.nextGaussian() * 0.02;

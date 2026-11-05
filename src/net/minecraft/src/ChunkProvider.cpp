@@ -1066,15 +1066,20 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 		// session's other wall-clock budgets already treat as the smallest
 		// unit says definitively whether this is where the spike's time
 		// goes, and roughly how much of it, without guessing further.
+#if DSI_PERF_LOG
 		const long_t dsiStepStartNs = System::nanoTime();
+#endif
 		// Captured before advanceGenerationTask() runs: the task's stage field
 		// is advanced to the NEXT stage once the current one finishes, so this
 		// is "which stage just ran", not "which stage runs next".
 		const char *dsiStepStageName = generator->generationTaskStageName();
+		(void)dsiStepStageName;
 #endif
 		if (!generator->advanceGenerationTask())
 			break;
-#if PLATFORM_DSI
+#if PLATFORM_DSI && DSI_PERF_LOG
+		// Per-step stage timing (a 64-bit division and a table walk per step:
+		// ~8% of an emulated walk's generation) only when the lines are logged.
 		{
 			const long_t dsiStepUs = (System::nanoTime() - dsiStepStartNs) / 1000;
 			// Per-stage totals, one summary line every 48 steps: which stage a

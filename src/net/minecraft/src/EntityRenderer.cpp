@@ -2567,6 +2567,21 @@ void EntityRenderer::updateFogColor(float partialTicks)
 {
     World *world = mc->theWorld;
     EntityLiving *entityliving = mc->renderViewEntity;
+#if PLATFORM_DSI
+    // ~0.3 ms of soft-float sky/fog colour maths a frame (renderphase fogColor)
+    // for a colour that moves with the time of day: at 60 FPS it is worked out
+    // one frame in three and the same clear colour is reused in between.
+    {
+        static const World *s_fogWorld = nullptr;
+        static unsigned s_fogFrame = 0;
+        if (world == s_fogWorld && (++s_fogFrame % 3u) != 0u)
+        {
+            renderClearColor(fogColorRed, fogColorGreen, fogColorBlue, 0.0f);
+            return;
+        }
+        s_fogWorld = world;
+    }
+#endif
 
     // fogDistanceFactor is a function of renderDistance alone, which only
     // changes from a video-settings menu action -- caching it means the

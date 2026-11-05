@@ -197,6 +197,7 @@ void platformProfileMapStorage(long long) {}
 void platformProfileChunkEvict(long long) {}
 
 // BiomeDecorator::advanceDecoration()'s per-stage timing (see WorkProfiler.h).
+#if DSI_PERF_LOG
 namespace
 {
 struct DecorSlot
@@ -272,4 +273,5 @@ std::size_t platformDecorWorkTakeSummary(char *out, std::size_t capacity)
 	return length;
 }
 
+#endif // DSI_PERF_LOG
 #endif // DSI_PLATFORM

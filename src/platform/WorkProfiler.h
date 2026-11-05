@@ -43,7 +43,10 @@ void platformLogWorkProfileAndReset(int frame);
 #else
 inline void platformProfileLoadWork(std::uint32_t, PlatformLoadWork) {}
 inline void platformProfileEntityDraw(std::uint32_t, Entity *) {}
-#ifdef DSI_PLATFORM
+#ifndef DSI_PERF_LOG
+#define DSI_PERF_LOG 0
+#endif
+#if defined(DSI_PLATFORM) && DSI_PERF_LOG
 // DSi: accumulated per stage name (pointer identity, like the PS2 table above)
 // and read back by ChunkProvider's "generation stages" line, which turns the
 // single "Decorate" figure (45% of a chunk's generation in log 6ee69d93) into
@@ -54,6 +57,7 @@ void platformProfileDecorWork(std::uint32_t start, const char *stage);
 std::size_t platformDecorWorkTakeSummary(char *out, std::size_t capacity);
 #else
 inline void platformProfileDecorWork(std::uint32_t, const char *) {}
+inline std::size_t platformDecorWorkTakeSummary(char *, std::size_t) { return 0; }
 #endif
 inline void platformProfilePopulationBlockWrite() {}
 inline void platformLogWorkProfileAndReset(int) {}

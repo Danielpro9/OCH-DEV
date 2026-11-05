@@ -35,11 +35,43 @@
 #include "EntitySheep.h"
 #include "EntityZombie.h"
 #include "EntityOcelot.h"
+#include "EntitySlime.h"
+#include "BlockGrass.h"
+#include "Block.h"
 #include "WorldChunkManager.h"
 #include "WorldHeight.h"
 
 // Construct-on-first-use: avoids static init order fiasco when EntityList registers
 // factories before this TU's statics are initialized.
+
+#if PLATFORM_DSI
+// True only when the mob's own getCanSpawnHere() is certain to say no at
+// (x, y, z) -- the spot it would be placed at (x + 0.5, y, z + 0.5), whose
+// floored coordinates are these. Never true for a spot it could accept.
+//  - EntityAnimal (pig, cow, sheep, chicken, wolf, mooshroom): grass below and
+//    full block light > 8 are both required.
+//  - EntityMob (zombie, skeleton, creeper, spider, enderman): block light must
+//    be <= rand.nextInt(8), i.e. <= 7, unless thundering (which lowers it).
+static bool dsiSpotCertainlyRejects(const EnumCreatureType &type, const std::type_index &cls,
+                                    World *world, int_t x, int_t y, int_t z)
+{
+    if (&type == &EnumCreatureType::creature)
+    {
+        if (cls == std::type_index(typeid(EntityOcelot)))
+            return false;
+        return world->getBlockId(x, y - 1, z) != Block::grass->blockID ||
+               world->getFullBlockLightValue(x, y, z) <= 8;
+    }
+    if (&type == &EnumCreatureType::monster)
+    {
+        if (cls == std::type_index(typeid(EntitySlime)) || world->isThundering())
+            return false;
+        return world->getBlockLightValue(x, y, z) > 7;
+    }
+    return false;
+}
+#endif
+
 static std::map<std::type_index, std::function<EntityLiving*(World*)>>& getEntityFactory()
 {
     static std::map<std::type_index, std::function<EntityLiving*(World*)>> instance;
@@ -448,6 +480,18 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                                 break;
                         }
 
+#if PLATFORM_DSI
+                        // A mob used to be built (AI task lists, data watcher,
+                        // pathfinder) and thrown away at every candidate spot
+                        // where it could not stand -- in daylight that is every
+                        // monster spot, dozens of constructions a pass (mobSpawn
+                        // spikes of 13-14 ms in log a3f443ce). The conditions
+                        // that are certain to fail are tested on the block first;
+                        // anything that can still pass goes through the full
+                        // getCanSpawnHere() exactly as before.
+                        if (dsiSpotCertainlyRejects(creatureType, spawnEntry->entityClass, world, x, y, z))
+                            continue;
+#endif
                         const auto factory = getEntityFactory().find(spawnEntry->entityClass);
                         if (factory == getEntityFactory().end())
                             return totalSpawned;

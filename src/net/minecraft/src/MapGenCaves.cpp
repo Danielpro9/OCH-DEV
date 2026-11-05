@@ -672,13 +672,29 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
     rand.setSeed(sourceSeed(sourceX, sourceZ, worldSeed));
     generateChunk(world, sourceX, sourceZ, sourceX, sourceZ, nullptr);
     planOnly = false;
-    for (const CaveJob &job : pendingJobs)
+    record.plannedRoots.swap(pendingJobs);
+    pendingJobs.clear();
+    record.nextRoot = 0;
+    record.complete = false;
+    return victim;
+}
+
+template <class OverBudget>
+bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudget &overBudget)
+{
+    if (record.complete)
+        return true;
+    while (record.nextRoot < record.plannedRoots.size())
     {
+        const CaveJob &job = record.plannedRoots[record.nextRoot++];
         record.roots.push_back(recordCaveNode(record, job.seed, job.x, job.y, job.z, job.width,
                                               job.yaw, job.pitch, job.startStep, job.endStep,
                                               job.verticalScale));
+        if (record.nextRoot < record.plannedRoots.size() && overBudget())
+            return false;
     }
-    pendingJobs.clear();
+    std::vector<CaveJob>().swap(record.plannedRoots);
+    record.nextRoot = 0;
 
     // Subtree bounds, children (stored after their parent) first. Integer:
     // x lies in [blockX, blockX + 1) and 2 * radius in [twiceRadius,
@@ -721,7 +737,8 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
     record.segments.shrink_to_fit();
     record.nodes.shrink_to_fit();
     record.roots.shrink_to_fit();
-    return victim;
+    record.complete = true;
+    return true;
 }
 
 // generateCaveNode()'s target-dependent half, over a recorded segment: the
@@ -826,9 +843,12 @@ bool MapGenCaves::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, b
         for (CaveSourceRecord &record : sourceRecords)
         {
             record.valid = false;
+            record.complete = false;
             record.segments.clear();
             record.nodes.clear();
             record.roots.clear();
+            record.plannedRoots.clear();
+            record.nextRoot = 0;
         }
         recordsSeedValid = true;
         recordsSeed = worldSeed;
@@ -875,6 +895,8 @@ bool MapGenCaves::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, b
                 const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursor / axis);
                 const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursor % axis);
                 const int source = sourceRecordFor(world, sourceX, sourceZ, worldSeed);
+                if (!continueSourceRecord(sourceRecords[source], overBudget))
+                    break; // this column again (it resumes) on the next call
                 for (std::uint32_t root : sourceRecords[source].roots)
                     replayJobs.push_back(CaveReplayJob{static_cast<std::uint16_t>(source), root});
                 cursor = JavaArithmetic::intAdd(cursor, 1);

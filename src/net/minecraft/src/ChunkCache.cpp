@@ -512,6 +512,24 @@ BiomeGenBase *ChunkCache::getBiomeGenForCoords(int_t i, int_t k)
 			if (chunk != nullptr && !chunk->isEmptyChunk())
 				return chunk->func_48490_a(i & 15, k & 15, worldObj->getWorldChunkManager());
 		}
+		// A column in a chunk that is not loaded (the edge of the loaded area:
+		// the mesher's slab reaches one block past the section) used to go to
+		// the world chunk manager, whose biome cache builds a whole 16x16 block
+		// of biome layers (~220k instructions) for a tint one block wide. The
+		// nearest column of the cache's centre chunk answers instead.
+		const int_t centreX = chunkArrayWidth / 2;
+		const int_t centreZ = chunkArrayDepth / 2;
+		Chunk *centre = chunkArray[cellIndex(centreX, centreZ)];
+		if (centre != nullptr && !centre->isEmptyChunk())
+		{
+			const int_t baseX = JavaArithmetic::intShl(JavaArithmetic::intAdd(chunkX, centreX), 4);
+			const int_t baseZ = JavaArithmetic::intShl(JavaArithmetic::intAdd(chunkZ, centreZ), 4);
+			int_t cx = JavaArithmetic::intSub(i, baseX);
+			int_t cz = JavaArithmetic::intSub(k, baseZ);
+			cx = cx < 0 ? 0 : (cx > 15 ? 15 : cx);
+			cz = cz < 0 ? 0 : (cz > 15 ? 15 : cz);
+			return centre->func_48490_a(cx, cz, worldObj->getWorldChunkManager());
+		}
 	}
 #endif
 	return worldObj != nullptr ? worldObj->getBiomeGenForCoords(i, k) : nullptr;
