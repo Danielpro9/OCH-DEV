@@ -49,9 +49,9 @@ const char* const kSaveDir = "sd:/OptiCraft";
 #if defined(DSI_NTR_BUILD)
 namespace
 {
-// True when the file at `path` is this ROM with its NitroFS appended: same game
-// code/title as the header the loader left in RAM (when it left one), and the
-// "NitroFS!" marker right after its FAT.
+// True when the file at `path` is a ROM whose NitroFS holds our "assets.pak":
+// "NitroFS!" right after its FAT and the name in its FNT. The header the loader
+// left in RAM is NOT compared: some card menus leave their own there.
 bool looksLikeOurRom(const std::string &path)
 {
 	const int fd = ::open(path.c_str(), O_RDONLY);
@@ -61,18 +61,26 @@ bool looksLikeOurRom(const std::string &path)
 	bool ok = ::read(fd, head, sizeof(head)) == (ssize_t)sizeof(head);
 	if (ok)
 	{
-		const tNDSHeader *ram = __NDSHeader;
-		if (ram->gameCode[0] != 0 &&
-			(std::memcmp(head + 12, ram->gameCode, 4) != 0 || std::memcmp(head, ram->gameTitle, 12) != 0))
-			ok = false;
-	}
-	if (ok)
-	{
-		unsigned fatOff = head[0x48] | (head[0x49] << 8) | (head[0x4a] << 16) | ((unsigned)head[0x4b] << 24);
-		unsigned fatSize = head[0x4c] | (head[0x4d] << 8) | (head[0x4e] << 16) | ((unsigned)head[0x4f] << 24);
+		auto u32 = [&](int o) {
+			return (unsigned)head[o] | ((unsigned)head[o + 1] << 8) | ((unsigned)head[o + 2] << 16) |
+				((unsigned)head[o + 3] << 24);
+		};
+		const unsigned fntOff = u32(0x40), fntSize = u32(0x44), fatOff = u32(0x48), fatSize = u32(0x4c);
 		unsigned char magic[8];
-		ok = fatOff >= 0x8000 && fatSize > 0 && ::lseek(fd, fatOff + fatSize, SEEK_SET) >= 0 &&
-			::read(fd, magic, 8) == 8 && std::memcmp(magic, "NitroFS!", 8) == 0;
+		ok = fatOff >= 0x8000 && fatSize > 0 && fntOff >= 0x8000 && fntSize > 0 && fntSize <= 256 &&
+			::lseek(fd, fatOff + fatSize, SEEK_SET) >= 0 && ::read(fd, magic, 8) == 8 &&
+			std::memcmp(magic, "NitroFS!", 8) == 0;
+		if (ok)
+		{
+			unsigned char fnt[256];
+			ok = ::lseek(fd, fntOff, SEEK_SET) >= 0 && ::read(fd, fnt, fntSize) == (ssize_t)fntSize;
+			if (ok)
+			{
+				ok = false;
+				for (unsigned i = 0; i + 10 <= fntSize && !ok; ++i)
+					ok = std::memcmp(fnt + i, "assets.pak", 10) == 0;
+			}
+		}
 	}
 	::close(fd);
 	return ok;
