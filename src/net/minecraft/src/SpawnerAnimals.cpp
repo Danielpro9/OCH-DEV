@@ -198,7 +198,7 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
         ++g_dsiSpawnStats.peacefulPasses;
     if (g_dsiSpawnStats.naturalPasses >= 60)
     {
-        MC_LOG_INFO("dsi", "spawnstats natural: passes=%d peaceful=%d spawned=%d | worldgen: chunks=%d groups=%d spawned=%d noSpot=%d joinFail=%d | live: animals=%d monsters=%d water=%d\n",
+        MC_LOG_INFO("dsi.perf", "spawnstats natural: passes=%d peaceful=%d spawned=%d | worldgen: chunks=%d groups=%d spawned=%d noSpot=%d joinFail=%d | live: animals=%d monsters=%d water=%d\n",
             (int)g_dsiSpawnStats.naturalPasses, (int)g_dsiSpawnStats.peacefulPasses, (int)g_dsiSpawnStats.naturalSpawned,
             (int)g_dsiSpawnStats.wgCalls, (int)g_dsiSpawnStats.wgGroups, (int)g_dsiSpawnStats.wgSpawned,
             (int)g_dsiSpawnStats.wgNoSpot, (int)g_dsiSpawnStats.wgJoinFail,

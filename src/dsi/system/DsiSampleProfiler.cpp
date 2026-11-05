@@ -98,7 +98,7 @@ void report(const std::uint32_t *srcKeys, const std::uint16_t *srcCounts, unsign
 				best = i;
 		if (best == size || counts[best] < 2)
 			break;
-		MC_LOG_INFO("dsi", "%s %08lx %u\n", tag, (unsigned long)((keys[best] - 1u) << shift), (unsigned)counts[best]);
+		MC_LOG_INFO("dsi.perf", "%s %08lx %u\n", tag, (unsigned long)((keys[best] - 1u) << shift), (unsigned)counts[best]);
 		keys[best] = 0;
 	}
 }
@@ -162,6 +162,7 @@ extern "C" void dsiSampleIrq(const std::uint32_t *interruptedLr)
 			}
 		}
 	}
+#if DSI_PERF_LOG
 	++g_samples;
 	if (!insert(g_pc.key, g_pc.count, kPcBuckets, (pc >> kBucketShift) + 1u))
 		++g_dropped;
@@ -171,6 +172,7 @@ extern "C" void dsiSampleIrq(const std::uint32_t *interruptedLr)
 		const std::uint32_t caller = *interruptedLr & ~1u;
 		insert(g_callerKey, g_callerCount, kCallerBuckets, (caller >> 5) + 1u);
 	}
+#endif
 }
 
 void dsiHangReportIfAny()
@@ -218,6 +220,11 @@ void dsiSampleProfilerTick()
 		return;
 	}
 
+#if !DSI_PERF_LOG
+	// Only the hang watchdog runs; the 4096-bucket snapshot and the sort below
+	// were a ~10 ms stall every report for lines nobody reads.
+	return;
+#endif
 	// Snapshot and reset with the timer IRQ masked, so no sample lands halfway.
 	static Table pcCopy;
 	static std::uint32_t callerKey[kCallerBuckets];
@@ -235,7 +242,7 @@ void dsiSampleProfilerTick()
 	g_helperSamples = 0;
 	irqEnable(IRQ_TIMER(kTimer));
 
-	MC_LOG_INFO("dsi", "sampleprof2 samples=%lu dropped=%lu helpers=%lu\n", (unsigned long)samples,
+	MC_LOG_INFO("dsi.perf", "sampleprof2 samples=%lu dropped=%lu helpers=%lu\n", (unsigned long)samples,
 		(unsigned long)dropped, (unsigned long)helperSamples);
 	report(pcCopy.key, pcCopy.count, kPcBuckets, kPcLines, kBucketShift, "sp");
 	report(callerKey, callerCount, kCallerBuckets, kCallerLines, 5, "sc");

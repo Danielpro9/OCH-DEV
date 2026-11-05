@@ -1070,7 +1070,7 @@ int_t RenderEngine::getTexture(const std::string &s)
 	// deep call chain -- see ConnectedTextures::peekTerrainTextureId().
 	{
 		volatile unsigned char dsiSpProbe = 0;
-		MC_LOG_INFO("dsi", "texture id %d = '%s' sp=0x%08lx\n", (int)texture, s.c_str(),
+		MC_LOG_INFO("dsi.perf", "texture id %d = '%s' sp=0x%08lx\n", (int)texture, s.c_str(),
 			static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(&dsiSpProbe)));
 	}
 
@@ -1088,7 +1088,7 @@ int_t RenderEngine::getTexture(const std::string &s)
 			g_dsiColdTextureLoadBurst = 1;
 		g_dsiLastColdTextureLoadUs = nowUs;
 		if (g_dsiColdTextureLoadBurst >= 2)
-			MC_LOG_INFO("dsi", "texture cold-load burst=%d (last='%s') t=%lluus\n",
+			MC_LOG_INFO("dsi.perf", "texture cold-load burst=%d (last='%s') t=%lluus\n",
 				g_dsiColdTextureLoadBurst, s.c_str(), (unsigned long long)nowUs);
 	}
 #endif

@@ -1,5 +1,4 @@
 #include "BlockBed.h"
-#include "platform/Log.h"
 #include "Material.h"
 #include "World.h"
 #include "Explosion.h"
@@ -22,9 +21,6 @@ BlockBed::BlockBed(int_t i) : Block(i, 134, Material::cloth)
 bool BlockBed::blockActivated(World *world, int_t i, int_t j, int_t k, EntityPlayer *entityplayer)
 {
     if (world->multiplayerWorld) return true;
-#ifdef DSI_PLATFORM
-    MC_LOG_WARN("dsi", "bed activated at %d,%d,%d\n", i, j, k);
-#endif
     int_t l = world->getBlockMetadata(i, j, k);
     if (!isBlockFootOfBed(l))
     {

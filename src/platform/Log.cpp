@@ -350,6 +350,13 @@ void McLog::resetPlatformLog()
 void McLog::write(Level level, const char* category, const char* fmt, ...)
 {
 #if MC_LOG_LEVEL > 0
+#if defined(DSI_PLATFORM) && !DSI_PERF_LOG
+    // Periodic performance lines are off unless DSI_PERF_LOG: every SD write
+    // they caused was a 0.1-0.8 s stall on real hardware (log a3f443ce).
+    if (level == Level::Info && category != nullptr && category[0] == 'd' &&
+        std::strcmp(category, "dsi.perf") == 0)
+        return;
+#endif
     char message[768];
     va_list ap;
     va_start(ap, fmt);

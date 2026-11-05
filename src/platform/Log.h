@@ -11,6 +11,13 @@
 // failure mode is a hang rather than a process exit: there, an unflushed tail
 // is the difference between a log that names the last thing that ran and a log
 // that stops 8KB early. Desktop keeps the buffered path.
+// DSi: periodic "dsi.perf" lines (frame/tick/render phase tables, GPU, DMA,
+// sample profile, memory trend, chunk save/generation timings). Off by default:
+// writing them is itself the biggest source of hitches on a slow SD card.
+#ifndef DSI_PERF_LOG
+#    define DSI_PERF_LOG 0
+#endif
+
 #ifndef MC_LOG_SYNC_WRITES
 #  if PLATFORM_PS2 || PLATFORM_WII || PLATFORM_DSI
 #    define MC_LOG_SYNC_WRITES 1

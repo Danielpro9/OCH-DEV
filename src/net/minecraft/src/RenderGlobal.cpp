@@ -1229,6 +1229,10 @@ int_t RenderGlobal::sortAndRender(EntityLiving *entityliving, int_t i, double d)
 	// renderChunksTall * renderChunksDeep) and a full software modulo by it
 	// (never a power of two) 10 times a call for no reason beyond "+1".
 	const int_t totalRenderersForCheck = renderChunksWide * renderChunksTall * renderChunksDeep;
+	// A renderer grid that could not be allocated (out of memory on the plain DS:
+	// data abort here, photo of 2026-11-05) draws nothing instead of crashing.
+	if (worldRenderers == nullptr || totalRenderersForCheck <= 0)
+		return 0;
 	for (int_t j = 0; j < 10; j++)
 	{
 		++worldRenderersCheckIndex;
@@ -1236,7 +1240,7 @@ int_t RenderGlobal::sortAndRender(EntityLiving *entityliving, int_t i, double d)
 			worldRenderersCheckIndex = 0;
 		WorldRenderer *worldrenderer = worldRenderers[worldRenderersCheckIndex];
 
-		if (worldrenderer->needsUpdate)
+		if (worldrenderer != nullptr && worldrenderer->needsUpdate)
 			enqueueRendererUpdate(worldrenderer);
 	}
 
@@ -2938,7 +2942,7 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 					{
 						++s_urgentLogged;
 						const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-						MC_LOG_INFO("dsi", "urgent mesh published %lldus after the edit (lane %lldus, %d steps)\n",
+						MC_LOG_INFO("dsi.perf", "urgent mesh published %lldus after the edit (lane %lldus, %d steps)\n",
 							(long long)(nowUs > candidate->urgentMarkUs ? nowUs - candidate->urgentMarkUs : 0),
 							(long long)urgentSpentUs, (int)urgentSteps);
 					}

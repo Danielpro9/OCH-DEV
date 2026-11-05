@@ -1122,12 +1122,12 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 						if (len < static_cast<int>(sizeof(text)) - 100)
 							len += static_cast<int>(dsiTakeChunkBuildBreakdown(text + len, sizeof(text) - static_cast<std::size_t>(len)));
 					}
-					MC_LOG_INFO("dsi", "generation stages (192 steps):%s\n", text);
+					MC_LOG_INFO("dsi.perf", "generation stages (192 steps):%s\n", text);
 					totalSteps = 0;
 				}
 			}
 			if (dsiStepUs >= 20000)
-				MC_LOG_INFO("dsi", "generation step (%s) at %d,%d took %lldus\n",
+				MC_LOG_INFO("dsi.perf", "generation step (%s) at %d,%d took %lldus\n",
 					dsiStepStageName, (int)taskX, (int)taskZ, (long long)dsiStepUs);
 		}
 #endif
@@ -1568,7 +1568,7 @@ void ChunkProvider::drainPendingSaves(int_t budget)
 	chunk->isModified = false;
 	chunk->clearRuntimeSaveRequired();
 	saveExtraChunkData(chunk);
-	MC_LOG_INFO("dsi", "deferred chunk save took %lldus over %d slice(s) (queue depth now %u)\n",
+	MC_LOG_INFO("dsi.perf", "deferred chunk save took %lldus over %d slice(s) (queue depth now %u)\n",
 		(long long)((System::nanoTime() - s_sliceStartNs) / 1000), (int)s_sliceCalls,
 		(unsigned)pendingSaveQueue.size());
 	chunk->onChunkUnload();

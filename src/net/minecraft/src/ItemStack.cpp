@@ -1,5 +1,4 @@
 #include "ItemStack.h"
-#include "platform/Log.h"
 #include "Item.h"
 #include "Block.h"
 #include "EntityPlayer.h"
@@ -97,16 +96,7 @@ int ItemStack::getIconIndex() {
 bool ItemStack::useItem(EntityPlayer* entityplayer, World* world, int i, int j, int k, int l) {
     Item* item = getItem();
     if (!item) return false;
-#ifdef DSI_PLATFORM
-    // Breadcrumb that reaches the SD card at once (warnings commit): a crash
-    // while placing something (log 6e135d7e: a bed) otherwise leaves the
-    // last unflushed log lines, and the cause, lost.
-    MC_LOG_WARN("dsi", "useItem id=%d at %d,%d,%d face=%d\n", itemID, i, j, k, l);
-#endif
     bool flag = item->onItemUse(this, entityplayer, world, i, j, k, l);
-#ifdef DSI_PLATFORM
-    MC_LOG_WARN("dsi", "useItem done ok=%d\n", flag ? 1 : 0);
-#endif
     if (flag && itemID >= 0) {
         entityplayer->addStat(StatList::useItemStatArray[itemID], 1);
     }

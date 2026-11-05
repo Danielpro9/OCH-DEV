@@ -2169,7 +2169,7 @@ void Minecraft::runTick()
                         (int)dsiSinTableBad, dsiGetStackLowWater(),
                         static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())));
 
-                MC_LOG_INFO("dsi", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u stackLow=0x%08lx(%s)\n",
+                MC_LOG_INFO("dsi.perf", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u stackLow=0x%08lx(%s)\n",
                     (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
                     s_dsiInUseKb,
                     (unsigned)(dsiTotalTextureVramBytes() / 1024u),
@@ -2210,7 +2210,7 @@ void Minecraft::runTick()
                     text[0] = '\0';
                     for (unsigned i = 0; i < kinds && len < 150; ++i)
                         len += std::snprintf(text + len, sizeof(text) - static_cast<std::size_t>(len), " %s=%u", mix[i].name, mix[i].count);
-                    MC_LOG_INFO("dsi", "entmix:%s other=%u\n", text, other);
+                    MC_LOG_INFO("dsi.perf", "entmix:%s other=%u\n", text, other);
                 }
                 if (s_dsiMemtrendCount % 10 == 1)
                 {
@@ -2218,7 +2218,7 @@ void Minecraft::runTick()
                     // that shows inUse climbing says which of them climbs too.
                     char diag[288];
                     theWorld->formatMemDiag(diag, sizeof(diag));
-                    MC_LOG_INFO("dsi", "memdiag %s\n", diag);
+                    MC_LOG_INFO("dsi.perf", "memdiag %s\n", diag);
                     dsiHeapProfileReport();
                     dsiSampleProfilerTick();
                 }

@@ -59,14 +59,20 @@ void frameEnd(long long frameNs, long long tickNs, long long renderNs,
 	// debug.log write cost 0.35-0.7s on this SD card (185 commits in one
 	// session, 11% of the play time), and the perf lines were most of the log's
 	// bytes -- the profiler was stalling what it measured.
+#if DSI_PERF_LOG
 	if (g_dsi.frames < 100)
 		return;
+#else
+	// Only this line stays in a normal build: once every ~10 s.
+	if (g_dsi.frames < 600)
+		return;
+#endif
 
 	// Tenths of a millisecond, to match the renderphase/tickphase lines.
 	const long frameT = (long)(g_dsi.frameNs / g_dsi.frames / 100000LL);
 	const long tickT = (long)(g_dsi.tickNs / g_dsi.frames / 100000LL);
 	const long renderT = (long)(g_dsi.renderNs / g_dsi.frames / 100000LL);
-	MC_LOG_INFO("dsi.perf", "frames=%d frame=%ld.%ld/%ldms tick=%ld.%ld/%ldms render=%ld.%ld/%ldms\n",
+	MC_LOG_INFO("dsi", "frames=%d frame=%ld.%ld/%ldms tick=%ld.%ld/%ldms render=%ld.%ld/%ldms\n",
 	            g_dsi.frames,
 	            frameT / 10, frameT % 10, (long)(g_dsi.maxFrameNs / 1000000LL),
 	            tickT / 10, tickT % 10, (long)(g_dsi.maxTickNs / 1000000LL),

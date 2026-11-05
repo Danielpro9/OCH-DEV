@@ -1015,7 +1015,7 @@ void RegionFile::flushAppendLocked()
     const bool ok = static_cast<bool>(dataFile);
     const long_t us = (System::nanoTime() - startNs) / 1000;
     if (us >= 20000 || !ok)
-        MC_LOG_INFO("dsi", "region append flush: %d sectors from %d took %lldus%s\n", (int)appendSectors,
+        MC_LOG_INFO("dsi.perf", "region append flush: %d sectors from %d took %lldus%s\n", (int)appendSectors,
             (int)appendStartSector, (long long)us, ok ? "" : " (FAILED)");
     // Released, not cleared: up to 24 sectors (~128 KB of capacity) would
     // otherwise stay allocated for as long as the region is open, in every

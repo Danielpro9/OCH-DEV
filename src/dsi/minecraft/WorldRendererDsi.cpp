@@ -369,7 +369,7 @@ void WorldRenderer::updateRenderer()
 	{
 		const std::uint64_t otherUs = profile.totalUs > profile.greedyUs + profile.blocksUs
 			? profile.totalUs - profile.greedyUs - profile.blocksUs : 0;
-		MC_LOG_INFO("dsi", "section builds (32): %lluus per section -- greedy=%llu blocks=%llu repack=%llu publish=%llu capture=%llu other=%llu (setup=%llu prep=%llu) us, %u steps\n",
+		MC_LOG_INFO("dsi.perf", "section builds (32): %lluus per section -- greedy=%llu blocks=%llu repack=%llu publish=%llu capture=%llu other=%llu (setup=%llu prep=%llu) us, %u steps\n",
 			(unsigned long long)(profile.totalUs / 32u), (unsigned long long)(profile.greedyUs / 32u),
 			(unsigned long long)(profile.blocksUs / 32u), (unsigned long long)(profile.repackUs / 32u),
 			(unsigned long long)(profile.publishUs / 32u), (unsigned long long)(profile.captureUs / 32u),
@@ -378,7 +378,7 @@ void WorldRenderer::updateRenderer()
 			(unsigned long long)(profile.setupUs / 32u),
 			(unsigned long long)(profile.prepUs / 32u),
 			(unsigned)profile.steps);
-		MC_LOG_INFO("dsi", "section blocks by type (32): cube=%u/%lluus cross=%u/%lluus torch=%u/%lluus fluid=%u/%lluus crops=%u/%lluus other=%u/%lluus (count/us per section)\n",
+		MC_LOG_INFO("dsi.perf", "section blocks by type (32): cube=%u/%lluus cross=%u/%lluus torch=%u/%lluus fluid=%u/%lluus crops=%u/%lluus other=%u/%lluus (count/us per section)\n",
 			(unsigned)(profile.typeCount[0] / 32u), (unsigned long long)(profile.typeUs[0] / 32u),
 			(unsigned)(profile.typeCount[1] / 32u), (unsigned long long)(profile.typeUs[1] / 32u),
 			(unsigned)(profile.typeCount[2] / 32u), (unsigned long long)(profile.typeUs[2] / 32u),

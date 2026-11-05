@@ -63,7 +63,9 @@ void heartbeat()
 		dsiHangReportIfAny();
 	if (frame % 60 != 0)
 		return;
-	MC_LOG_INFO("dsi", "heartbeat frame=%u heap=%u/%uKB\n",
+	// One line a second used to be written here; the hang watchdog
+	// (DsiSampleProfiler.cpp) replaced it and the writes were SD stalls.
+	MC_LOG_INFO("dsi.perf", "heartbeat frame=%u heap=%u/%uKB\n",
 		frame, (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u));
 }
 }

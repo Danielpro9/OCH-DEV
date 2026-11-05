@@ -367,7 +367,7 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
         // next real-hardware log says whether it needs slicing as well.
         const long_t serializeUs = (System::nanoTime() - serializeStartNs) / 1000;
         if (serializeUs >= 20000)
-            MC_LOG_INFO("dsi", "anvil save serialize at %d,%d took %lldus (%u bytes)\n",
+            MC_LOG_INFO("dsi.perf", "anvil save serialize at %d,%d took %lldus (%u bytes)\n",
                 (int)chunk->xPosition, (int)chunk->zPosition, (long long)serializeUs,
                 (unsigned)slicedSave.rawNbt.size());
 
