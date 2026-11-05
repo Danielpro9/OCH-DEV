@@ -7,6 +7,11 @@
 #include "net/minecraft/src/RenderEngine.h"
 #include "net/minecraft/src/legacy/LegacyUiPolicy.h"
 #include "dsi/DsiEarlyInit.h"
+#if defined(DSI_NTR_BUILD)
+#include <nds.h>
+#include <cstdio>
+extern const char *g_dsiBootStage;
+#endif
 
 namespace ClientPlatformPolicy
 {
@@ -268,6 +273,22 @@ int panoramaSampleGrid()
 void reportCrash(const std::string& description)
 {
 	MC_LOG_ERROR("crash", "%s\n", description.c_str());
+#if defined(DSI_NTR_BUILD)
+	// Plain-DS build: say what failed on the screen and stay there. Without
+	// this the game falls through to its shutdown path, which then crashes on a
+	// half-built state and buries the real reason (photo of 2026-11-05).
+	videoSetModeSub(MODE_0_2D);
+	vramSetBankC(VRAM_C_SUB_BG);
+	consoleDemoInit();
+	std::printf("OptiCraft DS: error\n\n");
+	const char *text = description.c_str();
+	for (std::size_t i = 0; text[i] != '\0' && i < 360; ++i)
+		std::putchar(text[i]);
+	std::printf("\n\netapa: %s\n", g_dsiBootStage);
+	std::printf("heap: %u/%u KB\n", (unsigned)(dsiGetHeapInUse() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u));
+	for (;;)
+		swiWaitForVBlank();
+#endif
 }
 }
 

@@ -229,7 +229,14 @@ namespace
 
 // Client boot breadcrumbs use one neutral category. Platform log sinks decide
 // whether to mirror them to a persistent boot log.
+#if defined(DSI_NTR_BUILD)
+// Plain-DS build: the last boot stage reached is kept for the on-screen crash
+// report (ClientPlatformPolicy_DSI.cpp), since the log may not be readable.
+const char *g_dsiBootStage = "";
+#define PLATFORM_BOOT_LOG(fmt, ...) do { g_dsiBootStage = (fmt); MC_LOG_INFO("client.boot", fmt, ##__VA_ARGS__); } while (0)
+#else
 #define PLATFORM_BOOT_LOG(...) MC_LOG_INFO("client.boot", __VA_ARGS__)
+#endif
 #define PLATFORM_BOOT_PREFIX "[CLIENT]"
 #include "net/minecraft/src/WorldProvider.h"
 #include "net/minecraft/src/WorldRenderer.h"
