@@ -3247,6 +3247,19 @@ std::vector<NextTickListEntry *> World::getPendingBlockUpdates(Chunk *chunk, boo
     // order: each NextTickListEntry is a self-contained {blockId,x,y,z,time}
     // record, so which order they're written to NBT in has no effect on
     // reload.
+    if (!remove)
+    {
+        // Nothing is erased: walk the set itself (same order as a snapshot of
+        // it) instead of copying every scheduled tick in the world per save.
+        for (NextTickListEntry *entry : scheduledTickSet)
+        {
+            if (entry == nullptr || entry->xCoord < minX || entry->xCoord >= maxX ||
+                entry->zCoord < minZ || entry->zCoord >= maxZ)
+                continue;
+            result.push_back(entry);
+        }
+        return result;
+    }
     const std::vector<NextTickListEntry *> pendingSnapshot(scheduledTickSet.begin(), scheduledTickSet.end());
     for (NextTickListEntry *entry : pendingSnapshot)
     {

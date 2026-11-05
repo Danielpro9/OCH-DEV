@@ -264,33 +264,34 @@ void writeChar(std::ostream &os, int_t c)
     putByte(os, static_cast<std::uint8_t>(value));
 }
 
+// Big-endian multi-byte values go out as one write() each: one ostream sentry
+// and one streambuf call instead of one put() (sentry + overflow) per byte.
+// Same bytes, same error state (badbit on a short write).
 void writeShort(std::ostream &os, int_t s)
 {
     const std::uint16_t value = static_cast<std::uint16_t>(s);
-    putByte(os, static_cast<std::uint8_t>(value >> 8));
-    putByte(os, static_cast<std::uint8_t>(value));
+    const char buf[2] = {static_cast<char>(value >> 8), static_cast<char>(value)};
+    os.write(buf, 2);
 }
 
 void writeInt(std::ostream &os, int_t i)
 {
     const std::uint32_t value = static_cast<std::uint32_t>(i);
-    putByte(os, static_cast<std::uint8_t>(value >> 24));
-    putByte(os, static_cast<std::uint8_t>(value >> 16));
-    putByte(os, static_cast<std::uint8_t>(value >> 8));
-    putByte(os, static_cast<std::uint8_t>(value));
+    const char buf[4] = {static_cast<char>(value >> 24), static_cast<char>(value >> 16),
+                         static_cast<char>(value >> 8), static_cast<char>(value)};
+    os.write(buf, 4);
 }
 
 void writeLong(std::ostream &os, long_t l)
 {
     const std::uint64_t value = static_cast<std::uint64_t>(l);
-    putByte(os, static_cast<std::uint8_t>(value >> 56));
-    putByte(os, static_cast<std::uint8_t>(value >> 48));
-    putByte(os, static_cast<std::uint8_t>(value >> 40));
-    putByte(os, static_cast<std::uint8_t>(value >> 32));
-    putByte(os, static_cast<std::uint8_t>(value >> 24));
-    putByte(os, static_cast<std::uint8_t>(value >> 16));
-    putByte(os, static_cast<std::uint8_t>(value >> 8));
-    putByte(os, static_cast<std::uint8_t>(value));
+    const std::uint32_t hi = static_cast<std::uint32_t>(value >> 32);
+    const std::uint32_t lo = static_cast<std::uint32_t>(value);
+    const char buf[8] = {static_cast<char>(hi >> 24), static_cast<char>(hi >> 16),
+                         static_cast<char>(hi >> 8), static_cast<char>(hi),
+                         static_cast<char>(lo >> 24), static_cast<char>(lo >> 16),
+                         static_cast<char>(lo >> 8), static_cast<char>(lo)};
+    os.write(buf, 8);
 }
 
 void writeFloat(std::ostream &os, float f)
@@ -313,6 +314,26 @@ void writeDouble(std::ostream &os, double d)
 
 void writeUTF(std::ostream &os, const jstring &str)
 {
+    // Plain ASCII without NUL (every NBT key, most values) is its own
+    // modified UTF-8: written straight from the string, no UTF-16 round trip
+    // and no temporary vectors.
+    {
+        const std::string &raw = static_cast<const std::string &>(str);
+        const std::size_t n = raw.size();
+        bool ascii = n <= 65535u;
+        for (std::size_t k = 0; ascii && k < n; ++k)
+        {
+            const unsigned char c = static_cast<unsigned char>(raw[k]);
+            ascii = c != 0 && c < 0x80u;
+        }
+        if (ascii)
+        {
+            writeShort(os, static_cast<int_t>(n));
+            if (n != 0)
+                os.write(raw.data(), static_cast<std::streamsize>(n));
+            return;
+        }
+    }
     const std::vector<std::uint8_t> bytes = encodeModifiedUtf8(static_cast<const std::string &>(str));
     if (bytes.size() > 65535u)
         throw std::runtime_error("Modified UTF-8 string exceeds 65535 bytes");

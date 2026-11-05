@@ -117,6 +117,220 @@ private:
 };
 }
 
+#if PLATFORM_DSI
+namespace
+{
+// Direct chunk NBT writer for the sliced save. writeChunkToLevel() builds a
+// whole NBTTagCompound tree first: a hash-mapped compound per section, a copy
+// of every 4 KB / 2 KB array into its tag, a malloc per tag and per key, and a
+// UTF-16 hash of every key -- most of the ~22 ms one chunk save cost on
+// hardware before its deflate even starts. This writes the same tags with the
+// same values straight into the output buffer (tag order inside a compound
+// differs, which NBT readers do not care about). Entities, tile entities and
+// their own NBT still go through the normal tree, one small compound each.
+struct DirectNbt
+{
+    std::vector<byte_t> &out;
+
+    void u8(unsigned v) { out.push_back((byte_t)v); }
+    void u16(unsigned v)
+    {
+        const byte_t b[2] = {(byte_t)(v >> 8), (byte_t)v};
+        out.insert(out.end(), b, b + 2);
+    }
+    void u32(std::uint32_t v)
+    {
+        const byte_t b[4] = {(byte_t)(v >> 24), (byte_t)(v >> 16), (byte_t)(v >> 8), (byte_t)v};
+        out.insert(out.end(), b, b + 4);
+    }
+    // Named tag header. Names here are ASCII literals: their modified UTF-8
+    // is the bytes themselves.
+    void head(unsigned type, const char *name)
+    {
+        const std::size_t n = std::strlen(name);
+        u8(type);
+        u16((unsigned)n);
+        out.insert(out.end(), reinterpret_cast<const byte_t *>(name), reinterpret_cast<const byte_t *>(name) + n);
+    }
+    void tagInt(const char *name, int_t v) { head(3, name); u32((std::uint32_t)v); }
+    void tagByte(const char *name, int v) { head(1, name); u8((unsigned)v & 0xffu); }
+    void tagLong(const char *name, long_t v)
+    {
+        head(4, name);
+        const std::uint64_t u = (std::uint64_t)v;
+        u32((std::uint32_t)(u >> 32));
+        u32((std::uint32_t)u);
+    }
+    void tagBytes(const char *name, const std::vector<byte_t> &v)
+    {
+        head(7, name);
+        u32((std::uint32_t)v.size());
+        out.insert(out.end(), v.begin(), v.end());
+    }
+    void end() { u8(0); }
+};
+
+void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out)
+{
+    // Constructed first: VectorOutputBuffer clears the vector it is given.
+    // It has no put area of its own (every write lands in `out` at once), so
+    // its writes and DirectNbt's interleave in order.
+    VectorOutputStream stream(out);
+    DirectNbt w{out};
+    w.head(10, "");      // root compound, unnamed
+    w.head(10, "Level");
+    w.tagInt("xPos", chunk->xPosition);
+    w.tagInt("zPos", chunk->zPosition);
+    w.tagLong("LastUpdate", world->getWorldTime());
+    w.head(11, "HeightMap");
+    w.u32(256);
+    {
+        byte_t buf[256 * 4];
+        for (int i = 0; i < 256; ++i)
+        {
+            const std::uint32_t v = (std::uint32_t)chunk->heightMap[i];
+            buf[i * 4] = (byte_t)(v >> 24);
+            buf[i * 4 + 1] = (byte_t)(v >> 16);
+            buf[i * 4 + 2] = (byte_t)(v >> 8);
+            buf[i * 4 + 3] = (byte_t)v;
+        }
+        out.insert(out.end(), buf, buf + sizeof(buf));
+    }
+    w.tagByte("TerrainPopulated", chunk->isTerrainPopulated ? 1 : 0);
+
+    ExtendedBlockStorage **storage = chunk->getBlockStorageArray();
+    int sectionCount = 0;
+    for (int_t i = 0; i < Chunk::SECTION_COUNT; ++i)
+        if (storage[i] != nullptr && storage[i]->func_48700_f() != 0)
+            ++sectionCount;
+    w.head(9, "Sections");
+    w.u8(sectionCount > 0 ? 10 : 1);
+    w.u32((std::uint32_t)sectionCount);
+    for (int_t i = 0; i < Chunk::SECTION_COUNT; ++i)
+    {
+        ExtendedBlockStorage *section = storage[i];
+        if (section == nullptr || section->func_48700_f() == 0)
+            continue;
+        w.tagByte("Y", (byte_t)(section->getYLocation() >> 4));
+        w.tagBytes("Blocks", section->func_48692_g());
+        if (const NibbleArray *add = section->getBlockMSBArray())
+            w.tagBytes("Add", add->data);
+        w.tagBytes("Data", section->func_48697_j().data);
+        w.tagBytes("SkyLight", section->getSkylightArray().data);
+        w.tagBytes("BlockLight", section->getBlocklightArray().data);
+        w.end();
+    }
+    w.tagBytes("Biomes", chunk->getBiomeArray());
+
+    // Entities: the same checks as writeChunkToLevel(), each one's own NBT
+    // from the normal tree.
+    {
+        chunk->hasEntities = false;
+        std::vector<std::unique_ptr<NBTTagCompound>> tags;
+        for (int_t sectionIndex = 0; sectionIndex < Chunk::SECTION_COUNT; ++sectionIndex)
+        {
+            for (Entity *entity : chunk->entities[sectionIndex])
+            {
+                if (entity == nullptr)
+                    continue;
+                if (!world->isLoadedEntityPointer(entity))
+                {
+                    MC_LOG_ERROR("chunk",
+                        "Skipping stale entity pointer while saving chunk %d,%d section=%d ptr=%p\n",
+                        chunk->xPosition, chunk->zPosition, sectionIndex, (void *)entity);
+                    continue;
+                }
+                if (!entity->addedToChunk || entity->chunkCoordX != chunk->xPosition ||
+                    entity->chunkCoordZ != chunk->zPosition || entity->chunkCoordY != sectionIndex)
+                {
+                    MC_LOG_WARN("chunk",
+                        "Skipping misindexed entity id=%d saveChunk=%d,%d/%d entityChunk=%d,%d/%d added=%d\n",
+                        entity->entityId, chunk->xPosition, chunk->zPosition, sectionIndex,
+                        entity->chunkCoordX, entity->chunkCoordZ, entity->chunkCoordY,
+                        entity->addedToChunk ? 1 : 0);
+                    continue;
+                }
+                chunk->hasEntities = true;
+                std::unique_ptr<NBTTagCompound> tag(new NBTTagCompound());
+                if (entity->addEntityID(tag.get()))
+                    tags.push_back(std::move(tag));
+            }
+        }
+        w.head(9, "Entities");
+        w.u8(tags.empty() ? 1 : 10);
+        w.u32((std::uint32_t)tags.size());
+        for (const auto &tag : tags)
+            tag->writeTagContents(stream);
+    }
+    {
+        std::vector<std::unique_ptr<NBTTagCompound>> tags;
+        for (const ChunkPosition &position : chunk->chunkTileEntityOrder.valuesInIterationOrder())
+        {
+            auto it = chunk->chunkTileEntityMap.find(position);
+            if (it == chunk->chunkTileEntityMap.end() || it->second == nullptr)
+                continue;
+            TileEntity *tileEntity = it->second;
+            if (!world->isLoadedTileEntityPointer(tileEntity))
+            {
+                MC_LOG_ERROR("chunk",
+                    "Skipping stale tile entity pointer while saving chunk %d,%d ptr=%p\n",
+                    chunk->xPosition, chunk->zPosition, (void *)tileEntity);
+                continue;
+            }
+            if (JavaArithmetic::intShr(tileEntity->xCoord, 4) != chunk->xPosition ||
+                JavaArithmetic::intShr(tileEntity->zCoord, 4) != chunk->zPosition ||
+                tileEntity->yCoord < 0 || tileEntity->yCoord >= WorldHeight::HEIGHT)
+            {
+                MC_LOG_WARN("chunk",
+                    "Skipping misindexed tile entity saveChunk=%d,%d tile=%d,%d,%d ptr=%p\n",
+                    chunk->xPosition, chunk->zPosition, tileEntity->xCoord, tileEntity->yCoord,
+                    tileEntity->zCoord, (void *)tileEntity);
+                continue;
+            }
+            std::unique_ptr<NBTTagCompound> tag(new NBTTagCompound());
+            tileEntity->writeToNBT(tag.get());
+            tags.push_back(std::move(tag));
+        }
+        w.head(9, "TileEntities");
+        w.u8(tags.empty() ? 1 : 10);
+        w.u32((std::uint32_t)tags.size());
+        for (const auto &tag : tags)
+            tag->writeTagContents(stream);
+    }
+    {
+        const std::vector<NextTickListEntry *> pending = world->getPendingBlockUpdates(chunk, false);
+        int count = 0;
+        for (NextTickListEntry *entry : pending)
+            if (entry != nullptr)
+                ++count;
+        if (!pending.empty())
+        {
+            // Same as the tree: an all-null list is still written, empty.
+            const long_t now = world->getWorldTime();
+            w.head(9, "TileTicks");
+            w.u8(count > 0 ? 10 : 1);
+            w.u32((std::uint32_t)count);
+            for (NextTickListEntry *entry : pending)
+            {
+                if (entry == nullptr)
+                    continue;
+                w.tagInt("i", entry->blockID);
+                w.tagInt("x", entry->xCoord);
+                w.tagInt("y", entry->yCoord);
+                w.tagInt("z", entry->zCoord);
+                w.tagInt("t", JavaArithmetic::longToInt(JavaArithmetic::longSub(entry->scheduledTime, now)));
+                w.end();
+            }
+        }
+    }
+    w.end(); // Level
+    w.end(); // root
+    if (!stream.good())
+        throw std::runtime_error("Failed to serialize Anvil chunk");
+}
+}
+#endif
+
 AnvilChunkLoader::AnvilChunkLoader(const std::string &worldDir, bool readOnlyValue)
     : worldDir(worldDir), storageDisabled(isStorageDisabledPath(worldDir)), readOnly(readOnlyValue)
 {
@@ -351,17 +565,13 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
         world->checkSessionLock();
 
         const long_t serializeStartNs = System::nanoTime();
-        std::unique_ptr<NBTTagCompound> root(new NBTTagCompound());
-        NBTTagCompound *level = new NBTTagCompound();
-        root->setTag("Level", level);
-        writeChunkToLevel(chunk, world, level);
-
-        slicedSave.rawNbt.clear();
-        VectorOutputStream stream(slicedSave.rawNbt);
-        CompressedStreamTools::writeCompound(root.get(), stream);
-        if (!stream.good() || slicedSave.rawNbt.empty())
+        // A chunk is ~50 KB of NBT: one allocation up front instead of the
+        // vector doubling (and copying everything so far) as it grows. (The
+        // writer's stream clears it.)
+        slicedSave.rawNbt.reserve(64 * 1024);
+        writeChunkNbtDirect(chunk, world, slicedSave.rawNbt);
+        if (slicedSave.rawNbt.empty())
             return false;
-        root.reset();
         // Only this part still runs in one piece (it builds the whole NBT
         // tree). Logged when it would be a visible hitch on its own, so the
         // next real-hardware log says whether it needs slicing as well.

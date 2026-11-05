@@ -3,6 +3,7 @@
 #include <istream>
 #include <ostream>
 #include <stdexcept>
+#include <cstdint>
 
 #include "java/IOUtil.h"
 
@@ -17,8 +18,26 @@ NBTTagIntArray::NBTTagIntArray(const std::vector<int_t> &values) : intArray(valu
 void NBTTagIntArray::writeTagContents(std::ostream &dataoutput)
 {
     IOUtil::writeInt(dataoutput, (int_t)intArray.size());
+    // Big-endian in blocks of 64 values, one write() per block (a height map
+    // is 256 values: 4 writes instead of 1024 single-byte puts).
+    char buf[64 * 4];
+    std::size_t used = 0;
     for (int_t value : intArray)
-        IOUtil::writeInt(dataoutput, value);
+    {
+        const std::uint32_t v = static_cast<std::uint32_t>(value);
+        buf[used] = static_cast<char>(v >> 24);
+        buf[used + 1] = static_cast<char>(v >> 16);
+        buf[used + 2] = static_cast<char>(v >> 8);
+        buf[used + 3] = static_cast<char>(v);
+        used += 4;
+        if (used == sizeof(buf))
+        {
+            dataoutput.write(buf, (std::streamsize)used);
+            used = 0;
+        }
+    }
+    if (used != 0)
+        dataoutput.write(buf, (std::streamsize)used);
 }
 
 void NBTTagIntArray::readTagContents(std::istream &datainput)

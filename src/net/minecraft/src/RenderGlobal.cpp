@@ -14,6 +14,8 @@
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
+#include <typeinfo>
+#include <cstdint>
 #if PLATFORM_PS2
 #include <cstdio>
 #include "ps2/render/Ps2Vu0MeshFinalize.h"
@@ -705,6 +707,8 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 	// (log 7fecfe53); a crowd of 25-56 took the frame to 60-186 ms.
 	static float s_dsiEntityRadius = PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS;
 	int_t dsiMobsDrawn = 0;
+	static std::vector<Entity *> dsiDrawList;
+	dsiDrawList.clear();
 #endif
 	for (int_t j = 0; j < (int_t)list.size(); j++)
 	{
@@ -792,6 +796,13 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
 			platformProfileEntityRendered();
 #endif
+#if PLATFORM_DSI
+			// Drawn after the loop, grouped by class (below).
+			dsiDrawList.push_back(entity1);
+			if (entity1->dsiThrottleableMob())
+				++dsiMobsDrawn;
+			continue;
+#endif
 #if PLATFORM_PROFILE_RENDER_PHASES
 			const std::uint32_t cycEntDraw = platformProfileRenderPhaseBegin();
 #endif
@@ -822,6 +833,39 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 
 #if PLATFORM_DSI && PLATFORM_PROFILE_RENDER_PHASES
 	platformProfileRenderPhaseEnd(cycEntLoop, PlatformRenderPhase::EntityLoop);
+#endif
+#if PLATFORM_DSI
+	// Draw the entities that passed every test above grouped by class: the
+	// same model, renderer code and texture back to back instead of a
+	// cow/skeleton/pig/... mix. ARM-emulated cache model, 12 mixed mobs: -12%
+	// cycles a mob draw (instruction-cache misses -61%, data misses -15%).
+	// Which entities are drawn is decided above in the old order; only the
+	// order they are drawn in changes (insertion sort, stable, a few dozen
+	// at most).
+	for (std::size_t a = 1; a < dsiDrawList.size(); ++a)
+	{
+		Entity *e = dsiDrawList[a];
+		const std::type_info *key = &typeid(*e);
+		std::size_t b = a;
+		while (b > 0 && reinterpret_cast<std::uintptr_t>(&typeid(*dsiDrawList[b - 1])) > reinterpret_cast<std::uintptr_t>(key))
+		{
+			dsiDrawList[b] = dsiDrawList[b - 1];
+			--b;
+		}
+		dsiDrawList[b] = e;
+	}
+	for (Entity *entity1 : dsiDrawList)
+	{
+#if PLATFORM_PROFILE_RENDER_PHASES
+		const std::uint32_t cycEntDraw = platformProfileRenderPhaseBegin();
+#endif
+		RenderManager::instance->renderEntity(entity1, f);
+#if PLATFORM_PROFILE_RENDER_PHASES
+		platformProfileRenderPhaseEnd(cycEntDraw, PlatformRenderPhase::EntityDraw);
+		platformProfileEntityDraw(cycEntDraw, entity1);
+#endif
+	}
+	dsiDrawList.clear();
 #endif
 #if PLATFORM_DSI
 	if (dsiMobsDrawn > DSI_MOB_DRAWN_MAX)
