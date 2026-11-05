@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GuiScreen.h"
+#include <string>
 #include "platform/PlatformConfig.h"
 
 // net.minecraft.src.GuiIngameMenu
@@ -27,6 +28,8 @@ private:
 	void moveLegacySelection(int_t direction);
 	void activateLegacySelection();
 	void closeLegacyPause();
+	bool dsiLanButtonShown() const;
+	std::string dsiLanButtonLabel() const;
 
 	int_t updateCounter2;
 	int_t updateCounter;

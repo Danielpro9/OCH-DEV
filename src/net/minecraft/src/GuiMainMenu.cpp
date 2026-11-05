@@ -52,6 +52,9 @@
 #include <ctime>
 #include <cmath>
 #include <cstdint>
+#if PLATFORM_DSI
+#include "dsi/net/GuiDsiLan.h"
+#endif
 
 namespace
 {
@@ -383,7 +386,7 @@ void GuiMainMenu::initGui()
         selectedControlIndex = -1;
         hoveredControlIndex = -1;
         syncLegacySelection();
-#if !PLATFORM_PS2
+#if !PLATFORM_PS2 && !PLATFORM_DSI
         if (mc->session == nullptr && multiplayerButton != nullptr)
             multiplayerButton->enabled = false;
 #endif
@@ -463,7 +466,12 @@ void GuiMainMenu::actionPerformed(GuiButton *button)
         else
             mc->displayGuiScreen(new GuiSelectWorld(this));
     }
+#if PLATFORM_DSI
+    // Direct DS-to-DS wireless: the chip is only activated by this screen.
+    if (button->id == 2) mc->displayGuiScreen(new GuiDsiLanJoin(this));
+#else
     if (button->id == 2) mc->displayGuiScreen(new GuiMultiplayer(this));
+#endif
     if (button->id == 3) mc->displayGuiScreen(new GuiTexturePacks(this));
     if (button->id == 4) mc->shutdown();
 }

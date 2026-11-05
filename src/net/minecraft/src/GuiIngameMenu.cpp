@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "GuiIngameMenu.h"
 #include "GuiButton.h"
 #include "GuiOptions.h"
@@ -26,6 +27,10 @@
 #include "pc/lwjgl/Keyboard.h"
 #include "platform/Input.h"
 #include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include "dsi/net/DsiLocalLink.h"
+#include "dsi/net/GuiDsiLan.h"
+#endif
 
 GuiIngameMenu::GuiIngameMenu()
 	: updateCounter2(0)
@@ -46,6 +51,29 @@ bool GuiIngameMenu::usesSpecializedMenuNavigation() const
 	return mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->legacyUI;
 }
 
+#if PLATFORM_DSI
+// "Open to LAN" is offered in single-player worlds only (the world is the one
+// that gets shared); once the room is open it shows how many players joined.
+bool GuiIngameMenu::dsiLanButtonShown() const
+{
+	return mc != nullptr && !mc->isMultiplayerWorld();
+}
+
+std::string GuiIngameMenu::dsiLanButtonLabel() const
+{
+	if (DsiLocalLink::active() && DsiLocalLink::isHost())
+	{
+		char label[40];
+		std::snprintf(label, sizeof(label), "LAN room (%d players)", 1 + DsiLocalLink::peerCount());
+		return label;
+	}
+	return "Open to LAN";
+}
+#else
+bool GuiIngameMenu::dsiLanButtonShown() const { return false; }
+std::string GuiIngameMenu::dsiLanButtonLabel() const { return std::string(); }
+#endif
+
 void GuiIngameMenu::initGui()
 {
 	updateCounter2 = 0;
@@ -54,7 +82,7 @@ void GuiIngameMenu::initGui()
 	const bool legacyPause = mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->legacyUI;
 	if (legacyPause)
 	{
-		const LegacyMainMenuLayout layout = legacyMainMenuLayout(width, height, legacyPauseButtonCount());
+		const LegacyMainMenuLayout layout = legacyMainMenuLayout(width, height, legacyPauseButtonCount() + (dsiLanButtonShown() ? 1 : 0));
 		const int_t stride = layout.buttonHeight + layout.buttonSpacing;
 		const float_t alpha = legacyPauseButtonOpacity();
 		int_t row = 0;
@@ -70,6 +98,8 @@ void GuiIngameMenu::initGui()
 		addLegacyButton(0, "Help & Options");
 		addLegacyButton(5, "Achievements");
 		addLegacyButton(6, "Statistics");
+		if (dsiLanButtonShown())
+			addLegacyButton(7, dsiLanButtonLabel());
 		addLegacyButton(1, mc->isMultiplayerWorld() ? "Disconnect" : "Save & Quit");
 		hoveredControlIndex = -1;
 		syncLegacySelection();
@@ -84,6 +114,8 @@ void GuiIngameMenu::initGui()
 	controlList.push_back(new GuiButton(0, width / 2 - 100, height / 4 + 96 + off, StatCollector::translateToLocal("menu.options")));
 	controlList.push_back(new GuiButton(5, width / 2 - 100, height / 4 + 48 + off, 98, 20, StatCollector::translateToLocal("gui.achievements")));
 	controlList.push_back(new GuiButton(6, width / 2 + 2,   height / 4 + 48 + off, 98, 20, StatCollector::translateToLocal("gui.stats")));
+	if (dsiLanButtonShown())
+		controlList.push_back(new GuiButton(7, width / 2 - 100, height / 4 + 72 + off, dsiLanButtonLabel()));
 }
 
 void GuiIngameMenu::onGuiClosed()
@@ -218,6 +250,12 @@ void GuiIngameMenu::actionPerformed(GuiButton *button)
 	{
 		mc->displayGuiScreen(new GuiStats(this, mc->statFileWriter));
 	}
+#if PLATFORM_DSI
+	if (button->id == 7)
+	{
+		mc->displayGuiScreen(new GuiDsiLanHost(this));
+	}
+#endif
 }
 
 void GuiIngameMenu::closeLegacyPause()
@@ -327,7 +365,7 @@ void GuiIngameMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 		// Java's very dark 0xC0/0xD0 default overlay.
 		drawGradientRect(0, 0, width, height, legacyPauseOverlayTopColor(), legacyPauseOverlayBottomColor());
 
-		const LegacyMainMenuLayout layout = legacyMainMenuLayout(width, height, legacyPauseButtonCount());
+		const LegacyMainMenuLayout layout = legacyMainMenuLayout(width, height, legacyPauseButtonCount() + (dsiLanButtonShown() ? 1 : 0));
 		if (!legacyDrawTitleTexture(mc, layout, width, zLevel, nullptr))
 			drawCenteredString(fontRenderer, "HERITAGE EDITION", width / 2, layout.titleY + 8, 0xffffff);
 

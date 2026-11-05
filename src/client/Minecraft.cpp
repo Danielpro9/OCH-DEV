@@ -14,6 +14,7 @@
 #include "client/ClientProfiler.h"
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/net/DsiLocalLink.h"
 #include "dsi/system/DsiHeapProfile.h"
 #include "dsi/system/DsiSampleProfiler.h"
 #include "net/minecraft/src/RegionFileCache.h"
@@ -1780,6 +1781,10 @@ void Minecraft::runTick()
 {
 #if PLATFORM_DSI
     dsiRepairDtcmTables("tick");
+    // Direct DS-to-DS link (Open to LAN): a cheap state-machine poll that does
+    // nothing at all while the Wi-Fi chip is off (the normal case).
+    if (DsiLocalLink::active())
+        DsiLocalLink::tick();
 #endif
     if (rightClickDelayTimer > 0)
         --rightClickDelayTimer;

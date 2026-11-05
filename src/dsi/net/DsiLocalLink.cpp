@@ -1,0 +1,431 @@
+#include "DsiLocalLink.h"
+
+#include "dsi/arm7/DsiArm7WifiGate.h"
+#include "platform/Log.h"
+
+#include <cstring>
+
+#include <dswifi9.h>
+#include <nds.h>
+
+namespace
+{
+
+// Identifies this game's hosts among everything else that beacons nearby.
+// Official DS games use 0x0040yyyy; this is just another value of that form.
+constexpr std::uint32_t kGameId = 0x0040C0DEu;
+constexpr const char *kSsid = "OptiCraft";
+constexpr int kChannel = 6;
+
+constexpr std::uint8_t kMagic = 0xC7;
+constexpr std::uint8_t kTypeChat = 1;
+constexpr int kFrameMax = DsiLocalLink::kMaxMessage + 2;
+
+// Sizes handed to Wifi_MultiplayerHostMode()/ClientMode() for the CMD/REPLY
+// transfers. They are unused for now (everything rides on plain data frames,
+// whose size is unrestricted) but the calls require a value.
+constexpr std::size_t kHostPacketSize = 8;
+constexpr std::size_t kClientPacketSize = 8;
+
+DsiLocalLink::State s_state = DsiLocalLink::Off;
+bool s_isHost = false;
+int s_frames = 0;       // frames spent in the current state
+int s_scanFrames = 0;
+bool s_radioUp = false; // Wifi_InitDefault() succeeded and Wifi_Deinit() has not run
+const char *s_failure = "";
+
+DsiLocalLink::HostEntry s_hosts[DsiLocalLink::kMaxHosts];
+Wifi_AccessPoint s_hostAp[DsiLocalLink::kMaxHosts];
+int s_hostCount = 0;
+
+// Receive ring buffer, filled from the packet handlers (interrupt context).
+constexpr int kRingSlots = 8;
+struct RxSlot
+{
+    std::uint8_t len;
+    std::uint8_t data[kFrameMax + 2];
+};
+RxSlot s_ring[kRingSlots];
+volatile std::uint8_t s_ringHead = 0; // next slot to write
+volatile std::uint8_t s_ringTail = 0; // next slot to read
+
+void ringPushFromPacket(int base, int len)
+{
+    if (len < 3 || len > kFrameMax)
+        return;
+    const std::uint8_t next = static_cast<std::uint8_t>((s_ringHead + 1) % kRingSlots);
+    if (next == s_ringTail)
+        return; // full: drop (chat-sized traffic, the newest is the one lost)
+    RxSlot &slot = s_ring[s_ringHead];
+    std::uint8_t tmp[kFrameMax + 2];
+    Wifi_RxRawReadPacket(static_cast<u32>(base), static_cast<u32>((len + 1) & ~1), tmp);
+    if (tmp[0] != kMagic || tmp[1] != kTypeChat)
+        return;
+    slot.len = static_cast<std::uint8_t>(len - 2);
+    std::memcpy(slot.data, tmp + 2, static_cast<std::size_t>(len - 2));
+    s_ringHead = next;
+}
+
+void onFromHost(Wifi_MPPacketType type, int base, int len)
+{
+    if (type == WIFI_MPTYPE_DATA)
+        ringPushFromPacket(base, len);
+}
+
+void onFromClient(Wifi_MPPacketType type, int aid, int base, int len)
+{
+    (void)aid;
+    if (type == WIFI_MPTYPE_DATA)
+        ringPushFromPacket(base, len);
+}
+
+void setState(DsiLocalLink::State state)
+{
+    s_state = state;
+    s_frames = 0;
+}
+
+void fail(const char *why)
+{
+    MC_LOG_ERROR("lan", "link failed: %s\n", why);
+    s_failure = why;
+    setState(DsiLocalLink::Failed);
+}
+
+void resetRing()
+{
+    s_ringHead = 0;
+    s_ringTail = 0;
+}
+
+// UTF-16LE beacon name -> plain ASCII (anything else becomes '?').
+void asciiName(const u16 *src, int count, char *dst, int cap)
+{
+    int n = 0;
+    for (int i = 0; i < count && n < cap - 1; ++i)
+    {
+        const u16 c = src[i];
+        if (c == 0)
+            break;
+        dst[n++] = (c >= 32 && c < 127) ? static_cast<char>(c) : '?';
+    }
+    dst[n] = '\0';
+}
+
+void refreshHosts()
+{
+    int count = Wifi_GetNumAP();
+    if (count < 0)
+        count = 0;
+    int kept = 0;
+    for (int i = 0; i < count && kept < DsiLocalLink::kMaxHosts; ++i)
+    {
+        Wifi_AccessPoint ap;
+        if (Wifi_GetAPData(i, &ap) != WIFI_RETURN_OK)
+            continue;
+        if (ap.nintendo.game_id != kGameId)
+            continue;
+        DsiLocalLink::HostEntry &entry = s_hosts[kept];
+        asciiName(ap.nintendo.name, ap.nintendo.name_len, entry.name, sizeof(entry.name));
+        if (entry.name[0] == '\0')
+            std::strncpy(entry.name, "Nintendo DS", sizeof(entry.name));
+        std::strncpy(entry.ssid, ap.ssid, sizeof(entry.ssid) - 1);
+        entry.ssid[sizeof(entry.ssid) - 1] = '\0';
+        entry.players = ap.nintendo.players_current;
+        entry.maxPlayers = ap.nintendo.players_max;
+        entry.open = ap.nintendo.allows_connections != 0;
+        entry.rssi = ap.rssi;
+        s_hostAp[kept] = ap;
+        ++kept;
+    }
+    s_hostCount = kept;
+}
+
+// Brings the chip up in DS-compatible local multiplayer mode. Blocks for the
+// few frames the ARM7 needs to answer; called from tick() only after the
+// "Activating Wi-Fi" screen has been drawn at least once.
+bool initRadio()
+{
+    // The ARM7 only services the chip once it has been told it is wanted
+    // (see DsiArm7WifiGate.h).
+    fifoSendValue32(DSI_ARM7_WIFI_REQUESTED_CHANNEL, 1);
+
+    if (Wifi_CheckInit())
+    {
+        // An earlier session (or the internet client) left the library up.
+        Wifi_DisableWifi();
+        swiWaitForVBlank();
+        swiWaitForVBlank();
+        Wifi_Deinit();
+    }
+
+    // Local multiplayer only works in DS-compatible mode, and not needing the
+    // IP stack saves over 100 KB of RAM.
+    if (!Wifi_InitDefault(INIT_ONLY | WIFI_LOCAL_ONLY | WIFI_DS_MODE_ONLY))
+        return false;
+    s_radioUp = true;
+    return true;
+}
+
+bool sendFrame(const char *text, int length, int aid)
+{
+    std::uint8_t frame[kFrameMax];
+    frame[0] = kMagic;
+    frame[1] = kTypeChat;
+    std::memcpy(frame + 2, text, static_cast<std::size_t>(length));
+    const std::size_t size = static_cast<std::size_t>(length) + 2;
+    if (aid == 0)
+        return Wifi_MultiplayerClientToHostDataTxFrame(frame, size) >= 0;
+    return Wifi_MultiplayerHostToClientDataTxFrame(aid, frame, size) >= 0;
+}
+
+} // namespace
+
+void DsiLocalLink::startHost()
+{
+    if (s_state != Off)
+        return;
+    s_isHost = true;
+    s_failure = "";
+    resetRing();
+    MC_LOG_INFO("lan", "host: activating Wi-Fi\n");
+    setState(RadioStarting);
+}
+
+void DsiLocalLink::startGuest()
+{
+    if (s_state != Off)
+        return;
+    s_isHost = false;
+    s_failure = "";
+    s_hostCount = 0;
+    resetRing();
+    MC_LOG_INFO("lan", "guest: activating Wi-Fi\n");
+    setState(RadioStarting);
+}
+
+void DsiLocalLink::stop()
+{
+    if (s_state == Off)
+        return;
+    MC_LOG_INFO("lan", "link stopping\n");
+    if (s_radioUp)
+    {
+        Wifi_IdleMode();
+        Wifi_DisableWifi();
+        swiWaitForVBlank();
+        swiWaitForVBlank();
+        Wifi_Deinit();
+        s_radioUp = false;
+    }
+    s_hostCount = 0;
+    resetRing();
+    setState(Off);
+}
+
+void DsiLocalLink::tick()
+{
+    if (s_state == Off || s_state == Failed)
+        return;
+    ++s_frames;
+
+    switch (s_state)
+    {
+    case RadioStarting:
+        // Give the screen a few frames to show "Activating Wi-Fi chip module"
+        // before the (blocking) hardware bring-up.
+        if (s_frames < 4)
+            return;
+        if (!initRadio())
+        {
+            fail("Could not start the Wi-Fi chip");
+            return;
+        }
+        if (s_isHost)
+        {
+            if (Wifi_MultiplayerHostMode(kMaxClients, kHostPacketSize, kClientPacketSize) != 0)
+            {
+                fail("Host mode refused");
+                return;
+            }
+            Wifi_MultiplayerFromClientSetPacketHandler(onFromClient);
+            setState(HostStarting);
+        }
+        else
+        {
+            if (Wifi_MultiplayerClientMode(kClientPacketSize) != 0)
+            {
+                fail("Client mode refused");
+                return;
+            }
+            Wifi_MultiplayerFromHostSetPacketHandler(onFromHost);
+            setState(GuestStarting);
+        }
+        return;
+
+    case HostStarting:
+        if (!Wifi_LibraryModeReady())
+        {
+            if (s_frames > 60 * 8)
+                fail("Wi-Fi chip did not enter host mode");
+            return;
+        }
+        Wifi_SetChannel(kChannel);
+        Wifi_MultiplayerAllowNewClients(true);
+        if (Wifi_BeaconStart(kSsid, kGameId) < 0)
+        {
+            fail("Could not start the beacon");
+            return;
+        }
+        MC_LOG_INFO("lan", "host: beacon started (channel %d)\n", kChannel);
+        setState(Hosting);
+        return;
+
+    case Hosting:
+        return;
+
+    case GuestStarting:
+        if (!Wifi_LibraryModeReady())
+        {
+            if (s_frames > 60 * 8)
+                fail("Wi-Fi chip did not enter client mode");
+            return;
+        }
+        Wifi_ScanMode();
+        s_scanFrames = 0;
+        MC_LOG_INFO("lan", "guest: scanning\n");
+        setState(Scanning);
+        return;
+
+    case Scanning:
+        if (++s_scanFrames >= 20)
+        {
+            s_scanFrames = 0;
+            refreshHosts();
+        }
+        return;
+
+    case Joining:
+    {
+        const int status = Wifi_AssocStatus();
+        if (status == ASSOCSTATUS_ASSOCIATED)
+        {
+            MC_LOG_INFO("lan", "guest: joined host\n");
+            setState(Connected);
+            return;
+        }
+        if (status == ASSOCSTATUS_CANNOTCONNECT || s_frames > 60 * 20)
+        {
+            MC_LOG_WARN("lan", "guest: join failed (status %d)\n", status);
+            s_failure = "Could not join that host";
+            // Back to the list: client mode must be re-entered to scan again.
+            Wifi_MultiplayerClientMode(kClientPacketSize);
+            setState(GuestStarting);
+        }
+        return;
+    }
+
+    case Connected:
+        if (Wifi_AssocStatus() != ASSOCSTATUS_ASSOCIATED)
+        {
+            if (s_frames > 60)
+            {
+                MC_LOG_WARN("lan", "guest: connection to host lost\n");
+                s_failure = "Connection to the host was lost";
+                Wifi_MultiplayerClientMode(kClientPacketSize);
+                setState(GuestStarting);
+            }
+        }
+        else
+            s_frames = 0;
+        return;
+
+    default:
+        return;
+    }
+}
+
+DsiLocalLink::State DsiLocalLink::state()
+{
+    return s_state;
+}
+
+bool DsiLocalLink::isHost()
+{
+    return s_isHost;
+}
+
+const char *DsiLocalLink::failureText()
+{
+    return s_failure;
+}
+
+int DsiLocalLink::peerCount()
+{
+    if (s_isHost)
+        return s_state == Hosting ? Wifi_MultiplayerGetNumClients() : 0;
+    return s_state == Connected ? 1 : 0;
+}
+
+int DsiLocalLink::hostCount()
+{
+    return s_state == Scanning ? s_hostCount : 0;
+}
+
+bool DsiLocalLink::hostEntryAt(int index, HostEntry &out)
+{
+    if (s_state != Scanning || index < 0 || index >= s_hostCount)
+        return false;
+    out = s_hosts[index];
+    return true;
+}
+
+bool DsiLocalLink::joinHost(int index)
+{
+    if (s_state != Scanning || index < 0 || index >= s_hostCount || !s_hosts[index].open)
+        return false;
+    s_failure = "";
+    MC_LOG_INFO("lan", "guest: joining '%s'\n", s_hosts[index].ssid);
+    Wifi_ConnectOpenAP(&s_hostAp[index]);
+    setState(Joining);
+    return true;
+}
+
+bool DsiLocalLink::sendMessage(const char *text)
+{
+    if (text == nullptr)
+        return false;
+    int length = static_cast<int>(std::strlen(text));
+    if (length <= 0)
+        return false;
+    if (length > kMaxMessage)
+        length = kMaxMessage;
+
+    if (!s_isHost)
+        return s_state == Connected && sendFrame(text, length, 0);
+
+    if (s_state != Hosting)
+        return false;
+    bool sent = false;
+    const std::uint16_t mask = Wifi_MultiplayerGetClientMask();
+    for (int aid = 1; aid <= 15; ++aid)
+    {
+        if (mask & (1u << aid))
+            sent |= sendFrame(text, length, aid);
+    }
+    return sent;
+}
+
+bool DsiLocalLink::popMessage(char *out, std::size_t cap)
+{
+    if (cap == 0 || s_ringTail == s_ringHead)
+        return false;
+    const RxSlot &slot = s_ring[s_ringTail];
+    std::size_t n = slot.len;
+    if (n > cap - 1)
+        n = cap - 1;
+    std::memcpy(out, slot.data, n);
+    out[n] = '\0';
+    s_ringTail = static_cast<std::uint8_t>((s_ringTail + 1) % kRingSlots);
+    return true;
+}
