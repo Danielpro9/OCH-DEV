@@ -36,8 +36,16 @@ bool initialize()
 	// loader, not just how it was compiled (see DsiEarlyMemory.cpp's own
 	// comment on this). On a plain NDS-compatible launch this is a no-op at
 	// the DS-native 67MHz, same as every other DSi-only feature in this port.
+#if !defined(DSI_NTR_BUILD)
+	// The NTR build is the "how does this run on a plain DS" build: even when a
+	// DSi launches it in DSi mode it stays at 67 MHz (and in its 4 MB memory
+	// map), so what is measured on a DSi is what a DS will do.
 	if (isDSiMode())
 		setCpuClock(true);
+#else
+	if (isDSiMode())
+		setCpuClock(false);
+#endif
 
 	const bool storageOk = dsiEnsureStorage();
 	const bool nitroOk = dsiNitroMounted();

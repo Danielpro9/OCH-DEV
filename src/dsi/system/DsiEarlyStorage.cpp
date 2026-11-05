@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <fat.h>
+#include <nds.h>
 #if defined(DSI_NTR_BUILD)
 #include <filesystem.h>
 #endif
@@ -28,9 +29,12 @@ bool g_nitroReady = false;
 // ever needs to run from a flashcart too, this is the constant to make a
 // runtime choice instead of a fixed prefix.
 #if defined(DSI_NTR_BUILD)
-// A plain DS reaches its card through the flashcart's DLDI driver: "fat:", not
-// the DSi's own "sd:".
-const char* const kSaveDir = "fat:/OptiCraft";
+// A plain DS reaches its card through the flashcart's DLDI driver: "fat:". The
+// same ROM launched in DSi mode (TWiLight's default, header unitcode 2) finds
+// the DSi's own SD card as "sd:" and its "fat:" is empty, so the prefix is
+// chosen at run time -- this is how a DSi tests the DS build with its 4 MB
+// memory map and 67 MHz clock, data and saves included.
+const char* kSaveDir = "fat:/OptiCraft";
 #else
 const char* const kSaveDir = "sd:/OptiCraft";
 #endif
@@ -43,6 +47,8 @@ bool dsiEnsureStorage()
 	g_storageTried = true;
 
 #if defined(DSI_NTR_BUILD)
+	if (isDSiMode())
+		kSaveDir = "sd:/OptiCraft";
 	// ROM-embedded data first: it answers through the cartridge/loader's own
 	// card-read path and needs no FAT. Failing is fine (a build without the
 	// packed data, or a loader that cannot serve it): the SD pack still works.
