@@ -505,11 +505,34 @@ void NetworkManager::dsiPumpNetwork()
 		// already applies elsewhere. readPackets' own MAX_READ_QUEUE_*
 		// caps in readPacket() guard the queue depth regardless; this
 		// guards this call's own cost.
-		if (readPacket() && socketInputStream != nullptr)
+		//
+		// Direct DS link (Open to LAN) exception: the host streams dozens of
+		// small packets (entity moves, block changes, PreChunk markers) around
+		// each map chunk, and one packet per 20 Hz tick would take seconds to
+		// get through them. So up to kMaxSmallPackets are parsed per poll, but
+		// a map-chunk packet (its parse includes the inflate) always ends the
+		// poll, keeping the per-call cost what it was.
+		constexpr int kMaxSmallPackets = 8;
+		for (int parsed = 0; parsed < kMaxSmallPackets && !dsiRecvBuffer.empty(); ++parsed)
 		{
+			dsiRecvStreamBuf.rebind(dsiRecvBuffer.data(), dsiRecvBuffer.size());
+			if (socketInputStream != nullptr)
+				socketInputStream->clear();
+			if (!(readPacket() && socketInputStream != nullptr))
+				break;
 			const std::streamoff consumed = socketInputStream->tellg();
 			if (consumed > 0 && static_cast<std::size_t>(consumed) <= dsiRecvBuffer.size())
 				dsiRecvBuffer.erase(dsiRecvBuffer.begin(), dsiRecvBuffer.begin() + consumed);
+			else
+				break;
+			bool heavy = false;
+			{
+				std::lock_guard<std::mutex> guard(readQueueLock);
+				heavy = !readPackets.empty() && readPackets.back() != nullptr &&
+					readPackets.back()->getPacketId() == 51;
+			}
+			if (heavy)
+				break;
 		}
 	}
 

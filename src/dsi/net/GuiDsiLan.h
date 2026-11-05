@@ -6,58 +6,40 @@
 
 #include "net/minecraft/src/GuiScreen.h"
 
-#include <string>
-#include <vector>
+class GuiButton;
 
-class GuiTextField;
-
-// Shared by both screens: the chat-style log and the message field.
-class GuiDsiLanBase : public GuiScreen
-{
-public:
-    ~GuiDsiLanBase() override;
-    void updateScreen() override;
-    bool doesGuiPauseGame() override { return false; }
-
-protected:
-    void keyTyped(char_t c, int_t key) override;
-    void createMessageField(int_t y);
-    void drawLog(int_t topY, int_t lines);
-    void addLogLine(const std::string &line);
-    void pumpLink();
-    void backToParent();
-
-    GuiScreen *parent = nullptr;
-    GuiTextField *messageField = nullptr;
-    std::vector<std::string> log;
-    const char *selfName = "You";
-    const char *peerName = "Friend";
-};
-
-class GuiDsiLanHost : public GuiDsiLanBase
+class GuiDsiLanHost : public GuiScreen
 {
 public:
     explicit GuiDsiLanHost(GuiScreen *parentScreen);
     void initGui() override;
     void drawScreen(int_t mouseX, int_t mouseY, float_t partialTick) override;
+    bool doesGuiPauseGame() override { return false; }
 
 protected:
+    void keyTyped(char_t c, int_t key) override;
     void actionPerformed(GuiButton *button) override;
+
+private:
+    GuiScreen *parent;
 };
 
-class GuiDsiLanJoin : public GuiDsiLanBase
+class GuiDsiLanJoin : public GuiScreen
 {
 public:
     explicit GuiDsiLanJoin(GuiScreen *parentScreen);
     void initGui() override;
     void updateScreen() override;
     void drawScreen(int_t mouseX, int_t mouseY, float_t partialTick) override;
+    bool doesGuiPauseGame() override { return false; }
 
 protected:
+    void keyTyped(char_t c, int_t key) override;
     void actionPerformed(GuiButton *button) override;
 
 private:
     static constexpr int kHostButtons = 4;
+    GuiScreen *parent;
     GuiButton *hostButtons[kHostButtons] = {};
-    GuiButton *cancelButton = nullptr;
+    bool connecting = false;
 };

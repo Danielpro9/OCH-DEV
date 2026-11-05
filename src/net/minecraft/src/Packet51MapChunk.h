@@ -20,6 +20,14 @@ public:
     std::vector<byte_t> takeCompressedData();
     std::vector<byte_t> copyCompressedData() const;
 
+    // Host side of the direct DS link: fill in an already deflated payload.
+    void setCompressedData(std::vector<byte_t> &&data, int_t inflatedSize)
+    {
+        compressedChunk = std::move(data);
+        tempLength = static_cast<int_t>(compressedChunk.size());
+        field_48178_h = inflatedSize;
+    }
+
     int_t xCh = 0;
     int_t zCh = 0;
     int_t yChMin = 0;

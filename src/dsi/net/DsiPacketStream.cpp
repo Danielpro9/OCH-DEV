@@ -1,4 +1,6 @@
 #include "DsiPacketStream.h"
+#include "DsiLocalLink.h"
+#include "DsiNetworkSocket.h"
 
 #include <cerrno>
 
@@ -31,6 +33,14 @@ bool DsiSendStreamBuf::sendPending(int fd)
 {
     if (fd < 0 || pending.empty())
         return true;
+
+    if (fd == DsiNetworkSocket::kLinkFd)
+    {
+        const std::size_t accepted = DsiLocalLink::streamWrite(pending.data(), pending.size());
+        if (accepted > 0)
+            pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(accepted));
+        return DsiLocalLink::streamReady();
+    }
 
     const int sent = send(fd, pending.data(), pending.size(), 0);
     if (sent > 0)

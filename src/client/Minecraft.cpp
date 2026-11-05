@@ -14,6 +14,7 @@
 #include "client/ClientProfiler.h"
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/net/DsiLanServer.h"
 #include "dsi/net/DsiLocalLink.h"
 #include "dsi/system/DsiHeapProfile.h"
 #include "dsi/system/DsiSampleProfiler.h"
@@ -971,6 +972,12 @@ void Minecraft::run()
                     timer->updateTimer();
                 }
 
+#if PLATFORM_DSI
+                // Open to LAN: the radio link (frames in/out, retransmits) is
+                // serviced every rendered frame, not just once per 20 Hz tick.
+                if (DsiLocalLink::active())
+                    DsiLocalLink::tick();
+#endif
                 long_t l1 = System::nanoTime();
                 const int_t clientTicksThisFrame = timer->elapsedTicks;
                 for (int_t j = 0; j < timer->elapsedTicks; j++)
@@ -1781,10 +1788,11 @@ void Minecraft::runTick()
 {
 #if PLATFORM_DSI
     dsiRepairDtcmTables("tick");
-    // Direct DS-to-DS link (Open to LAN): a cheap state-machine poll that does
-    // nothing at all while the Wi-Fi chip is off (the normal case).
+    // Open to LAN, host side: serves the guest from this tick's world state.
+    // Runs before anything this tick can replace the world. A cheap no-op
+    // while the Wi-Fi chip is off (the normal case).
     if (DsiLocalLink::active())
-        DsiLocalLink::tick();
+        DsiLanServer::tick(this);
 #endif
     if (rightClickDelayTimer > 0)
         --rightClickDelayTimer;
@@ -2697,6 +2705,12 @@ void Minecraft::changeWorld(World *world, const std::string &s, EntityPlayerSP *
     if (oldWorld != nullptr && transferredPlayer != nullptr)
         oldWorld->detachEntityForWorldChange(transferredPlayer);
 
+#if PLATFORM_DSI
+    // Open to LAN: the guest's world is the one being replaced. Tell it and
+    // drop its entity while the old world is still alive.
+    if (oldWorld != nullptr)
+        DsiLanServer::shutdown(true);
+#endif
     statFileWriter->prepareStatsForSync();
     statFileWriter->syncStats();
     renderViewEntity = nullptr;

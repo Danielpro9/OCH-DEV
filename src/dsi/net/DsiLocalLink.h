@@ -15,8 +15,8 @@
 // inside an interrupt, so they only copy bytes into a small ring buffer --
 // no allocation, no printing, no locking.
 //
-// Stage 1 carries chat-sized messages (enough to prove the link on hardware);
-// world data rides on the same send/recv pair in the next stage.
+// On top of the raw frames sits DsiLinkStream, a reliable ordered byte stream;
+// the game talks the normal multiplayer protocol over it.
 
 #include <cstddef>
 #include <cstdint>
@@ -39,7 +39,7 @@ public:
 
     static constexpr int kMaxHosts = 6;
     static constexpr int kMaxClients = 1;      // 2 players total for now
-    static constexpr int kMaxMessage = 80;     // bytes of text per message
+    static constexpr int kMaxMessage = 80;     // (unused now; kept for the lobby screens)
 
     struct HostEntry
     {
@@ -69,8 +69,18 @@ public:
     static bool hostEntryAt(int index, HostEntry &out);
     static bool joinHost(int index);
 
-    // Chat-sized messages. send() goes to the host (guest) or to every guest
-    // (host). popMessage() returns false when nothing is waiting.
-    static bool sendMessage(const char *text);
-    static bool popMessage(char *out, std::size_t cap);
+    // The reliable byte stream between the two consoles (valid while the link
+    // is up). The multiplayer session (guest: NetworkManager, host:
+    // DsiLanServer) reads and writes this like a socket.
+    static bool streamReady();                      // a peer is attached
+    static std::size_t streamWrite(const void *data, std::size_t length);
+    static std::size_t streamRead(void *out, std::size_t length);
+    static std::size_t streamFree();                // bytes the send queue can still take
+    static std::size_t streamBacklog();             // bytes queued and not yet acknowledged
+    // Counts up every time a (new) peer attaches: lets the host tell a fresh
+    // guest from the one it was already serving.
+    static unsigned peerGeneration();
+
+private:
+    static void tickState();
 };

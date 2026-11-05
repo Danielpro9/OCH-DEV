@@ -1,6 +1,7 @@
 #include "DsiNetworkSocket.h"
 
 #include "dsi/arm7/DsiArm7WifiGate.h"
+#include "dsi/net/DsiLocalLink.h"
 #include "dsi/net/DsiSrvLookup.h"
 #include "platform/Log.h"
 
@@ -111,6 +112,16 @@ bool DsiNetworkSocket::connect(const std::string &host, int port)
 {
     close();
 
+    if (host == "lan")
+    {
+        // Direct DS-to-DS link: no Internet Wi-Fi, no DNS, no TCP.
+        if (!DsiLocalLink::streamReady())
+            return false;
+        fd = kLinkFd;
+        remoteAddr = "lan";
+        return true;
+    }
+
     if (!ensureWifiReady())
         return false;
 
@@ -201,6 +212,13 @@ void DsiNetworkSocket::close()
 {
     if (fd < 0)
         return;
+    if (fd == kLinkFd)
+    {
+        // The guest leaving the session also powers the radio back down.
+        fd = -1;
+        DsiLocalLink::stop();
+        return;
+    }
     shutdown(fd, 2); // SHUT_RDWR
     closesocket(fd);
     fd = -1;
@@ -210,6 +228,15 @@ bool DsiNetworkSocket::recvAvailable(std::vector<byte_t> &out)
 {
     if (fd < 0)
         return false;
+
+    if (fd == kLinkFd)
+    {
+        byte_t linkChunk[2048];
+        const std::size_t got = DsiLocalLink::streamRead(linkChunk, sizeof(linkChunk));
+        if (got > 0)
+            out.insert(out.end(), linkChunk, linkChunk + got);
+        return DsiLocalLink::streamReady(); // false once the host is gone
+    }
 
     // One read's worth per poll call, not a loop-until-EWOULDBLOCK: a
     // single Minecraft packet is at most a few KB (map chunk packets, the

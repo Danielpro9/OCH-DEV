@@ -15,6 +15,9 @@
 #include "java/System.h"
 #include "pc/lwjgl/Keyboard.h"
 #include "pc/lwjgl/Mouse.h"
+#if PLATFORM_DSI
+#include "dsi/net/DsiLanServer.h"
+#endif
 
 GuiChat::GuiChat()
     : historyBuffer()
@@ -93,7 +96,13 @@ void GuiChat::keyTyped(char_t c, int_t key)
     {
         std::string message = String::trimJava(messageField != nullptr ? messageField->getText() : "");
         if (!message.empty() && !mc->lineIsCommand(message))
+        {
             mc->thePlayer->sendChatMessage(message);
+#if PLATFORM_DSI
+            if (DsiLanServer::guestConnected())
+                DsiLanServer::hostSaid("<" + mc->thePlayer->username + "> " + message);
+#endif
+        }
         mc->displayGuiScreen(nullptr);
         return;
     }

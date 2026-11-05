@@ -36,6 +36,12 @@ public:
     // never brought up (ensureWifiReady() never ran) or already released.
     static void releaseWifi();
 
+    // A pseudo file descriptor: "connecting" to the host name "lan" means
+    // using the direct DS-to-DS link (DsiLocalLink's byte stream) instead of
+    // a TCP socket. rawFd()/isOpen()/recvAvailable()/close() and
+    // DsiSendStreamBuf::sendPending() all special-case it.
+    static constexpr int kLinkFd = 0x4C4E4B;
+
     DsiNetworkSocket() = default;
     ~DsiNetworkSocket() { close(); }
     DsiNetworkSocket(const DsiNetworkSocket &) = delete;
