@@ -377,9 +377,14 @@ void Entity::preparePlayerToSpawn()
 	{
 		return;
 	}
+	// Capped (the world is 128 tall, so 256 steps are more than enough): this
+	// was the one loop of the loading screen that could fail to return when the
+	// block lookups it reads were corrupt (a DTCM stack overflow, see
+	// World::scheduleBlockUpdate()).
+	int_t spawnSteps = 0;
 	do
 	{
-		if (posY <= 0.0)
+		if (posY <= 0.0 || ++spawnSteps > 256)
 		{
 			break;
 		}

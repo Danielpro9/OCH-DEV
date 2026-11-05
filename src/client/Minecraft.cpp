@@ -1772,8 +1772,15 @@ void Minecraft::flushDeferredWorldDeletes()
 
 // ─── runTick ─────────────────────────────────────────────────────────────────
 
+#if PLATFORM_DSI
+static void dsiRepairDtcmTables(const char *where);
+#endif
+
 void Minecraft::runTick()
 {
+#if PLATFORM_DSI
+    dsiRepairDtcmTables("tick");
+#endif
     if (rightClickDelayTimer > 0)
         --rightClickDelayTimer;
 
@@ -2563,6 +2570,10 @@ void Minecraft::usePortal(int_t targetDimension)
     MC_LOG_DEBUG("world", "Changing dimension %d -> %d\n",
                  (int)previousDimension, (int)targetDimension);
 
+#if PLATFORM_DSI
+    MC_LOG_INFO("dsi", "portal: dimension %d -> %d begins\n", (int)previousDimension, (int)targetDimension);
+    McLog::flushNow();
+#endif
     thePlayer->dimension = targetDimension;
     theWorld->setEntityDead(thePlayer);
     thePlayer->isDead = false;
@@ -2635,7 +2646,15 @@ void Minecraft::usePortal(int_t targetDimension)
     platformMemoryCheckpoint("portal old world deleted");
 #endif
 
+#if PLATFORM_DSI
+    MC_LOG_INFO("dsi", "portal: destination world built, old world released, loading '%s'\n", transitionMessage.c_str());
+    McLog::flushNow();
+#endif
     changeWorld(destinationWorld, transitionMessage, thePlayer);
+#if PLATFORM_DSI
+    MC_LOG_INFO("dsi", "portal: dimension %d loaded\n", (int)targetDimension);
+    McLog::flushNow();
+#endif
     thePlayer->worldObj = theWorld;
     // Same reason as startWorld()'s second call: the portal transition's own
     // loading screen draws the legacy panorama/title, which reloaded them
@@ -3060,6 +3079,21 @@ void Minecraft::convertMapFormat(const std::string &s, const std::string &s1)
     startWorld(s, s1, static_cast<long_t>(0));
 }
 
+
+#if PLATFORM_DSI
+// The DTCM tables a stack overflow can corrupt (sine table, block opaque
+// lookups) are checked every tick and on every loading-screen column, not only
+// on the 3 s memtrend line: corrupted lookups make the loading code spin.
+static void dsiRepairDtcmTables(const char *where)
+{
+    const int_t sinBad = MathHelper::repairSinTable();
+    const int_t opaqueBad = Block::repairOpaqueLookups();
+    if (sinBad != 0 || opaqueBad != 0)
+        MC_LOG_ERROR("dsi", "DTCM tables repaired at %s: sin=%d opaque=%d stackLow=0x%08lx\n",
+            where, (int)sinBad, (int)opaqueBad, dsiGetStackLowWater());
+}
+#endif
+
 void Minecraft::preloadWorld(const std::string &s)
 {
     loadingScreen->printText(s);
@@ -3116,7 +3150,19 @@ void Minecraft::preloadWorld(const std::string &s)
     // Touching a column generates (and, on this screen, populates) its chunk.
     auto preloadColumn = [&](int_t x, int_t z)
     {
+#if PLATFORM_DSI
+        // Dimension changes: confirm the log before each (slow) column, so a
+        // hang report ends at the column that never finished.
+        if (thePlayer != nullptr && thePlayer->dimension != 0)
+        {
+            MC_LOG_INFO("dsi", "preload column %d,%d (dimension %d)\n", (int)(x >> 4), (int)(z >> 4), (int)thePlayer->dimension);
+            McLog::flushNow();
+        }
+#endif
         theWorld->getBlockId(x, 64, z);
+#if PLATFORM_DSI
+        dsiRepairDtcmTables("preload column");
+#endif
 #if PLATFORM_PRELOAD_LIGHTING_STEPS > 0
         for (int_t lightStep = 0;
              lightStep < PLATFORM_PRELOAD_LIGHTING_STEPS && theWorld->updatingLighting();

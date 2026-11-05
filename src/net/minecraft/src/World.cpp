@@ -3162,7 +3162,53 @@ void World::scheduleBlockUpdate(int x, int y, int z, int blockId, int delay)
             int currentBlockId = getBlockId(x, y, z);
             if (currentBlockId == blockId && currentBlockId > 0)
             {
+#if PLATFORM_DSI
+                // Immediate updates used to recurse: a fluid's updateTick() flows into
+                // the next block, whose onBlockAdded() schedules the next update, which
+                // runs at once, and so on. Every block the water falls or spreads is
+                // another ~300 bytes of stack, and a long drop or a lava cavern ran
+                // the 16 KB DTCM stack into the sine table and the block lookups
+                // (debug logs b3dcb621, 92e3df43: "SIN_TABLE had 64 corrupt entries"
+                // right after a populate stage) -- worst in the Nether, whose hell
+                // lava and fortress entrances use this path, where the corrupted
+                // tables left the loading screen hanging. A nested request is queued
+                // and the outermost call drains the queue in a loop: the same updates
+                // run (breadth first instead of depth first) at constant stack depth.
+                struct ImmediateUpdate { int_t x, y, z, id; };
+                static std::vector<ImmediateUpdate> pending;
+                static bool draining = false;
+                if (draining)
+                {
+                    pending.push_back({x, y, z, currentBlockId});
+                    return;
+                }
+                struct DrainGuard
+                {
+                    ~DrainGuard()
+                    {
+                        draining = false;
+                        pending.clear();
+                    }
+                } guard;
+                draining = true;
                 Block::blocksList[currentBlockId]->updateTick(this, x, y, z, rand);
+                // A flow always ends (levels decay), the cap only guards a bug.
+                std::size_t head = 0;
+                for (int guardCount = 0; head < pending.size() && guardCount < 20000; ++guardCount)
+                {
+                    const ImmediateUpdate next = pending[head++];
+                    if (head >= 256 && head * 2 >= pending.size())
+                    {
+                        pending.erase(pending.begin(), pending.begin() + (std::ptrdiff_t)head);
+                        head = 0;
+                    }
+                    const int_t id = getBlockId(next.x, next.y, next.z);
+                    if (id == next.id && id > 0)
+                        Block::blocksList[id]->updateTick(this, next.x, next.y, next.z, rand);
+                }
+#else
+                Block::blocksList[currentBlockId]->updateTick(this, x, y, z, rand);
+#endif
             }
         }
         return;

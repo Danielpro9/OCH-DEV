@@ -128,6 +128,12 @@ void takeCommitStats(unsigned& count, unsigned long long& totalUs, unsigned& max
 // Slow (>= 3 ms) writes into the log file since the last call; see Log.cpp.
 void takeIoStats(unsigned& count, unsigned long long& totalUs, unsigned& maxUs);
 
+// Writes everything logged so far to the card now (a commit: 0.1-0.8 s on the
+// DSi). INFO lines are otherwise committed only every MC_LOG_COMMIT_EVERY lines,
+// so a hang loses up to that many; call this at the few points whose last line
+// a hang report needs (dimension changes).
+void flushNow();
+
 // Closes the file sink and clears the early buffer. Kept mainly for tests or a
 // future soft-restart path; normal console startup does not need to call it.
 void resetPlatformLog();

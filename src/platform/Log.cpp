@@ -189,6 +189,14 @@ void writeFile(const char* line, McLog::Level level, const char* category)
 #endif
 }
 
+void McLog::flushNow()
+{
+#if MC_LOG_LEVEL > 0
+    if (g_logFile != nullptr)
+        commitFile();
+#endif
+}
+
 void McLog::takeIoStats(unsigned& count, unsigned long long& totalUs, unsigned& maxUs)
 {
 #if MC_LOG_LEVEL > 0

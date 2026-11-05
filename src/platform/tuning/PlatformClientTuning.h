@@ -57,7 +57,11 @@
 #  define PLATFORM_SYNC_STATS_ON_GUI_CHANGE          0
 #  define PLATFORM_EXIT_PROCESS_ON_SHUTDOWN          0
 #  define PLATFORM_RETURN_TO_MENU_ON_OOM             0
-#  define PLATFORM_RELEASE_OLD_WORLD_BEFORE_PORTAL   0
+// DSi: the old world (its loaded chunks and section meshes, ~6 MB of a 12.8 MB
+// heap) is released before the destination dimension is generated, as on the
+// Wii; keeping both through the Nether's chunk generation is what leaves the
+// loading screen with no memory to work in.
+#  define PLATFORM_RELEASE_OLD_WORLD_BEFORE_PORTAL   (PLATFORM_DSI ? 1 : 0)
 #elif PLATFORM_WII
 #  define PLATFORM_CLIENT_TIMER_HACK_THREAD          0
 #  define PLATFORM_CLIENT_PAID_CHECK                 0
