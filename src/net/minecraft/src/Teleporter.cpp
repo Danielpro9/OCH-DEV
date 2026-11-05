@@ -1,5 +1,11 @@
 #include "Teleporter.h"
 
+#include <cstring>
+
+#include "Chunk.h"
+#include "ExtendedBlockStorage.h"
+#include "platform/PlatformConfig.h"
+
 #include "Block.h"
 #include "BlockPortal.h"
 #include "Entity.h"
@@ -58,6 +64,91 @@ bool Teleporter::placeInExistingPortal(World *world, Entity *entity)
 	int_t k = 0;
 	int_t l = MathHelper::floor_double(entity->posX);
 	int_t i1 = MathHelper::floor_double(entity->posZ);
+#if PLATFORM_DSI
+	// The full search below is 257 x 257 columns x 128 blocks = 8.4 million
+	// block reads (and it runs twice when no portal exists yet, i.e. on every
+	// first entry to the Nether): tens of seconds of frozen loading screen on
+	// the ARM9, which looked like a hang (log 25315c4d ends right after the
+	// dimension loaded). Only loaded chunks can hold a portal worth finding, so
+	// walk those, skip every section whose id bytes hold no portal block (one
+	// memchr over 4 KB), and run the original per-column search only on the
+	// columns that do. A portal in an unloaded chunk was never found here anyway:
+	// those chunks read as air.
+	{
+		const int_t portalId = Block::portal->blockID;
+		const int_t chunkMinX = (l - c) >> 4, chunkMaxX = (l + c) >> 4;
+		const int_t chunkMinZ = (i1 - c) >> 4, chunkMaxZ = (i1 + c) >> 4;
+		for (int_t cx = chunkMinX; cx <= chunkMaxX; ++cx)
+		{
+			for (int_t cz = chunkMinZ; cz <= chunkMaxZ; ++cz)
+			{
+				Chunk *chunk = world->getChunkIfExists(cx, cz);
+				if (chunk == nullptr)
+					continue;
+				bool column[256] = {};
+				bool any = false;
+				for (int_t section = 0; section < Chunk::SECTION_COUNT; ++section)
+				{
+					const ExtendedBlockStorage *storage = chunk->getBlockStorage(section);
+					if (storage == nullptr || storage->getIsEmpty())
+						continue;
+					const byte_t *ids = storage->plainBlockIds();
+					if (ids == nullptr)
+					{
+						// Ids above 255: no byte scan, take every column.
+						for (int_t n = 0; n < 256; ++n)
+							column[n] = true;
+						any = true;
+						continue;
+					}
+					if (std::memchr(ids, portalId, 4096) == nullptr)
+						continue;
+					for (int_t n = 0; n < 4096; ++n)
+					{
+						if (static_cast<int_t>(static_cast<unsigned char>(ids[n])) == portalId)
+						{
+							column[((n >> 4) & 15) << 4 | (n & 15)] = true; // [z << 4 | x]
+							any = true;
+						}
+					}
+				}
+				if (!any)
+					continue;
+				for (int_t lx = 0; lx < 16; ++lx)
+				{
+					const int_t j1 = (cx << 4) + lx;
+					if (j1 < l - c || j1 > l + c)
+						continue;
+					double d1 = ((double)j1 + 0.5) - entity->posX;
+					for (int_t lz = 0; lz < 16; ++lz)
+					{
+						if (!column[(lz << 4) | lx])
+							continue;
+						const int_t j2 = (cz << 4) + lz;
+						if (j2 < i1 - c || j2 > i1 + c)
+							continue;
+						double d3 = ((double)j2 + 0.5) - entity->posZ;
+						for (int_t k2 = 127; k2 >= 0; k2--)
+						{
+							if (world->getBlockId(j1, k2, j2) != portalId)
+								continue;
+							for (; world->getBlockId(j1, k2 - 1, j2) == portalId; k2--) {}
+							double d5 = ((double)k2 + 0.5) - entity->posY;
+							double d7 = d1 * d1 + d5 * d5 + d3 * d3;
+							if (d < 0.0 || d7 < d)
+							{
+								d = d7;
+								i = j1;
+								j = k2;
+								k = j2;
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+#else
 	for (int_t j1 = l - c; j1 <= l + c; j1++)
 	{
 		double d1 = ((double)j1 + 0.5) - entity->posX;
@@ -81,6 +172,7 @@ bool Teleporter::placeInExistingPortal(World *world, Entity *entity)
 			}
 		}
 	}
+#endif
 
 	if (d < 0.0)
 		return false;
