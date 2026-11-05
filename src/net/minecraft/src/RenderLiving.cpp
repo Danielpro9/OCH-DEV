@@ -1,3 +1,4 @@
+#include <cstring>
 #include "dsi/system/DsiMobDrawProfile.h"
 #include "RenderLiving.h"
 #include "ModelBase.h"
@@ -356,27 +357,28 @@ void RenderLiving::renderModel(EntityLiving* entityliving, float f, float f1, fl
     // compare, and this renderModel() is shared across every entity of a
     // given renderer type (e.g. one RenderZombie instance renders every
     // zombie), so same-looking neighbors in the same frame hit the cache too.
-    static const char *cachedTexturePtr = nullptr;
+    //
+    // NOT stable, though, for most mobs: EntityLiving::getEntityTexture() returns
+    // texture.c_str() of the entity's OWN std::string member (only the wolf,
+    // ocelot and villager return literals). Keyed by that address, a mob that
+    // despawned and a different mob created later at the same heap address
+    // looked like the same texture: a zombie drawn with a spider's skin after
+    // moving fast through a crowd of spawns and despawns. Both caches below
+    // therefore compare the path's TEXT.
     static std::string cachedTextureStr;
     const char *texturePtr = entityliving->getEntityTexture();
 #if PLATFORM_DSI
-    // Mixed herds (pig, cow, chicken, ...) changed the literal on nearly
-    // every call, so the string copy below ran per mob; the DSi bind path
-    // only needs it when its id cache misses.
+    // Mixed herds (pig, cow, chicken, ...) changed the path on nearly every
+    // call, so the string copy below ran per mob; the DSi bind path only needs
+    // it when its id cache misses.
     auto texturePath = [&]() -> const std::string & {
-        if (texturePtr != cachedTexturePtr)
-        {
-            cachedTexturePtr = texturePtr;
+        if (cachedTextureStr != texturePtr)
             cachedTextureStr = texturePtr;
-        }
         return cachedTextureStr;
     };
 #else
-    if (texturePtr != cachedTexturePtr)
-    {
-        cachedTexturePtr = texturePtr;
+    if (cachedTextureStr != texturePtr)
         cachedTextureStr = texturePtr;
-    }
     const std::string &baseTexture = cachedTextureStr;
 #endif
 #if PLATFORM_DSI
@@ -395,26 +397,32 @@ void RenderLiving::renderModel(EntityLiving* entityliving, float f, float f1, fl
     // hardware. Resolved once per texture literal and texture epoch instead.
     if (entityliving->skinUrl.empty() && renderManager != nullptr && renderManager->renderEngine != nullptr)
     {
-        struct Slot { const char *ptr; int_t id; unsigned epoch; };
+        // Keyed by the path's text (see the note at the top of this function),
+        // the slot of the last hit tried first: mobs of one kind are drawn
+        // together, so it is nearly always one strcmp.
+        struct Slot { char path[40]; int_t id; unsigned epoch; };
         static Slot slots[8] = {};
         static unsigned nextSlot = 0;
+        static unsigned lastHit = 0;
         const unsigned epoch = RenderEngine::textureEpoch();
         int_t id = -1;
-        for (Slot &slot : slots)
+        for (unsigned n = 0; n < 8; ++n)
         {
-            if (slot.ptr == texturePtr && slot.epoch == epoch)
+            Slot &slot = slots[(lastHit + n) & 7u];
+            if (slot.epoch == epoch && slot.path[0] != '\0' && std::strcmp(slot.path, texturePtr) == 0)
             {
                 id = slot.id;
+                lastHit = (lastHit + n) & 7u;
                 break;
             }
         }
         if (id < 0)
         {
             id = renderManager->renderEngine->getTexture(texturePath());
-            if (id >= 0 && !RenderEngine::isDsiCanvasSheet(id))
+            if (id >= 0 && !RenderEngine::isDsiCanvasSheet(id) && std::strlen(texturePtr) < sizeof(Slot::path))
             {
                 Slot &slot = slots[nextSlot++ & 7u];
-                slot.ptr = texturePtr;
+                std::strcpy(slot.path, texturePtr);
                 slot.id = id;
                 slot.epoch = epoch;
             }

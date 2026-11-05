@@ -90,7 +90,27 @@ EntityArrow::EntityArrow(World *world, EntityLiving *shooter, EntityLiving *targ
 #endif
 	const double normX = dx / horizontal;
 	const double normZ = dz / horizontal;
-	setLocationAndAngles(shooter->posX + normX, posY, shooter->posZ + normZ, yaw, pitch);
+	// The arrow starts one block ahead of the shooter. With the shooter pressed
+	// against a wall that point is inside or beyond the wall, and the arrow's
+	// block ray (which only looks forward from where it starts) never meets the
+	// wall block it has already passed: the arrow flew through it (a skeleton
+	// at a wall killed the player). If a block lies between the shooter and that
+	// point, start from the shooter instead, so the first ray crosses the wall.
+	double spawnX = shooter->posX + normX;
+	double spawnZ = shooter->posZ + normZ;
+	if (worldObj != nullptr)
+	{
+		Vec3D *from = Vec3D::createVector(shooter->posX, posY, shooter->posZ);
+		Vec3D *to = Vec3D::createVector(spawnX, posY, spawnZ);
+		MovingObjectPosition *wall = worldObj->rayTraceBlocks(from, to, false, true);
+		if (wall != nullptr)
+		{
+			spawnX = shooter->posX;
+			spawnZ = shooter->posZ;
+			delete wall;
+		}
+	}
+	setLocationAndAngles(spawnX, posY, spawnZ, yaw, pitch);
 	yOffset = 0.0f;
 	const float arc = (float)horizontal * 0.2f;
 	setArrowHeading(dx, dy + (double)arc, dz, speed, spread);
