@@ -81,6 +81,9 @@ bool dsiArm7BeginCompress(const void *data, std::size_t length)
 {
     if (data == nullptr || length == 0)
         return false;
+#if defined(DSI_NTR_BUILD)
+    return false; // the NTR ARM7 has no compressor (arm7/Makefile NDS_ORIGINAL)
+#endif
     if (g_requestPending)
         return false; // previous job not finished -- never double-book, see this file's own header comment
 

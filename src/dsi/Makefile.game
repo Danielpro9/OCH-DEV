@@ -339,7 +339,7 @@ sources:
 .PHONY: $(ARM7ELF)
 $(ARM7ELF):
 	@echo "  MAKE    arm7"
-	$(V)$(MAKE) -C arm7
+	$(V)$(MAKE) -C arm7 $(if $(filter 1,$(NTR_COMPAT)),NDS_ORIGINAL=1,)
 
 $(ROM): $(ELF) $(ARM7ELF) $(GAME_ICON)
 	@echo "  NDSTOOL $@"

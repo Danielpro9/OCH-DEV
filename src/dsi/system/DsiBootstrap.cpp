@@ -39,22 +39,41 @@ bool initialize()
 	if (isDSiMode())
 		setCpuClock(true);
 
-	if (!dsiEnsureStorage())
-	{
-		MC_LOG_ERROR("dsi", "*** no SD card -- cannot continue ***\n");
+	const bool storageOk = dsiEnsureStorage();
+	const bool nitroOk = dsiNitroMounted();
+	(void)nitroOk;
 #if defined(DSI_NTR_BUILD)
-		// Without storage nothing is logged and nothing is drawn: main() returns
-		// with an error code, and libnds then shuts the console down -- which
-		// looks exactly like "the console turns off when I press start" or a
-		// blank screen. Put the reason on the top screen and wait for a key, so
-		// it can be read and reported.
+	// Plain-DS build: the game data is inside the ROM; the card is optional
+	// (saves and log only). Say what was found whenever either is missing, so a
+	// photo of the screen is enough to see which of the two a loader provides.
+	if (!storageOk || !nitroOk)
+	{
+		MC_LOG_ERROR("dsi", "storage: card=%d rom-data=%d\n", storageOk ? 1 : 0, nitroOk ? 1 : 0);
 		videoSetMode(MODE_0_2D);
 		vramSetBankA(VRAM_A_MAIN_BG);
 		consoleDemoInit();
-		std::printf("OptiCraft: no se pudo montar la tarjeta.\n\n");
-		std::printf("Revisa que la flashcard tenga FAT32 y que\n");
-		std::printf("la carpeta OptiCraft este en la raiz.\n\n");
-		std::printf("Toca cualquier tecla para salir.\n");
+		std::printf("OptiCraft DS\n\n");
+		std::printf("Datos en la ROM: %s\n", nitroOk ? "OK" : "NO");
+		std::printf("Tarjeta (guardado): %s\n\n", storageOk ? "OK" : "NO");
+		if (!nitroOk && !storageOk)
+		{
+			std::printf("No se encuentran los datos del\n");
+			std::printf("juego: la ROM no lleva los assets\n");
+			std::printf("y la tarjeta no monta.\n\n");
+			std::printf("Toca cualquier tecla para salir.\n");
+		}
+		else if (!storageOk)
+		{
+			std::printf("Sin tarjeta: se juega sin guardar\n");
+			std::printf("partidas ni log.\n\n");
+			std::printf("Toca cualquier tecla.\n");
+		}
+		else
+		{
+			std::printf("La ROM no trae los datos; se usan\n");
+			std::printf("los de la tarjeta (OptiCraft).\n\n");
+			std::printf("Toca cualquier tecla.\n");
+		}
 		for (;;)
 		{
 			swiWaitForVBlank();
@@ -62,9 +81,16 @@ bool initialize()
 			if (keysDown() != 0)
 				break;
 		}
-#endif
+		if (!nitroOk && !storageOk)
+			return false;
+	}
+#else
+	if (!storageOk)
+	{
+		MC_LOG_ERROR("dsi", "*** no SD card -- cannot continue ***\n");
 		return false;
 	}
+#endif
 
 	MC_LOG_INFO("dsi", "save dir: %s\n", dsiGetSaveDir());
 
@@ -73,7 +99,8 @@ bool initialize()
 	// cause of a session that just stops with zero warning) gets its CPU
 	// state written to it instead of vanishing silently -- see
 	// DsiCrashHandler.cpp for the real-hardware log that motivated this.
-	dsiInstallCrashHandler();
+	if (storageOk)
+		dsiInstallCrashHandler();
 
 	MC_LOG_INFO("dsi", "starting display/render...\n");
 	lwjgl::Display::create();

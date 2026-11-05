@@ -52,7 +52,15 @@ INCLUDEDIRS	:=	$(ZLIBDIR) build/zconf
 # (REG_DMA_FILL, IRQ_RTC, installSoundFIFO(), ... all the symbols main_arm7.c
 # needs), not just a cosmetic label.
 DEFINES		:=	-D__NDS__ -DARM7 -DNO_GZIP
+# NDS_ORIGINAL=1 (NTR build, see ../Makefile.game): a plain DS has no DSi-only
+# TWL WRAM for the 80 KB zlib arena and the NTR build never uses WiFi, so this
+# ARM7 is the stock libnds one: sound, touch, power, RTC, input. Nothing else.
+ifeq ($(NDS_ORIGINAL),1)
+DEFINES		+=	-DNDS_ORIGINAL=1
+LIBS		:=	-lnds7 -lc
+else
 LIBS		:=	-lnds7 -ldswifi7 -lc
+endif
 LIBDIRS		:=	$(BLOCKSDS)/libs/libnds $(BLOCKSDS)/libs/dswifi
 
 # zconf.h is generated (never checked into the zlib submodule itself) --
@@ -78,7 +86,11 @@ LD		:= $(CC)
 ARCH		:= -mcpu=arm7tdmi -mtune=arm7tdmi
 WARNFLAGS	:= -Wall
 
+ifeq ($(NDS_ORIGINAL),1)
+C_FILES		:= main_arm7.c
+else
 C_FILES		:= $(foreach dir,$(SOURCEDIRS),$(wildcard $(dir)/*.c)) $(ZLIB_SOURCES)
+endif
 
 INCLUDEFLAGS	:= $(foreach path,$(INCLUDEDIRS),-I$(path)) \
 		   $(foreach path,$(LIBDIRS),-I$(path)/include)

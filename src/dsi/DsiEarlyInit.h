@@ -41,6 +41,11 @@ u32 dsiGetHeapFreeBlocks();
 // card mounted and the save directory exists.
 bool dsiEnsureStorage();
 
+// NTR (plain DS) build only: whether the ROM's own NitroFS mounted, i.e. the
+// game data embedded in the .nds is reachable ("nitro:/assets.pak"). Always
+// false in the DSi build, which reads its data from the SD card.
+bool dsiNitroMounted();
+
 // Where world saves (and therefore streamed-out chunk region files -- see
 // DsiWorldTuning.h) live: "sd:/OptiCraft". Always returns a usable path, even
 // when nothing mounted, so callers get a path that fails to open rather than a

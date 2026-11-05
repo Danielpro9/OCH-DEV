@@ -52,6 +52,12 @@ std::string PlatformResources::resolveExisting(const std::string& path)
 	// was ever wired up for. A missing assets.pak, or a key it does not hold,
 	// falls through to the loose file exactly as before, so an install with
 	// only the data/ tree keeps working and a pak can be partial.
+#if defined(DSI_NTR_BUILD)
+	// The ROM's own copy of the data (NitroFS, tools/pack_ds_rom.py) wins over
+	// the card's: it needs no FAT and cannot be half-copied.
+	if (dsiNitroMounted() && AssetPak::mountFrom("nitro:/") && AssetPak::exists(path))
+		return AssetPak::makePath(path);
+#endif
 	if (AssetPak::mountFrom(baseDir()) && AssetPak::exists(path))
 		return AssetPak::makePath(path);
 
