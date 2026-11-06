@@ -9,6 +9,9 @@
 #include <dswifi9.h>
 #include <nds.h>
 
+// Internal to dswifi9 (not in dswifi9.h) but exported by the library.
+extern "C" void Wifi_Update(void);
+
 namespace
 {
 
@@ -57,6 +60,20 @@ volatile std::uint8_t s_ringTail = 0; // next slot to read
 
 // Diagnostic counters (the log line in pumpStream()); written from the
 // interrupt handlers, read from the main thread.
+volatile unsigned s_syncCalls = 0;
+
+// The stock library is built with lwIP: there, FIFO syncs from the ARM7 only
+// wake a cothread (wifi_update_thread) that Wifi_InitDefault() creates ONLY
+// when the IP stack is initialised -- which WIFI_LOCAL_ONLY skips. Nothing
+// would ever process received frames. So take over the FIFO channel and run
+// Wifi_Update() directly, exactly as the non-lwIP build of the library does.
+void wifiSyncHandler(u32 value, void *)
+{
+    (void)value;
+    ++s_syncCalls;
+    Wifi_Update();
+}
+
 volatile unsigned s_rxIrqFrames = 0, s_rxIrqRejected = 0, s_rxIrqRingFull = 0, s_rxIrqLastLen = 0;
 unsigned s_txOk = 0, s_txFail = 0, s_logPhase = 0, s_logLines = 0;
 
@@ -179,6 +196,7 @@ bool initRadio()
     // IP stack saves over 100 KB of RAM.
     if (!Wifi_InitDefault(INIT_ONLY | WIFI_LOCAL_ONLY | WIFI_DS_MODE_ONLY))
         return false;
+    fifoSetValue32Handler(FIFO_DSWIFI, wifiSyncHandler, 0);
     s_radioUp = true;
     return true;
 }
@@ -306,9 +324,9 @@ void pumpStream()
         s_logPhase = 0;
         ++s_logLines;
         const DsiLinkStream::Stats &st = s_stream.stats();
-        MC_LOG_WARN("lan", "stats %s: radioTx ok=%u fail=%u | radioRx irq=%u rej=%u ringFull=%u lastLen=%u | "
+        MC_LOG_WARN("lan", "stats %s: sync=%u radioTx ok=%u fail=%u | radioRx irq=%u rej=%u ringFull=%u lastLen=%u | "
                            "stream in=%u/%uB out=%u/%uB bad=%u dup=%u ooo=%u refused=%u rexmit=%u inflight=%d backlog=%u exp=%u base=%u\n",
-            s_isHost ? "host" : "guest", s_txOk, s_txFail, s_rxIrqFrames, s_rxIrqRejected, s_rxIrqRingFull, s_rxIrqLastLen,
+            s_isHost ? "host" : "guest", s_syncCalls, s_txOk, s_txFail, s_rxIrqFrames, s_rxIrqRejected, s_rxIrqRingFull, s_rxIrqLastLen,
             st.framesIn, st.dataBytesIn, st.framesOut, st.dataBytesOut, st.badFrames, st.duplicates, st.outOfOrder,
             st.txRefused, s_stream.retransmits(), s_stream.framesInFlight(), (unsigned)s_stream.txBacklog(),
             (unsigned)s_stream.expectedSeq(), (unsigned)s_stream.baseSeq());
