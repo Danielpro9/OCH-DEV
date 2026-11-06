@@ -3368,7 +3368,7 @@ bool Minecraft::isFancyGraphicsEnabled()
 
 bool Minecraft::isAmbientOcclusionEnabled()
 {
-#if defined(DSI_PLATFORM) && PLATFORM_ENABLE_GREEDY_MESH
+#if defined(DSI_PLATFORM) && PLATFORM_ENABLE_GREEDY_MESH && !DSI_NO_LIGHT_BUILD
     // DSi: Smooth Lighting is a real option (off by default). With it on the
     // greedy mesher steps aside for ordinary cubes (dsi_is_greedy_cube()) and
     // the light is worked out per corner inside the greedy pass.

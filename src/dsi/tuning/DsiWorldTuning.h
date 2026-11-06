@@ -561,9 +561,10 @@
 #define PLATFORM_DSI_LIGHTMAP_ENABLED              1
 
 // Lighting-off build (a second ROM, OptiCraftDsiNoLight): the same game with
-// the greedy mesher, the lightmap and the clouds off -- compiled out, not just
-// switched in the options. Smooth Lighting is off with the greedy mesher
-// (Minecraft::isAmbientOcclusionEnabled()). The default ROM does not set this.
+// the lightmap, the clouds and the integer Smooth Lighting in the greedy mesher
+// compiled out. The greedy mesher itself is the one of the builds before the
+// Smooth Lighting work (DsiGreedyMesh.cpp, DSI_SMOOTH_GREEDY_INTEGER), and the
+// smooth lighting option is off in this ROM. The default ROM does not set this.
 #ifndef DSI_NO_LIGHT_BUILD
 #define DSI_NO_LIGHT_BUILD 0
 #endif

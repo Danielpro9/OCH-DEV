@@ -24,6 +24,16 @@
 #include "dsi/render/DsiBlockRenderInfo.h"
 #include "dsi/DsiEarlyInit.h"
 
+// The no-light build (DSI_NO_LIGHT_BUILD, DsiWorldTuning.h) keeps the greedy
+// mesher of the builds before the integer Smooth Lighting work: no corner
+// lights, no per-corner emit. The default build has it on.
+#ifndef DSI_NO_LIGHT_BUILD
+#define DSI_NO_LIGHT_BUILD 0
+#endif
+#ifndef DSI_SMOOTH_GREEDY_INTEGER
+#define DSI_SMOOTH_GREEDY_INTEGER (!DSI_NO_LIGHT_BUILD)
+#endif
+
 namespace
 {
 // See dsi_set_greedy_max_merge_override()'s own comment (DsiGreedyMesh.h).
@@ -43,9 +53,11 @@ struct FaceKey
 	unsigned char green = 0;
 	unsigned char blue = 0;
 	bool valid = false;
+#if DSI_SMOOTH_GREEDY_INTEGER
 	bool flat = true;
 	int_t cornerLight[4] = {0, 0, 0, 0};        // packed (sky << 20) | (block << 4); corner = v * 2 + u
 	unsigned short cornerShade[4] = {256, 256, 256, 256}; // 256 = unshaded
+#endif
 };
 
 static bool isOpaqueBlockId(int_t id)
@@ -74,7 +86,11 @@ static bool isOpaque(ChunkCache &cc, int_t x, int_t y, int_t z)
 
 static bool sameKey(const FaceKey &a, const FaceKey &b)
 {
-	return a.valid && b.valid && a.flat && b.flat && a.texture == b.texture &&
+	return a.valid && b.valid &&
+#if DSI_SMOOTH_GREEDY_INTEGER
+	       a.flat && b.flat &&
+#endif
+	       a.texture == b.texture &&
 	       a.brightness == b.brightness &&
 	       a.red == b.red && a.green == b.green && a.blue == b.blue;
 }
@@ -294,8 +310,7 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 		std::uint8_t idFlags[256]; // bit 0 opaque, bit 1 greedy cube
 	} tables;
 	const unsigned signature = (RenderBlocks::fancyGrass ? 1u : 0u) | (Config::isBetterGrass() ? 2u : 0u) |
-		(Block::leaves != nullptr && static_cast<Block *>(Block::leaves)->isOpaqueCube() ? 4u : 0u) |
-		(Minecraft::isAmbientOcclusionEnabled() ? 8u : 0u);
+		(Block::leaves != nullptr && static_cast<Block *>(Block::leaves)->isOpaqueCube() ? 4u : 0u);
 	if (!tables.valid || tables.signature != signature)
 	{
 		tables.greedy[0] = false;
@@ -647,10 +662,7 @@ static int_t biomeTint(const SectionSlab &slab, const int_t *grid, int_t x, int_
 	return ((red * 7282) >> 16 & 255) << 16 | ((green * 7282) >> 16 & 255) << 8 | ((blue * 7282) >> 16 & 255);
 }
 
-#ifndef DSI_SMOOTH_GREEDY_INTEGER
-#define DSI_SMOOTH_GREEDY_INTEGER 1
-#endif
-
+#if DSI_SMOOTH_GREEDY_INTEGER
 // Set once per dsi_greedy_mesh_face() call: is Smooth Lighting on.
 static bool g_dsiGreedySmooth = false;
 
@@ -751,6 +763,8 @@ static void computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t 
 	           key.cornerLight[3] == key.cornerLight[0] && key.cornerShade[1] == key.cornerShade[0] &&
 	           key.cornerShade[2] == key.cornerShade[0] && key.cornerShade[3] == key.cornerShade[0];
 }
+
+#endif
 
 PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
 {
@@ -1150,6 +1164,7 @@ static void tileAtlasUv(int_t texture, tess_coord_t &u0, tess_coord_t &u1, tess_
 	v1 = (atlasV + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
 }
 
+#if DSI_SMOOTH_GREEDY_INTEGER
 // A face of one cell whose corners differ: four vertices, each with its own
 // light and colour (the key's red/green/blue are the unshaded base). The same
 // vertex order and texture mapping as emitQuad()'s manual path for a 1 x 1
@@ -1180,6 +1195,8 @@ static void emitSmoothQuad(int_t face, const FaceKey &key, int_t x, int_t y, int
 		          vt.usel ? u1 : u0, vt.vsel ? v1 : v0);
 	}
 }
+
+#endif
 
 static void faceCellCoordinates(int_t face, int_t slice, int_t u, int_t v,
 	                            int_t x0, int_t y0, int_t z0,
@@ -1239,11 +1256,6 @@ bool dsi_is_greedy_cube(Block *block)
 	// FaceKey per merged run cannot hold -- the cube goes to RenderBlocks'
 	// per-corner path instead (light-emitting blocks never use it: they are
 	// lit flat, as in the original).
-#if !DSI_SMOOTH_GREEDY_INTEGER
-	if (Minecraft::isAmbientOcclusionEnabled() && Block::lightValue[block->blockID] == 0)
-		return false;
-#endif
-
 	// Grass: the most common exposed face in the game (every surface
 	// column's top), and until now always left to RenderBlocks' per-block
 	// float path. It only needs that path for the looks Fast graphics does
@@ -1317,9 +1329,11 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	const int_t sectionZ = (z0 >> 4) << 4;
 	const bool startsBuild = face == 0 && y0 == sectionY;
 	const SectionSlab &slab = acquireSlab(cc, sectionX, sectionY, sectionZ, startsBuild);
+#if DSI_SMOOTH_GREEDY_INTEGER
 	g_dsiGreedySmooth = Minecraft::isAmbientOcclusionEnabled();
 	if (startsBuild)
 		g_smoothLight.valid = false; // a restarted build re-reads the light
+#endif
 	const int_t configuredMerge = g_dsiGreedyMaxMergeOverride > 0 ? g_dsiGreedyMaxMergeOverride : DSI_GREEDY_MAX_MERGE;
 	const int_t maxMerge = configuredMerge < 1 ? 1 :
 	                       (configuredMerge > 16 ? 16 : configuredMerge);
@@ -1478,9 +1492,11 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					for (int_t du = 0; du < width && edgeOverlap[3] == 0.0f; ++du)
 						if (grassTopAt(u + du, v + height)) edgeOverlap[3] = kDsiGreedySeamOverlap;
 				}
+#if DSI_SMOOTH_GREEDY_INTEGER
 				if (!mask[first].flat)
 					emitSmoothQuad(face, mask[first], x, y, z); // never merged: width = height = 1
 				else
+#endif
 					emitQuad(face, mask[first], x, y, z, width, height, tiled, grassTop ? edgeOverlap : nullptr);
 				emittedAny = true;
 			}
