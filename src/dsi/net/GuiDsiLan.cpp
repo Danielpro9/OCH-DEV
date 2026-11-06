@@ -1,11 +1,10 @@
 #include "GuiDsiLan.h"
 
-#include "DsiLanServer.h"
+#include "DsiLanSync.h"
 #include "DsiLocalLink.h"
 
 #include "net/minecraft/src/FontRenderer.h"
 #include "net/minecraft/src/GuiButton.h"
-#include "net/minecraft/src/GuiConnecting.h"
 #include "net/minecraft/src/Minecraft.h"
 #include "pc/lwjgl/Keyboard.h"
 
@@ -30,7 +29,7 @@ void GuiDsiLanHost::actionPerformed(GuiButton *button)
 {
     if (button->id == 0)
     {
-        DsiLanServer::shutdown();
+        DsiLanSync::shutdown();
         DsiLocalLink::stop();
     }
     // Back to game keeps the room open.
@@ -66,9 +65,9 @@ void GuiDsiLanHost::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
         std::snprintf(line, sizeof(line), "Players: %d / %d", 1 + DsiLocalLink::peerCount(),
             1 + DsiLocalLink::kMaxClients);
         drawCenteredString(fontRenderer, line, width / 2, 50, 0xFFFFFF);
-        if (DsiLanServer::guestConnected())
+        if (DsiLanSync::peerConnected())
         {
-            std::snprintf(line, sizeof(line), "%s is in your world", DsiLanServer::guestName());
+            std::snprintf(line, sizeof(line), "%s is playing with you", DsiLanSync::peerName());
             drawCenteredString(fontRenderer, line, width / 2, 64, 0xAAFFAA);
         }
         break;
@@ -126,12 +125,12 @@ void GuiDsiLanJoin::keyTyped(char_t, int_t key)
 
 void GuiDsiLanJoin::updateScreen()
 {
-    // Associated with a host and the byte stream is up: hand over to the
-    // normal multiplayer connection screen, which uses the link as its socket.
-    if (!connecting && DsiLocalLink::state() == DsiLocalLink::Connected && DsiLocalLink::streamReady())
+    // The host described its world: build it here from the same seed (the
+    // terrain is generated on this console, nothing but edits crosses the link).
+    if (!connecting && DsiLanSync::welcomeReady())
     {
         connecting = true;
-        mc->displayGuiScreen(new GuiConnecting(mc, "lan", 0));
+        DsiLanSync::startGuestWorld(mc);
         return;
     }
 
@@ -172,7 +171,7 @@ void GuiDsiLanJoin::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
         drawCenteredString(fontRenderer, "Joining...", width / 2, 30, 0xFFFF55);
         break;
     case DsiLocalLink::Connected:
-        drawCenteredString(fontRenderer, "Connected - entering the world...", width / 2, 30, 0x55FF55);
+        drawCenteredString(fontRenderer, "Connected - asking the host about its world...", width / 2, 30, 0x55FF55);
         break;
     case DsiLocalLink::Failed:
         drawCenteredString(fontRenderer, DsiLocalLink::failureText(), width / 2, 30, 0xFF5555);

@@ -14,7 +14,7 @@
 #include "client/ClientProfiler.h"
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
-#include "dsi/net/DsiLanServer.h"
+#include "dsi/net/DsiLanSync.h"
 #include "dsi/net/DsiLocalLink.h"
 #include "dsi/system/DsiHeapProfile.h"
 #include "dsi/system/DsiSampleProfiler.h"
@@ -1832,11 +1832,11 @@ void Minecraft::runTick()
 {
 #if PLATFORM_DSI
     dsiRepairDtcmTables("tick");
-    // Open to LAN, host side: serves the guest from this tick's world state.
-    // Runs before anything this tick can replace the world. A cheap no-op
-    // while the Wi-Fi chip is off (the normal case).
+    // Open to LAN: keeps the other console's edits, position and chat in step
+    // with this world. Runs before anything this tick can replace the world.
+    // A cheap no-op while the Wi-Fi chip is off (the normal case).
     if (DsiLocalLink::active())
-        DsiLanServer::tick(this);
+        DsiLanSync::tick(this);
 #endif
     if (rightClickDelayTimer > 0)
         --rightClickDelayTimer;
@@ -2751,14 +2751,14 @@ void Minecraft::changeWorld(World *world, const std::string &s, EntityPlayerSP *
         oldWorld->detachEntityForWorldChange(transferredPlayer);
 
 #if PLATFORM_DSI
-    // Open to LAN: the guest's world is the one being replaced. Tell it and
-    // drop its entity while the old world is still alive.
+    // Open to LAN: let go of the old world's watcher and the other player's
+    // body while it is still alive. Leaving the world altogether (Save & Quit)
+    // also ends the session and powers the Wi-Fi chip down; a portal trip
+    // keeps both going.
     if (oldWorld != nullptr)
     {
-        DsiLanServer::shutdown(true);
-        // Leaving the world altogether (Save & Quit) also closes the room and
-        // powers the Wi-Fi chip down; a portal trip keeps it open.
-        if (world == nullptr && DsiLocalLink::active() && DsiLocalLink::isHost())
+        DsiLanSync::onLeavingWorld(oldWorld, world == nullptr);
+        if (world == nullptr && DsiLocalLink::active())
             DsiLocalLink::stop();
     }
 #endif

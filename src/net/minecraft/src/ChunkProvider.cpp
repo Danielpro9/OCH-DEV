@@ -279,25 +279,6 @@ void ChunkProvider::setCurrentChunkOver(int_t i, int_t j)
 		inner2->setCurrentChunkOver(i, j);
 }
 
-void ChunkProvider::setSecondaryFocus(int_t i, int_t j, int_t radius)
-{
-	if (secondaryActive && secondaryX == i && secondaryZ == j && secondaryRadius == radius)
-		return;
-	secondaryActive = true;
-	secondaryX = i;
-	secondaryZ = j;
-	secondaryRadius = radius;
-	++windowEpoch;
-}
-
-void ChunkProvider::clearSecondaryFocus()
-{
-	if (!secondaryActive)
-		return;
-	secondaryActive = false;
-	++windowEpoch;
-}
-
 #if PLATFORM_BOUNDED_WORLD || PLATFORM_ASYNC_CHUNK_GENERATION
 void ChunkProvider::notifyChunkPublished(Chunk *chunk)
 {
@@ -386,10 +367,6 @@ bool ChunkProvider::canChunkExist(int_t i, int_t j) const
 	const int_t maxZ = JavaArithmetic::intAdd(curChunkZ, chunkLoadRadius);
 	if (i >= minX && j >= minZ && i <= maxX && j <= maxZ)
 		return true;
-	if (secondaryActive
-		&& i >= secondaryX - secondaryRadius && i <= secondaryX + secondaryRadius
-		&& j >= secondaryZ - secondaryRadius && j <= secondaryZ + secondaryRadius)
-		return true;
 #if PLATFORM_DSI
 	if (isDsiLookaheadChunk(i, j))
 		return true;
@@ -417,14 +394,6 @@ bool ChunkProvider::isOutsideUnloadRadius(int_t i, int_t j) const
 	if (worldObj != nullptr && worldObj->isChunkRetainedByEntity(i, j))
 		return false;
 #endif
-	if (secondaryActive)
-	{
-		const long_t sx = static_cast<long_t>(i) - static_cast<long_t>(secondaryX);
-		const long_t sz = static_cast<long_t>(j) - static_cast<long_t>(secondaryZ);
-		const long_t keep = static_cast<long_t>(secondaryRadius) + 2;
-		if (sx >= -keep && sx <= keep && sz >= -keep && sz <= keep)
-			return false;
-	}
 	const long_t dx = static_cast<long_t>(i) - static_cast<long_t>(curChunkX);
 	const long_t dz = static_cast<long_t>(j) - static_cast<long_t>(curChunkZ);
 	const long_t radius = static_cast<long_t>(chunkUnloadRadius);
@@ -863,18 +832,7 @@ std::deque<std::pair<int_t, int_t>>::iterator ChunkProvider::selectNextGeneratio
 		long_t dz = static_cast<long_t>(coord.second) - static_cast<long_t>(curChunkZ);
 		if (dx < 0) dx = -dx;
 		if (dz < 0) dz = -dz;
-		long_t best = dx > dz ? dx : dz;
-		if (secondaryActive)
-		{
-			long_t sx = static_cast<long_t>(coord.first) - static_cast<long_t>(secondaryX);
-			long_t sz = static_cast<long_t>(coord.second) - static_cast<long_t>(secondaryZ);
-			if (sx < 0) sx = -sx;
-			if (sz < 0) sz = -sz;
-			const long_t other = sx > sz ? sx : sz;
-			if (other < best)
-				best = other;
-		}
-		return best;
+		return dx > dz ? dx : dz;
 	};
 
 	auto movementAlignment = [this](const std::pair<int_t, int_t> &coord)

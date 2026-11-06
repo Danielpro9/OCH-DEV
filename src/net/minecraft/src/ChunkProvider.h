@@ -30,14 +30,6 @@ public:
 	~ChunkProvider() override;
 
 	void setCurrentChunkOver(int_t i, int_t j);
-
-	// A second player (the local-link guest) that lives in this world but
-	// somewhere else than the host: its surroundings (radius chunks) are kept
-	// resident, may be generated and are never unloaded under it. No effect
-	// until set; clearSecondaryFocus() puts the provider back to one window.
-	void setSecondaryFocus(int_t i, int_t j, int_t radius);
-	void clearSecondaryFocus();
-	bool hasSecondaryFocus() const { return secondaryActive; }
 	void setChunkLoadRadius(int_t radius);
 	void setChunkLoadRadiusFromRenderDistance(int_t renderDistance);
 #if PLATFORM_ASYNC_CHUNK_GENERATION
@@ -269,10 +261,6 @@ private:
 	World                                *worldObj;         // field_28066_g
 	int_t                                 curChunkX;
 	int_t                                 curChunkZ;
-	bool                                  secondaryActive = false;
-	int_t                                 secondaryX = 0;
-	int_t                                 secondaryZ = 0;
-	int_t                                 secondaryRadius = 0;
 	int_t                                 chunkLoadRadius;
 #if PLATFORM_DSI
 	int_t dsiLookaheadX = 0;

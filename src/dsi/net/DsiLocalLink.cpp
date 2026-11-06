@@ -36,7 +36,7 @@ unsigned s_peerGeneration = 0;
 int s_lastPeers = 0;
 // The radio can stay "associated" for a long time after the other console has
 // frozen or been switched off. No frame at all for this long means it is gone.
-constexpr int kSilenceFrames = 20 * 30;
+constexpr int kSilenceFrames = 90 * 30; // a console may spend a long while building the world
 int s_silentFrames = 0;
 bool s_timedOut = false;
 

@@ -16,7 +16,7 @@
 #include "pc/lwjgl/Keyboard.h"
 #include "pc/lwjgl/Mouse.h"
 #if PLATFORM_DSI
-#include "dsi/net/DsiLanServer.h"
+#include "dsi/net/DsiLanSync.h"
 #endif
 
 GuiChat::GuiChat()
@@ -99,8 +99,8 @@ void GuiChat::keyTyped(char_t c, int_t key)
         {
             mc->thePlayer->sendChatMessage(message);
 #if PLATFORM_DSI
-            if (DsiLanServer::guestConnected())
-                DsiLanServer::hostSaid("<" + mc->thePlayer->username + "> " + message);
+            if (DsiLanSync::peerConnected())
+                DsiLanSync::localSaid("<" + mc->thePlayer->username + "> " + message);
 #endif
         }
         mc->displayGuiScreen(nullptr);
