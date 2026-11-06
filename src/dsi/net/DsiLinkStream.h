@@ -8,11 +8,14 @@
 // Both ends are symmetric. Data goes out in frames of up to kPayload bytes,
 // numbered with a 16-bit sequence; at most kWindow frames are unacknowledged
 // at once. Every frame carries the sender's cumulative ACK ("next sequence I
-// expect"). Anything out of order is dropped and re-requested by the ACK, a
-// silent window is retransmitted after an RTO measured in milliseconds that
-// backs off while the peer stays silent (go-back-N). The bytes that
-// are waiting for an ACK stay in the transmit queue, which is therefore also
-// the retransmit buffer.
+// expect"). A frame that arrives ahead of the one expected (but inside the
+// window) is kept and delivered once the gap is filled, so a lost or late frame
+// costs one resend of that frame only -- the whole window used to be sent
+// again, and 84% of what a console received in a real log (log 2dd01566) was
+// such duplicates, airtime the radio did not have. A silent window is
+// retransmitted (its oldest frame) after an RTO measured in milliseconds that
+// backs off while the peer stays silent. The bytes that are waiting for an ACK
+// stay in the transmit queue, which is therefore also the retransmit buffer.
 
 #include <cstddef>
 #include <cstdint>
@@ -68,6 +71,8 @@ public:
 private:
     bool sendFrame(int slot, bool carriesData);
     std::size_t offsetOfSlot(int slot) const;
+    void appendRx(const std::uint8_t *data, std::size_t len);
+    void drainBuffered();
 
     TxFn txFn = nullptr;
     void *txContext = nullptr;
@@ -80,12 +85,18 @@ private:
 
     std::uint16_t sendBase = 0;    // sequence of the oldest unacked frame
     std::uint16_t recvExpected = 0;
+    // Frames received ahead of the expected one, by seq % kWindow.
+    std::uint8_t oooData[kWindow][kPayload];
+    std::uint16_t oooLen[kWindow] = {};
+    std::uint16_t oooSeq[kWindow] = {};
+    bool oooHave[kWindow] = {};
     std::uint16_t lens[kWindow] = {}; // payload length per in-flight frame (ring from slotBase)
     int slotBase = 0;
     int inflight = 0;
     bool needAck = false;
     unsigned now = 0, lastProgress = 0, rto = kRtoMin;
     int dupAcks = 0;
+    unsigned peerSack = 0; // bit k: the peer holds frame sendBase + k + 1 (from its ACKs)
     bool resendNow = false;
     unsigned resendCount = 0;
     Stats counters;

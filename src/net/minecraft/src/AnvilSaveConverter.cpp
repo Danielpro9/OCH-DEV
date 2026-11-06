@@ -67,6 +67,10 @@ std::vector<SaveFormatComparator *> AnvilSaveConverter::getSaveList()
     SaveListIndex::prune(baseDirectory, directories);
     for (const std::string &name : directories)
     {
+        // The Open-to-LAN guest world (DsiLanSync.cpp) is rebuilt from the host's
+        // seed every time: it stays on the card but is not a world to pick.
+        if (name == "LAN_Guest")
+            continue;
         SaveListIndex::Entry e;
         if (!SaveListIndex::lookup(baseDirectory, name, e))
         {

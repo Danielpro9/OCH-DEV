@@ -34,6 +34,12 @@ void DsiLinkStream::reset()
     dupAcks = 0;
     resendNow = false;
     resendCount = 0;
+    peerSack = 0;
+    for (int i = 0; i < kWindow; ++i)
+    {
+        oooHave[i] = false;
+        oooLen[i] = 0;
+    }
     counters = Stats();
 }
 
@@ -96,7 +102,17 @@ bool DsiLinkStream::sendFrame(int slot, bool carriesData)
 {
     std::uint8_t frame[kFrameMax];
     frame[0] = 0xC8;
-    frame[1] = carriesData ? 1 : 0;
+    // Flags: bit 0 = carries data; bits 1-7 = which of the next seven frames
+    // after the one expected are already here (bit k: recvExpected + k + 1).
+    unsigned have = 0;
+    for (int k = 1; k < kWindow; ++k)
+    {
+        const std::uint16_t want = static_cast<std::uint16_t>(recvExpected + k);
+        const int s = want % kWindow;
+        if (oooHave[s] && oooSeq[s] == want)
+            have |= 1u << (k - 1);
+    }
+    frame[1] = static_cast<std::uint8_t>((carriesData ? 1 : 0) | (have << 1));
     const std::uint16_t seq = static_cast<std::uint16_t>(sendBase + slot);
     frame[2] = static_cast<std::uint8_t>(seq & 0xFF);
     frame[3] = static_cast<std::uint8_t>(seq >> 8);
@@ -145,6 +161,7 @@ void DsiLinkStream::onFrame(const std::uint8_t *frame, std::size_t length)
 
     // Cumulative ACK: free every frame before `ack`.
     const std::uint16_t acked = static_cast<std::uint16_t>(ack - sendBase);
+    const unsigned peerHas = frame[1] >> 1; // frames after `ack` the peer already holds
     if (acked != 0 && acked <= inflight)
     {
         std::size_t bytes = 0;
@@ -162,9 +179,11 @@ void DsiLinkStream::onFrame(const std::uint8_t *frame, std::size_t length)
         lastProgress = now;
         rto = kRtoMin;
         dupAcks = 0;
+        peerSack = peerHas;
     }
     else if (acked == 0 && inflight > 0 && !(frame[1] & 1))
     {
+        peerSack |= peerHas;
         // A pure ACK that repeats what we already know: the peer is seeing
         // frames out of order, i.e. one went missing.
         if (++dupAcks >= kDupAcks)
@@ -174,28 +193,67 @@ void DsiLinkStream::onFrame(const std::uint8_t *frame, std::size_t length)
         }
     }
 
+    if (acked == 0 && (frame[1] & 1))
+        peerSack |= peerHas;
     if (frame[1] & 1)
     {
         const std::size_t len = length - kHeader;
-        if (seq != recvExpected)
+        const std::uint16_t ahead = static_cast<std::uint16_t>(seq - recvExpected);
+        if (ahead == 0)
         {
-            if (static_cast<std::uint16_t>(recvExpected - seq) < 0x8000)
-                ++counters.duplicates;
-            else
-                ++counters.outOfOrder;
-        }
-        if (seq == recvExpected && len != 0 && available() + len <= rxCap)
-        {
-            if (rxHead > 0 && rxBuf.size() + len > rxCap)
+            if (len != 0 && available() + len <= rxCap)
             {
-                rxBuf.erase(rxBuf.begin(), rxBuf.begin() + static_cast<std::ptrdiff_t>(rxHead));
-                rxHead = 0;
+                appendRx(frame + kHeader, len);
+                ++recvExpected;
+                drainBuffered();
             }
-            rxBuf.insert(rxBuf.end(), frame + kHeader, frame + length);
-            counters.dataBytesIn += static_cast<unsigned>(len);
-            ++recvExpected;
         }
+        else if (ahead < kWindow)
+        {
+            // Early: keep it until the gap before it is filled.
+            ++counters.outOfOrder;
+            const int slot = seq % kWindow;
+            if (!oooHave[slot] && len != 0 && len <= kPayload)
+            {
+                std::memcpy(oooData[slot], frame + kHeader, len);
+                oooLen[slot] = static_cast<std::uint16_t>(len);
+                oooSeq[slot] = seq;
+                oooHave[slot] = true;
+            }
+        }
+        else if (static_cast<std::uint16_t>(recvExpected - seq) < 0x8000)
+            ++counters.duplicates;
+        else
+            ++counters.outOfOrder;
         needAck = true; // in order, duplicate or ahead: always say what we expect
+    }
+}
+
+void DsiLinkStream::appendRx(const std::uint8_t *data, std::size_t len)
+{
+    if (rxHead > 0 && rxBuf.size() + len > rxCap)
+    {
+        rxBuf.erase(rxBuf.begin(), rxBuf.begin() + static_cast<std::ptrdiff_t>(rxHead));
+        rxHead = 0;
+    }
+    rxBuf.insert(rxBuf.end(), data, data + len);
+    counters.dataBytesIn += static_cast<unsigned>(len);
+}
+
+// After the expected frame arrived: deliver the ones that were waiting behind it.
+void DsiLinkStream::drainBuffered()
+{
+    for (;;)
+    {
+        const int slot = recvExpected % kWindow;
+        if (!oooHave[slot] || oooSeq[slot] != recvExpected)
+            break;
+        const std::size_t len = oooLen[slot];
+        if (available() + len > rxCap)
+            break;
+        appendRx(oooData[slot], len);
+        oooHave[slot] = false;
+        ++recvExpected;
     }
 }
 
@@ -209,8 +267,13 @@ void DsiLinkStream::tick(unsigned nowMs)
         if (!resendNow)
             rto = rto * 2 > kRtoMax ? kRtoMax : rto * 2; // silence: back off
         resendNow = false;
+        // Every frame the peer has not said it holds: the oldest one always (it is
+        // the gap), and the ones after it that its ACKs did not list. What it
+        // already has is not sent again.
         for (int i = 0; i < inflight; ++i)
         {
+            if (i > 0 && (peerSack >> (i - 1) & 1u))
+                continue;
             if (!sendFrame(i, true))
                 break;
             sent = true;

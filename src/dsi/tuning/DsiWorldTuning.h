@@ -553,8 +553,12 @@
 // way. See EntityRenderer.cpp's
 // `defined(PS2_PLATFORM) || (defined(DSI_PLATFORM) && PLATFORM_DSI_LIGHTMAP_ENABLED)`
 // guard, the only place this is read.
+// Back on (1): the light was already in every vertex (sky and block light), and
+// with the greedy mesher splitting faces by light either way the geometry cost
+// is the same; what it adds is the colour bake at mesh compile, memoized per
+// light value. The table is built once (fixed daylight, EntityRenderer.cpp).
 #undef  PLATFORM_DSI_LIGHTMAP_ENABLED
-#define PLATFORM_DSI_LIGHTMAP_ENABLED              0
+#define PLATFORM_DSI_LIGHTMAP_ENABLED              1
 
 // Greedy meshing (src/dsi/render/DsiGreedyMesh.cpp): PLATFORM_ENABLE_GREEDY_MESH
 // is already 1 here via PlatformGameTuning.h's PLATFORM_PS2||PLATFORM_DSI branch

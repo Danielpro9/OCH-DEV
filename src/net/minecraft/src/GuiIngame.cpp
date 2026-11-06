@@ -503,10 +503,12 @@ void GuiIngame::renderDebugOverlay(FontRenderer *fontRenderer, int_t screenWidth
 	fontRenderer->endTextBatch();
 #else
 #ifdef DSI_PLATFORM
-	// Rebuilt four times a second: the lines are strings built from live
-	// counters (and double -> text conversions, soft-float on this CPU).
+	// Rebuilt ten times a second (it was four: the coordinates lagged behind
+	// the player). The lines are strings built from live counters; the
+	// coordinates below go through an integer formatter instead of the
+	// soft-float double -> text conversion that made this expensive.
 	static DsiTextOverlay debugOverlay;
-	if (!dsiTextOverlayNeedsBuild(debugOverlay, fontRenderer, nullptr, 250000))
+	if (!dsiTextOverlayNeedsBuild(debugOverlay, fontRenderer, nullptr, 100000))
 	{
 		if (dsiTextOverlayDraw(debugOverlay, fontRenderer))
 		{
@@ -547,9 +549,24 @@ void GuiIngame::renderDebugOverlay(FontRenderer *fontRenderer, int_t screenWidth
 		    2, y, 0xe0e0e0); y += step;
 		drawString(fontRenderer, "Allocated memory: " + std::to_string((totalMem * 100LL) / maxMem) + "% ("
 		    + std::to_string(totalMem / 1024LL / 1024LL) + "MB)", 2, y, 0xe0e0e0); y += step;
-		drawString(fontRenderer, "x: " + std::to_string(mc->thePlayer->posX), 2, y, 0xe0e0e0); y += step;
-		drawString(fontRenderer, "y: " + std::to_string(mc->thePlayer->posY), 2, y, 0xe0e0e0); y += step;
-		drawString(fontRenderer, "z: " + std::to_string(mc->thePlayer->posZ), 2, y, 0xe0e0e0); y += step;
+		{
+			// One multiply and integer text per axis (3 decimals) instead of
+			// std::to_string(double)'s %f.
+			auto coord = [](const char *label, double v) -> std::string
+			{
+				long_t scaled = static_cast<long_t>(v * 1000.0);
+				const bool neg = scaled < 0;
+				if (neg)
+					scaled = -scaled;
+				char buf[40];
+				std::snprintf(buf, sizeof(buf), "%s%s%ld.%03ld", label, neg ? "-" : "", (long)(scaled / 1000),
+				    (long)(scaled % 1000));
+				return buf;
+			};
+			drawString(fontRenderer, coord("x: ", mc->thePlayer->posX), 2, y, 0xe0e0e0); y += step;
+			drawString(fontRenderer, coord("y: ", mc->thePlayer->posY), 2, y, 0xe0e0e0); y += step;
+			drawString(fontRenderer, coord("z: ", mc->thePlayer->posZ), 2, y, 0xe0e0e0); y += step;
+		}
 		drawString(fontRenderer, "f: " + std::to_string(MathHelper::floor_float((mc->thePlayer->rotationYaw * 4.0f) / 360.0f + 0.5f) & 3), 2, y, 0xe0e0e0);
 	}
 #else

@@ -30,7 +30,17 @@
 #  define PLATFORM_LOAD_TERRAIN_WARMUP_MS          PS2_LOAD_TERRAIN_WARMUP_MS
 #  define PLATFORM_PRELOAD_LIGHTING_STEPS          4
 #  define PLATFORM_UNLOAD_AFTER_PRELOAD             0
-#  define PLATFORM_DEFER_PORTAL_TRANSITION          0
+// DSi: the portal trip must NOT run inside the player's own update. Taken from
+// there (as on PS2) it deletes the old world while World::updateEntities() of
+// that very world is still on the stack, and the loop carries on over freed
+// memory -- a data abort on the next entity (log 2dd01566: pc in
+// World::updateEntities right after "portal: dimension -1 loaded"). It "worked"
+// until something else (the LAN buffers) reused the freed block.
+#  if PLATFORM_DSI
+#    define PLATFORM_DEFER_PORTAL_TRANSITION        1
+#  else
+#    define PLATFORM_DEFER_PORTAL_TRANSITION        0
+#  endif
 #elif PLATFORM_WII
 #  define PLATFORM_LOAD_TERRAIN_MIN_MS             PLATFORM_WII_LOAD_MIN_MS
 #  define PLATFORM_LOAD_TERRAIN_WARMUP_MS          PLATFORM_WII_LOAD_WARMUP_MS

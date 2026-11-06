@@ -3,6 +3,7 @@
 #include "LegacyGuiButton.h"
 #include "LegacyOptionCheckbox.h"
 #include "LegacyOptionLabel.h"
+#include "LegacyMenuHints.h"
 #include "net/minecraft/src/Entity.h"
 #include "net/minecraft/src/EntityDragon.h"
 #include "net/minecraft/src/EntityPlayerSP.h"
@@ -50,6 +51,20 @@ LegacyDebugOptions::LegacyDebugOptions(GuiScreen *parent, GameSettings *settings
 void LegacyDebugOptions::initGui()
 {
     configureLegacyLayout(8, true, LegacyOptionsLayoutPreset::Compact);
+    {
+        // No logo above this panel any more: the space the layout keeps for it
+        // pushed the last rows off the bottom of the screen. Centre the panel on
+        // what is left between the top edge and the hint row, same size.
+        const int_t top = 4;
+        const int_t bottom = legacyHintRowY(height) - 4;
+        const int_t newY = top + (bottom - top - legacyLayout.panelHeight) / 2;
+        if (newY >= top && newY < legacyLayout.panelY)
+        {
+            const int_t shift = legacyLayout.panelY - newY;
+            legacyLayout.panelY -= shift;
+            legacyLayout.firstRowY -= shift;
+        }
+    }
     const int_t x = legacyLayout.contentX;
     const int_t w = legacyLayout.contentWidth;
     const int_t h = legacyLayout.rowHeight;

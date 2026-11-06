@@ -463,7 +463,15 @@ void EntityRenderer::updateLightmap()
     // colours is not visible. So: daylight quantized to 1/64 steps, no
     // flicker, and the table is rebuilt only when one of its inputs actually
     // changed -- a few times per in-game hour instead of 30 times a second.
-    const float daylight = static_cast<float>(static_cast<int_t>(world->func_35464_b(1.0f) * 64.0f)) / 64.0f;
+    //
+    // Lighting is on again (DsiWorldTuning.h, PLATFORM_DSI_LIGHTMAP_ENABLED): the
+    // terrain's colours are baked into its meshes when they are built, so the
+    // table must not move with the hour -- chunks built at noon and chunks built
+    // at dusk would not match, and every mesh would need rebuilding as the day
+    // goes by. The sky already tells day from night; what this table gives is the
+    // dark of caves and rooms and the light of torches, so it is the daylight
+    // one, fixed.
+    const float daylight = 1.0f;
     const float dsiTorchFlicker = 0.0f;
     {
         static const void *s_world = nullptr;

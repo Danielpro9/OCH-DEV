@@ -29,14 +29,23 @@ namespace
 // See dsi_set_greedy_max_merge_override()'s own comment (DsiGreedyMesh.h).
 int g_dsiGreedyMaxMergeOverride = -1;
 
+// Smooth Lighting (the option on, DSI_SMOOTH_GREEDY_INTEGER): a face also
+// carries the light and shade of its four corners. A face whose corners all
+// agree is "flat" and is exactly the plain face below (brightness/red/green/
+// blue hold the common values), so it merges as before; a face with a
+// gradient is not flat, never merges and is written with one colour and one
+// light per corner (emitSmoothQuad()).
 struct FaceKey
 {
-	int_t texture;
-	int_t brightness;
-	unsigned char red;
-	unsigned char green;
-	unsigned char blue;
-	bool valid;
+	int_t texture = 0;
+	int_t brightness = 0;
+	unsigned char red = 0;
+	unsigned char green = 0;
+	unsigned char blue = 0;
+	bool valid = false;
+	bool flat = true;
+	int_t cornerLight[4] = {0, 0, 0, 0};        // packed (sky << 20) | (block << 4); corner = v * 2 + u
+	unsigned short cornerShade[4] = {256, 256, 256, 256}; // 256 = unshaded
 };
 
 static bool isOpaqueBlockId(int_t id)
@@ -65,7 +74,7 @@ static bool isOpaque(ChunkCache &cc, int_t x, int_t y, int_t z)
 
 static bool sameKey(const FaceKey &a, const FaceKey &b)
 {
-	return a.valid && b.valid && a.texture == b.texture &&
+	return a.valid && b.valid && a.flat && b.flat && a.texture == b.texture &&
 	       a.brightness == b.brightness &&
 	       a.red == b.red && a.green == b.green && a.blue == b.blue;
 }
@@ -638,9 +647,114 @@ static int_t biomeTint(const SectionSlab &slab, const int_t *grid, int_t x, int_
 	return ((red * 7282) >> 16 & 255) << 16 | ((green * 7282) >> 16 & 255) << 8 | ((blue * 7282) >> 16 & 255);
 }
 
+#ifndef DSI_SMOOTH_GREEDY_INTEGER
+#define DSI_SMOOTH_GREEDY_INTEGER 1
+#endif
+
+// Set once per dsi_greedy_mesh_face() call: is Smooth Lighting on.
+static bool g_dsiGreedySmooth = false;
+
+// Light of the cells around a section, 20 x 20 x 20 (two cells of border: a
+// face's corner samples reach two cells past the section), one byte each --
+// sky << 4 | block, 0xFF = not read yet. Almost every cell is wanted by the
+// nine neighbouring faces, so each is read from the chunk cache once per
+// section instead of once per face. Rebuilt when the section changes.
+static struct SmoothLightCache
+{
+	bool valid = false;
+	int_t ox = 0, oy = 0, oz = 0;
+	std::uint8_t light[20 * 20 * 20];
+} g_smoothLight;
+
+static inline bool slabHasCell(const SectionSlab &s, int_t x, int_t y, int_t z)
+{
+	return x >= s.ox - 1 && x <= s.ox + 16 && y >= s.oy - 1 && y <= s.oy + 16 && z >= s.oz - 1 && z <= s.oz + 16;
+}
+
+static inline bool smoothOpaque(ChunkCache &cc, const SectionSlab &s, int_t x, int_t y, int_t z)
+{
+	if (slabHasCell(s, x, y, z))
+		return s.opaque[s.at(x, y, z)];
+	return isOpaque(cc, x, y, z);
+}
+
+static inline std::uint8_t smoothLight(ChunkCache &cc, const SectionSlab &s, int_t x, int_t y, int_t z)
+{
+	if (!g_smoothLight.valid || g_smoothLight.ox != s.ox || g_smoothLight.oy != s.oy || g_smoothLight.oz != s.oz)
+	{
+		std::memset(g_smoothLight.light, 0xFF, sizeof(g_smoothLight.light));
+		g_smoothLight.ox = s.ox;
+		g_smoothLight.oy = s.oy;
+		g_smoothLight.oz = s.oz;
+		g_smoothLight.valid = true;
+	}
+	const int_t lx = x - s.ox + 2, ly = y - s.oy + 2, lz = z - s.oz + 2;
+	if (lx < 0 || lx >= 20 || ly < 0 || ly >= 20 || lz < 0 || lz >= 20)
+		return 0xFF;
+	std::uint8_t &slot = g_smoothLight.light[(ly * 20 + lz) * 20 + lx];
+	if (slot == 0xFF)
+	{
+		const int_t packed = cc.getLightBrightnessForSkyBlocks(x, y, z, 0);
+		slot = static_cast<std::uint8_t>((((packed >> 20) & 15) << 4) | ((packed >> 4) & 15));
+	}
+	return slot;
+}
+
+// The four corners of the face of cell (x, y, z) towards (nx, ny, nz), the way
+// Java's smooth lighting shades them, in integers: per corner the light is the
+// average of the cell in front of the face and the three around that corner
+// (a solid one counts as the cell in front), and the shade falls from 1.0 with
+// each solid neighbour (0.8 / 0.6, and 0.4 when both sides are solid).
+// Not PLATFORM_FAST_CODE: only reached with the option on.
+static void computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t face,
+	                             int_t nx, int_t ny, int_t nz, FaceKey &key)
+{
+	int_t ux = 0, uy = 0, uz = 0, vx = 0, vy = 0, vz = 0;
+	if (face <= 1) { ux = 1; vz = 1; }
+	else if (face <= 3) { ux = 1; vy = 1; }
+	else { uz = 1; vy = 1; }
+
+	bool solid[3][3];
+	std::uint8_t light[3][3];
+	for (int_t dv = -1; dv <= 1; ++dv)
+	{
+		for (int_t du = -1; du <= 1; ++du)
+		{
+			const int_t cx = nx + du * ux + dv * vx;
+			const int_t cy = ny + du * uy + dv * vy;
+			const int_t cz = nz + du * uz + dv * vz;
+			const bool op = (du != 0 || dv != 0) && smoothOpaque(cc, slab, cx, cy, cz);
+			solid[dv + 1][du + 1] = op;
+			light[dv + 1][du + 1] = op ? 0 : smoothLight(cc, slab, cx, cy, cz);
+		}
+	}
+	const int_t centerSky = light[1][1] >> 4, centerBlock = light[1][1] & 15;
+	static const unsigned short kShade[3] = {256, 205, 154};
+	for (int_t cv = 0; cv < 2; ++cv)
+	{
+		for (int_t cu = 0; cu < 2; ++cu)
+		{
+			const int_t iu = cu ? 2 : 0, iv = cv ? 2 : 0;
+			const bool s1 = solid[1][iu], s2 = solid[iv][1], c = solid[iv][iu];
+			const bool cornerFromCenter = c || (s1 && s2);
+			const std::uint8_t l1 = s1 ? light[1][1] : light[1][iu];
+			const std::uint8_t l2 = s2 ? light[1][1] : light[iv][1];
+			const std::uint8_t lc = cornerFromCenter ? light[1][1] : light[iv][iu];
+			const int_t sky = (centerSky + (l1 >> 4) + (l2 >> 4) + (lc >> 4)) >> 2;
+			const int_t block = (centerBlock + (l1 & 15) + (l2 & 15) + (lc & 15)) >> 2;
+			const int_t corner = cv * 2 + cu;
+			key.cornerLight[corner] = (sky << 20) | (block << 4);
+			key.cornerShade[corner] = (s1 && s2) ? 102 : kShade[(s1 ? 1 : 0) + (s2 ? 1 : 0) + (c ? 1 : 0)];
+		}
+	}
+	key.flat = key.cornerLight[1] == key.cornerLight[0] && key.cornerLight[2] == key.cornerLight[0] &&
+	           key.cornerLight[3] == key.cornerLight[0] && key.cornerShade[1] == key.cornerShade[0] &&
+	           key.cornerShade[2] == key.cornerShade[0] && key.cornerShade[3] == key.cornerShade[0];
+}
+
 PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
 {
-	FaceKey key = { 0, 0, 0, 0, 0, false };
+	FaceKey key;
 	const int_t id = slab.at(x, y, z);
 	if (!slab.greedy[id])
 		return key; // air, a non-cube, an unknown id: the same early outs as before
@@ -743,6 +857,21 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab 
 	key.green = shade[(tint >> 8) & 0xff];
 	key.blue = shade[tint & 0xff];
 	key.valid = true;
+#if DSI_SMOOTH_GREEDY_INTEGER
+	if (g_dsiGreedySmooth)
+	{
+		computeSmoothCorners(cc, slab, face, nx, ny, nz, key);
+		if (key.flat)
+		{
+			// All four corners agree: the face is the plain face with that light
+			// and shade, and merges with its equals.
+			key.brightness = key.cornerLight[0];
+			key.red = static_cast<unsigned char>((key.red * key.cornerShade[0]) >> 8);
+			key.green = static_cast<unsigned char>((key.green * key.cornerShade[0]) >> 8);
+			key.blue = static_cast<unsigned char>((key.blue * key.cornerShade[0]) >> 8);
+		}
+	}
+#endif
 	return key;
 }
 
@@ -1021,6 +1150,37 @@ static void tileAtlasUv(int_t texture, tess_coord_t &u0, tess_coord_t &u1, tess_
 	v1 = (atlasV + (tess_coord_t)16.0f - kDsiGreedyUvGuard) / 256.0f;
 }
 
+// A face of one cell whose corners differ: four vertices, each with its own
+// light and colour (the key's red/green/blue are the unshaded base). The same
+// vertex order and texture mapping as emitQuad()'s manual path for a 1 x 1
+// face; `corner` picks the key's corner entry (v * 2 + u) for that vertex.
+static void emitSmoothQuad(int_t face, const FaceKey &key, int_t x, int_t y, int_t z)
+{
+	dsiNoteStackDepth();
+	Tessellator &t = Tessellator::instance;
+	tess_coord_t u0, u1, v0, v1;
+	tileAtlasUv(key.texture, u0, u1, v0, v1);
+	struct Vtx { signed char dx, dy, dz, usel, vsel, corner; };
+	static const Vtx kVerts[6][4] = {
+		{ {0, 0, 1, 0, 1, 2}, {0, 0, 0, 0, 0, 0}, {1, 0, 0, 1, 0, 1}, {1, 0, 1, 1, 1, 3} },         // Y-
+		{ {1, 1, 1, 1, 1, 3}, {1, 1, 0, 1, 0, 1}, {0, 1, 0, 0, 0, 0}, {0, 1, 1, 0, 1, 2} },         // Y+
+		{ {0, 1, 0, 1, 0, 2}, {1, 1, 0, 0, 0, 3}, {1, 0, 0, 0, 1, 1}, {0, 0, 0, 1, 1, 0} },         // Z-
+		{ {0, 1, 1, 0, 0, 2}, {0, 0, 1, 0, 1, 0}, {1, 0, 1, 1, 1, 1}, {1, 1, 1, 1, 0, 3} },         // Z+
+		{ {0, 1, 1, 1, 0, 3}, {0, 1, 0, 0, 0, 2}, {0, 0, 0, 0, 1, 0}, {0, 0, 1, 1, 1, 1} },         // X-
+		{ {1, 0, 1, 0, 1, 1}, {1, 0, 0, 1, 1, 0}, {1, 1, 0, 1, 0, 2}, {1, 1, 1, 0, 0, 3} },         // X+
+	};
+	for (int_t i = 0; i < 4; ++i)
+	{
+		const Vtx &vt = kVerts[face][i];
+		const int_t shade = key.cornerShade[vt.corner];
+		t.setBrightness(key.cornerLight[vt.corner]);
+		t.setColorOpaque((int_t)((key.red * shade) >> 8), (int_t)((key.green * shade) >> 8),
+		                 (int_t)((key.blue * shade) >> 8));
+		addVertex(t, (tess_coord_t)(x + vt.dx), (tess_coord_t)(y + vt.dy), (tess_coord_t)(z + vt.dz),
+		          vt.usel ? u1 : u0, vt.vsel ? v1 : v0);
+	}
+}
+
 static void faceCellCoordinates(int_t face, int_t slice, int_t u, int_t v,
 	                            int_t x0, int_t y0, int_t z0,
 	                            int_t &x, int_t &y, int_t &z)
@@ -1079,8 +1239,10 @@ bool dsi_is_greedy_cube(Block *block)
 	// FaceKey per merged run cannot hold -- the cube goes to RenderBlocks'
 	// per-corner path instead (light-emitting blocks never use it: they are
 	// lit flat, as in the original).
+#if !DSI_SMOOTH_GREEDY_INTEGER
 	if (Minecraft::isAmbientOcclusionEnabled() && Block::lightValue[block->blockID] == 0)
 		return false;
+#endif
 
 	// Grass: the most common exposed face in the game (every surface
 	// column's top), and until now always left to RenderBlocks' per-block
@@ -1155,6 +1317,9 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	const int_t sectionZ = (z0 >> 4) << 4;
 	const bool startsBuild = face == 0 && y0 == sectionY;
 	const SectionSlab &slab = acquireSlab(cc, sectionX, sectionY, sectionZ, startsBuild);
+	g_dsiGreedySmooth = Minecraft::isAmbientOcclusionEnabled();
+	if (startsBuild)
+		g_smoothLight.valid = false; // a restarted build re-reads the light
 	const int_t configuredMerge = g_dsiGreedyMaxMergeOverride > 0 ? g_dsiGreedyMaxMergeOverride : DSI_GREEDY_MAX_MERGE;
 	const int_t maxMerge = configuredMerge < 1 ? 1 :
 	                       (configuredMerge > 16 ? 16 : configuredMerge);
@@ -1313,7 +1478,10 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					for (int_t du = 0; du < width && edgeOverlap[3] == 0.0f; ++du)
 						if (grassTopAt(u + du, v + height)) edgeOverlap[3] = kDsiGreedySeamOverlap;
 				}
-				emitQuad(face, mask[first], x, y, z, width, height, tiled, grassTop ? edgeOverlap : nullptr);
+				if (!mask[first].flat)
+					emitSmoothQuad(face, mask[first], x, y, z); // never merged: width = height = 1
+				else
+					emitQuad(face, mask[first], x, y, z, width, height, tiled, grassTop ? edgeOverlap : nullptr);
 				emittedAny = true;
 			}
 		}
