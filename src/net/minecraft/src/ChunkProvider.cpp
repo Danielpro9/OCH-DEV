@@ -38,6 +38,7 @@
 #include "ISaveHandler.h"
 
 #include "platform/Profiler.h"
+#include "dsi/system/DsiActivity.h"
 
 namespace
 {
@@ -1008,6 +1009,7 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 	while (steps < stepBudget)
 	{
 #if PLATFORM_DSI
+		MC_ACTIVITY("generando terreno");
 		// Open to LAN: keep acknowledging the other console between steps.
 		DsiLocalLink::service();
 #endif

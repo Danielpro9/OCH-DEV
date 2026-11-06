@@ -1,3 +1,6 @@
+#if defined(DSI_PLATFORM)
+#include "dsi/net/DsiLanHooks.h"
+#endif
 #include "dsi/DsiNearlyZero.h"
 #include "EntityItem.h"
 #include "DamageSource.h"
@@ -184,6 +187,10 @@ void EntityItem::onCollideWithPlayer(EntityPlayer *entityplayer)
 	int i = item->stackSize;
 	if (delayBeforeCanPickup == 0 && entityplayer->inventory->addItemStackToInventory(item))
 	{
+#if PLATFORM_DSI
+		if (dsiLanMirrorId != 0 && g_dsiLanItemPickedUp != nullptr)
+			g_dsiLanItemPickedUp(this); // tell the host the item is gone
+#endif
 		if (item->itemID == Block::wood->blockID)
 		{
 			entityplayer->triggerAchievement(AchievementList::mineWood);

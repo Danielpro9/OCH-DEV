@@ -1,3 +1,6 @@
+#if defined(DSI_PLATFORM)
+#include "dsi/net/DsiLanHooks.h"
+#endif
 #include <typeinfo>
 #include "World.h"
 #include "dsi/DsiEarlyInit.h"
@@ -120,6 +123,7 @@
 #if PLATFORM_FAST_BLOCK_COLLISIONS || PLATFORM_EARLY_COLLISION_EXIT || PLATFORM_FLOAT_COLLISION_SWEEP
 #include "platform/world/PlatformBlockCollisionSweeper.h"
 #include "platform/world/StreamingFrameBudget.h"
+#include "dsi/system/DsiActivity.h"
 #if PLATFORM_DSI
 extern bool g_dsiCollidableEntitySeen; // Chunk.cpp
 #endif
@@ -2719,6 +2723,10 @@ bool World::entityJoinedWorld(Entity* entity)
         trackLoadedEntityPointer(entity);
         entityCountsDirty = true;
         obtainEntitySkin(entity);
+#if PLATFORM_DSI
+        if (g_dsiLanEntitySpawned != nullptr)
+            g_dsiLanEntitySpawned(entity);
+#endif
         return true;
     }
     
@@ -3478,6 +3486,7 @@ bool dsiMobNeedsEveryTick(Entity *entity)
 
 void World::updateEntities()
 {
+    MC_ACTIVITY("mundo: entidades");
 #if PLATFORM_DSI
     // Last tick's count of near mobs decides this tick's grouping: with up to
     // DSI_MOB_NEAR_UPDATES_PER_TICK of them every one updates every tick; with
@@ -5076,6 +5085,7 @@ void World::setAllowedSpawnTypes(bool hostile, bool peaceful)
 
 void World::tick()
 {
+    MC_ACTIVITY("mundo: tick");
     if (worldInfo != nullptr && worldInfo->isHardcoreModeEnabled() && difficultySetting < 3)
         difficultySetting = 3;
 

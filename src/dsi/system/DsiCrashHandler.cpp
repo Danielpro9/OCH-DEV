@@ -26,12 +26,86 @@
 
 #include "platform/Log.h"
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/system/DsiActivity.h"
 
 #include <nds.h>
 #include <nds/cpu_asm.h>
 
 #include <cstdint>
 #include <cstdio>
+
+const char *volatile g_dsiActivity = "arranque";
+
+// Puts a short message on the bottom screen: it stays flat black during play
+// (see DsiBootstrap.cpp), so a freeze or crash that only reached debug.log said
+// nothing to the person holding the console. Written for the worst moment:
+// no printf (its locks may be held by whatever hung), no allocation, the
+// hotbar's VRAM bank released and the sub engine put back into plain text mode.
+namespace dsierr
+{
+void putChar(char c) { consolePrintChar(c); }
+
+void putStr(const char *s)
+{
+	int col = 0;
+	for (; *s != '\0'; ++s)
+	{
+		if (*s == '\n')
+		{
+			putChar('\n');
+			col = 0;
+			continue;
+		}
+		if (col == 31)
+		{
+			putChar('\n');
+			col = 0;
+		}
+		putChar(*s);
+		++col;
+	}
+	putChar('\n');
+}
+
+void putHex(const char *label, unsigned long v)
+{
+	char line[40];
+	int n = 0;
+	for (const char *p = label; *p != '\0' && n < 20; ++p)
+		line[n++] = *p;
+	for (int shift = 28; shift >= 0; shift -= 4)
+	{
+		const unsigned d = static_cast<unsigned>((v >> shift) & 0xFu);
+		line[n++] = static_cast<char>(d < 10 ? '0' + d : 'a' + (d - 10));
+	}
+	line[n] = '\0';
+	putStr(line);
+}
+
+void showScreen(const char *title, const char *cause, unsigned long pc, unsigned long lr, bool withAddresses)
+{
+	vramSetBankH(VRAM_H_LCD); // the bottom hotbar's bank
+	videoSetModeSub(MODE_0_2D);
+	vramSetBankC(VRAM_C_SUB_BG);
+	consoleDemoInit();
+	consoleClear();
+	putStr(title);
+	putStr("");
+	putStr("Causa:");
+	putStr(cause);
+	putStr("");
+	putStr("Haciendo:");
+	putStr(g_dsiActivity != nullptr ? g_dsiActivity : "?");
+	putStr("");
+	if (withAddresses)
+	{
+		putHex("pc=", pc);
+		putHex("lr=", lr);
+		putStr("");
+	}
+	putStr("Detalle en debug.log (SD)");
+}
+} // namespace dsierr
 
 namespace
 {
@@ -51,10 +125,19 @@ void logCrashAndHalt()
 	const std::uint32_t faultPc = static_cast<std::uint32_t>(exceptionRegisters[15]) - offset;
 
 	const char* description = "Unknown error";
+	const char* spanish = "Error desconocido";
 	if (currentMode == CPSR_MODE_ABORT)
+	{
 		description = "Data abort";
+		spanish = "Acceso invalido a memoria";
+	}
 	else if (currentMode == CPSR_MODE_UNDEFINED)
+	{
 		description = "Undefined instruction";
+		spanish = "Instruccion invalida";
+	}
+	// First the screen (nothing here can hang), then the log.
+	dsierr::showScreen("EL JUEGO SE DETUVO", spanish, faultPc, static_cast<unsigned long>(exceptionRegisters[14]), true);
 
 #if defined(DSI_NTR_BUILD)
 	// Plain-DS build: nobody can read a log that is not there, and a black

@@ -1,9 +1,13 @@
 #include "DsiLanSync.h"
 
+#include "DsiLanEntities.h"
+#include "DsiLanHooks.h"
+#include "DsiLanProto.h"
 #include "DsiLocalLink.h"
 
 #include "client/Minecraft.h"
 #include "net/minecraft/src/Chunk.h"
+#include "net/minecraft/src/DamageSource.h"
 #include "net/minecraft/src/EntityOtherPlayerMP.h"
 #include "net/minecraft/src/EntityPlayerSP.h"
 #include "net/minecraft/src/GuiDisconnected.h"
@@ -32,31 +36,19 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "dsi/system/DsiActivity.h"
+
+#include <nds.h>
+
+using namespace dsilan;
 
 namespace
 {
 
-constexpr std::uint8_t kVersion = 2;
+constexpr std::uint8_t kVersion = 3;
 constexpr const char *kGuestSave = "LAN_Guest";
 constexpr int kPeers = DsiLocalLink::kMaxPeers; // peer index = the guest's AID on the host; 0 on a guest
 constexpr int kMaxPlayers = kPeers;             // player id: 0 = host, 1.. = the guest's AID
-
-enum Msg : std::uint8_t
-{
-    MHello = 1,   // guest -> host: version, name
-    MWelcome = 2, // host -> guest: the world's parameters, where the host is, the guest's id
-    MReady = 3,   // guest -> host: the guest's world is up
-    MPlayer = 0x10,
-    MBlocks = 0x11,
-    MChat = 0x12,
-    MTime = 0x13,
-    MBye = 0x14,
-    MKeep = 0x15,
-    MJoin = 0x16,     // host -> guest: id, name (a player is in the session)
-    MLeave = 0x17,    // host -> guest: id
-    MChunkReq = 0x18, // guest -> host: cx, cz -- tell me what was built there
-    MChunkDone = 0x19 // host -> guest: cx, cz, status (1 = sent, 0 = not available here right now)
-};
 
 enum class Phase
 {
@@ -66,66 +58,6 @@ enum class Phase
     GuestAwaitWelcome,
     GuestWelcomed, // the join screen builds the world
     Active,
-};
-
-// ------------------------------------------------------------ byte helpers
-
-struct Writer
-{
-    std::vector<std::uint8_t> &b;
-    std::size_t start;
-    Writer(std::vector<std::uint8_t> &out, std::uint8_t type) : b(out), start(out.size())
-    {
-        b.push_back(0);
-        b.push_back(0);
-        b.push_back(type);
-    }
-    void u8(std::uint32_t v) { b.push_back(static_cast<std::uint8_t>(v)); }
-    void u16(std::uint32_t v) { u8(v); u8(v >> 8); }
-    void i32(std::int32_t v) { u16(static_cast<std::uint32_t>(v) & 0xFFFF); u16(static_cast<std::uint32_t>(v) >> 16); }
-    void i64(std::int64_t v) { i32(static_cast<std::int32_t>(v & 0xFFFFFFFF)); i32(static_cast<std::int32_t>(v >> 32)); }
-    void str(const std::string &s)
-    {
-        const std::size_t n = std::min<std::size_t>(s.size(), 60);
-        u8(static_cast<std::uint32_t>(n));
-        b.insert(b.end(), s.begin(), s.begin() + static_cast<std::ptrdiff_t>(n));
-    }
-    void raw(const std::uint8_t *p, std::size_t n) { b.insert(b.end(), p, p + n); }
-    void finish()
-    {
-        const std::size_t len = b.size() - start - 2;
-        b[start] = static_cast<std::uint8_t>(len);
-        b[start + 1] = static_cast<std::uint8_t>(len >> 8);
-    }
-};
-
-struct Reader
-{
-    const std::uint8_t *p;
-    std::size_t n;
-    std::size_t pos = 0;
-    bool ok = true;
-    Reader(const std::uint8_t *data, std::size_t size) : p(data), n(size) {}
-    std::uint32_t u8()
-    {
-        if (pos >= n) { ok = false; return 0; }
-        return p[pos++];
-    }
-    std::uint32_t u16() { const std::uint32_t lo = u8(); return lo | (u8() << 8); }
-    std::int32_t i32() { const std::uint32_t lo = u16(); return static_cast<std::int32_t>(lo | (u16() << 16)); }
-    std::int64_t i64()
-    {
-        const std::uint32_t lo = static_cast<std::uint32_t>(i32());
-        return static_cast<std::int64_t>(lo) | (static_cast<std::int64_t>(i32()) << 32);
-    }
-    std::string str()
-    {
-        const std::size_t len = u8();
-        std::string s;
-        for (std::size_t i = 0; i < len && ok; ++i)
-            s.push_back(static_cast<char>(u8()));
-        return s;
-    }
 };
 
 // ----------------------------------------------------------------- state
@@ -372,6 +304,20 @@ void say(Minecraft *mc, const std::string &text)
         mc->ingameGUI->addChatMessage(text);
 }
 
+// The host-side body of a guest was hit (by a mob): the guest's own player takes it.
+void bodyHurt(EntityOtherPlayerMP *body, int damage)
+{
+    for (int id = 1; id < kMaxPlayers; ++id)
+    {
+        if (s_remote[id].ent != body || !linkActive(id))
+            continue;
+        Writer w(s_link[id].out, MHurt);
+        w.u8(static_cast<std::uint32_t>(std::min(std::max(damage, 0), 255)));
+        w.finish();
+        return;
+    }
+}
+
 void resetLink(int peer)
 {
     Link &l = s_link[peer];
@@ -391,8 +337,13 @@ void resetSession(const char *why)
     s_pending.clear();
     s_editSync.clear();
     s_chatOut.clear();
+    DsiLanEntities::guestReset();
+    g_dsiLanBodyHurt = nullptr;
     for (int i = 0; i < kPeers; ++i)
+    {
+        DsiLanEntities::hostForget(i);
         resetLink(i);
+    }
     for (Remote &r : s_remote)
         r = Remote();
     s_arriving = false;
@@ -417,9 +368,24 @@ void writePlayerMsg(std::vector<std::uint8_t> &out, int id, int dim, std::int32_
     w.finish();
 }
 
+// The nickname set in the console's own settings (plain ASCII only).
+std::string consoleNickname()
+{
+    std::string nick;
+    for (int i = 0; i < PersonalData->nameLen && i < 10; ++i)
+    {
+        const unsigned c = PersonalData->name[i];
+        if (c >= 32 && c < 127)
+            nick.push_back(static_cast<char>(c));
+    }
+    return nick;
+}
+
 void sendHello(Minecraft *mc)
 {
-    s_myName = (mc != nullptr && mc->session != nullptr && !mc->session->username.empty()) ? mc->session->username : "Player";
+    s_myName = consoleNickname();
+    if (s_myName.empty())
+        s_myName = (mc != nullptr && mc->session != nullptr && !mc->session->username.empty()) ? mc->session->username : "Player";
     Writer w(s_link[0].out, MHello);
     w.u8(kVersion);
     w.str(s_myName);
@@ -801,6 +767,7 @@ void handleMessage(Minecraft *mc, int peer, std::uint8_t type, Reader &r)
             s_lastFlags = -1;
             s_sinceTime = 100000; // send the time at once
             announceJoin(peer);
+            g_dsiLanBodyHurt = bodyHurt;
             say(mc, l.name + " joined the game");
             MC_LOG_WARN("lan", "sync: '%s' (id %d) is in\n", l.name.c_str(), peer);
         }
@@ -923,6 +890,34 @@ void handleMessage(Minecraft *mc, int peer, std::uint8_t type, Reader &r)
                 if (++st.tries >= 10)
                     st.state = 2;
             }
+        }
+        return;
+    case MSync:
+    case MEntSpawn:
+    case MEntMove:
+    case MEntGone:
+    case MEntStatus:
+        if (!s_isHost)
+            DsiLanEntities::guestHandle(mc, type, r);
+        return;
+    case MHurt:
+        if (!s_isHost)
+        {
+            const int damage = static_cast<int>(r.u8());
+            if (r.ok && damage > 0 && mc->thePlayer != nullptr)
+                mc->thePlayer->attackEntityFrom(DamageSource::generic, damage);
+        }
+        return;
+    case MAttack:
+    case MPickup:
+    case MDrop:
+    case MEntAsk:
+        if (s_isHost)
+        {
+            Remote &rem = s_remote[peer];
+            EntityOtherPlayerMP *body = remoteAlive(rem) ? rem.ent : nullptr;
+            const bool pos = rem.rs.valid && rem.rs.dim == dimensionOf(mc->theWorld);
+            DsiLanEntities::hostHandle(mc, peer, type, r, body, pos ? rem.rs.x / 32.0 : 0.0, pos ? rem.rs.z / 32.0 : 0.0);
         }
         return;
     case MBye:
@@ -1116,6 +1111,27 @@ void activeTick(Minecraft *mc)
         }
     }
 
+    if (s_isHost)
+    {
+        EntityPlayerSP *me = mc->thePlayer;
+        for (int peer = 1; peer < kPeers; ++peer)
+        {
+            if (!linkActive(peer))
+                continue;
+            const Remote &rem = s_remote[peer];
+            const bool ok = rem.rs.valid && rem.rs.dim == dimensionOf(world);
+            const double gx = rem.rs.x / 32.0, gz = rem.rs.z / 32.0;
+            const double dx = gx - me->posX, dz = gz - me->posZ;
+            const bool nearHost = ok && dx * dx + dz * dz <= 96.0 * 96.0;
+            DsiLanEntities::hostTick(mc, peer, ok, gx, gz, nearHost, canQueue(s_link[peer]), s_link[peer].out, s_tick);
+        }
+    }
+    else
+    {
+        DsiLanEntities::guestTick(mc);
+        DsiLanEntities::guestTakeOutbox(s_link[0].out);
+    }
+
     for (int id = 0; id < kMaxPlayers; ++id)
         if (id != s_myId)
             updateRemote(mc, id);
@@ -1154,6 +1170,7 @@ void endGuest(Minecraft *mc, int peer, const char *why)
     MC_LOG_WARN("lan", "sync: guest %d '%s' ends (%s)\n", peer, name.c_str(), why);
     removeBody(s_remote[peer]);
     s_remote[peer] = Remote();
+    DsiLanEntities::hostForget(peer);
     resetLink(peer);
     if (wasIn)
     {
@@ -1172,6 +1189,7 @@ void endGuest(Minecraft *mc, int peer, const char *why)
 
 void DsiLanSync::tick(Minecraft *mc)
 {
+    MC_ACTIVITY("LAN: sincronizando");
     s_liveWorld = mc != nullptr ? mc->theWorld : nullptr;
     s_isHost = DsiLocalLink::isHost();
 
@@ -1284,11 +1302,15 @@ void DsiLanSync::afterTick(Minecraft *mc)
         return;
     sendPlayerState(mc, false);
     sendDirtyBlocks(mc);
+    if (!s_isHost)
+        DsiLanEntities::guestTakeOutbox(s_link[0].out);
     flushAll();
 }
 
 void DsiLanSync::frame()
 {
+    if (!s_isHost && s_link[0].phase == Phase::Active)
+        DsiLanEntities::guestTakeOutbox(s_link[0].out);
     flushAll();
 }
 
@@ -1297,6 +1319,7 @@ void DsiLanSync::onLeavingWorld(World *oldWorld, bool leaving)
     if (oldWorld == nullptr)
         return;
     s_liveWorld = oldWorld; // still alive until this call returns
+    DsiLanEntities::guestReset();
     removeAllBodies();
     if (s_watched == oldWorld)
     {

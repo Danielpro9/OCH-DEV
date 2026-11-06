@@ -10,6 +10,9 @@
 
 #include <dswifi9.h>
 #include <nds.h>
+#if defined(DSI_PLATFORM)
+#include "dsi/system/DsiActivity.h"
+#endif
 
 // Internal to dswifi9 (not in dswifi9.h) but exported by the library.
 extern "C" void Wifi_Update(void);
@@ -338,6 +341,7 @@ void peerDetach(int index, const char *why)
 
 void pumpStream()
 {
+    MC_ACTIVITY("LAN: radio");
     drainRadio();
     const unsigned now = nowMs();
     s_lastPumpMs = now;

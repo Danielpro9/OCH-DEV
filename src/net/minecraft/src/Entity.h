@@ -245,6 +245,9 @@ private:
 
 public:
 	int_t entityId;
+	// Open to LAN: the host's entity id when this body is a mirror of an entity
+	// the host owns (dropped item, mob); 0 for everything else.
+	int_t dsiLanMirrorId = 0;
 	double renderDistanceWeight;
 	bool preventEntitySpawning;
 	Entity *riddenByEntity;

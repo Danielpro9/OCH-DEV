@@ -467,8 +467,9 @@ void GuiMainMenu::actionPerformed(GuiButton *button)
             mc->displayGuiScreen(new GuiSelectWorld(this));
     }
 #if PLATFORM_DSI
-    // Direct DS-to-DS wireless: the chip is only activated by this screen.
-    if (button->id == 2) mc->displayGuiScreen(new GuiDsiLanJoin(this));
+    // Local (DS-to-DS wireless) or online (server list); either one switches its
+    // Wi-Fi mode on only when chosen.
+    if (button->id == 2) mc->displayGuiScreen(new GuiDsiMultiplayerChoice(this));
 #else
     if (button->id == 2) mc->displayGuiScreen(new GuiMultiplayer(this));
 #endif

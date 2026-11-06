@@ -5,10 +5,59 @@
 
 #include "net/minecraft/src/FontRenderer.h"
 #include "net/minecraft/src/GuiButton.h"
+#include "net/minecraft/src/GuiMultiplayer.h"
+#include "net/minecraft/src/Session.h"
 #include "net/minecraft/src/Minecraft.h"
 #include "pc/lwjgl/Keyboard.h"
 
 #include <cstdio>
+
+// ------------------------------------------------------- local / online
+
+GuiDsiMultiplayerChoice::GuiDsiMultiplayerChoice(GuiScreen *parentScreen)
+    : parent(parentScreen)
+{
+}
+
+void GuiDsiMultiplayerChoice::initGui()
+{
+    controlList.clear();
+    controlList.push_back(new GuiButton(1, width / 2 - 110, 54, 220, 20, "Local multiplayer (experimental)"));
+    controlList.push_back(new GuiButton(2, width / 2 - 110, 98, 220, 20, "Online multiplayer (experimental)"));
+    controlList.push_back(new GuiButton(0, width / 2 - 100, height - 26, 200, 20, "Back"));
+}
+
+void GuiDsiMultiplayerChoice::actionPerformed(GuiButton *button)
+{
+    if (button->id == 1)
+        mc->displayGuiScreen(new GuiDsiLanJoin(this)); // switches the local Wi-Fi mode on
+    else if (button->id == 2)
+    {
+        // The usual server list. It talks through the DSi's own Wi-Fi settings
+        // (the chip is only switched on once a server is chosen).
+        if (mc->session == nullptr)
+            mc->session = new Session("Player", "");
+        mc->displayGuiScreen(new GuiMultiplayer(this));
+    }
+    else if (button->id == 0)
+        mc->displayGuiScreen(parent);
+}
+
+void GuiDsiMultiplayerChoice::keyTyped(char_t, int_t key)
+{
+    if (key == lwjgl::Keyboard::KEY_ESCAPE)
+        mc->displayGuiScreen(parent);
+}
+
+void GuiDsiMultiplayerChoice::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
+{
+    drawDefaultBackground();
+    drawCenteredString(fontRenderer, "Multiplayer", width / 2, 12, 0xFFFFFF);
+    drawCenteredString(fontRenderer, "Nearby DS consoles, no router needed", width / 2, 78, 0xAAAAAA);
+    drawCenteredString(fontRenderer, "Servers over the Wi-Fi saved in this DSi", width / 2, 122, 0xAAAAAA);
+    drawCenteredString(fontRenderer, "Both are experimental and may be unstable", width / 2, 142, 0xFFAA55);
+    GuiScreen::drawScreen(mouseX, mouseY, partialTick);
+}
 
 // ---------------------------------------------------------------- host
 

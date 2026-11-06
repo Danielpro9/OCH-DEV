@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "platform/Log.h"
+#include "dsi/system/DsiCrashHandler.h"
 
 // Top of the IRQ-mode stack (BlocksDS linker script). The BIOS IRQ stub pushes
 // {r0-r3, r12, lr} there before jumping to libnds' dispatcher, and libnds does
@@ -118,6 +119,9 @@ namespace
 {
 constexpr unsigned kStallStart = 4;
 constexpr unsigned kStallDump = 9;
+// Long enough that a slow world load (up to ~8 s so far) never trips it.
+constexpr unsigned kStallScreen = 20;
+bool g_wdScreened = false;
 constexpr unsigned kStallSlots = kStallDump - kStallStart + 1;
 std::uint32_t g_wdMs = 0, g_wdLast = 0, g_wdStall = 0, g_wdMaxStall = 0;
 std::uint32_t g_wdPc[kStallSlots], g_wdLr[kStallSlots];
@@ -159,6 +163,13 @@ extern "C" void dsiSampleIrq(const std::uint32_t *interruptedLr)
 			{
 				g_wdDumped = true;
 				wdLogSlots("HANG", g_wdStall);
+			}
+			if (g_wdStall >= kStallScreen && !g_wdScreened)
+			{
+				// Still stuck: say so on the bottom screen, with what it was doing.
+				g_wdScreened = true;
+				dsierr::showScreen("EL JUEGO NO RESPONDE", "Sin dibujar cuadros hace 20 s", pc,
+					*interruptedLr & ~1u, true);
 			}
 		}
 	}

@@ -1,3 +1,6 @@
+#if defined(DSI_PLATFORM)
+#include "dsi/net/DsiLanHooks.h"
+#endif
 #include "EntityLiving.h"
 
 #include <cstdint>
@@ -962,6 +965,13 @@ bool EntityLiving::attackEntityFrom(Entity *entity, int_t i)
 	{
 		return false;
 	}
+#if PLATFORM_DSI
+	if (dsiLanMirrorId != 0 && g_dsiLanMirrorAttacked != nullptr)
+	{
+		g_dsiLanMirrorAttacked(this, entity, i);
+		return false; // the host decides what the hit does
+	}
+#endif
 	entityAge = 0;
 	if (health <= 0)
 	{
@@ -1039,6 +1049,13 @@ bool EntityLiving::attackEntityFrom(const DamageSource &source, int_t damage)
 	Potion::initPotions();
 	if (worldObj->multiplayerWorld)
 		return false;
+#if PLATFORM_DSI
+	if (dsiLanMirrorId != 0 && g_dsiLanMirrorAttacked != nullptr)
+	{
+		g_dsiLanMirrorAttacked(this, source.getEntity(), damage);
+		return false; // the host decides what the hit does
+	}
+#endif
 	entityAge = 0;
 	if (health <= 0)
 		return false;
@@ -1813,7 +1830,8 @@ bool EntityLiving::isMovementBlocked()
 
 bool EntityLiving::isClientWorld() const
 {
-	return worldObj != nullptr && !worldObj->multiplayerWorld;
+	// A mirror of one of the host's mobs (Open to LAN) does not think for itself.
+	return worldObj != nullptr && !worldObj->multiplayerWorld && !isMultiplayerEntity;
 }
 
 void EntityLiving::jump()

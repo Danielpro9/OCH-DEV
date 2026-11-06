@@ -1,3 +1,6 @@
+#if defined(DSI_PLATFORM)
+#include "dsi/net/DsiLanHooks.h"
+#endif
 #include "SpawnerAnimals.h"
 #include "java/Arithmetic.h"
 
@@ -183,6 +186,10 @@ DsiSpawnStats g_dsiSpawnStats;
 
 int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spawnPeaceful)
 {
+#if PLATFORM_DSI
+    if (g_dsiLanSuppressSpawns)
+        return 0; // Open to LAN: this console's mobs come from the host
+#endif
 #if !PLATFORM_DSI
     if (!spawnHostiles && !spawnPeaceful)
         return 0;
@@ -561,6 +568,10 @@ void SpawnerAnimals::performWorldGenSpawning(World *world, BiomeGenBase *biome,
 {
     if (world == nullptr || biome == nullptr || width <= 0 || depth <= 0)
         return;
+#if PLATFORM_DSI
+    if (g_dsiLanSuppressSpawns)
+        return;
+#endif
 
     std::vector<SpawnListEntry> *spawnList = biome->getSpawnableList(EnumCreatureType::creature);
     if (spawnList == nullptr || spawnList->empty())

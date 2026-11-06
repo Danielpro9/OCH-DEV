@@ -243,6 +243,7 @@ const char *g_dsiBootStage = "";
 #include "net/minecraft/src/WorldProvider.h"
 #include "net/minecraft/src/WorldRenderer.h"
 #include "net/minecraft/src/WorldClient.h"
+#include "dsi/system/DsiActivity.h"
 
 // ─── Static members ───────────────────────────────────────────────────────────
 
@@ -1833,6 +1834,7 @@ static void dsiRepairDtcmTables(const char *where);
 
 void Minecraft::runTick()
 {
+    MC_ACTIVITY("juego: tick");
 #if PLATFORM_DSI
     dsiRepairDtcmTables("tick");
     // Open to LAN: keeps the other console's edits, position and chat in step

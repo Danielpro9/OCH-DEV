@@ -7,4 +7,10 @@
 // leaves nothing behind except "the log stopped here".
 void dsiInstallCrashHandler();
 
+// The hang watchdog (DsiSampleProfiler.cpp) uses the same screen.
+namespace dsierr
+{
+void showScreen(const char *title, const char *cause, unsigned long pc, unsigned long lr, bool withAddresses);
+}
+
 #endif

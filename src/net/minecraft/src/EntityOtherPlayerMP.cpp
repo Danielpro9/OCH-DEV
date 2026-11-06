@@ -1,3 +1,6 @@
+#if defined(DSI_PLATFORM)
+#include "dsi/net/DsiLanHooks.h"
+#endif
 #include "EntityOtherPlayerMP.h"
 
 #include <cmath>
@@ -34,11 +37,23 @@ void EntityOtherPlayerMP::resetHeight()
 
 bool EntityOtherPlayerMP::attackEntityFrom(Entity *entity, int_t i)
 {
+#if PLATFORM_DSI
+	// Open to LAN: on the host, this body stands for a guest -- whatever hits
+	// it hurts that console's player.
+	if (g_dsiLanBodyHurt != nullptr && i > 0)
+		g_dsiLanBodyHurt(this, i);
+#endif
+	(void)entity;
 	return true;
 }
 
-bool EntityOtherPlayerMP::attackEntityFrom(const DamageSource &, int_t)
+bool EntityOtherPlayerMP::attackEntityFrom(const DamageSource &, int_t damage)
 {
+#if PLATFORM_DSI
+	if (g_dsiLanBodyHurt != nullptr && damage > 0)
+		g_dsiLanBodyHurt(this, damage);
+#endif
+	(void)damage;
 	return true;
 }
 
