@@ -560,6 +560,22 @@
 #undef  PLATFORM_DSI_LIGHTMAP_ENABLED
 #define PLATFORM_DSI_LIGHTMAP_ENABLED              1
 
+// Lighting-off build (a second ROM, OptiCraftDsiNoLight): the same game with
+// the greedy mesher, the lightmap and the clouds off -- compiled out, not just
+// switched in the options. Smooth Lighting is off with the greedy mesher
+// (Minecraft::isAmbientOcclusionEnabled()). The default ROM does not set this.
+#ifndef DSI_NO_LIGHT_BUILD
+#define DSI_NO_LIGHT_BUILD 0
+#endif
+#if DSI_NO_LIGHT_BUILD
+#undef  PLATFORM_ENABLE_GREEDY_MESH
+#define PLATFORM_ENABLE_GREEDY_MESH 0
+#undef  PLATFORM_DSI_LIGHTMAP_ENABLED
+#define PLATFORM_DSI_LIGHTMAP_ENABLED 0
+#undef  PLATFORM_SKIP_CLOUDS
+#define PLATFORM_SKIP_CLOUDS 1
+#endif
+
 // Greedy meshing (src/dsi/render/DsiGreedyMesh.cpp): PLATFORM_ENABLE_GREEDY_MESH
 // is already 1 here via PlatformGameTuning.h's PLATFORM_PS2||PLATFORM_DSI branch
 // (PS2_ENABLE_GREEDY_MESH) -- these two are DSi's own counterparts to PS2's

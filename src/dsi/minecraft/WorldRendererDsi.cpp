@@ -723,6 +723,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		const std::uint64_t dsiPhaseStartUs = PlatformCompat::getMonotonicMicros();
 		g_dsiMeshBuildProfile.prepUs += dsiPhaseStartUs - dsiPrepStartUs;
 		bool dsiPhaseGreedy = false;
+		bool dsiBuriedSkip = false; // set by the greedy block below; always declared
 #if PLATFORM_ENABLE_GREEDY_MESH
 		// Greedy pass: a bounded run of independent planes from one face
 		// direction per build step, not all six directions at once -- mirrors
@@ -764,7 +765,6 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// chunks) on all six sides has every face hidden: skipped the same way,
 		// with the opacity map the full build would have recorded (all 4096
 		// cells opaque cubes) so the published visibility is the same.
-		bool dsiBuriedSkip = false;
 		if (dsiAllowGreedyMesh && dsiBuildPass == 0 && dsiBuildGreedyFace == 0 && dsiBuildGreedySlice == 0 &&
 			dsiBuildCursor == 0)
 		{

@@ -3368,12 +3368,17 @@ bool Minecraft::isFancyGraphicsEnabled()
 
 bool Minecraft::isAmbientOcclusionEnabled()
 {
-#if defined(DSI_PLATFORM)
+#if defined(DSI_PLATFORM) && PLATFORM_ENABLE_GREEDY_MESH
     // DSi: Smooth Lighting is a real option (off by default). With it on the
     // greedy mesher steps aside for ordinary cubes (dsi_is_greedy_cube()) and
-    // RenderBlocks lights them per corner.
+    // the light is worked out per corner inside the greedy pass.
     return theMinecraft != nullptr && theMinecraft->gameSettings != nullptr &&
            theMinecraft->gameSettings->ambientOcclusion;
+#elif defined(DSI_PLATFORM)
+    // DSi build without the greedy mesher (OptiCraftDsiNoLight): the per-block
+    // smooth lighting path is not built into this ROM's terrain pass, so the
+    // option cannot take effect here.
+    return false;
 #elif PLATFORM_FORCE_FULLBRIGHT_TERRAIN || PLATFORM_ENABLE_GREEDY_MESH
     // Ambient occlusion cannot change a pixel on a profile that forces
     // fullbright terrain, so the honest answer here is "no" regardless of the
