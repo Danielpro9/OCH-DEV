@@ -31,6 +31,12 @@ EntityOtherPlayerMP::EntityOtherPlayerMP(World *world, jstring s)
 	renderDistanceWeight = 10.0;
 }
 
+void EntityOtherPlayerMP::updateCloak()
+{
+	playerCloakUrl = "";
+	cloakUrl = "";
+}
+
 void EntityOtherPlayerMP::resetHeight()
 {
 	yOffset = 0.0f;
@@ -128,6 +134,7 @@ void EntityOtherPlayerMP::onLivingUpdate()
 		setPosition(d, d1, d2);
 		setRotation(rotationYaw, rotationPitch);
 	}
+	rotationYawHead = rotationYaw; // the head follows the yaw the console sent (stock gets it from a packet)
 	field_775_e = field_774_f;
 	float f = MathHelper::sqrt_double(motionX * motionX + motionZ * motionZ);
 	float f1 = static_cast<float>(std::atan(-motionY * static_cast<double>(0.2f))) * 15.0f;

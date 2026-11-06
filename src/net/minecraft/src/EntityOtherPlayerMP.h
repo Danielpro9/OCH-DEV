@@ -23,6 +23,9 @@ public:
 	float getShadowSize() override;
 	float getEyeHeight() override;
 	void onLivingUpdate() override;
+	// Open to LAN: there is no cape server, so leave the cape URL empty and
+	// no blank (black) cape is drawn behind the body.
+	void updateCloak() override;
 	void outfitWithItem(int_t i, int_t j, int_t k);
 	void handleItemUseFinish();
 

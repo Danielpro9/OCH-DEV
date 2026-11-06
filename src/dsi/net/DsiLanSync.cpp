@@ -294,8 +294,11 @@ bool remoteAlive(const Remote &r)
 
 void removeBody(Remote &r)
 {
+    // World::setEntityDead also takes the body out of playerEntities; the
+    // bare Entity::setEntityDead left a stale pointer there (host crash in
+    // World::updateEntities -> EntityPlayer::getCurrentEquippedItem).
     if (r.ent != nullptr && remoteAlive(r))
-        r.ent->setEntityDead();
+        r.entWorld->setEntityDead(r.ent);
     r.ent = nullptr;
     r.entWorld = nullptr;
     r.heldShown = -1;
