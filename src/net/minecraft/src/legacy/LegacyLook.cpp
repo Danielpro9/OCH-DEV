@@ -35,7 +35,11 @@ const LegacyGammaLut &legacyGammaLut()
 
 bool legacyLookDefaultEnabled()
 {
-#if defined(PS2_PLATFORM) || defined(WII_PLATFORM) || defined(DSI_PLATFORM)
+#if defined(DSI_PLATFORM)
+    // Off on the DSi port: the option is there to be switched on by hand
+    // (Options > Video), like Smooth Lighting and Clouds.
+    return false;
+#elif defined(PS2_PLATFORM) || defined(WII_PLATFORM)
     return true;
 #else
     return false;

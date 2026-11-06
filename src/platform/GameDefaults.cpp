@@ -19,7 +19,7 @@ const PlatformGameDefaults& platformGameDefaults()
         // light values and blends four corner brightnesses, which is most of
         // the per-face cost of RenderBlocks on a chunk build. The setting stays
         // available in the options.
-        d.ambientOcclusion = false;
+        d.ambientOcclusion = false; // DSi: Smooth Lighting starts off (aoLevel 0 too)
 #if PLATFORM_PC_LEGACY
         d.particleSetting = 2;
 #elif PLATFORM_WII
