@@ -28,6 +28,7 @@ on:
   push:
     branches:
       - dsi-port
+      - dsi-nolan
     # Mirrors Makefile.game's SOURCEDIRS: ../client ../java ../net ../util
     # ../platform ../external (relative to src/dsi/), plus src/dsi/ itself
     # for the DSi-local dirs that Makefile lists bare (system, lwjgl, java,

@@ -18,6 +18,7 @@
 #include "ChunkCoordIntPair.h"
 #include "ChunkProviderLoadOrGenerate.h"
 #include "ChunkProviderGenerate.h"
+#include "IncrementalGenerator.h"
 #include "McRegionChunkLoader.h"
 #if PLATFORM_DSI
 #include "DsiSlicedChunkSaver.h"
@@ -158,7 +159,7 @@ ChunkProvider::~ChunkProvider()
 	asyncGenerationScheduler = nullptr;
 #endif
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
-	if (ChunkProviderGenerate *generator = dynamic_cast<ChunkProviderGenerate *>(chunkProvider))
+	if (IncrementalGenerator *generator = dynamic_cast<IncrementalGenerator *>(chunkProvider))
 		generator->cancelGenerationTask();
 	generationQueue.clear();
 	generationQueued.clear();
@@ -791,7 +792,7 @@ void ChunkProvider::cancelQueuedGeneration(int_t i, int_t j)
 			}),
 		generationQueue.end());
 
-	ChunkProviderGenerate *generator = dynamic_cast<ChunkProviderGenerate *>(chunkProvider);
+	IncrementalGenerator *generator = dynamic_cast<IncrementalGenerator *>(chunkProvider);
 	if (generator != nullptr && generator->hasGenerationTask()
 		&& generator->generationTaskX() == i && generator->generationTaskZ() == j)
 	{
@@ -989,7 +990,7 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 	if (stepBudget <= 0)
 		return false;
 
-	ChunkProviderGenerate *generator = dynamic_cast<ChunkProviderGenerate *>(chunkProvider);
+	IncrementalGenerator *generator = dynamic_cast<IncrementalGenerator *>(chunkProvider);
 	if (generator == nullptr)
 		return false;
 
@@ -1247,7 +1248,7 @@ Chunk *ChunkProvider::provideChunk(int_t i, int_t j)
 			critical = critical || (worldObj != nullptr && worldObj->isChunkRequiredByRetainedEntity(i, j));
 #endif
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
-			ChunkProviderGenerate *incrementalGenerator = dynamic_cast<ChunkProviderGenerate *>(chunkProvider);
+			IncrementalGenerator *incrementalGenerator = dynamic_cast<IncrementalGenerator *>(chunkProvider);
 			if (incrementalGenerator != nullptr)
 			{
 				if (critical)
