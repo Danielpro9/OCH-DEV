@@ -131,7 +131,7 @@ void processMessages()
 
 void swapBuffers()
 {
-	MC_ACTIVITY("pantalla: dibujando");
+	MC_ACTIVITY("screen: drawing");
 	// Real-hardware evidence this addresses: a screenshot showed the top
 	// screen split cleanly in two -- one half correctly textured (tree bark,
 	// the wood-plank hotbar icon's grain all visible), the other half flat,

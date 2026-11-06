@@ -1834,7 +1834,7 @@ static void dsiRepairDtcmTables(const char *where);
 
 void Minecraft::runTick()
 {
-    MC_ACTIVITY("juego: tick");
+    MC_ACTIVITY("game: tick");
 #if PLATFORM_DSI
     dsiRepairDtcmTables("tick");
     // Open to LAN: keeps the other console's edits, position and chat in step

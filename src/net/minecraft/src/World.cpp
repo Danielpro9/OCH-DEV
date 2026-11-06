@@ -3486,7 +3486,7 @@ bool dsiMobNeedsEveryTick(Entity *entity)
 
 void World::updateEntities()
 {
-    MC_ACTIVITY("mundo: entidades");
+    MC_ACTIVITY("world: entities");
 #if PLATFORM_DSI
     // Last tick's count of near mobs decides this tick's grouping: with up to
     // DSI_MOB_NEAR_UPDATES_PER_TICK of them every one updates every tick; with
@@ -5085,7 +5085,7 @@ void World::setAllowedSpawnTypes(bool hostile, bool peaceful)
 
 void World::tick()
 {
-    MC_ACTIVITY("mundo: tick");
+    MC_ACTIVITY("world: tick");
     if (worldInfo != nullptr && worldInfo->isHardcoreModeEnabled() && difficultySetting < 3)
         difficultySetting = 3;
 

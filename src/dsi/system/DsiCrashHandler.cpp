@@ -34,7 +34,7 @@
 #include <cstdint>
 #include <cstdio>
 
-const char *volatile g_dsiActivity = "arranque";
+const char *volatile g_dsiActivity = "startup";
 
 // Puts a short message on the bottom screen: it stays flat black during play
 // (see DsiBootstrap.cpp), so a freeze or crash that only reached debug.log said
@@ -91,10 +91,10 @@ void showScreen(const char *title, const char *cause, unsigned long pc, unsigned
 	consoleClear();
 	putStr(title);
 	putStr("");
-	putStr("Causa:");
+	putStr("Cause:");
 	putStr(cause);
 	putStr("");
-	putStr("Haciendo:");
+	putStr("Doing:");
 	putStr(g_dsiActivity != nullptr ? g_dsiActivity : "?");
 	putStr("");
 	if (withAddresses)
@@ -103,7 +103,9 @@ void showScreen(const char *title, const char *cause, unsigned long pc, unsigned
 		putHex("lr=", lr);
 		putStr("");
 	}
-	putStr("Detalle en debug.log (SD)");
+	putStr("What to do:");
+	putStr("Turn the console off and on.");
+	putStr("Send debug.log (SD card)\nand a photo of this screen\nto the developer.");
 }
 } // namespace dsierr
 
@@ -125,19 +127,19 @@ void logCrashAndHalt()
 	const std::uint32_t faultPc = static_cast<std::uint32_t>(exceptionRegisters[15]) - offset;
 
 	const char* description = "Unknown error";
-	const char* spanish = "Error desconocido";
+	const char* shown = "Unknown error";
 	if (currentMode == CPSR_MODE_ABORT)
 	{
 		description = "Data abort";
-		spanish = "Acceso invalido a memoria";
+		shown = "Invalid memory access";
 	}
 	else if (currentMode == CPSR_MODE_UNDEFINED)
 	{
 		description = "Undefined instruction";
-		spanish = "Instruccion invalida";
+		shown = "Invalid instruction";
 	}
 	// First the screen (nothing here can hang), then the log.
-	dsierr::showScreen("EL JUEGO SE DETUVO", spanish, faultPc, static_cast<unsigned long>(exceptionRegisters[14]), true);
+	dsierr::showScreen("THE GAME STOPPED", shown, faultPc, static_cast<unsigned long>(exceptionRegisters[14]), true);
 
 #if defined(DSI_NTR_BUILD)
 	// Plain-DS build: nobody can read a log that is not there, and a black

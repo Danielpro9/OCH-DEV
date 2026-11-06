@@ -168,7 +168,7 @@ extern "C" void dsiSampleIrq(const std::uint32_t *interruptedLr)
 			{
 				// Still stuck: say so on the bottom screen, with what it was doing.
 				g_wdScreened = true;
-				dsierr::showScreen("EL JUEGO NO RESPONDE", "Sin dibujar cuadros hace 20 s", pc,
+				dsierr::showScreen("THE GAME IS NOT RESPONDING", "No frames drawn for 20 s", pc,
 					*interruptedLr & ~1u, true);
 			}
 		}

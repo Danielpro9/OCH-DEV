@@ -1428,7 +1428,7 @@ void endGuest(Minecraft *mc, int peer, const char *why)
 
 void DsiLanSync::tick(Minecraft *mc)
 {
-    MC_ACTIVITY("LAN: sincronizando");
+    MC_ACTIVITY("LAN: syncing");
     s_liveWorld = mc != nullptr ? mc->theWorld : nullptr;
     s_isHost = DsiLocalLink::isHost();
 
