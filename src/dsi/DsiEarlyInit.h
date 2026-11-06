@@ -118,6 +118,12 @@ void dsiPushGameplayKeyEvents(bool inMenu);
 // dsiUpdateTouchCameraDelta() above -- Display_dsi.cpp's processMessages()
 // is the one call site.
 void dsiUpdateMenuPointer(bool inMenu);
+// Keeps a screen's D-pad/A/B presses until a game tick has read them (menus
+// read their input in the 20 Hz tick, a press can land on a frame without
+// one). Latch once per frame after scanKeys(); clear once at the end of every
+// tick.
+void dsiLatchMenuEdges(bool inMenu);
+void dsiClearMenuEdges();
 // True while the stylus is down on a menu screen. A touch only moves the menu
 // pointer and clicks on release, so a drag (the creative inventory's scroll
 // bar) has to ask for the held state itself.

@@ -19,6 +19,7 @@
 #include "platform/Log.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <unordered_map>
 #include <unordered_set>
@@ -40,6 +41,8 @@ constexpr int kPeers = DsiLocalLink::kMaxPeers;
 constexpr double kTrackRadius = 28.0; // blocks around a guest whose entities it sees
 constexpr std::size_t kMaxTracked = 24;
 constexpr int kEntityMoveEveryTicks = 2;
+constexpr double kNearRadius = 14.0; // blocks: closer than this a mob is updated every 2nd tick
+constexpr int kFarMoveEveryTicks = 6;
 
 std::int32_t toFixed(double v) { return MathHelper::floor_double(v * 32.0); }
 int toAngle(float degrees) { return static_cast<int>(degrees * 256.0f / 360.0f) & 0xFF; }
@@ -92,12 +95,24 @@ struct Candidate
 // ================================================================= guest
 
 std::unordered_map<int, Entity *> s_mirrors; // host entity id -> our look-alike
+std::unordered_map<int, std::array<std::int32_t, 3>> s_lastFix; // host entity id -> last position it was told (1/32 block)
 World *s_mirrorWorld = nullptr;
 bool s_syncOn = false;
 bool s_mirroring = false;     // we are creating a mirror: not a drop to forward
 bool s_suppressDrops = false; // a mirrored mob is dying: its loot is the host's business
 std::vector<std::uint8_t> s_outbox;
 std::unordered_set<int> s_asked; // ids whose spawn we asked the host to repeat
+
+// Asks the host to describe an entity again (once per id until it does).
+void askAgain(int id)
+{
+    if (s_asked.insert(id).second)
+    {
+        Writer w(s_outbox, dsilan::MEntAsk);
+        w.i32(id);
+        w.finish();
+    }
+}
 
 bool mirrorAlive(World *world, Entity *e)
 {
@@ -120,6 +135,7 @@ void removeAllMirrors(World *world)
         if (mirrorAlive(world, entry.second))
             entry.second->setEntityDead();
     s_mirrors.clear();
+    s_lastFix.clear();
     s_asked.clear();
 }
 
@@ -354,18 +370,39 @@ void hostTick(Minecraft *mc, int peer, bool guestOk, double gx, double gz, bool 
         }
         const bool moved = std::abs(x - t.x) >= 2 || std::abs(y - t.y) >= 2 || std::abs(z - t.z) >= 2;
         const bool turned = std::abs(yaw - t.yaw) >= 3 || std::abs(pitch - t.pitch) >= 3 || std::abs(head - t.head) >= 3;
+        // Far from the guest a mob is a speck: a third of the updates do.
+        if (c.d2 > kNearRadius * kNearRadius && (tick % kFarMoveEveryTicks) != 0)
+            continue;
         if ((moved || turned) && room)
         {
+            const int ddx = x - t.x, ddy = y - t.y, ddz = z - t.z;
             t.x = x; t.y = y; t.z = z; t.yaw = yaw; t.pitch = pitch; t.head = head;
-            Writer w(out, dsilan::MEntMove);
-            w.i32(id);
-            w.i32(x);
-            w.i32(y);
-            w.i32(z);
-            w.u8(static_cast<std::uint32_t>(yaw));
-            w.u8(static_cast<std::uint32_t>(pitch));
-            w.u8(static_cast<std::uint32_t>(head));
-            w.finish();
+            if (std::abs(ddx) <= 127 && std::abs(ddy) <= 127 && std::abs(ddz) <= 127)
+            {
+                // 13 bytes instead of 23: the guest adds the change to the last
+                // position it was told (the stream is reliable and in order).
+                Writer w(out, dsilan::MEntMoveD);
+                w.i32(id);
+                w.u8(static_cast<std::uint32_t>(ddx) & 0xFF);
+                w.u8(static_cast<std::uint32_t>(ddy) & 0xFF);
+                w.u8(static_cast<std::uint32_t>(ddz) & 0xFF);
+                w.u8(static_cast<std::uint32_t>(yaw));
+                w.u8(static_cast<std::uint32_t>(pitch));
+                w.u8(static_cast<std::uint32_t>(head));
+                w.finish();
+            }
+            else
+            {
+                Writer w(out, dsilan::MEntMove);
+                w.i32(id);
+                w.i32(x);
+                w.i32(y);
+                w.i32(z);
+                w.u8(static_cast<std::uint32_t>(yaw));
+                w.u8(static_cast<std::uint32_t>(pitch));
+                w.u8(static_cast<std::uint32_t>(head));
+                w.finish();
+            }
         }
     }
 }
@@ -462,6 +499,7 @@ void guestReset()
         removeAllMirrors(mc != nullptr ? mc->theWorld : nullptr);
     }
     s_mirrors.clear();
+    s_lastFix.clear();
     s_asked.clear();
     s_outbox.clear();
     s_syncOn = false;
@@ -485,6 +523,7 @@ void guestTick(Minecraft *mc)
     {
         // A new world: the old mirrors went with the old one.
         s_mirrors.clear();
+        s_lastFix.clear();
         s_asked.clear();
         s_mirrorWorld = world;
     }
@@ -497,6 +536,8 @@ void guestTick(Minecraft *mc)
     }
     if (s_asked.size() > 64)
         s_asked.clear();
+    if (s_lastFix.size() > 512)
+        s_lastFix.clear(); // a move without a base position makes the host describe that entity again
 }
 
 void guestHandle(Minecraft *mc, std::uint8_t type, Reader &r)
@@ -507,6 +548,7 @@ void guestHandle(Minecraft *mc, std::uint8_t type, Reader &r)
     if (world != s_mirrorWorld)
     {
         s_mirrors.clear();
+        s_lastFix.clear();
         s_mirrorWorld = world;
     }
     switch (type)
@@ -549,6 +591,7 @@ void guestHandle(Minecraft *mc, std::uint8_t type, Reader &r)
             return;
         killMirror(world, id);
         s_asked.erase(id);
+        s_lastFix[id] = {static_cast<std::int32_t>(x * 32.0), static_cast<std::int32_t>(y * 32.0), static_cast<std::int32_t>(z * 32.0)};
         if (kind == 0)
         {
             Entity *e = EntityList::createEntityByID(typeId, world);
@@ -595,23 +638,47 @@ void guestHandle(Minecraft *mc, std::uint8_t type, Reader &r)
         return;
     }
     case dsilan::MEntMove:
+    case dsilan::MEntMoveD:
     {
         const int id = r.i32();
-        const double x = r.i32() / 32.0, y = r.i32() / 32.0, z = r.i32() / 32.0;
+        std::int32_t fx, fy, fz;
+        if (type == dsilan::MEntMove)
+        {
+            fx = r.i32();
+            fy = r.i32();
+            fz = r.i32();
+        }
+        else
+        {
+            const int ddx = static_cast<std::int8_t>(r.u8());
+            const int ddy = static_cast<std::int8_t>(r.u8());
+            const int ddz = static_cast<std::int8_t>(r.u8());
+            auto last = s_lastFix.find(id);
+            if (last == s_lastFix.end())
+            {
+                fx = fy = fz = 0;
+                if (r.ok)
+                    askAgain(id); // no base position for it: have it described again
+                r.ok = false;
+            }
+            else
+            {
+                fx = last->second[0] + ddx;
+                fy = last->second[1] + ddy;
+                fz = last->second[2] + ddz;
+            }
+        }
         const int yaw = static_cast<int>(r.u8()), pitch = static_cast<int>(r.u8()), head = static_cast<int>(r.u8());
         if (!r.ok || !s_syncOn)
             return;
+        s_lastFix[id] = {fx, fy, fz};
+        const double x = fx / 32.0, y = fy / 32.0, z = fz / 32.0;
         auto it = s_mirrors.find(id);
         if (it == s_mirrors.end() || !mirrorAlive(world, it->second))
         {
             if (it != s_mirrors.end())
                 s_mirrors.erase(it);
-            if (s_asked.insert(id).second) // not seen yet, or its chunk was not here: ask once
-            {
-                Writer w(s_outbox, dsilan::MEntAsk);
-                w.i32(id);
-                w.finish();
-            }
+            askAgain(id);
             return;
         }
         Entity *e = it->second;

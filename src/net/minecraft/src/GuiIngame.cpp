@@ -524,13 +524,13 @@ void GuiIngame::renderDebugOverlay(FontRenderer *fontRenderer, int_t screenWidth
 	fontRenderer->beginTextBatch();
 #endif
 #ifdef DSI_PLATFORM
-	// Console layout: no "OptiCraft (fps...)" title line (the frame rate has its
-	// own counter), and one left-aligned column from the top edge instead of the
+	// Console layout: the "OptiCraft (...)" title line stays, and one left-aligned column from the top edge instead of the
 	// memory lines on the right running into the left ones and off the screen.
 	// Text size unchanged.
 	{
 		int_t y = 2;
 		const int_t step = 10;
+		fontRenderer->drawStringWithShadow("OptiCraft (" + mc->debug + ")", 2, y, 0xffffff); y += step;
 		fontRenderer->drawStringWithShadow(mc->getDebugLine1(), 2, y, 0xffffff); y += step;
 		fontRenderer->drawStringWithShadow(mc->getDebugLine2(), 2, y, 0xffffff); y += step;
 		fontRenderer->drawStringWithShadow(mc->getDebugLine3(), 2, y, 0xffffff); y += step;

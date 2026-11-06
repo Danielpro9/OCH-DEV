@@ -47,6 +47,11 @@ public:
 
 protected:
 	virtual void generateLightBrightnessTable();
+	void applyLegacyLookToLightTable(); // DSi Legacy Look: gamma curve on the 16 light levels
+
+public:
+	void refreshLightTable() { generateLightBrightnessTable(); }
+protected:
 
 public:
 	World *worldObj = nullptr;

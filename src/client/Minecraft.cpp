@@ -1852,6 +1852,11 @@ void Minecraft::runTick()
                 DsiLanSync::afterTick(mc);
         }
     } lanTickTail{this};
+    // Menus read their D-pad presses in the tick: forget what this one saw.
+    struct MenuEdgeTail
+    {
+        ~MenuEdgeTail() { dsiClearMenuEdges(); }
+    } menuEdgeTail;
 #endif
     if (rightClickDelayTimer > 0)
         --rightClickDelayTimer;

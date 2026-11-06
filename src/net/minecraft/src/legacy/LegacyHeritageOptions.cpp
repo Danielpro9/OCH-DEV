@@ -197,7 +197,10 @@ void LegacyHeritageOptions::actionPerformed(GuiButton *button)
             legacyLookCheckbox->setChecked(settings->legacyLook);
         settings->saveOptions();
         if (mc != nullptr && mc->entityRenderer != nullptr)
+        {
             mc->entityRenderer->updateWorldLightLevels();
+            mc->entityRenderer->legacyLookChanged();
+        }
         return;
     }
 

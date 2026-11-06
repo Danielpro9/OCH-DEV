@@ -725,16 +725,23 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 				std::vector<unsigned char> srcRgba(BufferedImage::checkedRgbaByteCount(64, curH));
 				image->getRGB(0, 0, 64, curH, srcRgba.data());
 
-				// Hat layer (32,0 to 64,16): when no pixel in it is transparent
-				// (< 128) the whole layer is wiped to transparent.
+				// Hat layer: only the six 8x8 face rectangles of the head overlay
+				// count (the rest of 32,0-64,16 is unused and often transparent
+				// even when the faces are painted solid). When none of the faces
+				// has a single transparent (< 128) pixel the overlay is really a
+				// filled block -- solid black on classic skins, which showed as a
+				// black box inside / around the head -- so the whole layer is
+				// wiped to transparent.
+				static const int kHatFaces[6][2] = {{40, 0}, {48, 0}, {32, 8}, {40, 8}, {48, 8}, {56, 8}};
 				bool hasTransparentInHat = false;
-				for (int y = 0; y < 16 && !hasTransparentInHat; ++y)
-					for (int x = 32; x < 64; ++x)
-						if (srcRgba[(y * 64 + x) * 4 + 3] < 128)
-						{
-							hasTransparentInHat = true;
-							break;
-						}
+				for (int f = 0; f < 6 && !hasTransparentInHat; ++f)
+					for (int y = 0; y < 8 && !hasTransparentInHat; ++y)
+						for (int x = 0; x < 8; ++x)
+							if (srcRgba[((kHatFaces[f][1] + y) * 64 + kHatFaces[f][0] + x) * 4 + 3] < 128)
+							{
+								hasTransparentInHat = true;
+								break;
+							}
 				if (!hasTransparentInHat)
 					for (int y = 0; y < 16; ++y)
 						for (int x = 32; x < 64; ++x)

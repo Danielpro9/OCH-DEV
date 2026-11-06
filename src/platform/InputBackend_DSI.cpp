@@ -133,6 +133,15 @@ int g_touchLastY = 0;
 // per press, not one every frame it stays held).
 std::uint32_t g_prevActionButtons = 0;
 
+// D-pad/A/B presses seen by a frame, kept until a game tick has read them.
+// Menus read their navigation in runTick() (20 Hz) but keysDown() only holds
+// the edge of the frame it was scanned in: at 30 FPS or less, a press that
+// landed on a frame without a tick was never seen (the "have to press the
+// D-pad several times" report). dsiLatchMenuEdges() runs every frame,
+// dsiClearMenuEdges() once at the end of every tick.
+std::uint32_t g_latchedDown = 0;
+bool g_latchInMenu = false; // outside a menu (startup screens, loading) the plain per-frame edge is used
+
 // Menu-pointer ownership state -- see dsiUpdateMenuPointer()'s own comment
 // and DsiEarlyInit.h's declaration for the full picture. Separate from the
 // touch-drag camera state above: that one tracks a delta for gameplay,
@@ -239,7 +248,7 @@ PlatformTextInputSnapshot platformTextInputSnapshot(int)
 	PlatformTextInputSnapshot out;
 	out.connected = true; // The D-pad/buttons are built into the hardware, always "there".
 	out.held = mapTextButtons(keysHeld());
-	out.pressed = mapTextButtons(keysDown());
+	out.pressed = mapTextButtons(g_latchInMenu ? g_latchedDown : keysDown());
 	// The touch panel, in the bottom screen's own 256x192 pixels: the on-screen
 	// keyboard (VirtualKeyboard.cpp) is drawn there and typed by tapping.
 	if (keysHeld() & KEY_TOUCH)
@@ -435,6 +444,24 @@ bool dsiMenuTouchHeld()
 	return g_dsiMenuTouchWasDown;
 }
 
+void dsiLatchMenuEdges(bool inMenu)
+{
+	// With no screen open nothing reads these; start clean so a press from
+	// gameplay (or a loading screen) cannot fire in the next menu.
+	g_latchInMenu = inMenu;
+	if (!inMenu)
+	{
+		g_latchedDown = 0;
+		return;
+	}
+	g_latchedDown |= keysDown();
+}
+
+void dsiClearMenuEdges()
+{
+	g_latchedDown = 0;
+}
+
 void dsiPushGameplayKeyEvents(bool inMenu)
 {
 	const std::uint32_t held = keysHeld();
@@ -488,6 +515,10 @@ void dsiPushGameplayKeyEvents(bool inMenu)
 			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_SPACE, (held & KEY_A) != 0);
 		if (changed & KEY_X)
 			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_E, (held & KEY_X) != 0);
+		// Y: Shift (keyBindSneak's default key) -- sneak on foot, and the way out
+		// of a boat/minecart (mounting treats sneak as "get off").
+		if (changed & KEY_Y)
+			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_LSHIFT, (held & KEY_Y) != 0);
 		// START: pause/menu, not quit -- see Display_dsi.cpp's header comment.
 		// Escape is exactly the right synthesized key: Minecraft.cpp already
 		// opens the pause menu on Escape when no screen is up, and every

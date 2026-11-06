@@ -38,6 +38,7 @@ protected:
     GameSettings *settings;
     LegacyOptionsLayout legacyLayout;
     LegacyOptionsBackgroundMode backgroundMode;
+    bool drawTitleLogo = true; // the F3 cheats menu turns the logo off
     int_t selectedControlIndex;
     int_t hoveredControlIndex;
 

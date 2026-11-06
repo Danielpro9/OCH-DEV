@@ -39,7 +39,14 @@ ModelBiped::ModelBiped(float f, float f1)
 	bipedHead->addBox(-4.0f, -8.0f, -4.0f, 8, 8, 8, f);
 	bipedHead->setRotationPoint(0.0f, 0.0f + f1, 0.0f);
 	bipedHeadwear = new ModelRenderer(32, 0);
+#if defined(DSI_PLATFORM)
+	// The 15-bit depth buffer cannot separate a layer 0.5 px in front of the
+	// head at ordinary viewing distances: the second skin layer looked glued
+	// to the face. A bit more inflation keeps it visibly in front.
+	bipedHeadwear->addBox(-4.0f, -8.0f, -4.0f, 8, 8, 8, f + 0.8f);
+#else
 	bipedHeadwear->addBox(-4.0f, -8.0f, -4.0f, 8, 8, 8, f + 0.5f);
+#endif
 	bipedHeadwear->setRotationPoint(0.0f, 0.0f + f1, 0.0f);
 	bipedBody = new ModelRenderer(16, 16);
 	bipedBody->addBox(-4.0f, 0.0f, -2.0f, 8, 12, 4, f);

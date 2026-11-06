@@ -127,6 +127,7 @@ void processMessages()
 	dsiUpdateTouchCameraDelta(inMenu);
 	dsiPushGameplayKeyEvents(inMenu);
 	dsiUpdateMenuPointer(inMenu);
+	dsiLatchMenuEdges(inMenu);
 }
 
 void swapBuffers()

@@ -1684,16 +1684,18 @@
 #define DSI_SPAWN_WEIGHT_CHICKEN                  4
 #define DSI_SPAWN_WEIGHT_COW                      18
 // Hostile weights: zombies and skeletons most, the rest rarer (vanilla 10 each).
+// Skeletons were rarer than creepers, but zombies and skeletons burn at dawn while
+// creepers stay, so creepers piled up: zombie = skeleton > creeper = spider.
 #define DSI_SPAWN_WEIGHT_ZOMBIE                   14
-#define DSI_SPAWN_WEIGHT_SKELETON                 9
-#define DSI_SPAWN_WEIGHT_CREEPER                  14
-#define DSI_SPAWN_WEIGHT_SPIDER                   14
+#define DSI_SPAWN_WEIGHT_SKELETON                 14
+#define DSI_SPAWN_WEIGHT_CREEPER                  12
+#define DSI_SPAWN_WEIGHT_SPIDER                   12
 #define DSI_SPAWN_WEIGHT_SLIME                    4
 #define DSI_SPAWN_WEIGHT_ENDERMAN                 3
 // At night (World::isDaytime() false): at most this many passive animals (the
 // ones already out stay), a larger monster cap, bigger monster groups, and a
 // hostile spawn attempt every NIGHT_SPAWN_INTERVAL ticks instead of 8.
-#define DSI_NIGHT_CAP_CREATURE                    1
+#define DSI_NIGHT_CAP_CREATURE                    0
 #define DSI_NIGHT_CAP_MONSTER                     13
 #define DSI_NIGHT_MAX_PER_PASS_MONSTER            3
 #define DSI_NIGHT_SPAWN_INTERVAL_TICKS            4

@@ -8,6 +8,10 @@ class World;
 class EntityFlying : public EntityLiving
 {
 public:
+#if PLATFORM_DSI
+	// Ghasts: same far/idle tick and draw limits as the other mobs.
+	bool dsiThrottleableMob() const override { return true; }
+#endif
 	EntityFlying(World *world) : EntityLiving(world) {}
 
 protected:

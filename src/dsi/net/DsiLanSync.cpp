@@ -46,7 +46,7 @@ using namespace dsilan;
 namespace
 {
 
-constexpr std::uint8_t kVersion = 4;
+constexpr std::uint8_t kVersion = 5;
 constexpr const char *kGuestSave = "LAN_Guest";
 constexpr int kPeers = DsiLocalLink::kMaxPeers; // peer index = the guest's AID on the host; 0 on a guest
 constexpr int kMaxPlayers = kPeers;             // player id: 0 = host, 1.. = the guest's AID
@@ -65,6 +65,12 @@ enum class Phase
 
 constexpr std::size_t kOutSoftLimit = 3000;   // stop generating optional traffic beyond this
 constexpr std::size_t kOutHardLimit = 20000;  // a peer this far behind loses block messages
+constexpr std::size_t kOptLimit = 1200;       // optional traffic (mob moves, skins) waits here, not in the stream
+// What the reliable stream may hold unacknowledged before the next message is
+// handed to it. A full window (8 x 240 B) keeps the radio busy; more only
+// puts a block edit that just happened behind seconds of mob movement.
+constexpr std::size_t kWireTarget = 1920;
+constexpr std::size_t kWireChunk = 480;
 constexpr std::size_t kInHardLimit = 24 * 1024;
 constexpr std::size_t kMaxDirty = 8192;
 constexpr std::size_t kMaxPending = 6000;
@@ -165,6 +171,16 @@ struct Link
     unsigned generation = 0;
     std::string name = "Player";
     std::vector<std::uint8_t> in, out;
+    std::vector<std::uint8_t> opt;  // optional traffic: sent only when `out` is empty and the stream has room
+    std::vector<std::uint8_t> wire; // whole messages picked for the stream, waiting for it to take them
+    // Where each player is, newest only: an old position is no use once a newer one exists.
+    struct PlayerSlot
+    {
+        bool dirty = false;
+        int sentTick = -100;
+        std::uint8_t msg[24];
+    };
+    PlayerSlot player[8];
     bool bye = false;
     const char *reason = nullptr;
     unsigned dropped = 0; // block messages that did not fit
@@ -239,19 +255,72 @@ bool chunkPopulated(World *world, int cx, int cz)
 }
 
 bool canQueue(const Link &l) { return l.out.size() < kOutSoftLimit; }
+bool canQueueOpt(const Link &l) { return l.opt.size() < kOptLimit; }
 
 bool linkActive(int peer) { return s_link[peer].phase == Phase::Active; }
 
 int firstPeer() { return s_isHost ? 1 : 0; }
 
+// Moves whole messages from the front of `from` to `to`, about maxBytes of them.
+void moveMessages(std::vector<std::uint8_t> &from, std::vector<std::uint8_t> &to, std::size_t maxBytes)
+{
+    std::size_t pos = 0;
+    while (pos + 2 <= from.size())
+    {
+        const std::size_t total = 2u + (static_cast<std::size_t>(from[pos]) | (static_cast<std::size_t>(from[pos + 1]) << 8));
+        if (pos + total > from.size() || (pos > 0 && pos + total > maxBytes))
+            break;
+        pos += total;
+        if (pos >= maxBytes)
+            break;
+    }
+    if (pos == 0)
+        return;
+    to.insert(to.end(), from.begin(), from.begin() + static_cast<std::ptrdiff_t>(pos));
+    from.erase(from.begin(), from.begin() + static_cast<std::ptrdiff_t>(pos));
+}
+
+// Where the players are goes first (tiny, rate-limited), then block edits,
+// chat and joins (`out`), then optional traffic (`opt`) -- and only while the stream is not
+// already carrying about a window of data, so what just happened never waits
+// behind a long queue of moves.
 void flushPeer(int peer)
 {
     Link &l = s_link[peer];
-    if (l.out.empty())
-        return;
-    const std::size_t n = DsiLocalLink::streamWrite(peer, l.out.data(), l.out.size());
-    if (n > 0)
-        l.out.erase(l.out.begin(), l.out.begin() + static_cast<std::ptrdiff_t>(n));
+    for (int round = 0; round < 4; ++round)
+    {
+        if (l.wire.empty())
+        {
+            if (DsiLocalLink::streamBacklog(peer) >= kWireTarget)
+                return;
+            // Positions first (24 bytes each, at most 10 a second per player): a
+            // long block-edit backlog must not freeze everyone's movement.
+            for (int id = 0; id < 8; ++id)
+            {
+                Link::PlayerSlot &ps = l.player[id];
+                if (ps.dirty && s_tick - ps.sentTick >= 2)
+                {
+                    ps.dirty = false;
+                    ps.sentTick = s_tick;
+                    l.wire.insert(l.wire.end(), ps.msg, ps.msg + sizeof(ps.msg));
+                }
+            }
+            if (l.wire.empty())
+            {
+                if (!l.out.empty())
+                    moveMessages(l.out, l.wire, kWireChunk);
+                else if (!l.opt.empty())
+                    moveMessages(l.opt, l.wire, kWireChunk);
+            }
+            if (l.wire.empty())
+                return;
+        }
+        const std::size_t n = DsiLocalLink::streamWrite(peer, l.wire.data(), l.wire.size());
+        if (n > 0)
+            l.wire.erase(l.wire.begin(), l.wire.begin() + static_cast<std::ptrdiff_t>(n));
+        if (!l.wire.empty())
+            return; // the stream is full
+    }
 }
 
 void flushAll()
@@ -270,13 +339,38 @@ void broadcast(const std::vector<std::uint8_t> &msg, int except, bool essential)
         Link &l = s_link[i];
         if (l.phase != Phase::Active || i == except)
             continue;
-        if (l.out.size() + msg.size() > (essential ? kOutHardLimit : kOutSoftLimit))
+        if (!essential)
         {
-            if (essential)
-                ++l.dropped;
+            if (l.opt.size() + msg.size() <= kOptLimit)
+                l.opt.insert(l.opt.end(), msg.begin(), msg.end());
+            continue;
+        }
+        if (l.out.size() + msg.size() > kOutHardLimit)
+        {
+            ++l.dropped;
             continue;
         }
         l.out.insert(l.out.end(), msg.begin(), msg.end());
+    }
+}
+
+// A player's position/state message (24 bytes): kept as the newest one per
+// player and console instead of queued, so a slow link never delivers old ones.
+void queuePlayer(const std::vector<std::uint8_t> &msg, int id, int except)
+{
+    if (id < 0 || id >= 8 || msg.size() != sizeof(Link::PlayerSlot::msg))
+        return;
+    for (int i = firstPeer(); i < kPeers; ++i)
+    {
+        Link &l = s_link[i];
+        if (l.phase != Phase::Active || i == except)
+            continue;
+        Link::PlayerSlot &ps = l.player[id];
+        const bool swing = ps.dirty && (ps.msg[19] & 2) != 0; // a swing must not be lost to a newer message
+        std::memcpy(ps.msg, msg.data(), sizeof(ps.msg));
+        if (swing)
+            ps.msg[19] |= 2;
+        ps.dirty = true;
     }
 }
 
@@ -376,7 +470,7 @@ void pumpSkins()
         if (l.phase != Phase::Active)
             continue;
         int budget = 2;
-        while (!l.skinJobs.empty() && budget > 0 && canQueue(l))
+        while (!l.skinJobs.empty() && budget > 0 && canQueueOpt(l))
         {
             Link::SkinJob &job = l.skinJobs.front();
             const SkinSlot &sl = s_skin[job.id];
@@ -385,7 +479,7 @@ void pumpSkins()
                 l.skinJobs.pop_front();
                 continue;
             }
-            Writer w(l.out, MSkin);
+            Writer w(l.opt, MSkin);
             w.u8(static_cast<std::uint32_t>(job.id));
             w.u8(sl.custom ? 1 : 0);
             w.i32(static_cast<std::int32_t>(sl.hash));
@@ -591,7 +685,7 @@ void sendPlayerState(Minecraft *mc, bool force)
 
     std::vector<std::uint8_t> msg;
     writePlayerMsg(msg, s_myId, dimensionOf(mc->theWorld), x, y, z, yaw, pitch, flags, heldId, heldDamage);
-    broadcast(msg, -1, false);
+    queuePlayer(msg, s_myId, -1);
     s_sinceState = 0;
 }
 
@@ -951,7 +1045,7 @@ void handleMessage(Minecraft *mc, int peer, std::uint8_t type, Reader &r)
         {
             std::vector<std::uint8_t> msg;
             writePlayerMsg(msg, id, n.dim, n.x, n.y, n.z, n.yaw, n.pitch, n.flags, n.heldId, n.heldDamage);
-            broadcast(msg, peer, false);
+            queuePlayer(msg, id, peer);
         }
         return;
     }
@@ -1325,7 +1419,7 @@ void activeTick(Minecraft *mc)
             Writer w(msg, MChat);
             w.str(line);
             w.finish();
-            broadcast(msg, -1, false);
+            broadcast(msg, -1, true);
         }
         s_chatOut.clear();
     }
@@ -1362,7 +1456,7 @@ void activeTick(Minecraft *mc)
             const double gx = rem.rs.x / 32.0, gz = rem.rs.z / 32.0;
             const double dx = gx - me->posX, dz = gz - me->posZ;
             const bool nearHost = ok && dx * dx + dz * dz <= 96.0 * 96.0;
-            DsiLanEntities::hostTick(mc, peer, ok, gx, gz, nearHost, canQueue(s_link[peer]), s_link[peer].out, s_tick);
+            DsiLanEntities::hostTick(mc, peer, ok, gx, gz, nearHost, canQueueOpt(s_link[peer]), s_link[peer].opt, s_tick);
         }
     }
     else

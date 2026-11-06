@@ -145,7 +145,10 @@ void GuiOptiCraftOptions::actionPerformed(GuiButton *button)
 		button->displayString = "Legacy Look: " + std::string(settings->legacyLook ? "ON" : "OFF");
 		settings->saveOptions();
 		if (mc != nullptr && mc->entityRenderer != nullptr)
+		{
 			mc->entityRenderer->updateWorldLightLevels();
+			mc->entityRenderer->legacyLookChanged();
+		}
 		return;
 	}
 #ifdef WII_PLATFORM

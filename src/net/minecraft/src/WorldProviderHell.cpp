@@ -23,6 +23,7 @@ void WorldProviderHell::generateLightBrightnessTable()
         float f1 = 1.0f - (float)i / 15.0f;
         lightBrightnessTable[i] = ((1.0f - f1) / (f1 * 3.0f + 1.0f)) * (1.0f - f) + f;
     }
+    applyLegacyLookToLightTable();
 }
 
 Vec3D *WorldProviderHell::getFogColor(float f, float f1) // func_4096_a — nether fog color

@@ -44,6 +44,7 @@ LegacyDebugOptions::LegacyDebugOptions(GuiScreen *parent, GameSettings *settings
       showFpsCheckbox(nullptr), extendedInfoCheckbox(nullptr), keepInventoryCheckbox(nullptr), unlock60Checkbox(nullptr),
       setDayButton(nullptr), gameModeButton(nullptr), killEntitiesButton(nullptr), multiplayer(false)
 {
+    drawTitleLogo = false; // no logo above the cheats panel
 }
 
 void LegacyDebugOptions::initGui()

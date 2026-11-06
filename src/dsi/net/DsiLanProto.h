@@ -39,6 +39,7 @@ enum Msg : std::uint8_t
     MHurt = 0x27,      // host -> guest: u8 damage, u8 attacker id (255: a mob or the like)
     MEntAsk = 0x28,    // guest -> host: i32 id -- repeat that entity's spawn
     MPvp = 0x29,       // guest -> host: u8 target player id, u8 damage (one player hit another)
+    MEntMoveD = 0x2B, // host -> guest: i32 id, 3 x i8 position change since the last move/spawn, 3 x u8 angles
     MSkin = 0x2A       // a player's skin, once per player: u8 id, u8 flags (1 = custom), u32 hash, u16 offset, u8 length, bytes
 };
 

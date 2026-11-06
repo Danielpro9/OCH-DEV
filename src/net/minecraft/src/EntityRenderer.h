@@ -63,6 +63,9 @@ public:
     // OptiFine: recalcula la tabla de brillo (lightBrightnessTable) del worldProvider
     // segun gameSettings.ofBrightness. Llamado al cambiar el slider y al cambiar de mundo.
     void updateWorldLightLevels();
+    // DSi Legacy Look: the light table carries the gamma curve, so a change of the
+    // option rebuilds it and has the chunk meshes (brightness is baked in) redone.
+    void legacyLookChanged();
     void renderWorld(float partialTicks, int64_t renderTimeLimitNano);
     void setupOverlayRendering();
     // Overload for callers that already have a ScaledResolution built this

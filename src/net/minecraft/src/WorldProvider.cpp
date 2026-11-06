@@ -15,6 +15,11 @@
 #include <cmath>
 #include "java/Arithmetic.h"
 #include "java/Math.h"
+#if defined(DSI_PLATFORM)
+#include "GameSettings.h"
+#include "Minecraft.h"
+#include "legacy/LegacyLook.h"
+#endif
 
 WorldProvider::WorldProvider()
     : terrainType(nullptr), isNether(false), isHellWorld(false), hasNoSky(false), worldType(0)
@@ -45,6 +50,21 @@ void WorldProvider::generateLightBrightnessTable()
         float f1 = 1.0f - (float)i / 15.0f;
         lightBrightnessTable[i] = ((1.0f - f1) / (f1 * 3.0f + 1.0f)) * (1.0f - f) + f;
     }
+    applyLegacyLookToLightTable();
+}
+
+// Legacy Look on the DSi: no screen-wide gamma pass exists here, so the same
+// Legacy4J curve is applied to the 16 light levels once (the terrain and mobs
+// take their brightness from this table) -- no per-frame or per-vertex cost.
+void WorldProvider::applyLegacyLookToLightTable()
+{
+#if defined(DSI_PLATFORM)
+    Minecraft *mc = Minecraft::getMinecraft();
+    if (mc == nullptr || mc->gameSettings == nullptr || !mc->gameSettings->legacyLook)
+        return;
+    for (int_t i = 0; i <= 15; i++)
+        lightBrightnessTable[i] = legacyLookChannel(lightBrightnessTable[i]);
+#endif
 }
 
 void WorldProvider::registerWorldChunkManager()
