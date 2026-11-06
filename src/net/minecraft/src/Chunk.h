@@ -178,6 +178,26 @@ public:
 	PlatformEntityQueryCache<Entity> *entityQueryCaches[SECTION_COUNT];
 #endif
 	bool isTerrainPopulated;
+	// Open to LAN: the blocks gameplay has changed since this chunk was
+	// generated (World::setBlock*WithNotify), one bit per block
+	// (x + z * 16 + y * 256), allocated on the first edit and saved with the
+	// chunk. A friend joining later is told these blocks' current contents,
+	// so a build made earlier is not lost on their console.
+	std::vector<byte_t> editBits;
+	void markEdited(int x, int y, int z)
+	{
+		if (editBits.empty())
+			editBits.assign(4096, 0);
+		const unsigned i = static_cast<unsigned>(x + z * 16 + y * 256);
+		editBits[i >> 3] = static_cast<byte_t>(editBits[i >> 3] | (1u << (i & 7u)));
+	}
+	bool isEditedAt(int x, int y, int z) const
+	{
+		if (editBits.empty())
+			return false;
+		const unsigned i = static_cast<unsigned>(x + z * 16 + y * 256);
+		return (editBits[i >> 3] & (1u << (i & 7u))) != 0;
+	}
 	bool isModified;
 	bool runtimeSaveRequired;
 	// Set instead of calling generateSkylightMap() immediately when the write

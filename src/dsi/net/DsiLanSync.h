@@ -1,16 +1,18 @@
 #pragma once
 
-// "Open to LAN", replicated-world mode.
+// "Open to LAN", replicated-world mode, up to 8 consoles.
 //
-// Both consoles run their OWN world: the guest generates its terrain from the
+// Every console runs its OWN world: a guest generates its terrain from the
 // host's seed (same generator, same result), so no terrain ever crosses the
-// radio. What does cross it, over DsiLocalLink's reliable byte stream, is
+// radio. What does cross it, over DsiLocalLink's reliable byte streams, is
 // small: where each player is and what they hold, the blocks that change,
 // chat, and the time of day. Each console can walk anywhere on its own.
 //
-// Same module on both sides; the first exchange (Hello / Welcome) is the only
-// asymmetric part: the host tells the guest the world's parameters and where
-// it is, the guest builds that world locally and then says it is ready.
+// Topology: a star. Every guest talks to the host only; the host applies what
+// a guest sends and passes it on to the other guests. When a guest joins (or
+// walks into an area it has not seen), the host also tells it which blocks of
+// that area were changed earlier (Chunk::editBits), so a house built before
+// the guest arrived -- or before it dropped out -- shows up.
 
 #include <string>
 
@@ -45,7 +47,8 @@ public:
     static void startGuestWorld(Minecraft *mc);
 
     // ---- both
-    static bool peerConnected();      // the other console is in the session
-    static const char *peerName();
+    static bool peerConnected();        // at least one other console is in the session
+    static int playersInSession();      // including this console
+    static const char *peerName();      // host: first guest; guest: the host
     static void localSaid(const std::string &message); // chat line to send
 };

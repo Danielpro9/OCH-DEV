@@ -67,7 +67,10 @@ void GuiDsiLanHost::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
         drawCenteredString(fontRenderer, line, width / 2, 50, 0xFFFFFF);
         if (DsiLanSync::peerConnected())
         {
-            std::snprintf(line, sizeof(line), "%s is playing with you", DsiLanSync::peerName());
+            if (DsiLanSync::playersInSession() > 2)
+                std::snprintf(line, sizeof(line), "%d players are in your world", DsiLanSync::playersInSession());
+            else
+                std::snprintf(line, sizeof(line), "%s is playing with you", DsiLanSync::peerName());
             drawCenteredString(fontRenderer, line, width / 2, 64, 0xAAFFAA);
         }
         break;

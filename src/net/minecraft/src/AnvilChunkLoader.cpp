@@ -197,6 +197,8 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out)
         out.insert(out.end(), buf, buf + sizeof(buf));
     }
     w.tagByte("TerrainPopulated", chunk->isTerrainPopulated ? 1 : 0);
+    if (!chunk->editBits.empty())
+        w.tagBytes("LanEdits", chunk->editBits);
 
     ExtendedBlockStorage **storage = chunk->getBlockStorageArray();
     int sectionCount = 0;
@@ -771,6 +773,8 @@ void AnvilChunkLoader::writeChunkToLevel(Chunk *chunk, World *world, NBTTagCompo
     level->setLong("LastUpdate", world->getWorldTime());
     level->setIntArray("HeightMap", std::vector<int_t>(chunk->heightMap, chunk->heightMap + 256));
     level->setBoolean("TerrainPopulated", chunk->isTerrainPopulated);
+    if (!chunk->editBits.empty())
+        level->setByteArray("LanEdits", chunk->editBits);
 
     NBTTagList *sections = new NBTTagList();
     ExtendedBlockStorage **storage = chunk->getBlockStorageArray();
@@ -897,6 +901,11 @@ Chunk *AnvilChunkLoader::readChunkFromLevel(World *world, NBTTagCompound *level)
     const int_t z = level->getInteger("zPos");
     std::unique_ptr<Chunk> chunk(new Chunk(world, x, z));
     chunk->isTerrainPopulated = level->getBoolean("TerrainPopulated");
+    {
+        const std::vector<byte_t> &edits = level->getByteArrayRef("LanEdits");
+        if (edits.size() == 4096)
+            chunk->editBits = edits;
+    }
 
     std::vector<int_t> heightMap = level->getIntArray("HeightMap");
     if (heightMap.size() == 256)

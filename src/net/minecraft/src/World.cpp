@@ -1588,10 +1588,20 @@ int World::getBlockMetadata(int x, int y, int z)
     return chunk->getBlockMetadata(x, y, z);
 }
 
+void World::noteBlockEdit(int_t x, int_t y, int_t z)
+{
+    if (chunkLocalDecoration.isActive() || y < 0 || y >= 128)
+        return;
+    Chunk *chunk = getChunkFromChunkCoords(JavaArithmetic::intShr(x, 4), JavaArithmetic::intShr(z, 4));
+    if (chunk != nullptr && !chunk->isEmptyChunk())
+        chunk->markEdited(x & 15, y, z & 15);
+}
+
 void World::setBlockMetadataWithNotify(int x, int y, int z, int metadata)
 {
     if (setBlockMetadata(x, y, z, metadata))
     {
+        noteBlockEdit(x, y, z);
         int blockId = getBlockId(x, y, z);
         if (blockId >= 0 && blockId < Block::BLOCK_REGISTRY_SIZE &&
             Block::requiresSelfNotify[blockId])
@@ -1639,6 +1649,7 @@ bool World::setBlockWithNotify(int x, int y, int z, int blockId)
 {
     if (setBlock(x, y, z, blockId))
     {
+        noteBlockEdit(x, y, z);
         if (!chunkLocalDecoration.isActive())
             notifyBlockChange(x, y, z, blockId);
         return true;
@@ -1651,6 +1662,7 @@ bool World::setBlockAndMetadataWithNotify(int x, int y, int z, int blockId, int 
 {
     if (setBlockAndMetadata(x, y, z, blockId, metadata))
     {
+        noteBlockEdit(x, y, z);
         if (!chunkLocalDecoration.isActive())
             notifyBlockChange(x, y, z, blockId);
         return true;

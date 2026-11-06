@@ -29,19 +29,27 @@ constexpr int kChannel = 6;
 constexpr std::size_t kHostPacketSize = 8;
 constexpr std::size_t kClientPacketSize = 8;
 
-constexpr std::size_t kStreamTx = 48 * 1024;
-constexpr std::size_t kStreamRx = 32 * 1024;
+// One reliable stream per attached console. Small: everything that crosses
+// is short messages (see DsiLanSync); the application throttles itself.
+constexpr std::size_t kStreamTx = 12 * 1024;
+constexpr std::size_t kStreamRx = 12 * 1024;
 
-DsiLinkStream s_stream;
-bool s_streamUp = false;
-unsigned s_peerGeneration = 0;
-int s_lastPeers = 0;
 // The radio can stay "associated" for a long time after the other console has
 // frozen or been switched off. No frame at all for this long means it is gone.
 constexpr unsigned kSilenceMs = 90 * 1000; // a console may spend a long while building the world
-unsigned s_lastRxMs = 0;
+
+struct Peer
+{
+    DsiLinkStream stream;
+    bool up = false;
+    bool timedOut = false;
+    unsigned generation = 0; // counts up every time this peer attaches
+    unsigned lastRxMs = 0;
+};
+// Host: indexed by AID (1..kMaxClients). Guest: only index 0 (the host).
+Peer s_peer[DsiLocalLink::kMaxPeers];
 unsigned s_lastPumpMs = 0;
-bool s_timedOut = false;
+int s_statPeer = 0;
 
 DsiLocalLink::State s_state = DsiLocalLink::Off;
 bool s_isHost = false;
@@ -54,43 +62,61 @@ DsiLocalLink::HostEntry s_hosts[DsiLocalLink::kMaxHosts];
 Wifi_AccessPoint s_hostAp[DsiLocalLink::kMaxHosts];
 int s_hostCount = 0;
 
-// Frames received by the packet handlers (interrupt context): copied here,
-// consumed by tick().
-constexpr int kRingSlots = 64; // ~16 KB; a console busy generating terrain can go half a second between pumps
+// Frames received by the packet handlers, queued here for pumpStream(). The
+// handlers run when Wifi_Update() does, which is on the main thread (see
+// drainRadio()).
+constexpr int kRingSlots = 64; // ~17 KB; a console busy generating terrain can go half a second between pumps
 struct RxSlot
 {
     std::uint16_t len;
+    std::uint8_t aid; // sender (host side); 0 on a guest
     std::uint8_t data[DsiLinkStream::kFrameMax + DsiLinkStream::kRadioSlack + 2];
 };
 RxSlot s_ring[kRingSlots];
 volatile std::uint8_t s_ringHead = 0; // next slot to write
 volatile std::uint8_t s_ringTail = 0; // next slot to read
 
-// Diagnostic counters (the log line in pumpStream()); written from the
-// interrupt handlers, read from the main thread.
+// Diagnostic counters (the log line in pumpStream()).
 volatile unsigned s_syncCalls = 0;
+volatile bool s_syncPending = false;
 
 // The stock library is built with lwIP: there, FIFO syncs from the ARM7 only
 // wake a cothread (wifi_update_thread) that Wifi_InitDefault() creates ONLY
 // when the IP stack is initialised -- which WIFI_LOCAL_ONLY skips. Nothing
-// would ever process received frames. So take over the FIFO channel and run
-// Wifi_Update() directly, exactly as the non-lwIP build of the library does.
+// would ever process received frames, so Wifi_Update() has to be driven from
+// here. NOT from this handler: it runs in the FIFO interrupt, on the small
+// interrupt stack, with the main thread free to be inside the library's own
+// transmit calls at the same time. The handler only notes that the ARM7 has
+// something; drainRadio() does the work on the main thread.
 void wifiSyncHandler(u32 value, void *)
 {
     (void)value;
     ++s_syncCalls;
-    Wifi_Update();
+    s_syncPending = true;
+}
+
+void drainRadio()
+{
+    if (!Wifi_CheckInit())
+        return;
+    int rounds = 0;
+    do
+    {
+        s_syncPending = false;
+        Wifi_Update(); // handles up to ~20 frames per call
+    } while (s_syncPending && ++rounds < 4);
 }
 
 volatile unsigned s_rxIrqFrames = 0, s_rxIrqRejected = 0, s_rxIrqRingFull = 0, s_rxIrqLastLen = 0;
 unsigned s_txOk = 0, s_txFail = 0, s_logPhase = 0, s_logLines = 0;
 
-void ringPushFromPacket(int base, int len)
+void ringPushFromPacket(int aid, int base, int len)
 {
     ++s_rxIrqFrames;
     s_rxIrqLastLen = static_cast<unsigned>(len);
     if (len < static_cast<int>(DsiLinkStream::kHeader) ||
-        len > static_cast<int>(DsiLinkStream::kFrameMax + DsiLinkStream::kRadioSlack))
+        len > static_cast<int>(DsiLinkStream::kFrameMax + DsiLinkStream::kRadioSlack) ||
+        aid < 0 || aid >= DsiLocalLink::kMaxPeers)
     {
         ++s_rxIrqRejected;
         return;
@@ -104,20 +130,20 @@ void ringPushFromPacket(int base, int len)
     RxSlot &slot = s_ring[s_ringHead];
     Wifi_RxRawReadPacket(static_cast<u32>(base), static_cast<u32>((len + 1) & ~1), slot.data);
     slot.len = static_cast<std::uint16_t>(len);
+    slot.aid = static_cast<std::uint8_t>(aid);
     s_ringHead = next;
 }
 
 void onFromHost(Wifi_MPPacketType type, int base, int len)
 {
     if (type == WIFI_MPTYPE_DATA)
-        ringPushFromPacket(base, len);
+        ringPushFromPacket(0, base, len);
 }
 
 void onFromClient(Wifi_MPPacketType type, int aid, int base, int len)
 {
-    (void)aid;
     if (type == WIFI_MPTYPE_DATA)
-        ringPushFromPacket(base, len);
+        ringPushFromPacket(aid, base, len);
 }
 
 void setState(DsiLocalLink::State state)
@@ -209,25 +235,15 @@ bool initRadio()
     return true;
 }
 
-// DsiLinkStream's transmit hook: one frame to the peer.
-bool linkTxRaw(const std::uint8_t *frame, std::size_t length)
+// DsiLinkStream's transmit hook: one frame to the peer whose index is in `context`.
+bool linkTx(void *context, const std::uint8_t *frame, std::size_t length)
 {
+    const int peer = static_cast<int>(reinterpret_cast<std::uintptr_t>(context));
+    bool ok;
     if (s_isHost)
-    {
-        const std::uint16_t mask = Wifi_MultiplayerGetClientMask();
-        for (int aid = 1; aid <= 15; ++aid)
-        {
-            if (mask & (1u << aid))
-                return Wifi_MultiplayerHostToClientDataTxFrame(aid, frame, length) >= 0;
-        }
-        return false;
-    }
-    return Wifi_MultiplayerClientToHostDataTxFrame(frame, length) >= 0;
-}
-
-bool linkTx(void *, const std::uint8_t *frame, std::size_t length)
-{
-    const bool ok = linkTxRaw(frame, length);
+        ok = Wifi_MultiplayerHostToClientDataTxFrame(peer, frame, length) >= 0;
+    else
+        ok = Wifi_MultiplayerClientToHostDataTxFrame(frame, length) >= 0;
     if (ok)
         ++s_txOk;
     else
@@ -235,11 +251,15 @@ bool linkTx(void *, const std::uint8_t *frame, std::size_t length)
     return ok;
 }
 
-void streamStart()
+void peersReset()
 {
-    s_stream.init(linkTx, nullptr, kStreamTx, kStreamRx);
-    s_streamUp = false;
-    s_lastPeers = 0;
+    for (Peer &p : s_peer)
+    {
+        p.stream.release();
+        p.up = false;
+        p.timedOut = false;
+    }
+    s_statPeer = 0;
 }
 
 } // namespace
@@ -251,7 +271,7 @@ void DsiLocalLink::startHost()
     s_isHost = true;
     s_failure = "";
     resetRing();
-    streamStart();
+    peersReset();
     MC_LOG_INFO("lan", "host: activating Wi-Fi\n");
     setState(RadioStarting);
 }
@@ -264,7 +284,7 @@ void DsiLocalLink::startGuest()
     s_failure = "";
     s_hostCount = 0;
     resetRing();
-    streamStart();
+    peersReset();
     MC_LOG_INFO("lan", "guest: activating Wi-Fi\n");
     setState(RadioStarting);
 }
@@ -285,8 +305,7 @@ void DsiLocalLink::stop()
     }
     s_hostCount = 0;
     resetRing();
-    s_streamUp = false;
-    s_stream.release();
+    peersReset();
     setState(Off);
 }
 
@@ -299,70 +318,109 @@ unsigned nowMs()
     return static_cast<unsigned>(System::nanoTime() / 1000000LL);
 }
 
+void peerAttach(int index, unsigned now)
+{
+    Peer &p = s_peer[index];
+    p.stream.init(linkTx, reinterpret_cast<void *>(static_cast<std::uintptr_t>(index)), kStreamTx, kStreamRx);
+    p.lastRxMs = now;
+    p.up = true;
+    ++p.generation;
+    MC_LOG_WARN("lan", "stream up (peer %d, #%u)\n", index, p.generation);
+}
+
+void peerDetach(int index, const char *why)
+{
+    Peer &p = s_peer[index];
+    p.up = false;
+    p.stream.release();
+    MC_LOG_WARN("lan", "stream down (peer %d: %s)\n", index, why);
+}
+
 void pumpStream()
 {
+    drainRadio();
     const unsigned now = nowMs();
     s_lastPumpMs = now;
-    const int peers = DsiLocalLink::peerCount();
-    if (peers > 0 && !s_streamUp && !s_timedOut)
-    {
-        s_stream.reset();
-        s_lastRxMs = now;
-        s_streamUp = true;
-        ++s_peerGeneration;
-        s_logPhase = 0;
-        s_logLines = 0;
-        s_txOk = s_txFail = 0;
-        s_rxIrqFrames = s_rxIrqRejected = s_rxIrqRingFull = 0;
-        MC_LOG_INFO("lan", "stream up (peer #%u)\n", s_peerGeneration);
-    }
-    else if (peers == 0 && s_streamUp)
-    {
-        s_streamUp = false;
-        MC_LOG_WARN("lan", "stream down (peer left)\n");
-    }
-    if (peers == 0)
-        s_timedOut = false;
-    s_lastPeers = peers;
 
-    if (s_streamUp)
+    // Which consoles are attached right now.
+    std::uint32_t present = 0;
+    if (s_isHost)
     {
-        if (s_ringTail != s_ringHead)
-            s_lastRxMs = now;
-        else if (now - s_lastRxMs > kSilenceMs)
+        if (s_state == DsiLocalLink::Hosting)
+            present = static_cast<std::uint32_t>(Wifi_MultiplayerGetClientMask());
+    }
+    else if (s_state == DsiLocalLink::Connected)
+        present = 1u;
+    for (int i = 0; i < DsiLocalLink::kMaxPeers; ++i)
+    {
+        Peer &p = s_peer[i];
+        const bool here = (present & (1u << i)) != 0 && (s_isHost ? i >= 1 : i == 0);
+        if (here && !p.up && !p.timedOut)
         {
-            s_streamUp = false;
-            s_timedOut = true;
-            MC_LOG_WARN("lan", "stream down (peer silent for %u ms)\n", now - s_lastRxMs);
+            peerAttach(i, now);
+            s_logPhase = 0;
+            s_logLines = 0;
+            s_txOk = s_txFail = 0;
+            s_rxIrqFrames = s_rxIrqRejected = s_rxIrqRingFull = 0;
         }
+        else if (!here && p.up)
+            peerDetach(i, "left");
+        if (!here)
+            p.timedOut = false;
     }
 
     while (s_ringTail != s_ringHead)
     {
         const RxSlot &slot = s_ring[s_ringTail];
-        if (s_streamUp)
-            s_stream.onFrame(slot.data, slot.len);
+        Peer &p = s_peer[slot.aid];
+        if (p.up)
+        {
+            p.lastRxMs = now;
+            p.stream.onFrame(slot.data, slot.len);
+        }
         s_ringTail = static_cast<std::uint8_t>((s_ringTail + 1) % kRingSlots);
     }
-    if (s_streamUp)
-        s_stream.tick(now);
 
-    // One diagnostic line every ~2 s while a peer is attached: which
-    // direction carries frames, and what the stream layer makes of them.
-    // Info level (a Warning commits the log to the SD card at once, a
-    // hitch of up to a second), except every 10th line so that a console
-    // that freezes still leaves a recent trace behind.
-    if (s_streamUp && s_logLines < 600 && ++s_logPhase >= 120)
+    for (int i = 0; i < DsiLocalLink::kMaxPeers; ++i)
     {
-        s_logPhase = 0;
-        const bool urgent = (++s_logLines % 10) == 0;
-        const DsiLinkStream::Stats &st = s_stream.stats();
-        McLog::write(urgent ? McLog::Level::Warning : McLog::Level::Info, "lan", "stats %s: sync=%u radioTx ok=%u fail=%u | radioRx irq=%u rej=%u ringFull=%u lastLen=%u | "
-                           "stream in=%u/%uB out=%u/%uB bad=%u dup=%u ooo=%u refused=%u rexmit=%u inflight=%d backlog=%u exp=%u base=%u\n",
-            s_isHost ? "host" : "guest", s_syncCalls, s_txOk, s_txFail, s_rxIrqFrames, s_rxIrqRejected, s_rxIrqRingFull, s_rxIrqLastLen,
-            st.framesIn, st.dataBytesIn, st.framesOut, st.dataBytesOut, st.badFrames, st.duplicates, st.outOfOrder,
-            st.txRefused, s_stream.retransmits(), s_stream.framesInFlight(), (unsigned)s_stream.txBacklog(),
-            (unsigned)s_stream.expectedSeq(), (unsigned)s_stream.baseSeq());
+        Peer &p = s_peer[i];
+        if (!p.up)
+            continue;
+        if (now - p.lastRxMs > kSilenceMs)
+        {
+            p.timedOut = true;
+            peerDetach(i, "silent");
+            continue;
+        }
+        p.stream.tick(now);
+    }
+
+    // One diagnostic line every ~2 s while somebody is attached (one peer per
+    // line, taking turns): which direction carries frames, and what the stream
+    // layer makes of them. Info level (a Warning commits the log to the SD card
+    // at once, a hitch of up to a second), except every 10th line so that a
+    // console that freezes still leaves a recent trace behind.
+    if (s_logLines < 600 && ++s_logPhase >= 120)
+    {
+        for (int k = 0; k < DsiLocalLink::kMaxPeers; ++k)
+        {
+            const int i = (s_statPeer + 1 + k) % DsiLocalLink::kMaxPeers;
+            if (!s_peer[i].up)
+                continue;
+            s_statPeer = i;
+            s_logPhase = 0;
+            const bool urgent = (++s_logLines % 10) == 0;
+            DsiLinkStream &st0 = s_peer[i].stream;
+            const DsiLinkStream::Stats &st = st0.stats();
+            McLog::write(urgent ? McLog::Level::Warning : McLog::Level::Info, "lan",
+                "stats %s[%d]: sync=%u radioTx ok=%u fail=%u | radioRx irq=%u rej=%u ringFull=%u lastLen=%u | "
+                "stream in=%u/%uB out=%u/%uB bad=%u dup=%u ooo=%u refused=%u rexmit=%u inflight=%d backlog=%u exp=%u base=%u\n",
+                s_isHost ? "host" : "guest", i, s_syncCalls, s_txOk, s_txFail, s_rxIrqFrames, s_rxIrqRejected,
+                s_rxIrqRingFull, s_rxIrqLastLen, st.framesIn, st.dataBytesIn, st.framesOut, st.dataBytesOut,
+                st.badFrames, st.duplicates, st.outOfOrder, st.txRefused, st0.retransmits(), st0.framesInFlight(),
+                (unsigned)st0.txBacklog(), (unsigned)st0.expectedSeq(), (unsigned)st0.baseSeq());
+            break;
+        }
     }
 }
 } // namespace
@@ -378,7 +436,7 @@ void DsiLocalLink::tick()
 // not overflow, while the game thread is busy generating terrain.
 void DsiLocalLink::service()
 {
-    if (s_state == Off || s_state == Failed || !s_streamUp)
+    if (s_state == Off || s_state == Failed || peerMask() == 0)
         return;
     if (nowMs() - s_lastPumpMs < 4)
         return;
@@ -553,32 +611,41 @@ bool DsiLocalLink::joinHost(int index)
     return true;
 }
 
-bool DsiLocalLink::streamReady()
+unsigned DsiLocalLink::peerMask()
 {
-    return s_streamUp;
+    unsigned mask = 0;
+    for (int i = 0; i < kMaxPeers; ++i)
+        if (s_peer[i].up)
+            mask |= 1u << i;
+    return mask;
 }
 
-std::size_t DsiLocalLink::streamWrite(const void *data, std::size_t length)
+bool DsiLocalLink::streamReady(int peer)
 {
-    return s_streamUp ? s_stream.write(data, length) : 0;
+    return peer >= 0 && peer < kMaxPeers && s_peer[peer].up;
 }
 
-std::size_t DsiLocalLink::streamRead(void *out, std::size_t length)
+std::size_t DsiLocalLink::streamWrite(int peer, const void *data, std::size_t length)
 {
-    return s_streamUp ? s_stream.read(out, length) : 0;
+    return streamReady(peer) ? s_peer[peer].stream.write(data, length) : 0;
 }
 
-std::size_t DsiLocalLink::streamFree()
+std::size_t DsiLocalLink::streamRead(int peer, void *out, std::size_t length)
 {
-    return s_streamUp ? s_stream.txFree() : 0;
+    return streamReady(peer) ? s_peer[peer].stream.read(out, length) : 0;
 }
 
-std::size_t DsiLocalLink::streamBacklog()
+std::size_t DsiLocalLink::streamFree(int peer)
 {
-    return s_streamUp ? s_stream.txBacklog() : 0;
+    return streamReady(peer) ? s_peer[peer].stream.txFree() : 0;
 }
 
-unsigned DsiLocalLink::peerGeneration()
+std::size_t DsiLocalLink::streamBacklog(int peer)
 {
-    return s_peerGeneration;
+    return streamReady(peer) ? s_peer[peer].stream.txBacklog() : 0;
+}
+
+unsigned DsiLocalLink::peerGeneration(int peer)
+{
+    return peer >= 0 && peer < kMaxPeers ? s_peer[peer].generation : 0;
 }

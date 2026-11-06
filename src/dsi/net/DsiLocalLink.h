@@ -38,7 +38,8 @@ public:
     };
 
     static constexpr int kMaxHosts = 6;
-    static constexpr int kMaxClients = 1;      // 2 players total for now
+    static constexpr int kMaxClients = 7;      // 8 players in total
+    static constexpr int kMaxPeers = kMaxClients + 1; // peer index: host side = the guest's AID (1..7), guest side = 0 (the host)
     static constexpr int kMaxMessage = 80;     // (unused now; kept for the lobby screens)
 
     struct HostEntry
@@ -71,17 +72,23 @@ public:
     static bool hostEntryAt(int index, HostEntry &out);
     static bool joinHost(int index);
 
-    // The reliable byte stream between the two consoles (valid while the link
-    // is up). The multiplayer session (guest: NetworkManager, host:
-    // DsiLanServer) reads and writes this like a socket.
-    static bool streamReady();                      // a peer is attached
-    static std::size_t streamWrite(const void *data, std::size_t length);
-    static std::size_t streamRead(void *out, std::size_t length);
-    static std::size_t streamFree();                // bytes the send queue can still take
-    static std::size_t streamBacklog();             // bytes queued and not yet acknowledged
-    // Counts up every time a (new) peer attaches: lets the host tell a fresh
+    // One reliable byte stream per attached console (valid while it is up).
+    // Host: peer = the guest's AID (1..kMaxClients). Guest: peer 0 is the host.
+    // The overloads without a peer are the guest's stream to the host.
+    static unsigned peerMask();                       // bit i set: peer i's stream is up
+    static bool streamReady(int peer = 0);
+    static std::size_t streamWrite(int peer, const void *data, std::size_t length);
+    static std::size_t streamRead(int peer, void *out, std::size_t length);
+    static std::size_t streamFree(int peer);          // bytes the send queue can still take
+    static std::size_t streamBacklog(int peer);       // bytes queued and not yet acknowledged
+    // Counts up every time that peer (re)attaches: lets the host tell a fresh
     // guest from the one it was already serving.
-    static unsigned peerGeneration();
+    static unsigned peerGeneration(int peer);
+    static std::size_t streamWrite(const void *data, std::size_t length) { return streamWrite(0, data, length); }
+    static std::size_t streamRead(void *out, std::size_t length) { return streamRead(0, out, length); }
+    static std::size_t streamFree() { return streamFree(0); }
+    static std::size_t streamBacklog() { return streamBacklog(0); }
+    static unsigned peerGeneration() { return peerGeneration(0); }
 
 private:
     static void tickState();

@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -35,13 +36,15 @@
 namespace
 {
 
-constexpr std::uint8_t kVersion = 1;
+constexpr std::uint8_t kVersion = 2;
 constexpr const char *kGuestSave = "LAN_Guest";
+constexpr int kPeers = DsiLocalLink::kMaxPeers; // peer index = the guest's AID on the host; 0 on a guest
+constexpr int kMaxPlayers = kPeers;             // player id: 0 = host, 1.. = the guest's AID
 
 enum Msg : std::uint8_t
 {
     MHello = 1,   // guest -> host: version, name
-    MWelcome = 2, // host -> guest: the world's parameters and where the host is
+    MWelcome = 2, // host -> guest: the world's parameters, where the host is, the guest's id
     MReady = 3,   // guest -> host: the guest's world is up
     MPlayer = 0x10,
     MBlocks = 0x11,
@@ -49,6 +52,10 @@ enum Msg : std::uint8_t
     MTime = 0x13,
     MBye = 0x14,
     MKeep = 0x15,
+    MJoin = 0x16,     // host -> guest: id, name (a player is in the session)
+    MLeave = 0x17,    // host -> guest: id
+    MChunkReq = 0x18, // guest -> host: cx, cz -- tell me what was built there
+    MChunkDone = 0x19 // host -> guest: cx, cz, status (1 = sent, 0 = not available here right now)
 };
 
 enum class Phase
@@ -81,8 +88,9 @@ struct Writer
     {
         const std::size_t n = std::min<std::size_t>(s.size(), 60);
         u8(static_cast<std::uint32_t>(n));
-        b.insert(b.end(), s.begin(), s.begin() + n);
+        b.insert(b.end(), s.begin(), s.begin() + static_cast<std::ptrdiff_t>(n));
     }
+    void raw(const std::uint8_t *p, std::size_t n) { b.insert(b.end(), p, p + n); }
     void finish()
     {
         const std::size_t len = b.size() - start - 2;
@@ -122,14 +130,14 @@ struct Reader
 
 // ----------------------------------------------------------------- state
 
-constexpr std::size_t kOutSoftLimit = 3000;    // stop generating new traffic beyond this
+constexpr std::size_t kOutSoftLimit = 3000;   // stop generating optional traffic beyond this
+constexpr std::size_t kOutHardLimit = 20000;  // a peer this far behind loses block messages
 constexpr std::size_t kInHardLimit = 24 * 1024;
 constexpr std::size_t kMaxDirty = 8192;
 constexpr std::size_t kMaxPending = 6000;
 constexpr int kMaxBlocksPerMessage = 64;
+constexpr int kEditRadius = 3; // chunks around a guest it asks the host about
 
-// Records the blocks the local world announces as changed. Echo of changes
-// that came from the peer is suppressed with s_applying.
 bool s_applying = false;
 bool s_recording = false;
 
@@ -148,7 +156,13 @@ void unpackPos(std::uint64_t k, int &x, int &y, int &z)
     z = zz;
     y = static_cast<int>(k & 0xFF);
 }
+std::uint64_t chunkKey(int cx, int cz)
+{
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(cx)) << 32) | static_cast<std::uint32_t>(cz);
+}
 
+// Records the blocks the local world announces as changed. Echo of changes
+// that came from a peer is suppressed with s_applying.
 class BlockWatcher : public IWorldAccess
 {
 public:
@@ -182,9 +196,11 @@ struct Welcome
     std::int64_t time = 0;
     std::int32_t x = 0, y = 0, z = 0; // 1/32 block, feet
     int yaw = 0, pitch = 0;
+    int yourId = 0;
     std::string hostName;
 };
 
+// What we know about another player, and the body that shows it.
 struct RemoteState
 {
     bool valid = false;
@@ -197,42 +213,62 @@ struct RemoteState
     bool dirty = false; // newer than what the entity shows
 };
 
-Phase s_phase = Phase::Idle;
-unsigned s_generation = 0;
-bool s_isHost = false;
-std::string s_peerName = "Player";
-std::string s_myName = "Player";
+struct Remote
+{
+    bool known = false; // in the session
+    std::string name = "Player";
+    RemoteState rs;
+    EntityOtherPlayerMP *ent = nullptr;
+    World *entWorld = nullptr;
+    int heldShown = -1;
+};
 
-std::vector<std::uint8_t> s_in, s_out;
+// One per console we talk to: on the host the guests (index = AID), on a
+// guest just the host (index 0).
+struct Link
+{
+    Phase phase = Phase::Idle;
+    unsigned generation = 0;
+    std::string name = "Player";
+    std::vector<std::uint8_t> in, out;
+    bool bye = false;
+    const char *reason = nullptr;
+    unsigned dropped = 0; // block messages that did not fit
+
+    struct Job { int cx, cz; unsigned bit; };
+    std::deque<Job> jobs; // host: chunks whose edits this guest asked for
+    int sinceKeep = 0;
+};
+
+Link s_link[kPeers];
+Remote s_remote[kMaxPlayers];
+int s_myId = 0;
+bool s_isHost = false;
+std::string s_myName = "Player";
 Welcome s_welcome;
-bool s_byeReceived = false;
-const char *s_leaveReason = nullptr;
 
 World *s_liveWorld = nullptr;
 BlockWatcher s_watcher;
 World *s_watched = nullptr;
 
-EntityOtherPlayerMP *s_remote = nullptr;
-World *s_remoteWorld = nullptr;
-RemoteState s_rs;
-int s_lastHeldShown = -1;
+std::unordered_map<std::uint64_t, std::uint16_t> s_pending; // block changes for chunks not built here yet
 
-std::unordered_map<std::uint64_t, std::uint16_t> s_pending; // block changes for chunks not built yet
-unsigned s_pendingSweep = 0;
+// Guest: which nearby chunks the host has been asked about.
+struct EditSync { std::uint8_t state = 0; std::uint8_t tries = 0; unsigned nextTick = 0; }; // state: 1 asked, 2 done
+std::unordered_map<std::uint64_t, EditSync> s_editSync;
 
 std::vector<std::string> s_chatOut;
 
-// Guest arrival: hold the player at the host's spot until its terrain exists.
 bool s_arriving = false;
 int s_arriveTicks = 0;
 
 int s_tick = 0;
-int s_sinceState = 0, s_sinceKeep = 0, s_sinceTime = 0;
+int s_sinceState = 0, s_sinceTime = 0;
 std::int32_t s_lastX = 0, s_lastY = 0, s_lastZ = 0;
 int s_lastYaw = 0, s_lastPitch = 0, s_lastFlags = -1, s_lastHeld = -1;
 bool s_swingSeen = false;
 bool s_swingToSend = false;
-unsigned s_statBlocksOut = 0, s_statBlocksIn = 0, s_statBlocksPending = 0;
+unsigned s_statBlocksOut = 0, s_statBlocksIn = 0, s_statBlocksPending = 0, s_statEditsSent = 0, s_statEditsIn = 0;
 
 std::int32_t toFixed(double v) { return MathHelper::floor_double(v * 32.0); }
 int toAngle(float degrees) { return static_cast<int>(degrees * 256.0f / 360.0f) & 0xFF; }
@@ -252,33 +288,73 @@ bool chunkPopulated(World *world, int cx, int cz)
     return c != nullptr && !c->isEmptyChunk() && c->isTerrainPopulated;
 }
 
-bool canQueue() { return s_out.size() < kOutSoftLimit; }
+bool canQueue(const Link &l) { return l.out.size() < kOutSoftLimit; }
 
-void flush()
+bool linkActive(int peer) { return s_link[peer].phase == Phase::Active; }
+
+int firstPeer() { return s_isHost ? 1 : 0; }
+
+void flushPeer(int peer)
 {
-    if (s_out.empty())
+    Link &l = s_link[peer];
+    if (l.out.empty())
         return;
-    const std::size_t n = DsiLocalLink::streamWrite(s_out.data(), s_out.size());
+    const std::size_t n = DsiLocalLink::streamWrite(peer, l.out.data(), l.out.size());
     if (n > 0)
-        s_out.erase(s_out.begin(), s_out.begin() + static_cast<std::ptrdiff_t>(n));
+        l.out.erase(l.out.begin(), l.out.begin() + static_cast<std::ptrdiff_t>(n));
 }
 
-bool remoteAlive()
+void flushAll()
 {
-    if (s_remote == nullptr || s_remoteWorld == nullptr || s_remoteWorld != s_liveWorld || s_remote->isDead)
+    for (int i = firstPeer(); i < kPeers; ++i)
+        if (s_link[i].phase != Phase::Idle)
+            flushPeer(i);
+}
+
+// Puts a finished message on every active link except `except` (-1: none).
+// Block messages must not be lost, so they go in up to the hard limit.
+void broadcast(const std::vector<std::uint8_t> &msg, int except, bool essential)
+{
+    for (int i = firstPeer(); i < kPeers; ++i)
+    {
+        Link &l = s_link[i];
+        if (l.phase != Phase::Active || i == except)
+            continue;
+        if (l.out.size() + msg.size() > (essential ? kOutHardLimit : kOutSoftLimit))
+        {
+            if (essential)
+                ++l.dropped;
+            continue;
+        }
+        l.out.insert(l.out.end(), msg.begin(), msg.end());
+    }
+}
+
+// ---------------------------------------------------------- remote bodies
+
+bool remoteAlive(const Remote &r)
+{
+    if (r.ent == nullptr || r.entWorld == nullptr || r.entWorld != s_liveWorld || r.ent->isDead)
         return false;
-    for (Entity *e : s_remoteWorld->loadedEntityList)
-        if (e == s_remote)
+    for (Entity *e : r.entWorld->loadedEntityList)
+        if (e == r.ent)
             return true;
     return false;
 }
 
-void removeRemote()
+void removeBody(Remote &r)
 {
-    if (s_remote != nullptr && remoteAlive())
-        s_remote->setEntityDead();
-    s_remote = nullptr;
-    s_remoteWorld = nullptr;
+    if (r.ent != nullptr && remoteAlive(r))
+        r.ent->setEntityDead();
+    r.ent = nullptr;
+    r.entWorld = nullptr;
+    r.heldShown = -1;
+}
+
+void removeAllBodies()
+{
+    for (Remote &r : s_remote)
+        removeBody(r);
 }
 
 void detachWatcher()
@@ -296,35 +372,61 @@ void say(Minecraft *mc, const std::string &text)
         mc->ingameGUI->addChatMessage(text);
 }
 
+void resetLink(int peer)
+{
+    Link &l = s_link[peer];
+    l = Link();
+}
+
 void resetSession(const char *why)
 {
-    if (s_phase != Phase::Idle)
-        MC_LOG_WARN("lan", "sync: session ends (%s) in=%u out=%u pending=%u\n", why, s_statBlocksIn, s_statBlocksOut,
-            static_cast<unsigned>(s_pending.size()));
-    removeRemote();
+    bool any = false;
+    for (const Link &l : s_link)
+        any = any || l.phase != Phase::Idle;
+    if (any)
+        MC_LOG_WARN("lan", "sync: session ends (%s) blocks out=%u in=%u edits in=%u pending=%u\n", why, s_statBlocksOut,
+            s_statBlocksIn, s_statEditsIn, static_cast<unsigned>(s_pending.size()));
+    removeAllBodies();
     detachWatcher();
     s_pending.clear();
+    s_editSync.clear();
     s_chatOut.clear();
-    s_in.clear();
-    s_out.clear();
-    s_rs = RemoteState();
+    for (int i = 0; i < kPeers; ++i)
+        resetLink(i);
+    for (Remote &r : s_remote)
+        r = Remote();
     s_arriving = false;
-    s_phase = Phase::Idle;
-    s_byeReceived = false;
 }
 
 // ---------------------------------------------------------------- sending
 
+void writePlayerMsg(std::vector<std::uint8_t> &out, int id, int dim, std::int32_t x, std::int32_t y, std::int32_t z, int yaw,
+    int pitch, int flags, int heldId, int heldDamage)
+{
+    Writer w(out, MPlayer);
+    w.u8(static_cast<std::uint32_t>(id));
+    w.u8(static_cast<std::uint32_t>(dim + 128));
+    w.i32(x);
+    w.i32(y);
+    w.i32(z);
+    w.u8(static_cast<std::uint32_t>(yaw));
+    w.u8(static_cast<std::uint32_t>(pitch));
+    w.u8(static_cast<std::uint32_t>(flags));
+    w.u16(static_cast<std::uint32_t>(heldId));
+    w.u16(static_cast<std::uint32_t>(heldDamage));
+    w.finish();
+}
+
 void sendHello(Minecraft *mc)
 {
     s_myName = (mc != nullptr && mc->session != nullptr && !mc->session->username.empty()) ? mc->session->username : "Player";
-    Writer w(s_out, MHello);
+    Writer w(s_link[0].out, MHello);
     w.u8(kVersion);
     w.str(s_myName);
     w.finish();
 }
 
-void sendWelcome(Minecraft *mc)
+void sendWelcome(Minecraft *mc, int peer)
 {
     World *world = mc->theWorld;
     WorldInfo *info = world->getWorldInfo();
@@ -334,7 +436,7 @@ void sendWelcome(Minecraft *mc)
             typeIndex = i;
     EntityPlayerSP *p = mc->thePlayer;
     s_myName = p->username.empty() ? "Host" : p->username;
-    Writer w(s_out, MWelcome);
+    Writer w(s_link[peer].out, MWelcome);
     w.u8(kVersion);
     w.i64(info->getSeed());
     w.u8(static_cast<std::uint32_t>(info->getGameType()));
@@ -347,6 +449,7 @@ void sendWelcome(Minecraft *mc)
     w.i32(toFixed(p->posZ));
     w.u8(static_cast<std::uint32_t>(toAngle(p->rotationYaw)));
     w.u8(static_cast<std::uint32_t>(toAngle(p->rotationPitch)));
+    w.u8(static_cast<std::uint32_t>(peer));
     w.str(s_myName);
     w.finish();
 }
@@ -354,7 +457,12 @@ void sendWelcome(Minecraft *mc)
 void sendPlayerState(Minecraft *mc, bool force)
 {
     EntityPlayerSP *p = mc->thePlayer;
-    if (p == nullptr || !canQueue())
+    if (p == nullptr)
+        return;
+    bool roomSomewhere = false;
+    for (int i = firstPeer(); i < kPeers; ++i)
+        roomSomewhere = roomSomewhere || (linkActive(i) && canQueue(s_link[i]));
+    if (!roomSomewhere)
         return;
     if (p->swingProgressInt > 0 && !s_swingSeen)
         s_swingToSend = true;
@@ -377,17 +485,9 @@ void sendPlayerState(Minecraft *mc, bool force)
     s_lastX = x; s_lastY = y; s_lastZ = z; s_lastYaw = yaw; s_lastPitch = pitch; s_lastFlags = flags; s_lastHeld = heldKey;
     s_swingToSend = false;
 
-    Writer w(s_out, MPlayer);
-    w.u8(static_cast<std::uint32_t>(dimensionOf(mc->theWorld) + 128));
-    w.i32(x);
-    w.i32(y);
-    w.i32(z);
-    w.u8(static_cast<std::uint32_t>(yaw));
-    w.u8(static_cast<std::uint32_t>(pitch));
-    w.u8(static_cast<std::uint32_t>(flags));
-    w.u16(static_cast<std::uint32_t>(heldId));
-    w.u16(static_cast<std::uint32_t>(heldDamage));
-    w.finish();
+    std::vector<std::uint8_t> msg;
+    writePlayerMsg(msg, s_myId, dimensionOf(mc->theWorld), x, y, z, yaw, pitch, flags, heldId, heldDamage);
+    broadcast(msg, -1, false);
     s_sinceState = 0;
 }
 
@@ -395,16 +495,17 @@ void sendDirtyBlocks(Minecraft *mc)
 {
     World *world = mc->theWorld;
     std::vector<std::uint64_t> &dirty = s_watcher.dirty;
-    if (dirty.empty() || !canQueue())
+    if (dirty.empty())
         return;
     std::sort(dirty.begin(), dirty.end());
     dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
 
     const int dim = dimensionOf(world);
     std::size_t taken = 0;
-    while (taken < dirty.size() && canQueue())
+    std::vector<std::uint8_t> msg;
+    while (taken < dirty.size())
     {
-        // Entries for this message
+        msg.clear();
         std::vector<std::uint64_t> batch;
         while (taken < dirty.size() && static_cast<int>(batch.size()) < kMaxBlocksPerMessage)
         {
@@ -417,7 +518,7 @@ void sendDirtyBlocks(Minecraft *mc)
         }
         if (batch.empty())
             continue;
-        Writer w(s_out, MBlocks);
+        Writer w(msg, MBlocks);
         w.u8(static_cast<std::uint32_t>(dim + 128));
         w.u8(static_cast<std::uint32_t>(batch.size()));
         for (std::uint64_t key : batch)
@@ -432,8 +533,116 @@ void sendDirtyBlocks(Minecraft *mc)
             ++s_statBlocksOut;
         }
         w.finish();
+        broadcast(msg, -1, true);
     }
-    dirty.erase(dirty.begin(), dirty.begin() + static_cast<std::ptrdiff_t>(taken));
+    dirty.clear();
+}
+
+// Host: streams the edits of the chunks a guest asked about, a few per tick.
+void pumpEditJobs(Minecraft *mc)
+{
+    World *world = mc->theWorld;
+    const int dim = dimensionOf(world);
+    std::vector<std::uint8_t> msg;
+    for (int peer = 1; peer < kPeers; ++peer)
+    {
+        Link &l = s_link[peer];
+        if (l.phase != Phase::Active)
+            continue;
+        int budget = 3; // messages per tick per guest
+        while (!l.jobs.empty() && budget > 0 && canQueue(l))
+        {
+            Link::Job &job = l.jobs.front();
+            const bool available = chunkPopulated(world, job.cx, job.cz);
+            Chunk *chunk = available ? world->getChunkFromChunkCoords(job.cx, job.cz) : nullptr;
+            if (chunk == nullptr || chunk->editBits.empty())
+            {
+                Writer w(l.out, MChunkDone);
+                w.i32(job.cx);
+                w.i32(job.cz);
+                w.u8(available ? 1 : 0);
+                w.finish();
+                l.jobs.pop_front();
+                continue;
+            }
+            msg.clear();
+            Writer w(msg, MBlocks);
+            w.u8(static_cast<std::uint32_t>(dim + 128));
+            const std::size_t countAt = msg.size();
+            w.u8(0);
+            int count = 0;
+            while (job.bit < 32768 && count < kMaxBlocksPerMessage)
+            {
+                if ((job.bit & 7) == 0 && chunk->editBits[job.bit >> 3] == 0)
+                {
+                    job.bit += 8;
+                    continue;
+                }
+                const unsigned bit = job.bit++;
+                if ((chunk->editBits[bit >> 3] & (1u << (bit & 7u))) == 0)
+                    continue;
+                const int x = job.cx * 16 + static_cast<int>(bit & 15u);
+                const int z = job.cz * 16 + static_cast<int>((bit >> 4) & 15u);
+                const int y = static_cast<int>(bit >> 8);
+                w.i32(x);
+                w.i32(z);
+                w.u8(static_cast<std::uint32_t>(y));
+                w.u8(static_cast<std::uint32_t>(world->getBlockId(x, y, z)));
+                w.u8(static_cast<std::uint32_t>(world->getBlockMetadata(x, y, z)));
+                ++count;
+            }
+            msg[countAt] = static_cast<std::uint8_t>(count);
+            w.finish();
+            if (count > 0)
+            {
+                l.out.insert(l.out.end(), msg.begin(), msg.end());
+                s_statEditsSent += static_cast<unsigned>(count);
+            }
+            --budget;
+            if (job.bit >= 32768)
+            {
+                Writer d(l.out, MChunkDone);
+                d.i32(job.cx);
+                d.i32(job.cz);
+                d.u8(1);
+                d.finish();
+                l.jobs.pop_front();
+            }
+        }
+    }
+}
+
+// Guest: asks the host about the built-before state of the chunks around it as
+// they become available here.
+void requestEdits(Minecraft *mc)
+{
+    if (s_isHost || !linkActive(0) || !canQueue(s_link[0]) || mc->thePlayer == nullptr)
+        return;
+    World *world = mc->theWorld;
+    const int pcx = MathHelper::floor_double(mc->thePlayer->posX) >> 4;
+    const int pcz = MathHelper::floor_double(mc->thePlayer->posZ) >> 4;
+    if (s_editSync.size() > 1500)
+        s_editSync.clear();
+    int sent = 0;
+    for (int ring = 0; ring <= kEditRadius && sent < 2; ++ring)
+        for (int dx = -ring; dx <= ring && sent < 2; ++dx)
+            for (int dz = -ring; dz <= ring && sent < 2; ++dz)
+            {
+                if ((dx < 0 ? -dx : dx) != ring && (dz < 0 ? -dz : dz) != ring)
+                    continue;
+                const int cx = pcx + dx, cz = pcz + dz;
+                EditSync &st = s_editSync[chunkKey(cx, cz)];
+                if (st.state == 2 || st.state == 1 || static_cast<unsigned>(s_tick) < st.nextTick)
+                    continue;
+                if (!chunkPopulated(world, cx, cz))
+                    continue;
+                Writer w(s_link[0].out, MChunkReq);
+                w.i32(cx);
+                w.i32(cz);
+                w.finish();
+                st.state = 1;
+                ++sent;
+            }
 }
 
 // --------------------------------------------------------------- receiving
@@ -452,8 +661,7 @@ void sweepPending(World *world)
 {
     if (s_pending.empty())
         return;
-    // A few entries per tick, not the whole table.
-    int budget = 48;
+    int budget = 48; // a few entries per tick, not the whole table
     for (auto it = s_pending.begin(); it != s_pending.end() && budget > 0;)
     {
         int x, y, z;
@@ -495,29 +703,62 @@ void handleBlocks(Reader &r, World *world)
     }
 }
 
-void handleMessage(Minecraft *mc, std::uint8_t type, Reader &r)
+void relayRaw(std::uint8_t type, const std::uint8_t *payload, std::size_t n, int except, bool essential)
 {
+    std::vector<std::uint8_t> msg;
+    Writer w(msg, type);
+    w.raw(payload, n);
+    w.finish();
+    broadcast(msg, except, essential);
+}
+
+void announceJoin(int newPeer)
+{
+    // Tell the newcomer who is here, and everybody else about the newcomer.
+    for (int id = 0; id < kMaxPlayers; ++id)
+    {
+        if (id == newPeer)
+            continue;
+        const bool present = id == 0 || linkActive(id);
+        if (!present)
+            continue;
+        Writer w(s_link[newPeer].out, MJoin);
+        w.u8(static_cast<std::uint32_t>(id));
+        w.str(id == 0 ? s_myName : s_link[id].name);
+        w.finish();
+    }
+    std::vector<std::uint8_t> msg;
+    Writer w(msg, MJoin);
+    w.u8(static_cast<std::uint32_t>(newPeer));
+    w.str(s_link[newPeer].name);
+    w.finish();
+    broadcast(msg, newPeer, true);
+}
+
+void handleMessage(Minecraft *mc, int peer, std::uint8_t type, Reader &r)
+{
+    Link &l = s_link[peer];
     switch (type)
     {
     case MHello:
-        if (s_phase == Phase::HostAwaitHello && mc->theWorld != nullptr && mc->thePlayer != nullptr)
+        if (l.phase == Phase::HostAwaitHello && mc->theWorld != nullptr && mc->thePlayer != nullptr)
         {
             const int version = static_cast<int>(r.u8());
-            s_peerName = r.str();
+            l.name = r.str();
             if (version != kVersion)
             {
-                MC_LOG_WARN("lan", "sync: guest speaks protocol %d, expected %d\n", version, kVersion);
-                s_byeReceived = true;
-                s_leaveReason = "Different game versions";
+                MC_LOG_WARN("lan", "sync: guest %d speaks protocol %d, expected %d\n", peer, version, kVersion);
+                l.bye = true;
+                l.reason = "Different game versions";
                 return;
             }
-            sendWelcome(mc);
-            s_phase = Phase::HostAwaitReady;
-            MC_LOG_WARN("lan", "sync: '%s' said hello, world described\n", s_peerName.c_str());
+            sendWelcome(mc, peer);
+            l.phase = Phase::HostAwaitReady;
+            MC_LOG_WARN("lan", "sync: '%s' (id %d) said hello, world described\n", l.name.c_str(), peer);
         }
         return;
     case MWelcome:
-        if (s_phase == Phase::GuestAwaitWelcome)
+        if (l.phase == Phase::GuestAwaitWelcome)
         {
             const int version = static_cast<int>(r.u8());
             s_welcome.seed = r.i64();
@@ -534,39 +775,49 @@ void handleMessage(Minecraft *mc, std::uint8_t type, Reader &r)
             s_welcome.z = r.i32();
             s_welcome.yaw = static_cast<int>(r.u8());
             s_welcome.pitch = static_cast<int>(r.u8());
+            s_welcome.yourId = static_cast<int>(r.u8());
             s_welcome.hostName = r.str();
-            if (!r.ok || version != kVersion)
+            if (!r.ok || version != kVersion || s_welcome.yourId < 1 || s_welcome.yourId >= kMaxPlayers)
             {
-                s_byeReceived = true;
-                s_leaveReason = "Different game versions";
+                l.bye = true;
+                l.reason = "Different game versions";
                 return;
             }
-            s_peerName = s_welcome.hostName;
-            s_phase = Phase::GuestWelcomed;
-            MC_LOG_WARN("lan", "sync: welcome from '%s' (seed %d, type %d, limited %d)\n", s_peerName.c_str(),
-                static_cast<int>(s_welcome.seed), s_welcome.worldTypeIndex, s_welcome.limited ? 1 : 0);
+            s_myId = s_welcome.yourId;
+            l.name = s_welcome.hostName;
+            s_remote[0].known = true;
+            s_remote[0].name = s_welcome.hostName;
+            l.phase = Phase::GuestWelcomed;
+            MC_LOG_WARN("lan", "sync: welcome from '%s' (seed %d, type %d, limited %d, you are #%d)\n", l.name.c_str(),
+                static_cast<int>(s_welcome.seed), s_welcome.worldTypeIndex, s_welcome.limited ? 1 : 0, s_myId);
         }
         return;
     case MReady:
-        if (s_phase == Phase::HostAwaitReady)
+        if (l.phase == Phase::HostAwaitReady)
         {
-            s_phase = Phase::Active;
+            l.phase = Phase::Active;
+            s_remote[peer].known = true;
+            s_remote[peer].name = l.name;
             s_lastFlags = -1;
             s_sinceTime = 100000; // send the time at once
-            MC_LOG_WARN("lan", "sync: guest is in\n");
+            announceJoin(peer);
+            say(mc, l.name + " joined the game");
+            MC_LOG_WARN("lan", "sync: '%s' (id %d) is in\n", l.name.c_str(), peer);
         }
         return;
     default:
         break;
     }
 
-    if (s_phase != Phase::Active)
+    if (l.phase != Phase::Active)
         return;
 
     switch (type)
     {
     case MPlayer:
     {
+        const int sender = static_cast<int>(r.u8());
+        const int id = s_isHost ? peer : sender; // a guest cannot speak for another
         RemoteState n;
         n.dim = static_cast<int>(r.u8()) - 128;
         n.x = r.i32();
@@ -577,22 +828,35 @@ void handleMessage(Minecraft *mc, std::uint8_t type, Reader &r)
         n.flags = static_cast<int>(r.u8());
         n.heldId = static_cast<int>(r.u16());
         n.heldDamage = static_cast<int>(r.u16());
-        if (!r.ok)
+        if (!r.ok || id < 0 || id >= kMaxPlayers || id == s_myId)
             return;
+        Remote &rem = s_remote[id];
         n.valid = true;
         n.dirty = true;
-        n.swingPending = s_rs.swingPending || (n.flags & 2) != 0;
-        s_rs = n;
+        n.swingPending = rem.rs.swingPending || (n.flags & 2) != 0;
+        rem.rs = n;
+        rem.known = true;
+        if (s_isHost)
+        {
+            std::vector<std::uint8_t> msg;
+            writePlayerMsg(msg, id, n.dim, n.x, n.y, n.z, n.yaw, n.pitch, n.flags, n.heldId, n.heldDamage);
+            broadcast(msg, peer, false);
+        }
         return;
     }
     case MBlocks:
+        if (s_isHost)
+            relayRaw(MBlocks, r.p, r.n, peer, true);
         handleBlocks(r, mc->theWorld);
         return;
     case MChat:
     {
         const std::string text = r.str();
-        if (r.ok)
-            say(mc, text);
+        if (!r.ok)
+            return;
+        say(mc, text);
+        if (s_isHost)
+            relayRaw(MChat, r.p, r.n, peer, false);
         return;
     }
     case MTime:
@@ -606,107 +870,165 @@ void handleMessage(Minecraft *mc, std::uint8_t type, Reader &r)
         }
         return;
     }
+    case MJoin:
+        if (!s_isHost)
+        {
+            const int id = static_cast<int>(r.u8());
+            const std::string name = r.str();
+            if (r.ok && id >= 0 && id < kMaxPlayers && id != s_myId)
+            {
+                s_remote[id].known = true;
+                s_remote[id].name = name;
+                if (id != 0)
+                    say(mc, name + " joined the game");
+            }
+        }
+        return;
+    case MLeave:
+        if (!s_isHost)
+        {
+            const int id = static_cast<int>(r.u8());
+            if (r.ok && id > 0 && id < kMaxPlayers && id != s_myId)
+            {
+                say(mc, s_remote[id].name + " left the game");
+                removeBody(s_remote[id]);
+                s_remote[id] = Remote();
+            }
+        }
+        return;
+    case MChunkReq:
+        if (s_isHost)
+        {
+            const int cx = r.i32();
+            const int cz = r.i32();
+            if (r.ok && l.jobs.size() < 64)
+                l.jobs.push_back(Link::Job{cx, cz, 0});
+        }
+        return;
+    case MChunkDone:
+        if (!s_isHost)
+        {
+            const int cx = r.i32();
+            const int cz = r.i32();
+            const int status = static_cast<int>(r.u8());
+            if (!r.ok)
+                return;
+            EditSync &st = s_editSync[chunkKey(cx, cz)];
+            if (status == 1)
+                st.state = 2;
+            else
+            {
+                st.state = 0;
+                st.nextTick = static_cast<unsigned>(s_tick) + 300; // the host has not got it loaded: ask again later
+                if (++st.tries >= 10)
+                    st.state = 2;
+            }
+        }
+        return;
     case MBye:
-        s_byeReceived = true;
-        s_leaveReason = s_isHost ? "Guest left" : "The host closed the room";
+        l.bye = true;
+        l.reason = s_isHost ? "Guest left" : "The host closed the room";
         return;
     default:
         return; // MKeep and anything newer
     }
 }
 
-void receive(Minecraft *mc)
+void receive(Minecraft *mc, int peer)
 {
+    Link &l = s_link[peer];
     std::uint8_t tmp[1024];
     for (int i = 0; i < 6; ++i)
     {
-        const std::size_t n = DsiLocalLink::streamRead(tmp, sizeof(tmp));
+        const std::size_t n = DsiLocalLink::streamRead(peer, tmp, sizeof(tmp));
         if (n == 0)
             break;
-        s_in.insert(s_in.end(), tmp, tmp + n);
+        l.in.insert(l.in.end(), tmp, tmp + n);
     }
-    if (s_in.size() > kInHardLimit)
+    if (l.in.size() > kInHardLimit)
     {
-        s_in.clear();
-        s_byeReceived = true;
-        s_leaveReason = "Link overflow";
+        l.in.clear();
+        l.bye = true;
+        l.reason = "Link overflow";
         return;
     }
     std::size_t off = 0;
     int handled = 0;
-    while (s_in.size() - off >= 3 && handled < 64)
+    while (l.in.size() - off >= 3 && handled < 64)
     {
-        const std::size_t len = s_in[off] | (static_cast<std::size_t>(s_in[off + 1]) << 8);
+        const std::size_t len = l.in[off] | (static_cast<std::size_t>(l.in[off + 1]) << 8);
         if (len < 1 || len > 4000)
         {
-            s_in.clear();
-            s_byeReceived = true;
-            s_leaveReason = "Protocol error";
+            l.in.clear();
+            l.bye = true;
+            l.reason = "Protocol error";
             return;
         }
-        if (s_in.size() - off < 2 + len)
+        if (l.in.size() - off < 2 + len)
             break;
-        Reader r(s_in.data() + off + 3, len - 1);
-        handleMessage(mc, s_in[off + 2], r);
+        Reader r(l.in.data() + off + 3, len - 1);
+        handleMessage(mc, peer, l.in[off + 2], r);
         off += 2 + len;
         ++handled;
-        if (s_phase == Phase::Idle)
-            return; // handler ended the session
+        if (s_link[peer].phase == Phase::Idle)
+            return; // the handler ended this link
     }
     if (off > 0)
-        s_in.erase(s_in.begin(), s_in.begin() + static_cast<std::ptrdiff_t>(off));
+        l.in.erase(l.in.begin(), l.in.begin() + static_cast<std::ptrdiff_t>(off));
 }
 
-// ----------------------------------------------------------- remote player
+// ----------------------------------------------------------- remote players
 
-void updateRemote(Minecraft *mc)
+void updateRemote(Minecraft *mc, int id)
 {
     World *world = mc->theWorld;
-    if (!s_rs.valid || s_rs.dim != dimensionOf(world))
+    Remote &rem = s_remote[id];
+    RemoteState &rs = rem.rs;
+    if (!rem.known || !rs.valid || rs.dim != dimensionOf(world))
     {
-        removeRemote();
+        removeBody(rem);
         return;
     }
-    const double x = s_rs.x / 32.0, y = s_rs.y / 32.0, z = s_rs.z / 32.0;
+    const double x = rs.x / 32.0, y = rs.y / 32.0, z = rs.z / 32.0;
     const int cx = MathHelper::floor_double(x) >> 4, cz = MathHelper::floor_double(z) >> 4;
 
-    if (!remoteAlive())
+    if (!remoteAlive(rem))
     {
-        s_remote = nullptr;
-        s_remoteWorld = nullptr;
+        rem.ent = nullptr;
+        rem.entWorld = nullptr;
         if (!chunkPopulated(world, cx, cz))
             return; // out of this console's loaded area: nothing to draw yet
-        s_remote = new EntityOtherPlayerMP(world, s_peerName);
-        s_remote->setPositionAndRotation(x, y + 0.1, z, fromAngle(s_rs.yaw), fromAngle(s_rs.pitch));
-        s_remoteWorld = world;
-        world->spawnEntityInWorld(s_remote);
-        s_rs.dirty = true;
-        s_lastHeldShown = -1;
+        rem.ent = new EntityOtherPlayerMP(world, rem.name);
+        rem.ent->setPositionAndRotation(x, y + 0.1, z, fromAngle(rs.yaw), fromAngle(rs.pitch));
+        rem.entWorld = world;
+        world->spawnEntityInWorld(rem.ent);
+        rs.dirty = true;
+        rem.heldShown = -1;
     }
     else if (!chunkPopulated(world, cx, cz))
     {
         // It walked out of what is loaded here: take it out before its chunk goes.
-        removeRemote();
+        removeBody(rem);
         return;
     }
 
-    if (s_rs.dirty)
+    if (rs.dirty)
     {
-        s_rs.dirty = false;
-        s_remote->setPositionAndRotation2(x, y, z, fromAngle(s_rs.yaw), fromAngle(s_rs.pitch), 3);
-        s_remote->setSneaking((s_rs.flags & 1) != 0);
-        const int heldKey = s_rs.heldId * 4096 + (s_rs.heldDamage & 0xFFF);
-        if (heldKey != s_lastHeldShown)
+        rs.dirty = false;
+        rem.ent->setPositionAndRotation2(x, y, z, fromAngle(rs.yaw), fromAngle(rs.pitch), 3);
+        rem.ent->setSneaking((rs.flags & 1) != 0);
+        const int heldKey = rs.heldId * 4096 + (rs.heldDamage & 0xFFF);
+        if (heldKey != rem.heldShown)
         {
-            s_lastHeldShown = heldKey;
-            s_remote->inventory->currentItem = 0;
-            s_remote->inventory->setInventorySlotContents(
-                0, s_rs.heldId > 0 ? new ItemStack(s_rs.heldId, 1, s_rs.heldDamage) : nullptr);
+            rem.heldShown = heldKey;
+            rem.ent->inventory->currentItem = 0;
+            rem.ent->inventory->setInventorySlotContents(
+                0, rs.heldId > 0 ? new ItemStack(rs.heldId, 1, rs.heldDamage) : nullptr);
         }
-        if (s_rs.swingPending)
+        if (rs.swingPending)
         {
-            s_rs.swingPending = false;
-            s_remote->swingItem();
+            rs.swingPending = false;
+            rem.ent->swingItem();
         }
     }
 }
@@ -745,7 +1067,8 @@ void activeTick(Minecraft *mc)
         s_watched = world;
         s_recording = true;
         s_pending.clear();
-        removeRemote();
+        s_editSync.clear();
+        removeAllBodies();
     }
 
     if (s_arriving)
@@ -755,36 +1078,57 @@ void activeTick(Minecraft *mc)
         sendPlayerState(mc, s_sinceState >= 40);
     sendDirtyBlocks(mc);
     sweepPending(world);
+    if (s_isHost)
+        pumpEditJobs(mc);
+    else if (!s_arriving)
+        requestEdits(mc);
 
-    for (const std::string &line : s_chatOut)
+    if (!s_chatOut.empty())
     {
-        if (!canQueue())
-            break;
-        Writer w(s_out, MChat);
-        w.str(line);
-        w.finish();
+        for (const std::string &line : s_chatOut)
+        {
+            std::vector<std::uint8_t> msg;
+            Writer w(msg, MChat);
+            w.str(line);
+            w.finish();
+            broadcast(msg, -1, false);
+        }
+        s_chatOut.clear();
     }
-    s_chatOut.clear();
 
-    if (s_isHost && ++s_sinceTime >= 200 && canQueue())
+    if (s_isHost && ++s_sinceTime >= 200)
     {
         s_sinceTime = 0;
-        Writer w(s_out, MTime);
+        std::vector<std::uint8_t> msg;
+        Writer w(msg, MTime);
         w.i64(world->getWorldTime());
         w.finish();
+        broadcast(msg, -1, false);
     }
-    if (++s_sinceKeep >= 60 && canQueue())
+    for (int i = firstPeer(); i < kPeers; ++i)
     {
-        s_sinceKeep = 0;
-        Writer w(s_out, MKeep);
-        w.finish();
+        Link &l = s_link[i];
+        if (l.phase == Phase::Active && ++l.sinceKeep >= 60 && canQueue(l))
+        {
+            l.sinceKeep = 0;
+            Writer w(l.out, MKeep);
+            w.finish();
+        }
     }
 
-    updateRemote(mc);
+    for (int id = 0; id < kMaxPlayers; ++id)
+        if (id != s_myId)
+            updateRemote(mc, id);
 
     if ((s_tick % 600) == 0)
-        MC_LOG_INFO("lan", "sync: blocks out=%u in=%u queued-for-later=%u pending=%u remote=%d\n", s_statBlocksOut,
-            s_statBlocksIn, s_statBlocksPending, static_cast<unsigned>(s_pending.size()), s_remote != nullptr ? 1 : 0);
+    {
+        unsigned dropped = 0;
+        for (const Link &l : s_link)
+            dropped += l.dropped;
+        MC_LOG_INFO("lan", "sync: blocks out=%u in=%u queued-for-later=%u pending=%u edits-sent=%u players=%d dropped=%u\n",
+            s_statBlocksOut, s_statBlocksIn, s_statBlocksPending, static_cast<unsigned>(s_pending.size()),
+            s_statEditsSent, DsiLanSync::playersInSession(), dropped);
+    }
 }
 
 void leaveToMenu(Minecraft *mc, const char *reason)
@@ -801,6 +1145,27 @@ void leaveToMenu(Minecraft *mc, const char *reason)
     mc->displayGuiScreen(new GuiDisconnected(text, "Back to the menu"));
 }
 
+// Host: a guest is gone.
+void endGuest(Minecraft *mc, int peer, const char *why)
+{
+    Link &l = s_link[peer];
+    const bool wasIn = l.phase == Phase::Active;
+    const std::string name = l.name;
+    MC_LOG_WARN("lan", "sync: guest %d '%s' ends (%s)\n", peer, name.c_str(), why);
+    removeBody(s_remote[peer]);
+    s_remote[peer] = Remote();
+    resetLink(peer);
+    if (wasIn)
+    {
+        std::vector<std::uint8_t> msg;
+        Writer w(msg, MLeave);
+        w.u8(static_cast<std::uint32_t>(peer));
+        w.finish();
+        broadcast(msg, peer, true);
+        say(mc, name + " left the game");
+    }
+}
+
 } // namespace
 
 // ----------------------------------------------------------------- public
@@ -810,89 +1175,121 @@ void DsiLanSync::tick(Minecraft *mc)
     s_liveWorld = mc != nullptr ? mc->theWorld : nullptr;
     s_isHost = DsiLocalLink::isHost();
 
-    const bool linkUp = DsiLocalLink::active() && DsiLocalLink::streamReady() &&
-                        (s_isHost ? DsiLocalLink::state() == DsiLocalLink::Hosting
-                                  : DsiLocalLink::state() == DsiLocalLink::Connected);
-    if (!linkUp)
+    const bool linkState = DsiLocalLink::active() &&
+                           (s_isHost ? DsiLocalLink::state() == DsiLocalLink::Hosting
+                                     : DsiLocalLink::state() == DsiLocalLink::Connected);
+    if (!linkState || mc == nullptr)
     {
-        if (s_phase != Phase::Idle)
+        bool any = false;
+        for (const Link &l : s_link)
+            any = any || l.phase != Phase::Idle;
+        if (any)
         {
-            const bool wasGuestInWorld = !s_isHost && s_phase == Phase::Active && mc != nullptr && mc->theWorld != nullptr;
+            const bool guestInWorld = !s_isHost && s_link[0].phase == Phase::Active && mc != nullptr && mc->theWorld != nullptr;
             resetSession("link down");
-            if (wasGuestInWorld)
+            if (guestInWorld)
                 leaveToMenu(mc, "Connection to the host lost");
         }
         return;
     }
-    if (mc == nullptr)
-        return;
-    if (s_phase != Phase::Idle && s_generation != DsiLocalLink::peerGeneration())
-        resetSession("new peer");
 
-    if (s_phase == Phase::Idle)
+    bool anyActive = false;
+    for (int peer = firstPeer(); peer < kPeers; ++peer)
     {
-        if (s_isHost)
+        Link &l = s_link[peer];
+        if (!DsiLocalLink::streamReady(peer))
         {
-            if (mc->theWorld == nullptr || mc->thePlayer == nullptr)
-                return;
-            s_phase = Phase::HostAwaitHello;
+            if (l.phase != Phase::Idle)
+            {
+                if (s_isHost)
+                    endGuest(mc, peer, "link down");
+                else
+                {
+                    const bool guestInWorld = l.phase == Phase::Active && mc->theWorld != nullptr;
+                    resetSession("link down");
+                    if (guestInWorld)
+                        leaveToMenu(mc, "Connection to the host lost");
+                    return;
+                }
+            }
+            continue;
         }
-        else
+        if (l.phase != Phase::Idle && l.generation != DsiLocalLink::peerGeneration(peer))
         {
-            sendHello(mc);
-            s_phase = Phase::GuestAwaitWelcome;
-        }
-        s_generation = DsiLocalLink::peerGeneration();
-        s_in.clear();
-        s_byeReceived = false;
-        s_tick = 0;
-        s_sinceState = s_sinceKeep = 0;
-        s_statBlocksOut = s_statBlocksIn = s_statBlocksPending = 0;
-        MC_LOG_WARN("lan", "sync: %s session starts\n", s_isHost ? "host" : "guest");
-    }
-
-    receive(mc);
-    if (s_phase == Phase::Idle)
-        return;
-
-    if (s_byeReceived)
-    {
-        const char *why = s_leaveReason != nullptr ? s_leaveReason : "Connection ended";
-        if (s_isHost)
-        {
-            say(mc, s_peerName + " left the game");
-            resetSession(why);
-        }
-        else
-        {
-            resetSession(why);
-            if (mc->theWorld != nullptr)
-                leaveToMenu(mc, why);
+            if (s_isHost)
+                endGuest(mc, peer, "new peer");
             else
-                DsiLocalLink::stop();
+                resetSession("new peer");
         }
-        return;
+        if (l.phase == Phase::Idle)
+        {
+            if (s_isHost)
+            {
+                if (mc->theWorld == nullptr || mc->thePlayer == nullptr)
+                    continue;
+                l.phase = Phase::HostAwaitHello;
+            }
+            else
+            {
+                resetLink(0);
+                s_link[0].phase = Phase::GuestAwaitWelcome;
+                sendHello(mc);
+            }
+            Link &fresh = s_link[peer];
+            fresh.generation = DsiLocalLink::peerGeneration(peer);
+            fresh.in.clear();
+            s_tick = s_isHost ? s_tick : 0;
+            s_sinceState = 0;
+            if (!s_isHost)
+                s_statBlocksOut = s_statBlocksIn = s_statBlocksPending = s_statEditsIn = s_statEditsSent = 0;
+            MC_LOG_WARN("lan", "sync: %s link %d starts\n", s_isHost ? "host" : "guest", peer);
+        }
+
+        receive(mc, peer);
+        Link &cur = s_link[peer];
+        if (cur.phase == Phase::Idle)
+            continue;
+        if (cur.bye)
+        {
+            const char *why = cur.reason != nullptr ? cur.reason : "Connection ended";
+            if (s_isHost)
+                endGuest(mc, peer, why);
+            else
+            {
+                resetSession(why);
+                if (mc->theWorld != nullptr)
+                    leaveToMenu(mc, why);
+                else
+                    DsiLocalLink::stop();
+                return;
+            }
+            continue;
+        }
+        anyActive = anyActive || cur.phase == Phase::Active;
     }
 
-    if (s_phase == Phase::Active)
+    if (anyActive)
         activeTick(mc);
-    flush();
+    flushAll();
 }
 
 void DsiLanSync::afterTick(Minecraft *mc)
 {
-    if (s_phase != Phase::Active || mc == nullptr || mc->theWorld == nullptr || mc->theWorld != s_watched ||
-        mc->thePlayer == nullptr)
+    if (mc == nullptr || mc->theWorld == nullptr || mc->theWorld != s_watched || mc->thePlayer == nullptr)
+        return;
+    bool anyActive = false;
+    for (int i = firstPeer(); i < kPeers; ++i)
+        anyActive = anyActive || linkActive(i);
+    if (!anyActive)
         return;
     sendPlayerState(mc, false);
     sendDirtyBlocks(mc);
-    flush();
+    flushAll();
 }
 
 void DsiLanSync::frame()
 {
-    if (s_phase != Phase::Idle)
-        flush();
+    flushAll();
 }
 
 void DsiLanSync::onLeavingWorld(World *oldWorld, bool leaving)
@@ -900,7 +1297,7 @@ void DsiLanSync::onLeavingWorld(World *oldWorld, bool leaving)
     if (oldWorld == nullptr)
         return;
     s_liveWorld = oldWorld; // still alive until this call returns
-    removeRemote();
+    removeAllBodies();
     if (s_watched == oldWorld)
     {
         oldWorld->removeWorldAccess(&s_watcher);
@@ -909,14 +1306,19 @@ void DsiLanSync::onLeavingWorld(World *oldWorld, bool leaving)
         s_recording = false;
     }
     s_pending.clear();
-    s_rs = RemoteState();
-    if (leaving && s_phase != Phase::Idle)
+    s_editSync.clear();
+    for (Remote &r : s_remote)
+        r.rs = RemoteState();
+    if (leaving)
     {
-        if (s_phase == Phase::Active)
+        for (int i = firstPeer(); i < kPeers; ++i)
         {
-            Writer w(s_out, MBye);
-            w.finish();
-            flush();
+            if (s_link[i].phase == Phase::Active)
+            {
+                Writer w(s_link[i].out, MBye);
+                w.finish();
+                flushPeer(i);
+            }
         }
         resetSession("left the world");
     }
@@ -924,23 +1326,26 @@ void DsiLanSync::onLeavingWorld(World *oldWorld, bool leaving)
 
 void DsiLanSync::shutdown()
 {
-    if (s_phase == Phase::Active)
+    for (int i = firstPeer(); i < kPeers; ++i)
     {
-        Writer w(s_out, MBye);
-        w.finish();
-        flush();
+        if (s_link[i].phase == Phase::Active)
+        {
+            Writer w(s_link[i].out, MBye);
+            w.finish();
+            flushPeer(i);
+        }
     }
     resetSession("shutdown");
 }
 
 bool DsiLanSync::welcomeReady()
 {
-    return s_phase == Phase::GuestWelcomed;
+    return !s_isHost && s_link[0].phase == Phase::GuestWelcomed;
 }
 
 void DsiLanSync::startGuestWorld(Minecraft *mc)
 {
-    if (s_phase != Phase::GuestWelcomed || mc == nullptr)
+    if (s_link[0].phase != Phase::GuestWelcomed || mc == nullptr)
         return;
     ISaveFormat *fmt = mc->getSaveLoader();
     if (fmt != nullptr)
@@ -974,26 +1379,50 @@ void DsiLanSync::startGuestWorld(Minecraft *mc)
     s_liveWorld = mc->theWorld;
     s_arriving = true;
     s_arriveTicks = 0;
-    s_phase = Phase::Active;
+    s_link[0].phase = Phase::Active;
     s_lastFlags = -1;
     s_sinceState = 100;
-    Writer w(s_out, MReady);
+    Writer w(s_link[0].out, MReady);
     w.finish();
-    flush();
+    flushPeer(0);
 }
 
 bool DsiLanSync::peerConnected()
 {
-    return s_phase == Phase::Active;
+    for (int i = firstPeer(); i < kPeers; ++i)
+        if (linkActive(i))
+            return true;
+    return false;
+}
+
+int DsiLanSync::playersInSession()
+{
+    int n = 1;
+    if (s_isHost)
+    {
+        for (int i = 1; i < kPeers; ++i)
+            if (linkActive(i))
+                ++n;
+    }
+    else if (linkActive(0))
+    {
+        for (int id = 0; id < kMaxPlayers; ++id)
+            if (id != s_myId && s_remote[id].known)
+                ++n;
+    }
+    return n;
 }
 
 const char *DsiLanSync::peerName()
 {
-    return s_peerName.c_str();
+    for (int i = firstPeer(); i < kPeers; ++i)
+        if (linkActive(i))
+            return s_link[i].name.c_str();
+    return "Player";
 }
 
 void DsiLanSync::localSaid(const std::string &message)
 {
-    if (s_phase == Phase::Active && s_chatOut.size() < 8)
+    if (peerConnected() && s_chatOut.size() < 8)
         s_chatOut.push_back(message);
 }
