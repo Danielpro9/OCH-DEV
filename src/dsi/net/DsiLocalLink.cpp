@@ -398,7 +398,7 @@ void pumpStream()
     // One diagnostic line every ~2 s while somebody is attached (one peer per
     // line, taking turns): which direction carries frames, and what the stream
     // layer makes of them. Info level (a Warning commits the log to the SD card
-    // at once, a hitch of up to a second), except every 10th line so that a
+    // at once, a hitch of up to a second), except every 4th line so that a
     // console that freezes still leaves a recent trace behind.
     if (s_logLines < 600 && ++s_logPhase >= 120)
     {
@@ -409,7 +409,7 @@ void pumpStream()
                 continue;
             s_statPeer = i;
             s_logPhase = 0;
-            const bool urgent = (++s_logLines % 10) == 0;
+            const bool urgent = (++s_logLines % 4) == 0; // about every 8-10 s: the log must reach the SD before a freeze
             DsiLinkStream &st0 = s_peer[i].stream;
             const DsiLinkStream::Stats &st = st0.stats();
             McLog::write(urgent ? McLog::Level::Warning : McLog::Level::Info, "lan",
