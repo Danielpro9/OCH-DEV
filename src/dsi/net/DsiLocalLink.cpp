@@ -34,6 +34,11 @@ DsiLinkStream s_stream;
 bool s_streamUp = false;
 unsigned s_peerGeneration = 0;
 int s_lastPeers = 0;
+// The radio can stay "associated" for a long time after the other console has
+// frozen or been switched off. No frame at all for this long means it is gone.
+constexpr int kSilenceFrames = 20 * 30;
+int s_silentFrames = 0;
+bool s_timedOut = false;
 
 DsiLocalLink::State s_state = DsiLocalLink::Off;
 bool s_isHost = false;
@@ -289,9 +294,10 @@ namespace
 void pumpStream()
 {
     const int peers = DsiLocalLink::peerCount();
-    if (peers > 0 && !s_streamUp)
+    if (peers > 0 && !s_streamUp && !s_timedOut)
     {
         s_stream.reset();
+        s_silentFrames = 0;
         s_streamUp = true;
         ++s_peerGeneration;
         s_logPhase = 0;
@@ -303,9 +309,23 @@ void pumpStream()
     else if (peers == 0 && s_streamUp)
     {
         s_streamUp = false;
-        MC_LOG_INFO("lan", "stream down (peer left)\n");
+        MC_LOG_WARN("lan", "stream down (peer left)\n");
     }
+    if (peers == 0)
+        s_timedOut = false;
     s_lastPeers = peers;
+
+    if (s_streamUp)
+    {
+        if (s_ringTail != s_ringHead)
+            s_silentFrames = 0;
+        else if (++s_silentFrames > kSilenceFrames)
+        {
+            s_streamUp = false;
+            s_timedOut = true;
+            MC_LOG_WARN("lan", "stream down (peer silent for %d frames)\n", s_silentFrames);
+        }
+    }
 
     while (s_ringTail != s_ringHead)
     {
@@ -317,14 +337,17 @@ void pumpStream()
     if (s_streamUp)
         s_stream.tick();
 
-    // One diagnostic line every ~2 s while a peer is attached (first 40 only):
-    // which direction carries frames, and what the stream layer makes of them.
-    if (s_streamUp && s_logLines < 40 && ++s_logPhase >= 120)
+    // One diagnostic line every ~2 s while a peer is attached: which
+    // direction carries frames, and what the stream layer makes of them.
+    // Info level (a Warning commits the log to the SD card at once, a
+    // hitch of up to a second), except every 10th line so that a console
+    // that freezes still leaves a recent trace behind.
+    if (s_streamUp && s_logLines < 600 && ++s_logPhase >= 120)
     {
         s_logPhase = 0;
-        ++s_logLines;
+        const bool urgent = (++s_logLines % 10) == 0;
         const DsiLinkStream::Stats &st = s_stream.stats();
-        MC_LOG_WARN("lan", "stats %s: sync=%u radioTx ok=%u fail=%u | radioRx irq=%u rej=%u ringFull=%u lastLen=%u | "
+        McLog::write(urgent ? McLog::Level::Warning : McLog::Level::Info, "lan", "stats %s: sync=%u radioTx ok=%u fail=%u | radioRx irq=%u rej=%u ringFull=%u lastLen=%u | "
                            "stream in=%u/%uB out=%u/%uB bad=%u dup=%u ooo=%u refused=%u rexmit=%u inflight=%d backlog=%u exp=%u base=%u\n",
             s_isHost ? "host" : "guest", s_syncCalls, s_txOk, s_txFail, s_rxIrqFrames, s_rxIrqRejected, s_rxIrqRingFull, s_rxIrqLastLen,
             st.framesIn, st.dataBytesIn, st.framesOut, st.dataBytesOut, st.badFrames, st.duplicates, st.outOfOrder,

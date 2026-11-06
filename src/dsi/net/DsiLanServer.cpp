@@ -7,6 +7,7 @@
 #include "client/Minecraft.h"
 #include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/Chunk.h"
+#include "net/minecraft/src/ChunkProvider.h"
 #include "net/minecraft/src/EntityOtherPlayerMP.h"
 #include "net/minecraft/src/EntityPlayerSP.h"
 #include "net/minecraft/src/GuiIngame.h"
@@ -61,8 +62,11 @@
 namespace
 {
 
-constexpr int kViewRadius = 3;          // chunks around the guest that it gets
+constexpr int kViewRadius = 2;          // chunks around the guest that it gets
 constexpr int kUnloadRadius = kViewRadius + 2;
+// The host world keeps this many chunks around the guest resident: the view
+// plus the ring a chunk needs populated before its contents are final.
+constexpr int kGuestWindow = kViewRadius + 1;
 constexpr int kMaxBlockChangesPerTick = 96;
 constexpr std::size_t kBulkBacklogLimit = 6 * 1024; // don't queue another chunk beyond this
 constexpr int kLoginTimeoutTicks = 20 * 15;
@@ -186,16 +190,42 @@ void sendChat(const std::string &text)
     queuePacket(chat);
 }
 
+World *s_liveWorld = nullptr; // the host's current world (set every tick)
+
+ChunkProvider *outerProvider(World *world)
+{
+    return world != nullptr ? dynamic_cast<ChunkProvider *>(world->getIChunkProvider()) : nullptr;
+}
+
+// The guest's body lives in the host world like any other entity, and the
+// world drops entities together with an unloaded chunk. Never touch the
+// pointer once it is gone from the world.
+bool guestEntityAlive()
+{
+    if (g == nullptr || g->entity == nullptr || g->world == nullptr || g->world != s_liveWorld)
+        return false;
+    if (g->entity->isDead)
+        return false;
+    for (Entity *e : g->world->loadedEntityList)
+        if (e == g->entity)
+            return true;
+    return false;
+}
+
 void teardown(const char *why)
 {
     if (g == nullptr)
         return;
-    MC_LOG_INFO("lan", "server: guest session ends (%s)\n", why);
-    Minecraft *mc = nullptr;
-    (void)mc;
-    if (g->entity != nullptr)
+    MC_LOG_WARN("lan", "server: guest session ends (%s)\n", why);
+    const bool worldLive = g->world != nullptr && g->world == s_liveWorld;
+    if (worldLive)
+    {
+        if (ChunkProvider *cp = outerProvider(g->world))
+            cp->clearSecondaryFocus();
+    }
+    if (g->entity != nullptr && guestEntityAlive())
         g->entity->setEntityDead();
-    if (g->watching && g->world != nullptr)
+    if (g->watching && worldLive)
         g->world->removeWorldAccess(&g->watcher);
     delete g;
     g = nullptr;
@@ -496,6 +526,35 @@ void receive(Minecraft *mc)
     }
 }
 
+// The host and the guest walk independently: keep the host world's chunks
+// around the guest resident (generated, never unloaded) next to the ones around
+// the host. Missing ones are asked for one at a time, nearest first; far from
+// the host they are generated incrementally, like any chunk at the edge.
+void keepGuestWorldLoaded()
+{
+    World *world = g->world;
+    ChunkProvider *cp = outerProvider(world);
+    if (cp == nullptr)
+        return;
+    const int gcx = MathHelper::floor_double(g->entity->posX) >> 4;
+    const int gcz = MathHelper::floor_double(g->entity->posZ) >> 4;
+    cp->setSecondaryFocus(gcx, gcz, kGuestWindow);
+
+    int bestX = 0, bestZ = 0, bestDist = 1 << 30;
+    for (int dx = -kGuestWindow; dx <= kGuestWindow; ++dx)
+        for (int dz = -kGuestWindow; dz <= kGuestWindow; ++dz)
+        {
+            const int dist = dx * dx + dz * dz;
+            if (dist >= bestDist || cp->chunkExists(gcx + dx, gcz + dz))
+                continue;
+            bestDist = dist;
+            bestX = gcx + dx;
+            bestZ = gcz + dz;
+        }
+    if (bestDist != (1 << 30))
+        (void)world->getChunkFromChunkCoords(bestX, bestZ);
+}
+
 void streamChunks(Minecraft *mc)
 {
     World *world = g->world;
@@ -770,6 +829,7 @@ void DsiLanServer::hostSaid(const std::string &message)
 
 void DsiLanServer::tick(Minecraft *mc)
 {
+    s_liveWorld = (mc != nullptr) ? mc->theWorld : nullptr;
     const bool linkUp = DsiLocalLink::active() && DsiLocalLink::isHost() &&
                         DsiLocalLink::state() == DsiLocalLink::Hosting && DsiLocalLink::streamReady();
     if (!linkUp)
@@ -808,10 +868,21 @@ void DsiLanServer::tick(Minecraft *mc)
     if (g == nullptr)
         return;
 
+    if (g->phase == Phase::Playing && g->entity != nullptr && !guestEntityAlive())
+    {
+        // The host's world let go of the guest's body (its chunk went away).
+        Packet255KickDisconnect kick(jstring("Lost connection to the host world"));
+        queuePacket(kick);
+        flushOutput();
+        teardown("guest entity lost");
+        return;
+    }
+
     if (g->phase == Phase::Playing && g->entity != nullptr)
     {
         EntityPlayerSP *host = mc->thePlayer;
 
+        keepGuestWorldLoaded();
         streamChunks(mc);
         flushBlockChanges();
 
