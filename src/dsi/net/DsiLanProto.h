@@ -36,8 +36,10 @@ enum Msg : std::uint8_t
     MAttack = 0x24,    // guest -> host: i32 id, u8 damage
     MPickup = 0x25,    // guest -> host: i32 id
     MDrop = 0x26,      // guest -> host: an item the guest dropped
-    MHurt = 0x27,      // host -> guest: u8 damage (a mob hit the guest's body)
-    MEntAsk = 0x28     // guest -> host: i32 id -- repeat that entity's spawn
+    MHurt = 0x27,      // host -> guest: u8 damage, u8 attacker id (255: a mob or the like)
+    MEntAsk = 0x28,    // guest -> host: i32 id -- repeat that entity's spawn
+    MPvp = 0x29,       // guest -> host: u8 target player id, u8 damage (one player hit another)
+    MSkin = 0x2A       // a player's skin, once per player: u8 id, u8 flags (1 = custom), u32 hash, u16 offset, u8 length, bytes
 };
 
 struct Writer

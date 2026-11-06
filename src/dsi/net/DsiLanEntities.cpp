@@ -28,7 +28,7 @@ bool g_dsiLanSuppressSpawns = false;
 void (*g_dsiLanEntitySpawned)(Entity *) = nullptr;
 bool (*g_dsiLanMirrorAttacked)(EntityLiving *, Entity *, int) = nullptr;
 void (*g_dsiLanItemPickedUp)(EntityItem *) = nullptr;
-void (*g_dsiLanBodyHurt)(EntityOtherPlayerMP *, int) = nullptr;
+void (*g_dsiLanBodyHurt)(EntityOtherPlayerMP *, Entity *, int) = nullptr;
 
 using dsilan::Reader;
 using dsilan::Writer;

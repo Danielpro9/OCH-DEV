@@ -5,6 +5,7 @@
 
 #include <cmath>
 
+#include "DamageSource.h"
 #include "InventoryPlayer.h"
 #include "Item.h"
 #include "ItemStack.h"
@@ -41,17 +42,17 @@ bool EntityOtherPlayerMP::attackEntityFrom(Entity *entity, int_t i)
 	// Open to LAN: on the host, this body stands for a guest -- whatever hits
 	// it hurts that console's player.
 	if (g_dsiLanBodyHurt != nullptr && i > 0)
-		g_dsiLanBodyHurt(this, i);
+		g_dsiLanBodyHurt(this, entity, i);
 #endif
 	(void)entity;
 	return true;
 }
 
-bool EntityOtherPlayerMP::attackEntityFrom(const DamageSource &, int_t damage)
+bool EntityOtherPlayerMP::attackEntityFrom(const DamageSource &source, int_t damage)
 {
 #if PLATFORM_DSI
 	if (g_dsiLanBodyHurt != nullptr && damage > 0)
-		g_dsiLanBodyHurt(this, damage);
+		g_dsiLanBodyHurt(this, source.getEntity(), damage);
 #endif
 	(void)damage;
 	return true;

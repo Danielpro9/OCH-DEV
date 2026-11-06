@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 
 namespace
@@ -525,4 +526,70 @@ std::string SkinManager::getActiveSkinTexture()
 std::string SkinManager::getDefaultSkinTexture()
 {
     return "/mob/char.png";
+}
+
+bool SkinManager::packActiveSkinForNetwork(std::vector<unsigned char> &out)
+{
+    init();
+    const SkinEntry *skin = getSkinById(s_selectedId);
+    if (skin == nullptr || !skin->isCustom || skin->modelPath.empty())
+        return false;
+    std::vector<unsigned char> bytes;
+    if (!PlatformStorage::readFile(skin->modelPath, bytes) || bytes.empty())
+        return false;
+    int w = 0, h = 0, comp = 0;
+    unsigned char *rgba = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &comp, 4);
+    if (rgba == nullptr)
+        return false;
+    if (w != 64 || h != 32)
+    {
+        stbi_image_free(rgba);
+        return false;
+    }
+    out.assign(kNetworkSkinBytes, 0);
+    for (int i = 0; i < 64 * 32; ++i)
+    {
+        const unsigned char *p = rgba + i * 4;
+        const unsigned v = (p[3] >= 128 ? 0x8000u : 0u) | (static_cast<unsigned>(p[0]) >> 3) |
+                           ((static_cast<unsigned>(p[1]) >> 3) << 5) | ((static_cast<unsigned>(p[2]) >> 3) << 10);
+        out[static_cast<std::size_t>(i) * 2] = static_cast<unsigned char>(v & 0xFF);
+        out[static_cast<std::size_t>(i) * 2 + 1] = static_cast<unsigned char>(v >> 8);
+    }
+    stbi_image_free(rgba);
+    return true;
+}
+
+std::string SkinManager::installNetworkSkin(const unsigned char *packed, std::size_t size, unsigned hash)
+{
+    if (packed == nullptr || size != kNetworkSkinBytes)
+        return std::string();
+    File *dataDir = Minecraft::getMinecraftDir();
+    const std::string base = dataDir != nullptr ? dataDir->toString() : std::string();
+    if (base.empty())
+        return std::string();
+    const std::string dir = PlatformStorage::join(base, "lanskins");
+    char name[32];
+    std::snprintf(name, sizeof(name), "skin_%08x.png", hash);
+    const std::string path = PlatformStorage::join(dir, name);
+    if (PlatformStorage::exists(path))
+        return path;
+    PlatformStorage::mkdirs(dir);
+
+    std::vector<unsigned char> rgba(64 * 32 * 4);
+    for (int i = 0; i < 64 * 32; ++i)
+    {
+        const unsigned v = packed[i * 2] | (static_cast<unsigned>(packed[i * 2 + 1]) << 8);
+        const unsigned r = v & 31u, g = (v >> 5) & 31u, b = (v >> 10) & 31u;
+        rgba[static_cast<std::size_t>(i) * 4] = static_cast<unsigned char>((r << 3) | (r >> 2));
+        rgba[static_cast<std::size_t>(i) * 4 + 1] = static_cast<unsigned char>((g << 3) | (g >> 2));
+        rgba[static_cast<std::size_t>(i) * 4 + 2] = static_cast<unsigned char>((b << 3) | (b >> 2));
+        rgba[static_cast<std::size_t>(i) * 4 + 3] = (v & 0x8000u) != 0 ? 255 : 0;
+    }
+    int len = 0;
+    unsigned char *png = stbi_write_png_to_mem(rgba.data(), 64 * 4, 64, 32, 4, &len);
+    if (png == nullptr)
+        return std::string();
+    const bool ok = PlatformStorage::writeFile(path, png, len);
+    STBIW_FREE(png);
+    return ok ? path : std::string();
 }

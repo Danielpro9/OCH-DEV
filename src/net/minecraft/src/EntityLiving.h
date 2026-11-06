@@ -234,6 +234,8 @@ protected:
 	int_t  experienceValue;
 public:
 	bool   isMultiplayerEntity;
+	// Open to LAN: dress a remote player's body in a skin it sent.
+	void setSkinTexture(const jstring &path) { texture = path; }
 	float  prevSwingProgress;
 	float  swingProgress;
 	int_t  health;

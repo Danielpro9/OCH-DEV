@@ -21,6 +21,7 @@
 #include "net/minecraft/src/MathHelper.h"
 #include "net/minecraft/src/PlayerControllerCreative.h"
 #include "net/minecraft/src/PlayerControllerSP.h"
+#include "net/minecraft/src/skin/SkinManager.h"
 #include "net/minecraft/src/Session.h"
 #include "net/minecraft/src/World.h"
 #include "net/minecraft/src/WorldInfo.h"
@@ -45,7 +46,7 @@ using namespace dsilan;
 namespace
 {
 
-constexpr std::uint8_t kVersion = 3;
+constexpr std::uint8_t kVersion = 4;
 constexpr const char *kGuestSave = "LAN_Guest";
 constexpr int kPeers = DsiLocalLink::kMaxPeers; // peer index = the guest's AID on the host; 0 on a guest
 constexpr int kMaxPlayers = kPeers;             // player id: 0 = host, 1.. = the guest's AID
@@ -153,6 +154,7 @@ struct Remote
     EntityOtherPlayerMP *ent = nullptr;
     World *entWorld = nullptr;
     int heldShown = -1;
+    bool skinApplied = false; // the body wears the skin the player sent
 };
 
 // One per console we talk to: on the host the guests (index = AID), on a
@@ -169,11 +171,27 @@ struct Link
 
     struct Job { int cx, cz; unsigned bit; };
     std::deque<Job> jobs; // host: chunks whose edits this guest asked for
+    struct SkinJob { int id; int off; };
+    std::deque<SkinJob> skinJobs; // skins still to be sent to this console
     int sinceKeep = 0;
+};
+
+// A player's custom skin crosses the link once (a 64x32 sheet packed to 4 KB,
+// in 200-byte pieces); the host passes each one on to the other guests.
+struct SkinSlot
+{
+    bool custom = false;
+    bool complete = false;
+    unsigned hash = 0;
+    int received = 0;
+    std::uint8_t data[SkinManager::kNetworkSkinBytes];
+    std::string path; // where the renderer loads it from (custom, complete)
 };
 
 Link s_link[kPeers];
 Remote s_remote[kMaxPlayers];
+SkinSlot s_skin[kMaxPlayers];
+bool s_ownSkinReady = false;
 int s_myId = 0;
 bool s_isHost = false;
 std::string s_myName = "Player";
@@ -304,17 +322,126 @@ void say(Minecraft *mc, const std::string &text)
         mc->ingameGUI->addChatMessage(text);
 }
 
-// The host-side body of a guest was hit (by a mob): the guest's own player takes it.
-void bodyHurt(EntityOtherPlayerMP *body, int damage)
+unsigned hashBytes(const std::uint8_t *p, std::size_t n)
 {
-    for (int id = 1; id < kMaxPlayers; ++id)
-    {
-        if (s_remote[id].ent != body || !linkActive(id))
-            continue;
-        Writer w(s_link[id].out, MHurt);
-        w.u8(static_cast<std::uint32_t>(std::min(std::max(damage, 0), 255)));
-        w.finish();
+    unsigned h = 2166136261u;
+    for (std::size_t i = 0; i < n; ++i)
+        h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
+// This console's own skin, ready to be sent (once per session).
+void prepareOwnSkin()
+{
+    if (s_ownSkinReady || s_myId < 0 || s_myId >= kMaxPlayers)
         return;
+    s_ownSkinReady = true;
+    SkinSlot &me = s_skin[s_myId];
+    std::vector<unsigned char> packed;
+    if (SkinManager::packActiveSkinForNetwork(packed) && packed.size() == SkinManager::kNetworkSkinBytes)
+    {
+        std::memcpy(me.data, packed.data(), packed.size());
+        me.custom = true;
+        me.hash = hashBytes(me.data, packed.size());
+        me.received = static_cast<int>(packed.size());
+    }
+    else
+    {
+        me.custom = false;
+        me.hash = 0;
+    }
+    me.complete = true;
+}
+
+void queueSkinTo(int peer, int id)
+{
+    if (id < 0 || id >= kMaxPlayers || !s_skin[id].complete)
+        return;
+    Link &l = s_link[peer];
+    for (const Link::SkinJob &j : l.skinJobs)
+        if (j.id == id)
+            return;
+    l.skinJobs.push_back(Link::SkinJob{id, 0});
+}
+
+// A few pieces per tick per console, only while its queue has room.
+void pumpSkins()
+{
+    for (int peer = firstPeer(); peer < kPeers; ++peer)
+    {
+        Link &l = s_link[peer];
+        if (l.phase != Phase::Active)
+            continue;
+        int budget = 2;
+        while (!l.skinJobs.empty() && budget > 0 && canQueue(l))
+        {
+            Link::SkinJob &job = l.skinJobs.front();
+            const SkinSlot &sl = s_skin[job.id];
+            if (!sl.complete)
+            {
+                l.skinJobs.pop_front();
+                continue;
+            }
+            Writer w(l.out, MSkin);
+            w.u8(static_cast<std::uint32_t>(job.id));
+            w.u8(sl.custom ? 1 : 0);
+            w.i32(static_cast<std::int32_t>(sl.hash));
+            if (!sl.custom)
+            {
+                w.u16(0);
+                w.u8(0);
+                w.finish();
+                l.skinJobs.pop_front();
+            }
+            else
+            {
+                const int total = static_cast<int>(SkinManager::kNetworkSkinBytes);
+                const int len = std::min(200, total - job.off);
+                w.u16(static_cast<std::uint32_t>(job.off));
+                w.u8(static_cast<std::uint32_t>(len));
+                w.raw(sl.data + job.off, static_cast<std::size_t>(len));
+                w.finish();
+                job.off += len;
+                if (job.off >= total)
+                    l.skinJobs.pop_front();
+            }
+            --budget;
+        }
+    }
+}
+
+// A body of another player in this world was hit. By a mob (host): that guest's own
+// player takes it. By this console's own player: the console of the victim is told
+// -- directly when we are the host, through the host when we are a guest.
+void bodyHurt(EntityOtherPlayerMP *body, Entity *attacker, int damage)
+{
+    Minecraft *mc = Minecraft::getMinecraft();
+    int target = -1;
+    for (int id = 0; id < kMaxPlayers; ++id)
+        if (s_remote[id].ent == body)
+        {
+            target = id;
+            break;
+        }
+    if (target < 0)
+        return;
+    const int dmg = std::min(std::max(damage, 0), 255);
+    const bool byMe = attacker != nullptr && mc != nullptr && attacker == mc->thePlayer;
+    if (s_isHost)
+    {
+        if (target == 0 || !linkActive(target))
+            return;
+        Writer w(s_link[target].out, MHurt);
+        w.u8(static_cast<std::uint32_t>(dmg));
+        w.u8(byMe ? 0u : 255u);
+        w.finish();
+    }
+    else if (byMe && linkActive(0))
+    {
+        Writer w(s_link[0].out, MPvp);
+        w.u8(static_cast<std::uint32_t>(target));
+        w.u8(static_cast<std::uint32_t>(dmg));
+        w.finish();
     }
 }
 
@@ -339,6 +466,14 @@ void resetSession(const char *why)
     s_chatOut.clear();
     DsiLanEntities::guestReset();
     g_dsiLanBodyHurt = nullptr;
+    for (SkinSlot &sl : s_skin)
+    {
+        sl.custom = sl.complete = false;
+        sl.hash = 0;
+        sl.received = 0;
+        sl.path.clear();
+    }
+    s_ownSkinReady = false;
     for (int i = 0; i < kPeers; ++i)
     {
         DsiLanEntities::hostForget(i);
@@ -768,6 +903,12 @@ void handleMessage(Minecraft *mc, int peer, std::uint8_t type, Reader &r)
             s_sinceTime = 100000; // send the time at once
             announceJoin(peer);
             g_dsiLanBodyHurt = bodyHurt;
+            // Skins: the host's own and everybody's already here go to the newcomer.
+            prepareOwnSkin();
+            queueSkinTo(peer, 0);
+            for (int other = 1; other < kPeers; ++other)
+                if (other != peer && linkActive(other))
+                    queueSkinTo(peer, other);
             say(mc, l.name + " joined the game");
             MC_LOG_WARN("lan", "sync: '%s' (id %d) is in\n", l.name.c_str(), peer);
         }
@@ -904,10 +1045,93 @@ void handleMessage(Minecraft *mc, int peer, std::uint8_t type, Reader &r)
         if (!s_isHost)
         {
             const int damage = static_cast<int>(r.u8());
+            const int attacker = static_cast<int>(r.u8());
             if (r.ok && damage > 0 && mc->thePlayer != nullptr)
-                mc->thePlayer->attackEntityFrom(DamageSource::generic, damage);
+            {
+                // A player's hit pushes us away from that player's body.
+                if (attacker < kMaxPlayers && attacker != s_myId && remoteAlive(s_remote[attacker]))
+                    mc->thePlayer->attackEntityFrom(DamageSource::causePlayerDamage(s_remote[attacker].ent), damage);
+                else
+                    mc->thePlayer->attackEntityFrom(DamageSource::generic, damage);
+            }
         }
         return;
+    case MPvp:
+        if (s_isHost)
+        {
+            const int target = static_cast<int>(r.u8());
+            const int damage = static_cast<int>(r.u8());
+            if (!r.ok || target < 0 || target >= kMaxPlayers || target == peer || damage <= 0 || damage > 60)
+                return;
+            if (target == 0)
+            {
+                if (mc->thePlayer != nullptr)
+                {
+                    if (remoteAlive(s_remote[peer]))
+                        mc->thePlayer->attackEntityFrom(DamageSource::causePlayerDamage(s_remote[peer].ent), damage);
+                    else
+                        mc->thePlayer->attackEntityFrom(DamageSource::generic, damage);
+                }
+            }
+            else if (linkActive(target))
+            {
+                Writer w(s_link[target].out, MHurt);
+                w.u8(static_cast<std::uint32_t>(damage));
+                w.u8(static_cast<std::uint32_t>(peer));
+                w.finish();
+            }
+        }
+        return;
+    case MSkin:
+    {
+        const int sender = static_cast<int>(r.u8());
+        const int flags = static_cast<int>(r.u8());
+        const unsigned hash = static_cast<unsigned>(r.i32());
+        const int off = static_cast<int>(r.u16());
+        const int len = static_cast<int>(r.u8());
+        const int id = s_isHost ? peer : sender;
+        if (!r.ok || id < 0 || id >= kMaxPlayers || id == s_myId)
+            return;
+        SkinSlot &sl = s_skin[id];
+        if ((flags & 1) == 0)
+        {
+            sl.custom = false;
+            sl.complete = true;
+            sl.hash = hash;
+            sl.path.clear();
+            s_remote[id].skinApplied = false;
+        }
+        else
+        {
+            if (len <= 0 || off < 0 || off + len > static_cast<int>(SkinManager::kNetworkSkinBytes) ||
+                r.pos + static_cast<std::size_t>(len) > r.n)
+                return;
+            if (sl.complete && sl.custom && sl.hash == hash)
+                return; // already have this one
+            if (!sl.custom || sl.hash != hash || off == 0)
+            {
+                sl.custom = true;
+                sl.complete = false;
+                sl.hash = hash;
+                sl.received = 0;
+            }
+            if (off != sl.received)
+                return; // out of step: wait for the piece that starts at 0
+            std::memcpy(sl.data + off, r.p + r.pos, static_cast<std::size_t>(len));
+            sl.received += len;
+            if (sl.received < static_cast<int>(SkinManager::kNetworkSkinBytes))
+                return;
+            sl.complete = true;
+            sl.path = SkinManager::installNetworkSkin(sl.data, SkinManager::kNetworkSkinBytes, hash);
+            s_remote[id].skinApplied = false;
+            MC_LOG_WARN("lan", "sync: skin of player %d received (%s)\n", id, sl.path.empty() ? "not saved" : sl.path.c_str());
+        }
+        if (s_isHost)
+            for (int other = 1; other < kPeers; ++other)
+                if (other != peer && linkActive(other))
+                    queueSkinTo(other, id);
+        return;
+    }
     case MAttack:
     case MPickup:
     case MDrop:
@@ -999,12 +1223,23 @@ void updateRemote(Minecraft *mc, int id)
         world->spawnEntityInWorld(rem.ent);
         rs.dirty = true;
         rem.heldShown = -1;
+        rem.skinApplied = false;
     }
     else if (!chunkPopulated(world, cx, cz))
     {
         // It walked out of what is loaded here: take it out before its chunk goes.
         removeBody(rem);
         return;
+    }
+
+    if (!rem.skinApplied && s_skin[id].complete)
+    {
+        rem.skinApplied = true;
+        if (s_skin[id].custom && !s_skin[id].path.empty())
+        {
+            rem.ent->setSkinTexture(s_skin[id].path); // the same way the local player wears a custom skin
+            rem.ent->skinUrl = "";
+        }
     }
 
     if (rs.dirty)
@@ -1077,6 +1312,7 @@ void activeTick(Minecraft *mc)
         pumpEditJobs(mc);
     else if (!s_arriving)
         requestEdits(mc);
+    pumpSkins();
 
     if (!s_chatOut.empty())
     {
@@ -1403,6 +1639,9 @@ void DsiLanSync::startGuestWorld(Minecraft *mc)
     s_arriving = true;
     s_arriveTicks = 0;
     s_link[0].phase = Phase::Active;
+    g_dsiLanBodyHurt = bodyHurt; // a hit on another player's body is told to the host
+    prepareOwnSkin();
+    queueSkinTo(0, s_myId);
     s_lastFlags = -1;
     s_sinceState = 100;
     Writer w(s_link[0].out, MReady);

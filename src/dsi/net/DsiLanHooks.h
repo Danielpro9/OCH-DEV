@@ -23,5 +23,6 @@ extern bool (*g_dsiLanMirrorAttacked)(EntityLiving *target, Entity *attacker, in
 // The local player picked up a mirrored dropped item.
 extern void (*g_dsiLanItemPickedUp)(EntityItem *item);
 
-// The host-side body that stands for a guest was hurt: tell that guest.
-extern void (*g_dsiLanBodyHurt)(EntityOtherPlayerMP *body, int damage);
+// The body that stands for another player in this world was hit (by a mob, or by
+// this console's own player): that player has to be told. `attacker` may be null.
+extern void (*g_dsiLanBodyHurt)(EntityOtherPlayerMP *body, Entity *attacker, int damage);

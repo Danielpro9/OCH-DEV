@@ -58,4 +58,14 @@ public:
     // a custom scanned path)
     static std::string getActiveSkinTexture();
     static std::string getDefaultSkinTexture();
+
+    // ---- Open to LAN: a custom skin is sent to the other consoles once, in a
+    // packed form (64x32, 16 bits a pixel: 15-bit colour + 1-bit alpha).
+    static constexpr std::size_t kNetworkSkinBytes = 64 * 32 * 2;
+    // Packs the selected skin's model texture into out (kNetworkSkinBytes). False
+    // for the built-in skin, or a file that is not a 64x32 PNG: nothing to send.
+    static bool packActiveSkinForNetwork(std::vector<unsigned char> &out);
+    // Writes a received skin to the cache folder as a PNG (once per distinct skin)
+    // and returns the texture path the renderer loads it from; empty on failure.
+    static std::string installNetworkSkin(const unsigned char *packed, std::size_t size, unsigned hash);
 };
