@@ -19,6 +19,7 @@
 #include "net/minecraft/src/ConnectedTextures.h"
 #include "net/minecraft/src/ExtendedBlockStorage.h"
 #include "net/minecraft/src/RenderBlocks.h"
+#include "client/Minecraft.h"
 #include "net/minecraft/src/Tessellator.h"
 #include "dsi/render/DsiBlockRenderInfo.h"
 #include "dsi/DsiEarlyInit.h"
@@ -284,7 +285,8 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 		std::uint8_t idFlags[256]; // bit 0 opaque, bit 1 greedy cube
 	} tables;
 	const unsigned signature = (RenderBlocks::fancyGrass ? 1u : 0u) | (Config::isBetterGrass() ? 2u : 0u) |
-		(Block::leaves != nullptr && static_cast<Block *>(Block::leaves)->isOpaqueCube() ? 4u : 0u);
+		(Block::leaves != nullptr && static_cast<Block *>(Block::leaves)->isOpaqueCube() ? 4u : 0u) |
+		(Minecraft::isAmbientOcclusionEnabled() ? 8u : 0u);
 	if (!tables.valid || tables.signature != signature)
 	{
 		tables.greedy[0] = false;
@@ -1071,6 +1073,13 @@ bool dsi_is_greedy_cube(Block *block)
 	// (isOpaqueCube() false, translucent) still fall through to RenderBlocks
 	// below, unmerged, same as before.
 	if (Block::isBlockContainer[block->blockID])
+		return false;
+
+	// Smooth Lighting: each corner of a face gets its own light, which one
+	// FaceKey per merged run cannot hold -- the cube goes to RenderBlocks'
+	// per-corner path instead (light-emitting blocks never use it: they are
+	// lit flat, as in the original).
+	if (Minecraft::isAmbientOcclusionEnabled() && Block::lightValue[block->blockID] == 0)
 		return false;
 
 	// Grass: the most common exposed face in the game (every surface
