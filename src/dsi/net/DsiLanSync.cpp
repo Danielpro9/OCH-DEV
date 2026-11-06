@@ -751,7 +751,7 @@ void activeTick(Minecraft *mc)
     if (s_arriving)
         arrivalTick(mc);
 
-    if (++s_sinceState >= 3)
+    if (++s_sinceState >= 1)
         sendPlayerState(mc, s_sinceState >= 40);
     sendDirtyBlocks(mc);
     sweepPending(world);
@@ -877,6 +877,22 @@ void DsiLanSync::tick(Minecraft *mc)
     if (s_phase == Phase::Active)
         activeTick(mc);
     flush();
+}
+
+void DsiLanSync::afterTick(Minecraft *mc)
+{
+    if (s_phase != Phase::Active || mc == nullptr || mc->theWorld == nullptr || mc->theWorld != s_watched ||
+        mc->thePlayer == nullptr)
+        return;
+    sendPlayerState(mc, false);
+    sendDirtyBlocks(mc);
+    flush();
+}
+
+void DsiLanSync::frame()
+{
+    if (s_phase != Phase::Idle)
+        flush();
 }
 
 void DsiLanSync::onLeavingWorld(World *oldWorld, bool leaving)

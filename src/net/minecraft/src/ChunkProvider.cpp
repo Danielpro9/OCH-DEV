@@ -19,6 +19,9 @@
 #include "ChunkProviderLoadOrGenerate.h"
 #include "ChunkProviderGenerate.h"
 #include "IncrementalGenerator.h"
+#if PLATFORM_DSI
+#include "dsi/net/DsiLocalLink.h"
+#endif
 #include "McRegionChunkLoader.h"
 #if PLATFORM_DSI
 #include "DsiSlicedChunkSaver.h"
@@ -1004,6 +1007,10 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 
 	while (steps < stepBudget)
 	{
+#if PLATFORM_DSI
+		// Open to LAN: keep acknowledging the other console between steps.
+		DsiLocalLink::service();
+#endif
 		if (!generator->hasGenerationTask())
 		{
 			bool started = false;

@@ -55,6 +55,8 @@ public:
     static void startGuest();
     static void stop();
     static void tick();
+    // Cheap, rate-limited transport pump for long-running loops (see .cpp).
+    static void service();
 
     static State state();
     static bool active() { return state() != Off; }

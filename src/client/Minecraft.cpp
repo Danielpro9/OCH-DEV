@@ -992,7 +992,10 @@ void Minecraft::run()
                 // Open to LAN: the radio link (frames in/out, retransmits) is
                 // serviced every rendered frame, not just once per 20 Hz tick.
                 if (DsiLocalLink::active())
+                {
+                    DsiLanSync::frame();
                     DsiLocalLink::tick();
+                }
                 {
                     int traceN = 0;
                     if (dsiPostPortalTrace(traceN))
@@ -1837,6 +1840,16 @@ void Minecraft::runTick()
     // A cheap no-op while the Wi-Fi chip is off (the normal case).
     if (DsiLocalLink::active())
         DsiLanSync::tick(this);
+    // ... and again once this tick is over, so its edits leave at once.
+    struct LanTickTail
+    {
+        Minecraft *mc;
+        ~LanTickTail()
+        {
+            if (DsiLocalLink::active())
+                DsiLanSync::afterTick(mc);
+        }
+    } lanTickTail{this};
 #endif
     if (rightClickDelayTimer > 0)
         --rightClickDelayTimer;

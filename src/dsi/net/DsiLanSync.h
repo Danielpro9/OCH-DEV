@@ -23,6 +23,13 @@ public:
     // Every game tick (20 Hz). A cheap no-op while the link is off.
     static void tick(Minecraft *mc);
 
+    // End of a game tick: sends what this tick changed right away instead of
+    // waiting for the next one.
+    static void afterTick(Minecraft *mc);
+
+    // Once per rendered frame: pushes queued output onto the link.
+    static void frame();
+
     // The world is about to be replaced (portal, Save & Quit). Detaches from
     // it while it is still alive. `leaving`: not coming back to a world, so
     // the session ends too.

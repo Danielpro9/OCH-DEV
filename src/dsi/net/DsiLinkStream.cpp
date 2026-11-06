@@ -30,6 +30,7 @@ void DsiLinkStream::reset()
     slotBase = inflight = 0;
     needAck = false;
     now = lastProgress = 0;
+    rto = kRtoMin;
     dupAcks = 0;
     resendNow = false;
     resendCount = 0;
@@ -159,6 +160,7 @@ void DsiLinkStream::onFrame(const std::uint8_t *frame, std::size_t length)
         inflight -= acked;
         sendBase = ack;
         lastProgress = now;
+        rto = kRtoMin;
         dupAcks = 0;
     }
     else if (acked == 0 && inflight > 0 && !(frame[1] & 1))
@@ -197,13 +199,15 @@ void DsiLinkStream::onFrame(const std::uint8_t *frame, std::size_t length)
     }
 }
 
-void DsiLinkStream::tick()
+void DsiLinkStream::tick(unsigned nowMs)
 {
-    ++now;
+    now = nowMs;
     bool sent = false;
 
-    if (inflight > 0 && (resendNow || now - lastProgress >= kRto))
+    if (inflight > 0 && (resendNow || now - lastProgress >= rto))
     {
+        if (!resendNow)
+            rto = rto * 2 > kRtoMax ? kRtoMax : rto * 2; // silence: back off
         resendNow = false;
         for (int i = 0; i < inflight; ++i)
         {

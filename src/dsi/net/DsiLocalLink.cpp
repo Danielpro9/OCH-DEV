@@ -6,6 +6,8 @@
 
 #include <cstring>
 
+#include "java/System.h"
+
 #include <dswifi9.h>
 #include <nds.h>
 
@@ -36,8 +38,9 @@ unsigned s_peerGeneration = 0;
 int s_lastPeers = 0;
 // The radio can stay "associated" for a long time after the other console has
 // frozen or been switched off. No frame at all for this long means it is gone.
-constexpr int kSilenceFrames = 90 * 30; // a console may spend a long while building the world
-int s_silentFrames = 0;
+constexpr unsigned kSilenceMs = 90 * 1000; // a console may spend a long while building the world
+unsigned s_lastRxMs = 0;
+unsigned s_lastPumpMs = 0;
 bool s_timedOut = false;
 
 DsiLocalLink::State s_state = DsiLocalLink::Off;
@@ -53,7 +56,7 @@ int s_hostCount = 0;
 
 // Frames received by the packet handlers (interrupt context): copied here,
 // consumed by tick().
-constexpr int kRingSlots = 16;
+constexpr int kRingSlots = 64; // ~16 KB; a console busy generating terrain can go half a second between pumps
 struct RxSlot
 {
     std::uint16_t len;
@@ -291,13 +294,20 @@ namespace
 {
 // Moves received frames into the stream, and runs its sender/retransmit
 // logic, while a peer is attached.
+unsigned nowMs()
+{
+    return static_cast<unsigned>(System::nanoTime() / 1000000LL);
+}
+
 void pumpStream()
 {
+    const unsigned now = nowMs();
+    s_lastPumpMs = now;
     const int peers = DsiLocalLink::peerCount();
     if (peers > 0 && !s_streamUp && !s_timedOut)
     {
         s_stream.reset();
-        s_silentFrames = 0;
+        s_lastRxMs = now;
         s_streamUp = true;
         ++s_peerGeneration;
         s_logPhase = 0;
@@ -318,12 +328,12 @@ void pumpStream()
     if (s_streamUp)
     {
         if (s_ringTail != s_ringHead)
-            s_silentFrames = 0;
-        else if (++s_silentFrames > kSilenceFrames)
+            s_lastRxMs = now;
+        else if (now - s_lastRxMs > kSilenceMs)
         {
             s_streamUp = false;
             s_timedOut = true;
-            MC_LOG_WARN("lan", "stream down (peer silent for %d frames)\n", s_silentFrames);
+            MC_LOG_WARN("lan", "stream down (peer silent for %u ms)\n", now - s_lastRxMs);
         }
     }
 
@@ -335,7 +345,7 @@ void pumpStream()
         s_ringTail = static_cast<std::uint8_t>((s_ringTail + 1) % kRingSlots);
     }
     if (s_streamUp)
-        s_stream.tick();
+        s_stream.tick(now);
 
     // One diagnostic line every ~2 s while a peer is attached: which
     // direction carries frames, and what the stream layer makes of them.
@@ -360,6 +370,18 @@ void pumpStream()
 void DsiLocalLink::tick()
 {
     tickState();
+    pumpStream();
+}
+
+// Transport only (no world access): called from inside long jobs so that
+// acknowledgements and retransmissions keep flowing, and the receive ring does
+// not overflow, while the game thread is busy generating terrain.
+void DsiLocalLink::service()
+{
+    if (s_state == Off || s_state == Failed || !s_streamUp)
+        return;
+    if (nowMs() - s_lastPumpMs < 4)
+        return;
     pumpStream();
 }
 

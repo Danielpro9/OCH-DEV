@@ -9,7 +9,8 @@
 // numbered with a 16-bit sequence; at most kWindow frames are unacknowledged
 // at once. Every frame carries the sender's cumulative ACK ("next sequence I
 // expect"). Anything out of order is dropped and re-requested by the ACK, a
-// silent window is retransmitted after kRto ticks (go-back-N). The bytes that
+// silent window is retransmitted after an RTO measured in milliseconds that
+// backs off while the peer stays silent (go-back-N). The bytes that
 // are waiting for an ACK stay in the transmit queue, which is therefore also
 // the retransmit buffer.
 
@@ -20,12 +21,13 @@
 class DsiLinkStream
 {
 public:
-    static constexpr std::size_t kPayload = 960;
+    static constexpr std::size_t kPayload = 240; // small frames: little airtime, small receive slots
     static constexpr std::size_t kHeader = 8; // magic, flags, seq(2), ack(2), payload length(2)
     static constexpr std::size_t kFrameMax = kHeader + kPayload;
     static constexpr std::size_t kRadioSlack = 8; // trailing bytes the radio may append to a received frame
     static constexpr int kWindow = 8;
-    static constexpr unsigned kRto = 12; // ticks without progress before a resend
+    static constexpr unsigned kRtoMin = 70;   // ms without progress before the first resend
+    static constexpr unsigned kRtoMax = 700;  // ms, after repeated silence
     static constexpr int kDupAcks = 2;   // duplicate pure ACKs that trigger a fast resend
 
     // Sends one frame on the link. Returns false when the link cannot take it
@@ -47,7 +49,8 @@ public:
 
     // Link side.
     void onFrame(const std::uint8_t *frame, std::size_t length);
-    void tick();
+    // nowMs: any monotonic millisecond clock.
+    void tick(unsigned nowMs);
 
     unsigned retransmits() const { return resendCount; }
 
@@ -81,7 +84,7 @@ private:
     int slotBase = 0;
     int inflight = 0;
     bool needAck = false;
-    unsigned now = 0, lastProgress = 0;
+    unsigned now = 0, lastProgress = 0, rto = kRtoMin;
     int dupAcks = 0;
     bool resendNow = false;
     unsigned resendCount = 0;
