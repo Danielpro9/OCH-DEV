@@ -90,15 +90,7 @@
 #  define PLATFORM_MAX_PARTICLES_PER_LAYER              PS2_MAX_PARTICLES_PER_LAYER
 #  define PLATFORM_RANDOM_DISPLAY_PROBES                PS2_RANDOM_DISPLAY_PROBES
 #  define PLATFORM_SKIP_RAIN_SNOW                       PS2_SKIP_RAIN_SNOW
-// DSi draws clouds when the option is on (it is off by default, see
-// GameDefaults.cpp): PS2's "never draw them" used to be inherited here, so the
-// option did nothing at all. The Fast cloud grid is a static mesh drawn with a
-// translate, not rebuilt per frame (RenderGlobal::renderClouds()).
-#  if PLATFORM_DSI
-#    define PLATFORM_SKIP_CLOUDS                        0
-#  else
-#    define PLATFORM_SKIP_CLOUDS                        PS2_SKIP_CLOUDS
-#  endif
+#  define PLATFORM_SKIP_CLOUDS                          PS2_SKIP_CLOUDS
 #  define PLATFORM_SKIP_BLOCK_SELECTION_BOX             PS2_SKIP_BLOCK_SELECTION_BOX
 #  define PLATFORM_ENABLE_BLOCK_RAYTRACE                PS2_ENABLE_BLOCK_RAYTRACE
 #  define PLATFORM_ENABLE_BLOCK_BREAK_OVERLAY           PS2_ENABLE_BLOCK_BREAK_OVERLAY

@@ -3368,16 +3368,15 @@ bool Minecraft::isFancyGraphicsEnabled()
 
 bool Minecraft::isAmbientOcclusionEnabled()
 {
-#if defined(DSI_PLATFORM) && PLATFORM_ENABLE_GREEDY_MESH && !DSI_NO_LIGHT_BUILD
+#if defined(DSI_PLATFORM) && PLATFORM_ENABLE_GREEDY_MESH
     // DSi: Smooth Lighting is a real option (off by default). With it on the
     // greedy mesher steps aside for ordinary cubes (dsi_is_greedy_cube()) and
     // the light is worked out per corner inside the greedy pass.
     return theMinecraft != nullptr && theMinecraft->gameSettings != nullptr &&
            theMinecraft->gameSettings->ambientOcclusion;
 #elif defined(DSI_PLATFORM)
-    // DSi build without the greedy mesher (OptiCraftDsiNoLight): the per-block
-    // smooth lighting path is not built into this ROM's terrain pass, so the
-    // option cannot take effect here.
+    // DSi without the greedy mesher: smooth lighting is only built into the
+    // greedy pass, so the option cannot take effect.
     return false;
 #elif PLATFORM_FORCE_FULLBRIGHT_TERRAIN || PLATFORM_ENABLE_GREEDY_MESH
     // Ambient occlusion cannot change a pixel on a profile that forces

@@ -136,18 +136,6 @@ jobs:
                 /opt/wonderful/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-nm -n -C build/OptiCraftDsi.elf | gzip -9 > OptiCraftDsi.sym.gz; \
               fi"
 
-      # Second ROM of the same source, for testing without the greedy mesher,
-      # the lightmap and the clouds (DSI_NO_LIGHT_BUILD, DsiWorldTuning.h). Its
-      # own build directory, so the default ROM above is untouched. Runs after
-      # the default build, never instead of it.
-      - name: Build OptiCraftDsiNoLight inside the BlocksDS container
-        run: |
-          docker run --rm \
-            -v "$PWD:/repo" \
-            -w /repo/src/dsi \
-            skylyrac/blocksds:slim-latest \
-            bash -lc "make -f Makefile.game -k VARIANT_NAME=OptiCraftDsiNoLight EXTRA_DEFINES=-DDSI_NO_LIGHT_BUILD=1 VERBOSE=1" || true
-
       - name: Upload OptiCraftDsi build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -155,7 +143,6 @@ jobs:
           name: OptiCraftDsi-build
           path: |
             src/dsi/OptiCraftDsi.nds
-            src/dsi/OptiCraftDsiNoLight.nds
             src/dsi/build/OptiCraftDsi.map
           if-no-files-found: warn
 
@@ -178,7 +165,6 @@ jobs:
           fi
           mkdir -p dist/dsi
           cp src/dsi/OptiCraftDsi.nds dist/dsi/OptiCraftDsi.nds
-          if [ -f src/dsi/OptiCraftDsiNoLight.nds ]; then cp src/dsi/OptiCraftDsiNoLight.nds dist/dsi/OptiCraftDsiNoLight.nds; fi
           # Function addresses of this exact ROM, to resolve the heapsite
           # lines of a debug.log offline (src/dsi/system/DsiHeapProfile.h).
           if [ -f src/dsi/OptiCraftDsi.sym.gz ]; then
@@ -187,7 +173,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add dist/dsi/OptiCraftDsi.nds
-          if [ -f dist/dsi/OptiCraftDsiNoLight.nds ]; then git add dist/dsi/OptiCraftDsiNoLight.nds; fi
           if [ -f dist/dsi/OptiCraftDsi.sym.gz ]; then git add dist/dsi/OptiCraftDsi.sym.gz; fi
           if git diff --cached --quiet; then
             echo "Built ROM unchanged; nothing to commit."
@@ -226,7 +211,6 @@ jobs:
             git reset --hard "origin/$GITHUB_REF_NAME"
             cp src/dsi/OptiCraftDsi.nds dist/dsi/OptiCraftDsi.nds
             git add dist/dsi/OptiCraftDsi.nds
-            if [ -f src/dsi/OptiCraftDsiNoLight.nds ]; then cp src/dsi/OptiCraftDsiNoLight.nds dist/dsi/OptiCraftDsiNoLight.nds; git add dist/dsi/OptiCraftDsiNoLight.nds; fi
             if [ -f src/dsi/OptiCraftDsi.sym.gz ]; then
               cp src/dsi/OptiCraftDsi.sym.gz dist/dsi/OptiCraftDsi.sym.gz
               git add dist/dsi/OptiCraftDsi.sym.gz

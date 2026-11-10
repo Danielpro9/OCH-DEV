@@ -553,29 +553,12 @@
 // way. See EntityRenderer.cpp's
 // `defined(PS2_PLATFORM) || (defined(DSI_PLATFORM) && PLATFORM_DSI_LIGHTMAP_ENABLED)`
 // guard, the only place this is read.
-// Back on (1): the light was already in every vertex (sky and block light), and
-// with the greedy mesher splitting faces by light either way the geometry cost
-// is the same; what it adds is the colour bake at mesh compile, memoized per
-// light value. The table is built once (fixed daylight, EntityRenderer.cpp).
+// Off again (0): with it on (fixed-daylight table) the real-hardware test of
+// build d3b8eb1 showed black patches (stale light in some chunks), torch light
+// spreading a few blocks at a time, and a slower game. Lighting stays off
+// until the light engine itself is made fast and complete enough for it.
 #undef  PLATFORM_DSI_LIGHTMAP_ENABLED
-#define PLATFORM_DSI_LIGHTMAP_ENABLED              1
-
-// Lighting-off build (a second ROM, OptiCraftDsiNoLight): the same game with
-// the lightmap, the clouds and the integer Smooth Lighting in the greedy mesher
-// compiled out. The greedy mesher itself is the one of the builds before the
-// Smooth Lighting work (DsiGreedyMesh.cpp, DSI_SMOOTH_GREEDY_INTEGER), and the
-// smooth lighting option is off in this ROM. The default ROM does not set this.
-#ifndef DSI_NO_LIGHT_BUILD
-#define DSI_NO_LIGHT_BUILD 0
-#endif
-#if DSI_NO_LIGHT_BUILD
-#undef  PLATFORM_ENABLE_GREEDY_MESH
-#define PLATFORM_ENABLE_GREEDY_MESH 0
-#undef  PLATFORM_DSI_LIGHTMAP_ENABLED
-#define PLATFORM_DSI_LIGHTMAP_ENABLED 0
-#undef  PLATFORM_SKIP_CLOUDS
-#define PLATFORM_SKIP_CLOUDS 1
-#endif
+#define PLATFORM_DSI_LIGHTMAP_ENABLED              0
 
 // Greedy meshing (src/dsi/render/DsiGreedyMesh.cpp): PLATFORM_ENABLE_GREEDY_MESH
 // is already 1 here via PlatformGameTuning.h's PLATFORM_PS2||PLATFORM_DSI branch
