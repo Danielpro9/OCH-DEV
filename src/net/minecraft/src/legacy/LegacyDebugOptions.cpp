@@ -32,6 +32,7 @@ enum LegacyDebugButtonId
     BUTTON_KEEP_INVENTORY = 704,
     BUTTON_KILL_ENTITIES = 705,
     BUTTON_UNLOCK_60 = 706,
+    BUTTON_FILL_SEAMS = 707,
     BUTTON_DONE = 799
 };
 
@@ -42,7 +43,7 @@ constexpr long_t DAY_TIME = 1000LL;
 LegacyDebugOptions::LegacyDebugOptions(GuiScreen *parent, GameSettings *settingsValue,
     LegacyOptionsBackgroundMode backgroundModeValue)
     : LegacyOptionsScreen(parent, settingsValue, backgroundModeValue),
-      showFpsCheckbox(nullptr), extendedInfoCheckbox(nullptr), keepInventoryCheckbox(nullptr), unlock60Checkbox(nullptr),
+      showFpsCheckbox(nullptr), extendedInfoCheckbox(nullptr), keepInventoryCheckbox(nullptr), unlock60Checkbox(nullptr), fillSeamsButton(nullptr),
       setDayButton(nullptr), gameModeButton(nullptr), killEntitiesButton(nullptr), multiplayer(false)
 {
     drawTitleLogo = false; // no logo above the cheats panel
@@ -85,7 +86,14 @@ void LegacyDebugOptions::initGui()
     gameModeButton = new LegacyGuiButton(BUTTON_GAME_MODE, x, legacyLayout.rowY(4), w, h, "");
     keepInventoryCheckbox = new LegacyOptionCheckbox(BUTTON_KEEP_INVENTORY, x, legacyLayout.rowY(5), w, h,
         "Keep Inventory", settings->debugKeepInventory);
+#if PLATFORM_DSI
+    // The row is shared: there is no ninth one on this screen.
+    killEntitiesButton = new LegacyGuiButton(BUTTON_KILL_ENTITIES, x, legacyLayout.rowY(6), w / 2 - 2, h, "Kill Entities");
+    fillSeamsButton = new LegacyGuiButton(BUTTON_FILL_SEAMS, x + w / 2 + 2, legacyLayout.rowY(6), w - (w / 2 + 2), h,
+        dsiGetEdgeFill() ? "Fill Seams: ON" : "Fill Seams: OFF");
+#else
     killEntitiesButton = new LegacyGuiButton(BUTTON_KILL_ENTITIES, x, legacyLayout.rowY(6), w, h, "Kill Entities");
+#endif
 
     setDayButton->enabled = !multiplayer;
     gameModeButton->enabled = !multiplayer;
@@ -100,6 +108,8 @@ void LegacyDebugOptions::initGui()
     controlList.push_back(gameModeButton);
     controlList.push_back(keepInventoryCheckbox);
     controlList.push_back(killEntitiesButton);
+    if (fillSeamsButton != nullptr)
+        controlList.push_back(fillSeamsButton);
     controlList.push_back(new LegacyGuiButton(BUTTON_DONE, x, legacyLayout.rowY(7), w, h, "Done"));
 
     syncControls();
@@ -196,6 +206,11 @@ void LegacyDebugOptions::actionPerformed(GuiButton *button)
         syncControls();
         return;
 #if PLATFORM_DSI
+    case BUTTON_FILL_SEAMS:
+        dsiSetEdgeFill(!dsiGetEdgeFill());
+        if (fillSeamsButton != nullptr)
+            fillSeamsButton->displayString = dsiGetEdgeFill() ? "Fill Seams: ON" : "Fill Seams: OFF";
+        return;
     case BUTTON_UNLOCK_60:
         dsiSetFrameUnlock60(!dsiGetFrameUnlock60());
         settings->saveOptions();

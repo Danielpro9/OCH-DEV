@@ -485,6 +485,37 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                             spawnEntry = world->getRandomMob(creatureType, x, y, z);
                             if (spawnEntry == nullptr)
                                 break;
+#if PLATFORM_DSI
+                            // Variety: with a cap of a few mobs, two packs of
+                            // the same kind fill it and the night looks like
+                            // "only spiders". When the kind drawn is already
+                            // the most common one alive, draw again (twice at
+                            // most) and keep the least common of the draws.
+                            // Only runs when a pack is about to spawn.
+                            {
+                                auto liveOf = [world](const SpawnListEntry *entry)
+                                {
+                                    int_t n = 0;
+                                    for (Entity *e : world->loadedEntityList)
+                                        if (e != nullptr && std::type_index(typeid(*e)) == entry->entityClass)
+                                            ++n;
+                                    return n;
+                                };
+                                int_t bestLive = liveOf(spawnEntry);
+                                for (int_t redraw = 0; redraw < 2 && bestLive > 0; ++redraw)
+                                {
+                                    SpawnListEntry *other = world->getRandomMob(creatureType, x, y, z);
+                                    if (other == nullptr || other == spawnEntry)
+                                        continue;
+                                    const int_t otherLive = liveOf(other);
+                                    if (otherLive < bestLive)
+                                    {
+                                        spawnEntry = other;
+                                        bestLive = otherLive;
+                                    }
+                                }
+                            }
+#endif
                         }
 
 #if PLATFORM_DSI

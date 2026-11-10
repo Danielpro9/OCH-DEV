@@ -33,6 +33,7 @@
 
 #include "client/Minecraft.h"
 #include "net/minecraft/src/EntityLiving.h"
+#include "net/minecraft/src/ChunkProvider.h"
 #include "net/minecraft/src/RenderGlobal.h"
 #include "net/minecraft/src/World.h"
 #include "platform/Log.h"
@@ -119,6 +120,41 @@ void dsiArmVBlankSlackWork(bool armed)
 	g_dsiSlackArmed = armed;
 }
 
+// The scheduler's state for the older entry points; see dsi/DsiEarlyInit.h.
+namespace
+{
+std::uint64_t g_dsiSlackSeenUs = 0;        // last call of the scheduler
+std::uint64_t g_dsiGenWaitingSinceUs = 0;  // generation pending and not run since (0 = not waiting)
+std::uint64_t g_dsiMeshWaitingSinceUs = 0; // same for mesh builds
+
+void noteWaiting(std::uint64_t &since, bool ran, bool pending)
+{
+	if (ran || !pending)
+		since = 0;
+	else if (since == 0)
+		since = PlatformCompat::getMonotonicMicros();
+}
+
+bool waitedTooLong(std::uint64_t since)
+{
+	return since != 0 && PlatformCompat::getMonotonicMicros() - since >= (std::uint64_t)DSI_SLACK_STARVE_US;
+}
+}
+
+bool dsiSlackSchedulerServing()
+{
+#if DSI_VBLANK_SLACK_MESH_BUILD
+	return g_dsiSlackSeenUs != 0 && PlatformCompat::getMonotonicMicros() - g_dsiSlackSeenUs < 100000ULL;
+#else
+	return false;
+#endif
+}
+
+void dsiSlackNoteGeneration(bool ran, bool pending) { noteWaiting(g_dsiGenWaitingSinceUs, ran, pending); }
+void dsiSlackNoteMesh(bool ran, bool pending) { noteWaiting(g_dsiMeshWaitingSinceUs, ran, pending); }
+bool dsiSlackGenerationStarved() { return waitedTooLong(g_dsiGenWaitingSinceUs); }
+bool dsiSlackMeshStarved() { return waitedTooLong(g_dsiMeshWaitingSinceUs); }
+
 void dsiRunVBlankSlackWork()
 {
 #if DSI_VBLANK_SLACK_MESH_BUILD
@@ -129,19 +165,77 @@ void dsiRunVBlankSlackWork()
 	if (mc == nullptr || mc->theWorld == nullptr || mc->renderGlobal == nullptr || mc->renderViewEntity == nullptr)
 		return;
 
-	const long slackAtStart = dsiMicrosUntilVBlank();
-	if (slackAtStart < DSI_VBLANK_SLACK_MIN_US)
-		return;
-
+	// Everything that only needs the CPU -- terrain generation and mesh
+	// building -- runs here, between the frame being queued and the vblank it
+	// is shown on, with that vblank as a hard deadline: generation only starts
+	// a step it expects to finish in time, and a mesh step stops at the
+	// deadline (g_dsiMeshStepDeadlineUs). The frame itself carries none of it,
+	// so its length is what the game and the renderer need and nothing else.
 	const uint64_t startUs = PlatformCompat::getMonotonicMicros();
-	for (int call = 0; call < DSI_VBLANK_SLACK_MAX_CALLS; ++call)
+	g_dsiSlackSeenUs = startUs;
+	const long slackAtStart = dsiMicrosUntilVBlank();
+	const long budgetUs = slackAtStart - DSI_VBLANK_SLACK_GUARD_US;
+	ChunkProvider *provider = dynamic_cast<ChunkProvider *>(mc->theWorld->getIChunkProvider());
+	if (budgetUs < DSI_VBLANK_SLACK_MIN_US)
 	{
-		const long slackUs = dsiMicrosUntilVBlank();
-		if (slackUs < DSI_VBLANK_SLACK_MIN_US)
-			break;
-		if (mc->renderGlobal->dsiUpdateRenderersWithin(mc->renderViewEntity, slackUs - DSI_VBLANK_SLACK_GUARD_US))
-			break; // nothing left queued
+		// No room before this vblank: say what is waiting, so the frame's own
+		// budgets take over if that goes on (see dsiSlack*Starved()).
+		if (provider != nullptr)
+		{
+			bool genPending = false;
+			provider->dsiServiceSlackGeneration(0, 0, genPending);
+			dsiSlackNoteGeneration(false, genPending);
+		}
+		dsiSlackNoteMesh(false, mc->renderGlobal->dsiHasRendererUpdatesQueued());
+		return;
 	}
+
+	const uint64_t deadlineUs = startUs + (uint64_t)budgetUs;
+	auto leftUs = [&]() -> long
+	{
+		const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+		return nowUs >= deadlineUs ? 0L : (long)(deadlineUs - nowUs);
+	};
+	bool genRan = false, genPending = false, meshRan = false, meshIdle = false;
+	// Generation steps are few and large (a terrain or cave step is 6-8 ms),
+	// mesh steps many and small. Generation goes first on every other pass at
+	// least -- with the whole slack to fit a step into, but starting no
+	// further step once it has used DSI_SLACK_GENERATION_SHARE_PCT of it while
+	// meshes are waiting -- then the meshes, then generation again with
+	// whatever is left.
+	static int s_passesSinceGeneration = 1;
+	const bool meshWaiting = mc->renderGlobal->dsiHasRendererUpdatesQueued();
+	if (provider != nullptr && (!meshWaiting || s_passesSinceGeneration >= 1))
+	{
+		const long share = meshWaiting ? budgetUs * DSI_SLACK_GENERATION_SHARE_PCT / 100 : budgetUs;
+		genRan = provider->dsiServiceSlackGeneration(budgetUs, share, genPending);
+	}
+	else if (provider != nullptr)
+	{
+		provider->dsiServiceSlackGeneration(0, 0, genPending); // only asks what is waiting
+	}
+	for (int call = 0; call < DSI_VBLANK_SLACK_MAX_CALLS && !meshIdle; ++call)
+	{
+		const long left = leftUs();
+		if (left < DSI_VBLANK_SLACK_MIN_US)
+			break;
+		g_dsiMeshStepDeadlineUs = deadlineUs;
+		meshIdle = mc->renderGlobal->dsiUpdateRenderersWithin(mc->renderViewEntity, left);
+		g_dsiMeshStepDeadlineUs = 0;
+		meshRan = true;
+	}
+	if (provider != nullptr && genPending && !genRan)
+	{
+		const long left = leftUs();
+		bool stillPending = false;
+		if (provider->dsiServiceSlackGeneration(left, left, stillPending))
+			genRan = true;
+		genPending = stillPending;
+	}
+	s_passesSinceGeneration = genRan ? 0 : s_passesSinceGeneration + 1;
+	dsiSlackNoteGeneration(genRan, genPending);
+	dsiSlackNoteMesh(meshRan, !meshIdle && mc->renderGlobal->dsiHasRendererUpdatesQueued());
+
 	const uint64_t usedUs = PlatformCompat::getMonotonicMicros() - startUs;
 	g_dsiSlackUsedUs += (long long)usedUs;
 	++g_dsiSlackWorkCalls;

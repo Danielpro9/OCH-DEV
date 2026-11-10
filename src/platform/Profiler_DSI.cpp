@@ -47,7 +47,7 @@ int g_renderFrameCount = 0;
 void reportRenderPhasesIfDue()
 {
 	// Window: 100 frames, see ClientProfilerBackend_DSI.cpp.
-	if (g_renderFrameCount < 100)
+	if (g_renderFrameCount < 300)
 		return;
 
 	// 22 phases at up to ~20 chars each; 256 would cut the tail off.
@@ -146,7 +146,7 @@ void recordTickPhaseSample(const char* name, long long ns)
 void reportTickPhasesIfDue()
 {
 	// Window: 100 ticks, see ClientProfilerBackend_DSI.cpp.
-	if (g_tickCount < 100)
+	if (g_tickCount < 300)
 		return;
 
 	// Below McLog::write()'s 768-byte message buffer, so the line is never

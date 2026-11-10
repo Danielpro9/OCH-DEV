@@ -64,7 +64,8 @@ void heartbeat()
 	dsiHangKick();
 	if (frame % 60 == 1)
 		dsiHangReportIfAny();
-	if (frame % 60 != 0)
+	// Every 30 s: each line is an SD write, and memtrend carries the heap too.
+	if (frame % 1800 != 0)
 		return;
 	// One line a second used to be written here; the hang watchdog
 	// (DsiSampleProfiler.cpp) replaced it and the writes were SD stalls.

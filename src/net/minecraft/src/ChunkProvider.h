@@ -89,6 +89,15 @@ public:
 	// Called by EntityRenderer::renderWorld. See PLATFORM_GENERATION_STEPS_PER_FRAME.
 	void serviceFrameGeneration();
 #if PLATFORM_DSI
+	// The slack scheduler's generation pass (DsiVBlankSlack.cpp): runs
+	// generation steps for as long as the next one is expected to fit in
+	// budgetUs. pending = a task or queued chunk is waiting afterwards.
+	// Returns true when at least one step ran.
+	// softLimitUs: stop starting steps once this much has been used (the
+	// share of the slack generation takes while meshes are waiting too).
+	bool dsiServiceSlackGeneration(long_t budgetUs, long_t softLimitUs, bool &pending);
+#endif
+#if PLATFORM_DSI
 	// Warmup-only twin of serviceFrameGeneration() that skips its real-time
 	// gate. See the gate's own comment in ChunkProvider.cpp for why: that
 	// gate assumes a smoothly-advancing millisecond clock to avoid stacking

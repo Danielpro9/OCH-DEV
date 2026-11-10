@@ -33,6 +33,27 @@ public:
     void bind(int_t chunkX, int_t chunkZ, byte_t *blockIds, byte_t *blockMetadata,
               const std::vector<StructureBoundingBox> *structureBounds = nullptr);
     void reset();
+    // A decoration pass sliced over several ticks keeps its binding, but the
+    // buffer must only answer while a slice runs: left active in between, every
+    // world read of that tick (an arrow checking the block it is stuck in, a
+    // mob's sky check, the player's water test, falling sand) got this chunk's
+    // scratch buffer instead of the world -- air everywhere outside it.
+    void suspend()
+    {
+        if (blocks != nullptr)
+        {
+            suspendedBlocks = blocks;
+            blocks = nullptr;
+        }
+    }
+    void resume()
+    {
+        if (suspendedBlocks != nullptr)
+        {
+            blocks = suspendedBlocks;
+            suspendedBlocks = nullptr;
+        }
+    }
     void setStructureAvoidanceEnabled(bool enabled) { structureAvoidanceEnabled = enabled; }
 
     bool contains(int_t x, int_t z) const;
@@ -91,6 +112,7 @@ private:
     int_t baseX = 0;
     int_t baseZ = 0;
     byte_t *blocks = nullptr;
+    byte_t *suspendedBlocks = nullptr;
     bool isStructureReserved(int_t x, int_t y, int_t z) const;
 
     mutable int_t cachedHighestY = -2;

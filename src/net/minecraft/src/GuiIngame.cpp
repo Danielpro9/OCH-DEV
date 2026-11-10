@@ -1171,8 +1171,13 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	mc->entityRenderer->setupOverlayRendering(sr);
 	resetOverlayGLState();
 
+#ifndef DSI_PLATFORM
+	// DSi: the vignette is a multiplicative blend (ZERO, ONE_MINUS_SRC_COLOR)
+	// the DS 3D engine has no equivalent for -- it came out as a dark layer
+	// over the whole screen as soon as Fancy graphics was switched on.
 	if (Minecraft::isFancyGraphicsEnabled())
 		renderVignette(mc->thePlayer->getEntityBrightness(partialTick), sw, sh);
+#endif
 
 	ItemStack *helmet = mc->thePlayer->inventory->armorItemInSlot(3);
 	if (!mc->gameSettings->thirdPersonView && helmet != nullptr && helmet->itemID == Block::pumpkin->blockID)

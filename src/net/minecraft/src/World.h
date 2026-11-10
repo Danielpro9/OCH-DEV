@@ -173,6 +173,9 @@ public:
 	void beginChunkLocalDecoration(int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t *metadata,
 	                               const std::vector<StructureBoundingBox> *structureBounds = nullptr);
 	void endChunkLocalDecoration();
+	// Between the slices of one decoration pass (see ChunkLocalDecorationTarget::suspend()).
+	void suspendChunkLocalDecoration() { chunkLocalDecoration.suspend(); }
+	void resumeChunkLocalDecoration() { chunkLocalDecoration.resume(); }
 	bool isChunkLocalDecorationActive() const { return chunkLocalDecoration.isActive(); }
 	// The bound target itself, or nullptr when none is -- see
 	// ChunkLocalDecorationTarget::rawWindow().

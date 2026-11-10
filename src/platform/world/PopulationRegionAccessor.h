@@ -16,6 +16,9 @@ public:
     void bind(int_t baseChunkX, int_t baseChunkZ, Chunk *const chunks[CHUNK_COUNT]);
 
     Chunk *getChunk(int_t x, int_t y, int_t z) const;
+    // Inline, so a world read outside a population pass pays one byte test
+    // instead of an out-of-line call (it was 0.6% of all samples, log 3953964e).
+    bool isActive() const { return active; }
     bool tryGetBlockId(int_t x, int_t y, int_t z, int_t &blockId);
 
 private:

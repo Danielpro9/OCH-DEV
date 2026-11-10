@@ -737,7 +737,16 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab 
 	const unsigned char *shade = shaded[face];
 
 	key.texture = texture;
+#if PLATFORM_DSI_LIGHTMAP_ENABLED
 	key.brightness = block->getMixedBrightnessForBlock(&cc, nx, ny, nz);
+#else
+	// Lighting is off (DsiWorldTuning.h): no lightmap table exists, so the
+	// brightness word never reaches a colour. Reading it cost a light lookup
+	// per visible face, and faces that differed only in it (under a tree, in
+	// a cave mouth) looked the same but could not merge.
+	(void)nx; (void)ny; (void)nz;
+	key.brightness = 0x00F000F0;
+#endif
 	key.red = shade[(tint >> 16) & 0xff];
 	key.green = shade[(tint >> 8) & 0xff];
 	key.blue = shade[tint & 0xff];
@@ -1102,6 +1111,69 @@ bool computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t face, i
 		case 4: --nx; uz = 1; vy = 1; break;
 		default: ++nx; uz = 1; vy = 1; break;
 	}
+#if !PLATFORM_DSI_LIGHTMAP_ENABLED
+	// Lighting off: the corner light cannot be seen (see makeFaceKey()), only
+	// the shade of the solid cells around each corner. The eight cells around
+	// the one in front of the face are always inside the slab (the section
+	// plus its one-cell border, corners included), so they are eight table
+	// reads off one index; their opacity bits pick the four corner shades
+	// from a 256-entry table (2 bits a corner: 256, 205, 154, 102).
+	{
+		static std::uint8_t shadeCode[256];
+		static bool shadeCodeReady = false;
+		if (!shadeCodeReady)
+		{
+			for (int_t m = 0; m < 256; ++m)
+			{
+				// bit = (dv + 1) * 3 + (du + 1), skipping the centre (4).
+				auto solidAt = [m](int_t du, int_t dv) -> bool
+				{
+					int_t bit = (dv + 1) * 3 + (du + 1);
+					if (bit > 4)
+						--bit;
+					return ((m >> bit) & 1) != 0;
+				};
+				int_t code = 0;
+				for (int_t cv = 0; cv < 2; ++cv)
+				{
+					for (int_t cu = 0; cu < 2; ++cu)
+					{
+						const int_t du = cu ? 1 : -1, dv = cv ? 1 : -1;
+						const bool s1 = solidAt(du, 0), s2 = solidAt(0, dv), c = solidAt(du, dv);
+						const int_t level = (s1 && s2) ? 3 : (s1 ? 1 : 0) + (s2 ? 1 : 0) + (c ? 1 : 0);
+						code |= level << ((cv * 2 + cu) * 2);
+					}
+				}
+				shadeCode[m] = static_cast<std::uint8_t>(code);
+			}
+			shadeCodeReady = true;
+		}
+		const int_t stepU = ux + uz * kSlabSide + uy * kSlabSide * kSlabSide;
+		const int_t stepV = vx + vz * kSlabSide + vy * kSlabSide * kSlabSide;
+		const std::uint8_t *centre = slab.ids +
+			((ny - slab.oy + 1) * kSlabSide + (nz - slab.oz + 1)) * kSlabSide + (nx - slab.ox + 1);
+		const bool *opaque = slab.opaque;
+		const unsigned around =
+			(opaque[centre[-stepV - stepU]] ? 1u : 0u) | (opaque[centre[-stepV]] ? 2u : 0u) |
+			(opaque[centre[-stepV + stepU]] ? 4u : 0u) | (opaque[centre[-stepU]] ? 8u : 0u) |
+			(opaque[centre[stepU]] ? 16u : 0u) | (opaque[centre[stepV - stepU]] ? 32u : 0u) |
+			(opaque[centre[stepV]] ? 64u : 0u) | (opaque[centre[stepV + stepU]] ? 128u : 0u);
+		(void)cc;
+		out.light[0] = out.light[1] = out.light[2] = out.light[3] = 0x00F000F0;
+		if (around == 0u)
+		{
+			out.shade[0] = out.shade[1] = out.shade[2] = out.shade[3] = 256;
+			return true;
+		}
+		static const unsigned short kShadeLevel[4] = {256, 205, 154, 102};
+		const unsigned code = shadeCode[around];
+		out.shade[0] = kShadeLevel[code & 3u];
+		out.shade[1] = kShadeLevel[(code >> 2) & 3u];
+		out.shade[2] = kShadeLevel[(code >> 4) & 3u];
+		out.shade[3] = kShadeLevel[(code >> 6) & 3u];
+		return code == 0x00u || code == 0x55u || code == 0xAAu || code == 0xFFu;
+	}
+#endif
 	bool solid[3][3];
 	std::uint8_t light[3][3];
 	for (int_t dv = -1; dv <= 1; ++dv)
@@ -1141,11 +1213,12 @@ bool computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t face, i
 // A face of one cell whose corners differ: four vertices, each with its own
 // light and colour (the key's red/green/blue are the unshaded base). Same
 // vertex order and texture mapping as emitQuad()'s manual path for 1 x 1.
-void emitSmoothQuad(int_t face, const FaceKey &key, const SmoothCorners &sc, int_t x, int_t y, int_t z)
+// overlap: the seam overlap of a top/bottom face, in sixteenths per edge
+// ([0] -X, [1] +X, [2] -Z, [3] +Z), or nullptr.
+void emitSmoothQuad(int_t face, const FaceKey &key, const SmoothCorners &sc, int_t x, int_t y, int_t z,
+	                const int_t *overlap = nullptr)
 {
 	Tessellator &t = Tessellator::instance;
-	tess_coord_t u0, u1, v0, v1;
-	tileAtlasUv(key.texture, u0, u1, v0, v1);
 	struct Vtx { signed char dx, dy, dz, usel, vsel, corner; };
 	static const Vtx kVerts[6][4] = {
 		{ {0, 0, 1, 0, 1, 2}, {0, 0, 0, 0, 0, 0}, {1, 0, 0, 1, 0, 1}, {1, 0, 1, 1, 1, 3} }, // Y-
@@ -1155,6 +1228,36 @@ void emitSmoothQuad(int_t face, const FaceKey &key, const SmoothCorners &sc, int
 		{ {0, 1, 1, 1, 0, 3}, {0, 1, 0, 0, 0, 2}, {0, 0, 0, 0, 1, 0}, {0, 0, 1, 1, 1, 1} }, // X-
 		{ {1, 0, 1, 0, 1, 1}, {1, 0, 0, 1, 1, 0}, {1, 1, 0, 1, 0, 2}, {1, 1, 1, 0, 0, 3} }, // X+
 	};
+	// Integer path first: the same words the per-vertex calls below write
+	// (kVerts' corner order is the one addAxisAlignedFaceSixteenthsDsi() writes
+	// its four corners in), without their float conversions -- ~60 soft-float
+	// operations a face. Needs one light for the face, which is always the
+	// case with lighting off.
+	if (sc.light[1] == sc.light[0] && sc.light[2] == sc.light[0] && sc.light[3] == sc.light[0])
+	{
+		TileUvT16 tileUv;
+		if (tileUvT16(ConnectedTextures::peekTerrainTextureId(), key.texture, tileUv))
+		{
+			std::int32_t colors[4];
+			for (int_t i = 0; i < 4; ++i)
+			{
+				const int_t shade = sc.shade[kVerts[face][i].corner];
+				colors[i] = Tessellator::packOpaqueColorWord((int_t)((key.red * shade) >> 8),
+					(int_t)((key.green * shade) >> 8), (int_t)((key.blue * shade) >> 8));
+			}
+			t.setBrightness(sc.light[0]);
+			t.setColorOpaque((int_t)key.red, (int_t)key.green, (int_t)key.blue);
+			const int_t o0 = overlap != nullptr && face <= 1 ? overlap[0] : 0;
+			const int_t o1 = overlap != nullptr && face <= 1 ? overlap[1] : 0;
+			const int_t o2 = overlap != nullptr && face <= 1 ? overlap[2] : 0;
+			const int_t o3 = overlap != nullptr && face <= 1 ? overlap[3] : 0;
+			if (t.addAxisAlignedFaceSixteenthsDsi(face, x * 16 - o0, y * 16, z * 16 - o2,
+					16 + o0 + o1, 16 + o2 + o3, tileUv.u0, tileUv.u1, tileUv.v0, tileUv.v1, 0, colors))
+				return;
+		}
+	}
+	tess_coord_t u0, u1, v0, v1;
+	tileAtlasUv(key.texture, u0, u1, v0, v1);
 	for (int_t i = 0; i < 4; ++i)
 	{
 		const Vtx &vt = kVerts[face][i];
@@ -1295,6 +1398,9 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	const bool startsBuild = face == 0 && y0 == sectionY;
 	const SectionSlab &slab = acquireSlab(cc, sectionX, sectionY, sectionZ, startsBuild);
 	g_dsiGreedySmooth = Minecraft::isAmbientOcclusionEnabled();
+#ifdef DSI_BENCH_FORCE_SMOOTH
+	g_dsiGreedySmooth = true; // emulator bench only
+#endif
 	if (g_dsiGreedySmooth && startsBuild)
 		g_smoothLight.valid = false; // a restarted build re-reads the light
 	const int_t configuredMerge = g_dsiGreedyMaxMergeOverride > 0 ? g_dsiGreedyMaxMergeOverride : DSI_GREEDY_MAX_MERGE;
@@ -1366,6 +1472,29 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					validRows[v] |= 1u << u;
 			}
 		}
+		// Every visible face of the slice, before the smooth pass below takes
+		// its own out of validRows: the seam overlap looks at these, so a
+		// merged run still overlaps towards a neighbour written on its own
+		// and the other way round (the gaps were back wherever the two met).
+		std::uint32_t faceRows[16];
+		for (int_t v = 0; v < 16; ++v)
+			faceRows[v] = v < vCount ? validRows[v] : 0u;
+		// Is cell (uu, vv) a visible top face of the given seam group?
+		auto seamNeighbourAt = [&](int_t seamGroup, int_t uu, int_t vv) -> bool
+		{
+			if (uu >= 0 && uu < uCount && vv >= 0 && vv < vCount)
+			{
+				return (faceRows[vv] >> uu & 1u) != 0u &&
+					seamGroupOfTile(mask[vv * 16 + uu].texture, face) == seamGroup;
+			}
+			int_t nx, ny, nz;
+			faceCellCoordinates(face, slice, uu, vv, x0, y0, z0, nx, ny, nz);
+			if (!cc.hasResidentChunkAtBlock(nx, nz))
+				return false;
+			const int_t id = cc.getBlockId(nx, ny, nz);
+			return seamGroupOfBlock(id, face) == seamGroup &&
+				!isOpaque(cc, nx, face == 1 ? ny + 1 : ny - 1, nz);
+		};
 		if (g_dsiGreedySmooth)
 		{
 			// Smooth Lighting on: every face gets its corners. A flat one takes
@@ -1384,6 +1513,8 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					if (computeSmoothCorners(cc, slab, face, x, y, z, sc))
 					{
 						key.brightness = sc.light[0];
+						if (sc.shade[0] == 256)
+							continue; // open face: nothing to shade
 						key.red = static_cast<unsigned char>((key.red * sc.shade[0]) >> 8);
 						key.green = static_cast<unsigned char>((key.green * sc.shade[0]) >> 8);
 						key.blue = static_cast<unsigned char>((key.blue * sc.shade[0]) >> 8);
@@ -1391,7 +1522,16 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					else
 					{
 						validRows[v] &= ~(1u << u);
-						emitSmoothQuad(face, key, sc, x, y, z);
+						int_t overlap[4] = {0, 0, 0, 0};
+						const int_t seamGroup = face <= 1 ? seamGroupOfTile(key.texture, face) : 0;
+						if (seamGroup != 0)
+						{
+							overlap[0] = seamNeighbourAt(seamGroup, u - 1, v) ? 1 : 0;
+							overlap[1] = seamNeighbourAt(seamGroup, u + 1, v) ? 1 : 0;
+							overlap[2] = seamNeighbourAt(seamGroup, u, v - 1) ? 1 : 0;
+							overlap[3] = seamNeighbourAt(seamGroup, u, v + 1) ? 1 : 0;
+						}
+						emitSmoothQuad(face, key, sc, x, y, z, seamGroup != 0 ? overlap : nullptr);
 						emittedAny = true;
 					}
 				}
@@ -1464,18 +1604,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				{
 					auto grassTopAt = [&](int_t uu, int_t vv) -> bool
 					{
-						if (uu >= 0 && uu < uCount && vv >= 0 && vv < vCount)
-						{
-							return (validRows[vv] >> uu & 1u) != 0u &&
-								seamGroupOfTile(mask[vv * 16 + uu].texture, face) == seamGroup;
-						}
-						int_t nx, ny, nz;
-						faceCellCoordinates(face, slice, uu, vv, x0, y0, z0, nx, ny, nz);
-						if (!cc.hasResidentChunkAtBlock(nx, nz))
-							return false;
-						const int_t id = cc.getBlockId(nx, ny, nz);
-						return seamGroupOfBlock(id, face) == seamGroup &&
-							!isOpaque(cc, nx, face == 1 ? ny + 1 : ny - 1, nz);
+						return seamNeighbourAt(seamGroup, uu, vv);
 					};
 					for (int_t dv = 0; dv < height && edgeOverlap[0] == 0.0f; ++dv)
 						if (grassTopAt(u - 1, v + dv)) edgeOverlap[0] = kDsiGreedySeamOverlap;

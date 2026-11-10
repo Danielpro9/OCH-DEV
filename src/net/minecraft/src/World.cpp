@@ -951,7 +951,7 @@ int World::getBlockId(int x, int y, int z)
 
 #if PLATFORM_POPULATION_BLOCK_WRITER
     int_t populationBlockId = 0;
-    if (populationRegionAccessor.tryGetBlockId(x, y, z, populationBlockId))
+    if (populationRegionAccessor.isActive() && populationRegionAccessor.tryGetBlockId(x, y, z, populationBlockId))
     {
         platformProfilePopulationAccess(PlatformPopulationAccessKind::BlockRead, true);
         return populationBlockId;
@@ -977,7 +977,7 @@ int_t World::getBlockIdFast(ChunkLookupCache &cache, int_t x, int_t y, int_t z)
         return chunkLocalDecoration.getBlockId(x, y, z);
 #if PLATFORM_POPULATION_BLOCK_WRITER
     int_t populationBlockId = 0;
-    if (populationRegionAccessor.tryGetBlockId(x, y, z, populationBlockId))
+    if (populationRegionAccessor.isActive() && populationRegionAccessor.tryGetBlockId(x, y, z, populationBlockId))
     {
         platformProfilePopulationAccess(PlatformPopulationAccessKind::BlockRead, true);
         return populationBlockId;

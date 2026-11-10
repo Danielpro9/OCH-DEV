@@ -41,8 +41,8 @@ constexpr unsigned kBucketShift = 7;  // 128-byte buckets: most functions land i
 constexpr unsigned kPcBuckets = 4096; // power of two
 constexpr unsigned kCallerBuckets = 1024;
 constexpr unsigned kProbe = 8;
-constexpr int kPcLines = 100;
-constexpr int kCallerLines = 40;
+constexpr int kPcLines = 48; // every line is an SD write: 140 of them were a 0.2-0.5 s stall per report (log 3953964e)
+constexpr int kCallerLines = 16;
 
 struct Table
 {

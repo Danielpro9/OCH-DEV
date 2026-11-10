@@ -103,7 +103,11 @@ public:
 	// soft-float work. False, nothing written, wherever that path would not
 	// take the face either, or the corners are outside the range that holds.
 	bool addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
-		std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1, std::uint32_t tileTag = 0);
+		std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1, std::uint32_t tileTag = 0,
+		const std::int32_t *cornerColors = nullptr);
+	// The colour word setColorOpaque() stores, for cornerColors above: one per
+	// written vertex, in the order the face's four corners are written.
+	static std::int32_t packOpaqueColorWord(int_t red, int_t green, int_t blue);
 	// addAxisAlignedFaceTiledDsi() on integer corners in sixteenths of a block
 	// (the greedy mesher's merged faces, seam overlap included): the same
 	// words, from the same tile texture, without the float/double work --

@@ -2225,7 +2225,7 @@ void Minecraft::runTick()
             // number to correlate the heap trend against instead of guessing
             // which one (or something else entirely) is the actual growth.
             static unsigned int s_memTrendTick = 0;
-            if (++s_memTrendTick % 60 == 0)
+            if (++s_memTrendTick % 180 == 0)
             {
                 // Trend line: heap / VRAM / world population, one line every ~3 s.
                 // The SIN_TABLE check stays because it is functional, not only

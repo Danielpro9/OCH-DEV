@@ -197,6 +197,24 @@ void EntityArrow::setVelocity(double x, double y, double z)
 
 void EntityArrow::onUpdate()
 {
+#if PLATFORM_DSI
+	// An arrow resting in a block: all a tick has to do is see that the block
+	// is still there. The full update below also ran the water/lava/fire probes
+	// of Entity::onUpdate() and rebuilt the block's collision box for a test
+	// whose answer (inGround) is already known. One tick in four still takes
+	// the full path, so fire, water and the void are noticed.
+	if (inGround && arrowShake <= 0 && (ticksInGround & 3) != 0)
+	{
+		if (worldObj->getBlockId(xTile, yTile, zTile) == inTile &&
+		    worldObj->getBlockMetadata(xTile, yTile, zTile) == inData)
+		{
+			++ticksInGround;
+			if (ticksInGround == 1200)
+				setEntityDead();
+			return;
+		}
+	}
+#endif
 	Entity::onUpdate();
 	EntityLiving *shooter = getShootingEntity();
 

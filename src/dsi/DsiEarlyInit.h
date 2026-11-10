@@ -312,8 +312,38 @@ void dsiSetTerrainViewerPosition(double x, double y, double z);
 // game loop's own Display::update() (Minecraft.cpp) so loading screens never
 // trigger it; dsiRunVBlankSlackWork() is called by Display_dsi.cpp's
 // swapBuffers() right after glFlush() and does nothing unless armed.
+// "Fill Seams" (debug options): hardware anti-aliasing, which also makes the
+// rasteriser draw every polygon edge. See dsiCommitRenderEngineState().
+bool dsiGetEdgeFill();
+void dsiSetEdgeFill(bool enabled);
 void dsiArmVBlankSlackWork(bool armed);
 void dsiRunVBlankSlackWork();
+// The slack scheduler's contract with the two older entry points (the frame's
+// own mesh budget and the tick/frame generation drains). While the scheduler
+// is being called every frame it does that work itself, after the frame is
+// queued and only until the vblank; the older entry points then stand down,
+// and step back in for whatever has been left waiting too long (a step that
+// never fits the slack, frames with no slack at all).
+//  - dsiSlackSchedulerServing(): called within the last ~100 ms.
+//  - dsiSlackNoteGeneration()/dsiSlackNoteMesh(ran, pending): the scheduler
+//    reports each pass; "pending and did not run" starts a waiting clock.
+//  - dsiSlackGenerationStarved()/dsiSlackMeshStarved(): that clock passed
+//    DSI_SLACK_STARVE_US.
+bool dsiSlackSchedulerServing();
+void dsiSlackNoteGeneration(bool ran, bool pending);
+void dsiSlackNoteMesh(bool ran, bool pending);
+bool dsiSlackGenerationStarved();
+bool dsiSlackMeshStarved();
+// The moment the current slack pass must be over (monotonic microseconds, 0 =
+// no deadline): every mesh-build step also stops there, so a step started
+// near the end of the slack cannot run into the vblank.
+extern std::uint64_t g_dsiMeshStepDeadlineUs;
+inline bool dsiMeshStepExpired(std::uint64_t stepStartUs, std::uint64_t nowUs, std::uint64_t stepLimitUs)
+{
+	if (nowUs > stepStartUs && nowUs - stepStartUs >= stepLimitUs)
+		return true;
+	return g_dsiMeshStepDeadlineUs != 0 && nowUs >= g_dsiMeshStepDeadlineUs;
+}
 // 30 FPS pacing on the same armed swaps (DSI_FRAME_PACING_30FPS): called
 // before glFlush(), holds a frame that is ready early until the vblank after
 // the previous frame's has passed. dsiNoteVBlank() timestamps every return

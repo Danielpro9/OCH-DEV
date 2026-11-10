@@ -60,7 +60,7 @@ void frameEnd(long long frameNs, long long tickNs, long long renderNs,
 	// session, 11% of the play time), and the perf lines were most of the log's
 	// bytes -- the profiler was stalling what it measured.
 #if DSI_PERF_LOG
-	if (g_dsi.frames < 100)
+	if (g_dsi.frames < 300)
 		return;
 #else
 	// Only this line stays in a normal build: once every ~10 s.

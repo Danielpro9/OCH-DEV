@@ -60,6 +60,9 @@
 static_assert(PLATFORM_TESSELLATOR_CONVERT_QUADS == 0,
 	"DSi must keep terrain as native quads -- converting to triangles halves the geometry the DS can draw per frame");
 
+// See dsi/DsiEarlyInit.h (dsiMeshStepExpired()); set by the slack scheduler.
+std::uint64_t g_dsiMeshStepDeadlineUs = 0;
+
 namespace
 {
 
@@ -111,7 +114,7 @@ void dsiRecordDmaWait(long long elapsedUs)
 // Called once per frame from renderSubmitFrame() below.
 void dsiReportDmaWaitIfDue()
 {
-	if (++g_dsiDmaWaitFrames < 100) // window: see ClientProfilerBackend_DSI.cpp
+	if (++g_dsiDmaWaitFrames < 300) // window: see ClientProfilerBackend_DSI.cpp
 		return;
 	MC_LOG_INFO("dsi.perf", "dmawait avgUsPerFrame=%ld maxSingleCallUs=%ld n=%d mobs=%ldus/frame in %d bursts/frame\n",
 		(long)(g_dsiDmaWaitSumUs / g_dsiDmaWaitFrames), (long)g_dsiDmaWaitMaxUs, g_dsiDmaWaitFrames,
@@ -187,7 +190,7 @@ std::size_t dsiTileVramBytes();
 // dsiReportDmaWaitIfDue() above.
 void dsiReportCapturedMeshReplayIfDue()
 {
-	if (++g_dsiMeshReplayFrames < 100)
+	if (++g_dsiMeshReplayFrames < 300)
 		return;
 	MC_LOG_INFO("dsi.perf", "meshreplay fast=%lld/%lldv slow=%lld/%lldv n=%d\n",
 		g_dsiFastMeshReplays, g_dsiFastMeshVertices,
@@ -2740,6 +2743,15 @@ std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, con
 // three divisions per vertex.
 std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
 {
+#if !PLATFORM_DSI_LIGHTMAP_ENABLED
+	// Lighting off: the colour is the vertex's own colour word (bytes r, g, b,
+	// a in memory order), five bits a channel -- nothing to look up or keep.
+	if (!mesh.hasColor)
+		return static_cast<std::uint32_t>(RGB15(31, 31, 31));
+	std::uint8_t rgba[4];
+	std::memcpy(rgba, vertex + mesh.colorOffset, sizeof(rgba));
+	return static_cast<std::uint32_t>(RGB15(rgba[0] >> 3, rgba[1] >> 3, rgba[2] >> 3));
+#else
 	static struct
 	{
 		bool valid = false;
@@ -2750,8 +2762,13 @@ std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::
 	} memo;
 	std::int32_t brightness = 0;
 	std::int32_t color = 0;
+#if PLATFORM_DSI_LIGHTMAP_ENABLED
 	if (mesh.hasBrightness)
 		dsiLoadVertexWords(&brightness, vertex + mesh.brightnessOffset, 1);
+#endif
+	// Lighting off (no lightmap table is ever set): the brightness word cannot
+	// change the colour, so it is not part of the memo key either -- vertices
+	// that differ only in light share the answer.
 	if (mesh.hasColor)
 		dsiLoadVertexWords(&color, vertex + mesh.colorOffset, 1);
 	if (memo.valid && memo.hasBrightness == mesh.hasBrightness && memo.hasColor == mesh.hasColor &&
@@ -2765,6 +2782,7 @@ std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::
 	memo.color = color;
 	memo.generation = g_lightmapGeneration;
 	return memo.result;
+#endif
 }
 
 std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
@@ -2772,6 +2790,9 @@ std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, con
 	std::uint8_t r = 255, g = 255, b = 255;
 	bool haveLightmapColor = false;
 	std::uint8_t lightmapR = 255, lightmapG = 255, lightmapB = 255;
+#if PLATFORM_DSI_LIGHTMAP_ENABLED
+	// (Lighting off: lightmapColorAt() has no table and answers false; the two
+	// soft-float conversions before it were paid on every memo miss for nothing.)
 	if (mesh.hasBrightness)
 	{
 		std::int32_t packedBrightness = 0;
@@ -2780,6 +2801,7 @@ std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, con
 		const float lightV = static_cast<float>((packedBrightness >> 16) & 0xffff) / 256.0f;
 		haveLightmapColor = lightmapColorAt(lightU, lightV, lightmapR, lightmapG, lightmapB);
 	}
+#endif
 	if (mesh.hasColor)
 	{
 		std::uint8_t rgba[4];
@@ -2927,9 +2949,13 @@ bool dsiEmitFlatQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, s
 	// every corner (their compiled colours are then equal too).
 	const std::size_t brightnessWord = static_cast<std::size_t>(mesh.brightnessOffset) >> 2;
 	const std::size_t colorWord = static_cast<std::size_t>(mesh.colorOffset) >> 2;
+	(void)brightnessWord;
 	for (int k = 1; k < 4; ++k)
 	{
-		if ((mesh.hasBrightness && corner[k][brightnessWord] != corner[0][brightnessWord]) ||
+		if (
+#if PLATFORM_DSI_LIGHTMAP_ENABLED
+			(mesh.hasBrightness && corner[k][brightnessWord] != corner[0][brightnessWord]) ||
+#endif
 			(mesh.hasColor && corner[k][colorWord] != corner[0][colorWord]))
 			return false;
 	}
@@ -3152,7 +3178,7 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 		if (PLATFORM_CHUNK_BUILD_STEP_US <= 0 || (quadIndex & 3) != 3)
 			return false;
 		const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-		return nowUs > stepStartUs && nowUs - stepStartUs >= (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US;
+		return dsiMeshStepExpired(stepStartUs, nowUs, (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US);
 	};
 
 	if (cursor < vertexCount)
@@ -3382,7 +3408,7 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 			if (PLATFORM_CHUNK_BUILD_STEP_US > 0 && ((++checked) & 15) == 0)
 			{
 				const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-				if (nowUs > repackStepStartUs && nowUs - repackStepStartUs >= (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
+				if (dsiMeshStepExpired(repackStepStartUs, nowUs, (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
 				{
 					stoppedAt = i + 1;
 					break;
@@ -3557,7 +3583,7 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 		if (PLATFORM_CHUNK_BUILD_STEP_US > 0 && ((++checked) & 15) == 0)
 		{
 			const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
-			if (nowUs > repackStepStartUs && nowUs - repackStepStartUs >= (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US)
+			if (dsiMeshStepExpired(repackStepStartUs, nowUs, (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
 			{
 				stoppedAt = i + 1;
 				break;
@@ -4624,9 +4650,22 @@ void renderResetResources()
 // dsiApplyFogTableIfDirty() through glFogShift()) and everything else are left
 // as they are. Writing the same value every swap is harmless; it only makes
 // any other writer (glInit(), glResetTextures()) self-correcting.
+// Anti-aliasing as a seam filler ("Fill Seams" in the debug options, off by
+// default). With it on the rasteriser draws every polygon edge instead of
+// leaving the right/bottom ones to the neighbour, which is what leaves one-
+// pixel gaps where a merged face meets smaller ones (their shared edge is
+// cut at different pixels). No CPU cost: one bit of DISP3DCNT.
+static bool g_dsiEdgeFill = false;
+bool dsiGetEdgeFill() { return g_dsiEdgeFill; }
+void dsiSetEdgeFill(bool enabled) { g_dsiEdgeFill = enabled; }
+
 void dsiCommitRenderEngineState()
 {
 	GFX_CONTROL |= GL_TEXTURE_2D | GL_ALPHA_TEST | GL_BLEND | GL_FOG;
+	if (g_dsiEdgeFill)
+		GFX_CONTROL |= GL_ANTIALIAS;
+	else
+		GFX_CONTROL &= ~GL_ANTIALIAS;
 	GFX_ALPHA_TEST = kDsiAlphaTestRef;
 }
 

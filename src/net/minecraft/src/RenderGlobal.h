@@ -92,6 +92,8 @@ public:
 	// time the CPU would otherwise idle in swiWaitForVBlank(). Returns
 	// updateRenderers()'s own result (true once nothing is queued).
 	bool dsiUpdateRenderersWithin(EntityLiving *entityliving, long long budgetUs);
+	// Anything waiting for a mesh build (the slack scheduler's "is there work").
+	bool dsiHasRendererUpdatesQueued() const;
 #endif
 	void drawBlockBreaking(EntityPlayer *entityplayer, MovingObjectPosition *movingobjectposition, int_t i, ItemStack *itemstack, float f);
 	void drawSelectionBox(EntityPlayer *entityplayer, MovingObjectPosition *movingobjectposition, int_t i, ItemStack *itemstack, float f);

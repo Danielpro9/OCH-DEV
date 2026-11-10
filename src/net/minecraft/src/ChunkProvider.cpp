@@ -922,7 +922,108 @@ static constexpr unsigned long long kGenerationMinGapUs = 6000;
 
 static bool dsiGenerationGateOpen()
 {
+	// The slack scheduler (dsiServiceSlackGeneration()) runs generation after
+	// the frame is queued, in time the console would spend waiting for the
+	// vblank. While it is doing so the tick and the render path leave
+	// generation to it -- a 2 ms drain inside a tick is what pushed tick
+	// frames past one display period (log 3953964e: 7.4 ms of fixed render +
+	// 8.6 ms of tick) -- and only step in for work it has left waiting.
+	if (dsiSlackSchedulerServing() && !dsiSlackGenerationStarved())
+		return false;
 	return PlatformCompat::getMonotonicMicros() >= s_generationNextAllowedUs;
+}
+
+// What one step of each generation stage has cost lately (a slowly decaying
+// maximum), so the slack pass can tell whether the next step fits what is
+// left before the vblank. Keyed on the stage-name pointer; the first step of
+// a new task is kept apart (no stage to ask yet).
+namespace
+{
+struct DsiStageCost { const char *name; unsigned us; };
+DsiStageCost g_dsiStageCost[12];
+unsigned g_dsiNewTaskCostUs = 7000;
+
+unsigned dsiStageCostUs(const char *name)
+{
+	for (const DsiStageCost &entry : g_dsiStageCost)
+	{
+		if (entry.name == name)
+			return entry.us;
+		if (entry.name == nullptr)
+			break;
+	}
+	return 3000;
+}
+
+void dsiNoteStageCost(const char *name, unsigned us)
+{
+	for (DsiStageCost &entry : g_dsiStageCost)
+	{
+		if (entry.name == nullptr)
+		{
+			entry.name = name;
+			entry.us = us;
+			return;
+		}
+		if (entry.name == name)
+		{
+			const unsigned decayed = entry.us - (entry.us >> 4);
+			entry.us = us > decayed ? us : decayed;
+			return;
+		}
+	}
+}
+}
+
+bool ChunkProvider::dsiServiceSlackGeneration(long_t budgetUs, long_t softLimitUs, bool &pending)
+{
+	pending = false;
+	IncrementalGenerator *generator = dynamic_cast<IncrementalGenerator *>(chunkProvider);
+	if (generator == nullptr)
+		return false;
+	bool ran = false;
+	const unsigned long long startUs = PlatformCompat::getMonotonicMicros();
+	for (;;)
+	{
+		const bool hasTask = generator->hasGenerationTask();
+		if (!hasTask && generationQueue.empty())
+			break;
+		const unsigned long long nowUs = PlatformCompat::getMonotonicMicros();
+		const long_t leftUs = budgetUs - static_cast<long_t>(nowUs - startUs);
+		if (ran && static_cast<long_t>(nowUs - startUs) >= softLimitUs)
+		{
+			pending = true;
+			break;
+		}
+		const char *stage = hasTask ? generator->generationTaskStageName() : nullptr;
+		const unsigned expectUs = hasTask ? dsiStageCostUs(stage) : g_dsiNewTaskCostUs;
+		if (leftUs < static_cast<long_t>(expectUs) + static_cast<long_t>(expectUs >> 3))
+		{
+			pending = true;
+			break;
+		}
+		bool publishedChunk = false;
+		const bool worked = drainPendingGeneration(1, 1000000000LL, publishedChunk);
+		// (Clamped: a step that happened to write a log line took an SD stall
+		// with it, which says nothing about the stage.)
+		unsigned usedUs = static_cast<unsigned>(PlatformCompat::getMonotonicMicros() - nowUs);
+		if (usedUs > 12000u)
+			usedUs = 12000u;
+		if (hasTask)
+			dsiNoteStageCost(stage, usedUs);
+		else
+		{
+			const unsigned decayed = g_dsiNewTaskCostUs - (g_dsiNewTaskCostUs >> 4);
+			g_dsiNewTaskCostUs = usedUs > decayed ? usedUs : decayed;
+		}
+		if (!worked)
+		{
+			pending = generator->hasGenerationTask() || !generationQueue.empty();
+			break;
+		}
+		ran = true;
+	}
+	return ran;
 }
 
 static void dsiGenerationGateClose(unsigned long long startUs)
@@ -1117,7 +1218,7 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 					if (static_cast<unsigned long long>(dsiStepUs) > slot->maxUs)
 						slot->maxUs = static_cast<unsigned long long>(dsiStepUs);
 				}
-				if (++totalSteps >= 192)
+				if (++totalSteps >= 768)
 				{
 					// static: keeps ~700 bytes off the 16KB DTCM stack on this path.
 					static char text[704];
@@ -1137,7 +1238,7 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 						if (len < static_cast<int>(sizeof(text)) - 100)
 							len += static_cast<int>(dsiTakeChunkBuildBreakdown(text + len, sizeof(text) - static_cast<std::size_t>(len)));
 					}
-					MC_LOG_INFO("dsi.perf", "generation stages (192 steps):%s\n", text);
+					MC_LOG_INFO("dsi.perf", "generation stages (768 steps):%s\n", text);
 					totalSteps = 0;
 				}
 			}

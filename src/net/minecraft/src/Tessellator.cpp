@@ -617,8 +617,19 @@ bool Tessellator::tryAddAxisAlignedFaceFastPreconverted(int_t side,
 	return true;
 }
 
+std::int32_t Tessellator::packOpaqueColorWord(int_t red, int_t green, int_t blue)
+{
+	const uint_t r = static_cast<uint_t>(red < 0 ? 0 : red > 255 ? 255 : red);
+	const uint_t g = static_cast<uint_t>(green < 0 ? 0 : green > 255 ? 255 : green);
+	const uint_t b = static_cast<uint_t>(blue < 0 ? 0 : blue > 255 ? 255 : blue);
+	if (isLittleEndian())
+		return JavaArithmetic::intFromBits(0xff000000u | (b << 16) | (g << 8) | r);
+	return JavaArithmetic::intFromBits((r << 24) | (g << 16) | (b << 8) | 0xffu);
+}
+
 bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
-	std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1, std::uint32_t tileTag)
+	std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1, std::uint32_t tileTag,
+	const std::int32_t *cornerColors)
 {
 	// tryAddAxisAlignedFaceFastPreconverted()'s eligibility, plus the positive
 	// extent addAxisAlignedFaceWithUVFast() asks for.
@@ -703,7 +714,8 @@ bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, 
 	std::int32_t *dst = appendFastQuadWords();
 	for (int i = 0; i < 4; ++i)
 	{
-		writeFastTerrainVertex(dst, c[i].x, c[i].y, c[i].z, c[i].u, c[i].v, color, brightness);
+		writeFastTerrainVertex(dst, c[i].x, c[i].y, c[i].z, c[i].u, c[i].v,
+			cornerColors != nullptr ? cornerColors[i] : color, brightness);
 		dst[6] = (int_t)tileTag; // 0 = no tile (the buffer is not zero-filled when it grows)
 		dst += 8;
 	}

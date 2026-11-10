@@ -12,6 +12,7 @@ void ChunkLocalDecorationTarget::bind(int_t chunkX, int_t chunkZ, byte_t *blockI
     baseX = chunkX << 4;
     baseZ = chunkZ << 4;
     blocks = blockIds;
+    suspendedBlocks = nullptr;
     metadata = blockMetadata;
     structureBounds = reservedStructureBounds;
     structureAvoidanceEnabled = false;
@@ -21,6 +22,7 @@ void ChunkLocalDecorationTarget::bind(int_t chunkX, int_t chunkZ, byte_t *blockI
 void ChunkLocalDecorationTarget::reset()
 {
     blocks = nullptr;
+    suspendedBlocks = nullptr;
     metadata = nullptr;
     structureBounds = nullptr;
     structureAvoidanceEnabled = false;

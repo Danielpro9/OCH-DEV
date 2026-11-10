@@ -2155,6 +2155,11 @@ void RenderGlobal::buildCloudMesh()
 	dsiAdvanceMeshRepack(cloudMeshRepack, cloudMesh, true);
 }
 
+bool RenderGlobal::dsiHasRendererUpdatesQueued() const
+{
+	return !worldRenderersToUpdate.empty();
+}
+
 bool RenderGlobal::dsiUpdateRenderersWithin(EntityLiving *entityliving, long long budgetUs)
 {
 	dsiMeshBudgetOverrideUs = budgetUs > 0 ? budgetUs : 1;
@@ -2612,6 +2617,18 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 #endif
 	if (worldRenderersToUpdate.empty())
 		return true;
+
+#ifdef DSI_PLATFORM
+	// The frame's own call: the slack scheduler builds meshes after the frame
+	// is queued (dsiUpdateRenderersWithin(), DsiVBlankSlack.cpp), the urgent
+	// lane included -- up to 8 ms of it inside the frame was what breaking
+	// blocks in a row cost (20 FPS, log 3953964e), and 3 ms of ordinary builds
+	// what pushed a frame with a tick in it past one display period. Nothing
+	// is built here, and no candidate list is sorted, unless the scheduler
+	// has left work waiting (dsiSlackMeshStarved()).
+	if (dsiMeshBudgetOverrideUs == 0 && dsiSlackSchedulerServing() && !dsiSlackMeshStarved())
+		return false;
+#endif
 
 	int_t requestedUpdateLimit = std::max(1, Config::getUpdatesPerFrame());
 	if (Config::isDynamicUpdates() && !isRendererUpdateMoving(entityliving)) requestedUpdateLimit = requestedUpdateLimit * 3;

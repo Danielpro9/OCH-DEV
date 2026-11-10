@@ -1576,7 +1576,22 @@
 // The 60-frame "vblankslack" dsi.perf line reports overruns; if they show up,
 // widen GUARD_US before anything else. 0 disables it entirely.
 #define DSI_VBLANK_SLACK_MESH_BUILD               1
-#define DSI_VBLANK_SLACK_MIN_US                   8000
+// 8000 -> 1000 and the guard below 7000 -> 2000 (log 3953964e): with the
+// guard at 7 ms a frame that left 9 ms before the vblank used 2 of them and
+// idled through the rest, and the in-frame budgets (3 ms of meshing, 1.5-2 ms
+// of generation in the frame and in the tick) made up for it by lengthening
+// the frame -- every frame with a tick in it went past one display period
+// (7.4 ms of render + 8.6 ms of tick + 3.9 ms of meshing). The scheduler now
+// owns both jobs (dsiRunVBlankSlackWork()), a mesh step stops at the deadline
+// it is given and a generation step only starts when its stage's recent cost
+// fits, so the guard only has to cover the gap between two time checks.
+#define DSI_VBLANK_SLACK_MIN_US                   1000
+// Generation's share of one slack pass while mesh builds are waiting too.
+#define DSI_SLACK_GENERATION_SHARE_PCT            40
+// How long generation or meshing may be left waiting by the scheduler (no
+// slack at all, or a step that never fits it) before the frame's and the
+// tick's own budgets run it the old way.
+#define DSI_SLACK_STARVE_US                       120000
 // 5000 -> 7000: real-hardware log ab9a0d9c averaged 3.1 overruns per 60
 // frames (each one a frame shown for an extra display period, i.e. a visible
 // stutter) against 5.1ms of slack used per frame; 2ms more margin per call
@@ -1586,7 +1601,7 @@
 // A step deadline that cut build steps at the slack's end was tried with it
 // and removed too: shorter steps pay the ~130 us per-step setup more often,
 // and chunks loaded visibly slower (build ae03d1f).
-#define DSI_VBLANK_SLACK_GUARD_US                 7000
+#define DSI_VBLANK_SLACK_GUARD_US                 2000
 
 // Soft-dirty settling for sections that already show a mesh (RenderGlobal::
 // updateRenderers(), DSi branch). A non-player change -- light spreading out

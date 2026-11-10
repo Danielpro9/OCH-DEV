@@ -134,10 +134,10 @@ bool ChunkProviderGenerate::decorateChunkLocalStep(int_t chunkX, int_t chunkZ, b
 		vegetationActive = true;
 	}
 
-	// Buffer binding (beginChunkLocalDecoration) stays open across calls
-	// while vegetationActive, since finishing it mid-pass and reopening it
-	// would need to re-derive the same blocks/metadata/structureBounds
-	// pointers -- simpler and just as cheap to leave it bound.
+	// The binding (beginChunkLocalDecoration) is kept across calls while
+	// vegetationActive, but suspended between them: the world must answer
+	// from its own chunks for everything that runs between two slices.
+	worldObj->resumeChunkLocalDecoration();
 	bool decoratorDone = false;
 	try
 	{
@@ -159,7 +159,10 @@ bool ChunkProviderGenerate::decorateChunkLocalStep(int_t chunkX, int_t chunkZ, b
 	}
 
 	if (!decoratorDone)
+	{
+		worldObj->suspendChunkLocalDecoration();
 		return false; // still mid-vegetation; caller retries with the same task state
+	}
 
 	biome->biomeDecorator->finishDecoration();
 	vegetationActive = false;
