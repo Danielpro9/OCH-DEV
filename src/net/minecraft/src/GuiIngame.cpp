@@ -1387,7 +1387,11 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 			levelRepackCursor = 0;
 			levelRepackRetries = 0;
 		}
-		if (levelMeshValid && levelRepackStage < 2)
+		// Finished in the frame it was captured: a half-converted mesh drew
+		// black and out of place for the frames the steps took (log
+		// 55ef4fc6: the level number jumped up and went black on a level-up).
+		// A few dozen glyph quads -- the whole conversion is cheap.
+		for (int guard = 0; levelMeshValid && levelRepackStage < 2 && guard < 16; ++guard)
 			(void)dsiRepackCapturedMeshStep(levelMesh, static_cast<int>(fr->fontTextureName), 256,
 			                                levelRepackStage, levelRepackCursor, levelRepackRetries);
 		if (!(levelMeshValid && fr->drawCapturedText(levelMesh)))
@@ -1530,7 +1534,11 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	platformProfileRenderPhaseEnd(cycHudText, PlatformRenderPhase::HudText);
 	const std::uint32_t cycHudHints = platformProfileRenderPhaseBegin();
 #endif
+#if !PLATFORM_DSI
+	// DSi: the button-name strip under the hearts is not drawn -- it named
+	// actions without their buttons (user request, log 55ef4fc6).
 	LegacyControlTooltipHud::render(mc, sw, sh);
+#endif
 	LegacyTipHud::render(mc, sw, sh);
 #if PLATFORM_PROFILE_RENDER_PHASES
 	platformProfileRenderPhaseEnd(cycHudHints, PlatformRenderPhase::HudHints);

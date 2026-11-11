@@ -46,6 +46,75 @@ inline std::uint32_t maskFromBit(int_t bit)
 #endif
 }
 
+
+#if defined(DSI_PLATFORM) && PLATFORM_FLOAT_TERRAIN_NOISE && !defined(DSI_FLOAT_PERLIN)
+// Fixed-point (Q16) lattice noise for the array path. The DSi's ARM9 has no
+// FPU: every float add/multiply above is a ~30-80 cycle library call, and
+// this loop was most of a chunk's generation in every dimension (a Nether
+// chunk ~60M instructions, an End chunk ~275 ms, 80% of it here). The
+// coordinates go to Q16 once per column/run straight from the float's bits,
+// the fade curve, gradients and lerps are integer, and only the final
+// accumulate into the float field stays float. Same lattice, hashes and
+// gradients; the result differs from the float path by float rounding only.
+namespace
+{
+// floor(v * 65536) of a float, from its bits (no soft-float call).
+inline std::int64_t floatToQ16Floor(float v)
+{
+    std::uint32_t bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    const int exp = static_cast<int>((bits >> 23) & 0xFFu) - 127;
+    if (exp < -17)
+        return (bits >> 31) != 0u && (bits & 0x7FFFFFFFu) != 0u ? -1 : 0;
+    const std::int64_t mant = static_cast<std::int64_t>((bits & 0x7FFFFFu) | 0x800000u);
+    const int shift = exp - 7; // value * 2^16 = mant * 2^(exp - 23 + 16)
+    std::int64_t mag;
+    bool lost = false;
+    if (shift >= 0)
+        mag = shift >= 39 ? (static_cast<std::int64_t>(1) << 62) : (mant << shift);
+    else
+    {
+        mag = mant >> (-shift);
+        lost = (mant & ((static_cast<std::int64_t>(1) << (-shift)) - 1)) != 0;
+    }
+    if ((bits >> 31) != 0u)
+        return lost ? -mag - 1 : -mag;
+    return mag;
+}
+
+inline std::int32_t fadeQ16(std::int32_t f)
+{
+    // f^3 (f (6f - 15) + 10), f in [0, 65536)
+    const std::int64_t t = ((static_cast<std::int64_t>(f) * (6 * f - 15 * 65536)) >> 16) + 10 * 65536;
+    const std::int64_t f2 = (static_cast<std::int64_t>(f) * f) >> 16;
+    const std::int64_t f3 = (f2 * f) >> 16;
+    return static_cast<std::int32_t>((f3 * t) >> 16);
+}
+
+inline std::int32_t lerpQ16(std::int32_t t, std::int32_t a, std::int32_t b)
+{
+    return a + static_cast<std::int32_t>((static_cast<std::int64_t>(t) * (b - a)) >> 16);
+}
+
+inline std::int32_t gradQ16(int_t hash, std::int32_t x, std::int32_t y, std::int32_t z)
+{
+    const int_t j = hash & 0xf;
+    const std::int32_t u = j >= 8 ? y : x;
+    const std::int32_t v = j >= 4 ? (j != 12 && j != 14 ? z : x) : y;
+    return ((j & 1) != 0 ? -u : u) + ((j & 2) != 0 ? -v : v);
+}
+
+// The 2D variant (getBlockMetadata()): x, z.
+inline std::int32_t grad2Q16(int_t hash, std::int32_t x, std::int32_t z)
+{
+    const int_t j = hash & 0xf;
+    const std::int32_t u = (j & 8) != 0 ? 0 : x;
+    const std::int32_t v = j >= 4 ? (j != 12 && j != 14 ? z : x) : 0;
+    return ((j & 1) != 0 ? -u : u) + ((j & 2) != 0 ? -v : v);
+}
+}
+#endif
+
 NoiseGeneratorPerlin::NoiseGeneratorPerlin()
 {
     Random r;
@@ -169,10 +238,100 @@ perlin_real_t NoiseGeneratorPerlin::generateNoise(perlin_real_t d, perlin_real_t
 // compete with it for the 8KB instruction cache. PLATFORM_FAST_CODE is
 // ITCM_CODE there and nothing elsewhere; a size that does not fit is a
 // link error, not a runtime fault.
+#if defined(DSI_PLATFORM)
+// ARM, not Thumb: the fixed-point path's 64-bit products are one smull here
+// and a __muldi3 library call in Thumb code (30% of an emulated Nether chunk).
+__attribute__((target("arm")))
+#endif
 PLATFORM_FAST_CODE void NoiseGeneratorPerlin::getCanSpawnHere(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
                                       int_t i, int_t j, int_t k,
                                       perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, perlin_real_t d6)
 {
+#if defined(DSI_PLATFORM) && PLATFORM_FLOAT_TERRAIN_NOISE && !defined(DSI_FLOAT_PERLIN)
+    {
+        const std::int64_t qx0 = floatToQ16Floor((float)d + (float)xCoord);
+        const std::int64_t qy0 = floatToQ16Floor((float)d1 + (float)yCoord);
+        const std::int64_t qz0 = floatToQ16Floor((float)d2 + (float)zCoord);
+        const std::int64_t sx = floatToQ16Floor((float)d3);
+        const std::int64_t sy = floatToQ16Floor((float)d4);
+        const std::int64_t sz = floatToQ16Floor((float)d5);
+        const float ampQ = ((float)1.0f / (float)d6) * (1.0f / 65536.0f);
+        const int_t *perm = permutations.data();
+        terrain_noise_real_t *out = ad.data();
+        if (j == 1)
+        {
+            int_t idx = 0;
+            std::int64_t qx = qx0 - sx;
+            for (int_t i4 = 0; i4 < i; i4++)
+            {
+                qx += sx; // qx0 + sx * i4, without a 64-bit multiply
+                const int_t k4 = static_cast<int_t>(qx >> 16) & 0xff;
+                const std::int32_t fx = static_cast<std::int32_t>(qx & 0xFFFF);
+                const std::int32_t ux = fadeQ16(fx);
+                std::int64_t qz = qz0 - sz;
+                for (int_t l4 = 0; l4 < k; l4++)
+                {
+                    qz += sz;
+                    const int_t l5 = static_cast<int_t>(qz >> 16) & 0xff;
+                    const std::int32_t fz = static_cast<std::int32_t>(qz & 0xFFFF);
+                    const std::int32_t uz = fadeQ16(fz);
+                    const int_t l = perm[k4];
+                    const int_t j1 = perm[l] + l5;
+                    const int_t k1 = perm[k4 + 1];
+                    const int_t l1 = perm[k1] + l5;
+                    const std::int32_t a = lerpQ16(ux, grad2Q16(perm[j1], fx, fz), gradQ16(perm[l1], fx - 65536, 0, fz));
+                    const std::int32_t b = lerpQ16(ux, gradQ16(perm[j1 + 1], fx, 0, fz - 65536),
+                        gradQ16(perm[l1 + 1], fx - 65536, 0, fz - 65536));
+                    out[idx++] += (terrain_noise_real_t)((float)lerpQ16(uz, a, b) * ampQ);
+                }
+            }
+            return;
+        }
+        int_t idx = 0;
+        int_t lastY = -1;
+        std::int32_t c13 = 0, c15 = 0, c16 = 0, c18 = 0;
+        std::int64_t qx = qx0 - sx;
+        for (int_t i5 = 0; i5 < i; i5++)
+        {
+            qx += sx;
+            const int_t i6 = static_cast<int_t>(qx >> 16) & 0xff;
+            const std::int32_t fx = static_cast<std::int32_t>(qx & 0xFFFF);
+            const std::int32_t ux = fadeQ16(fx);
+            std::int64_t qz = qz0 - sz;
+            for (int_t j6 = 0; j6 < k; j6++)
+            {
+                qz += sz;
+                const int_t l6 = static_cast<int_t>(qz >> 16) & 0xff;
+                const std::int32_t fz = static_cast<std::int32_t>(qz & 0xFFFF);
+                const std::int32_t uz = fadeQ16(fz);
+                std::int64_t qy = qy0;
+                for (int_t i7 = 0; i7 < j; i7++, qy += sy)
+                {
+                    const int_t k7 = static_cast<int_t>(qy >> 16) & 0xff;
+                    const std::int32_t fy = static_cast<std::int32_t>(qy & 0xFFFF);
+                    const std::int32_t uy = fadeQ16(fy);
+                    if (i7 == 0 || k7 != lastY)
+                    {
+                        // As the float/Java loop: the eight corner gradients
+                        // are taken once per y cell, with the fy of the cell's
+                        // first sample, and reused for the rest of the cell.
+                        lastY = k7;
+                        const int_t j2 = perm[i6] + k7, k2 = perm[j2] + l6, l2 = perm[j2 + 1] + l6;
+                        const int_t i3 = perm[i6 + 1] + k7, k3 = perm[i3] + l6, l3 = perm[i3 + 1] + l6;
+                        c13 = lerpQ16(ux, gradQ16(perm[k2], fx, fy, fz), gradQ16(perm[k3], fx - 65536, fy, fz));
+                        c15 = lerpQ16(ux, gradQ16(perm[l2], fx, fy - 65536, fz), gradQ16(perm[l3], fx - 65536, fy - 65536, fz));
+                        c16 = lerpQ16(ux, gradQ16(perm[k2 + 1], fx, fy, fz - 65536), gradQ16(perm[k3 + 1], fx - 65536, fy, fz - 65536));
+                        c18 = lerpQ16(ux, gradQ16(perm[l2 + 1], fx, fy - 65536, fz - 65536), gradQ16(perm[l3 + 1], fx - 65536, fy - 65536, fz - 65536));
+                    }
+                    const std::int32_t e13 = c13, e15 = c15, e16 = c16, e18 = c18;
+                    const std::int32_t n = lerpQ16(uz, lerpQ16(uy, e13, e15), lerpQ16(uy, e16, e18));
+                    out[idx++] += (terrain_noise_real_t)((float)n * ampQ);
+                }
+            }
+        }
+        return;
+    }
+#endif
     const terrain_coord_real_t baseX = (terrain_coord_real_t)d;
     const terrain_coord_real_t baseY = (terrain_coord_real_t)d1;
     const terrain_coord_real_t baseZ = (terrain_coord_real_t)d2;

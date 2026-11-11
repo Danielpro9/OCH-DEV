@@ -196,6 +196,13 @@ int RenderDragon::shouldRenderPass(EntityLiving* entity, int pass, float partial
         renderDepthFunc(RenderCompare::LessEqual);
     if (pass != 0)
         return -1;
+#if defined(DSI_PLATFORM)
+    // The eyes are a second draw of the whole dragon (every neck, wing and
+    // tail segment again) with an additive blend the DS does not have: half
+    // the dragon's render cost for a glow it could not show (log 55ef4fc6).
+    (void)dragon;
+    return -1;
+#endif
 
     static CachedTextureId cachedEyesTextureId;
     renderBindTexture(cachedEyesTextureId.get(renderManager->renderEngine, "/mob/enderdragon/ender_eyes.png"));

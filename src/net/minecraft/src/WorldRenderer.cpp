@@ -641,7 +641,8 @@ void WorldRenderer::markDirty()
 	{
 		const int_t chunkX = JavaArithmetic::intShr(posX, 4);
 		const int_t chunkZ = JavaArithmetic::intShr(posZ, 4);
-		if (worldObj != nullptr && worldObj->isChunkPopulationPendingForRendering(chunkX, chunkZ))
+		if (g_dsiDirtyFromWorldTick ||
+			(worldObj != nullptr && worldObj->isChunkPopulationPendingForRendering(chunkX, chunkZ)))
 			dsiBuildDirtyDuringBuild = true;
 		else
 		{

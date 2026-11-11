@@ -470,7 +470,10 @@ void EntityRenderer::updateLightmap()
     // (RenderAPI_DSI.cpp, dsiRelightCompiledMesh()), so a new table recolours
     // the meshes in place over a few frames: daylight moves in 1/16 steps --
     // about a dozen recolours over a dusk, none in between.
-    const float daylight = static_cast<float>(static_cast<int>(world->func_35464_b(1.0f) * 16.0f + 0.5f)) / 16.0f;
+    // 1/8 steps since log 55ef4fc6 (dusk cost frames and slowed the chunk
+    // builds while every mesh was recoloured, a dozen times over): half the
+    // recolours, each a still-small change in brightness.
+    const float daylight = static_cast<float>(static_cast<int>(world->func_35464_b(1.0f) * 8.0f + 0.5f)) / 8.0f;
     const float dsiTorchFlicker = 0.0f;
     {
         static const void *s_world = nullptr;
@@ -1489,6 +1492,15 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
     // Look, off in the menus.
     renderSetLegacyPresentationGamma(mc->theWorld != nullptr && mc->gameSettings != nullptr &&
                                      mc->gameSettings->legacyLook);
+    if (mc->theWorld != nullptr)
+    {
+        // Geometry the terrain leaves for what is drawn after it: hand and
+        // HUD always, ~36 quads a nearby entity (up to 16), and a whole menu
+        // when one is open on the top screen.
+        const int entities = static_cast<int>(std::min<std::size_t>(16u, mc->theWorld->loadedEntityList.size()));
+        const bool screen = mc->currentScreen != nullptr;
+        dsiSetGeometryReserve(260 + entities * 36 + (screen ? 700 : 0), 1000 + entities * 110 + (screen ? 2400 : 0));
+    }
 #endif
     if (mc->theWorld != nullptr)
     {

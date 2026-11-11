@@ -197,6 +197,31 @@ int_t dsiChunkMinSolidSurfaceY(Chunk *chunk)
 // around the player's own. Caves show as far as at radius 1; the surface
 // keeps the whole radius (user request: builds were what made chunks load
 // slowly at 2 and 3).
+// Blocks of the Nether drawn and meshed around the viewer (see the fog cull
+// in renderSortedRenderers()): 1.5 chunks at radius 2, 2.25 at 3, one chunk
+// at radius 1.
+inline float dsiNetherViewDistance()
+{
+	const int r = PLATFORM_VISIBLE_CHUNK_RADIUS;
+	return r <= 1 ? 16.0f : static_cast<float>(r * 12);
+}
+
+// A Nether section wholly beyond that distance (horizontally) from the
+// viewer: not meshed until the viewer comes nearer -- it could only ever be
+// drawn as fog.
+inline bool dsiNetherBeyondView(World *world, WorldRenderer *renderer, double eyeX, double eyeZ)
+{
+	if (world == nullptr || renderer == nullptr || world->worldProvider == nullptr ||
+		!world->worldProvider->isNether || PLATFORM_VISIBLE_CHUNK_RADIUS < 2)
+		return false;
+	const double minX = renderer->posX, maxX = renderer->posX + 16.0;
+	const double minZ = renderer->posZ, maxZ = renderer->posZ + 16.0;
+	const double dx = eyeX < minX ? minX - eyeX : (eyeX > maxX ? eyeX - maxX : 0.0);
+	const double dz = eyeZ < minZ ? minZ - eyeZ : (eyeZ > maxZ ? eyeZ - maxZ : 0.0);
+	const double limit = dsiNetherViewDistance();
+	return dx * dx + dz * dz > limit * limit;
+}
+
 unsigned g_dsiUndergroundFrame = 0;
 inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ)
 {
@@ -1686,8 +1711,7 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 	if (k == 0)
 		++g_dsiUndergroundFrame;
 	if ((k == 0 || k == 1) && mc != nullptr && mc->renderViewEntity != nullptr &&
-		mc->theWorld != nullptr && mc->theWorld->worldProvider != nullptr &&
-		!mc->theWorld->worldProvider->isNether)
+		mc->theWorld != nullptr && mc->theWorld->worldProvider != nullptr)
 	{
 		EntityLiving *dsiFogViewEntity = mc->renderViewEntity;
 		dsiCullTerrainByFog = true;
@@ -1704,6 +1728,13 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 		// drops a loaded section horizontally.
 		dsiTerrainCullDistance = static_cast<float>(
 			(Config::isFogOff() ? PLATFORM_VISIBLE_CHUNK_RADIUS + 1 : PLATFORM_VISIBLE_CHUNK_RADIUS) * 16);
+		// The Nether used to be left out of this cull altogether: everything
+		// loaded was submitted, though its fog (EntityRenderer: half the far
+		// plane) hides all of it past ~radius*8 blocks -- the DS ran out of
+		// polygons there first (log 55ef4fc6). Culled at radius*12 now (1.5
+		// chunks at radius 2), still past the fog's end.
+		if (mc->theWorld->worldProvider->isNether)
+			dsiTerrainCullDistance = dsiNetherViewDistance();
 		dsiFogEyeX = static_cast<float>(dsiFogViewEntity->lastTickPosX +
 			(dsiFogViewEntity->posX - dsiFogViewEntity->lastTickPosX) * d);
 		dsiFogEyeY = static_cast<float>(dsiFogViewEntity->lastTickPosY +
@@ -2774,7 +2805,8 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		// near (it stays queued; see dsiUndergroundBeyondNear()). A build
 		// already under way is let finish.
 		if (!candidate->isTerrainBuildInProgress() && !candidate->urgentRebuild &&
-			dsiUndergroundBeyondNear(worldObj, candidate, dsiPlayerChunkX, dsiPlayerChunkZ))
+			(dsiUndergroundBeyondNear(worldObj, candidate, dsiPlayerChunkX, dsiPlayerChunkZ) ||
+			 dsiNetherBeyondView(worldObj, candidate, entityliving->posX, entityliving->posZ)))
 		{
 			++dsiParkedCount;
 			continue;
@@ -3569,7 +3601,18 @@ void RenderGlobal::markRenderersInRange(int_t i, int_t j, int_t k, int_t l, int_
 				}
 				else
 				{
+					// A world tick's change (water or lava spreading, fire,
+					// leaves) lets a build already under way finish and then
+					// builds again; only the player's own edits restart it --
+					// flowing water re-dirtied its sections every few ticks and
+					// the restarted builds never got to publish (log 55ef4fc6).
+#if PLATFORM_DSI
+					g_dsiDirtyFromWorldTick = !playerEdit;
+#endif
 					worldrenderer->markDirty();
+#if PLATFORM_DSI
+					g_dsiDirtyFromWorldTick = false;
+#endif
 					// A block the player just placed or broke, next to the viewer.
 					// See the urgent lane in updateRenderers(). The edit scope is
 					// what separates it from a spring or a gravel vein settling at

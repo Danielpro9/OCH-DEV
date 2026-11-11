@@ -145,7 +145,29 @@ void RenderEndPortal::renderConsoleLayers(double x, double y, double z, float pa
     renderDisable(RenderCapability::Lighting);
     renderEnable(RenderCapability::Blend);
 
-    for (int layer = 0; layer < 16; ++layer)
+#if defined(DSI_PLATFORM)
+    // Three layers instead of sixteen: each was its own blended quad (16 of
+    // the 2048 polygons a frame per portal block -- a 3x3 portal was ~150,
+    // enough to push the HUD out, log 55ef4fc6) and its own soft-float
+    // sin/cos. The DS blends by alpha only, so the deeper additive layers
+    // added little but cost. Rotations are fixed per layer: worked out once.
+    const int layerCount = 3;
+    static float s_cos[16], s_sin[16];
+    static bool s_trig = false;
+    if (!s_trig)
+    {
+        for (int l = 0; l < 16; ++l)
+        {
+            const float a = static_cast<float>(l * l * 4321 + l * 9) * 2.0f * 3.14159265358979323846f / 180.0f;
+            s_cos[l] = std::cos(a);
+            s_sin[l] = std::sin(a);
+        }
+        s_trig = true;
+    }
+#else
+    const int layerCount = 16;
+#endif
+    for (int layer = 0; layer < layerCount; ++layer)
     {
         float depth = static_cast<float>(16 - layer);
         float textureScale = 1.0f / 16.0f;
@@ -167,9 +189,16 @@ void RenderEndPortal::renderConsoleLayers(double x, double y, double z, float pa
                 textureScale = 0.5f;
         }
 
+#if defined(DSI_PLATFORM)
+        const float cosine = s_cos[layer];
+        const float sine = s_sin[layer];
+        if (layer > 0)
+            brightness *= 3.0f; // stands in for the layers not drawn
+#else
         const float angle = static_cast<float>(layer * layer * 4321 + layer * 9) * 2.0f * 3.14159265358979323846f / 180.0f;
         const float cosine = std::cos(angle);
         const float sine = std::sin(angle);
+#endif
         auto uv = [&](float localX, float localZ, float &u, float &v)
         {
             float tx = localX - 0.5f;

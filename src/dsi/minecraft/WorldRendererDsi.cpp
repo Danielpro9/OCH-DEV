@@ -285,6 +285,8 @@ unsigned int dsiGetTotalRendererRebuilds()
 	return g_dsiTotalRendererRebuilds;
 }
 
+bool g_dsiDirtyFromWorldTick = false;
+
 unsigned int dsiGetTotalBuildRestarts()
 {
 	return g_dsiTotalBuildRestarts;
@@ -1545,6 +1547,19 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 		return false;
 	if (!isInFrustum || !isInitialized || _skipRenderPass[pass])
 		return false;
+	// Geometry nearly used up: sections beyond the ring around the viewer
+	// wait for a frame with room (the list is drawn nearest first), so what
+	// comes after the terrain -- entities, hand, HUD, menus -- always fits.
+	if (g_dsiTerrainViewerValid)
+	{
+		const double cx = posX + 8.0 - g_dsiTerrainViewerX;
+		const double cz = posZ + 8.0 - g_dsiTerrainViewerZ;
+		if (cx * cx + cz * cz > 24.0 * 24.0 && dsiTerrainGeometryFull())
+		{
+			++g_dsiTerrainSectionsShed;
+			return false;
+		}
+	}
 	if (dsiCropLod && !dsiBuildActive && g_dsiTerrainViewerValid && worldObj != nullptr)
 	{
 		// Its crops were built in their far form: rebuild once the viewer is

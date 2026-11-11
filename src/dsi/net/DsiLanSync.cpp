@@ -1371,7 +1371,10 @@ void arrivalTick(Minecraft *mc)
     const double x = s_welcome.x / 32.0, y = s_welcome.y / 32.0, z = s_welcome.z / 32.0;
     const int cx = MathHelper::floor_double(x) >> 4, cz = MathHelper::floor_double(z) >> 4;
     ++s_arriveTicks;
-    p->setPositionAndRotation(x, y + 0.2, z, fromAngle(s_welcome.yaw), fromAngle(s_welcome.pitch));
+    // y is the host's feet (boundingBox.minY); a player's posY is its eyes,
+    // yOffset above them -- set as posY, the guest arrived ~1.6 blocks into
+    // the ground and had to jump out of a hole (log 55ef4fc6).
+    p->setPositionAndRotation(x, y + static_cast<double>(p->yOffset) + 0.2, z, fromAngle(s_welcome.yaw), fromAngle(s_welcome.pitch));
     p->motionX = p->motionY = p->motionZ = 0.0;
     if (chunkPopulated(world, cx, cz) || s_arriveTicks > 1200)
     {

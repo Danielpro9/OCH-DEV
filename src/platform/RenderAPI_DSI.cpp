@@ -207,11 +207,12 @@ void dsiReportCapturedMeshReplayIfDue()
 		g_dsiFastMeshReplays, g_dsiFastMeshVertices,
 		g_dsiSlowMeshReplays, g_dsiSlowMeshVertices, g_dsiMeshReplayFrames);
 	const int gpuSamples = g_dsiGpuSamples > 0 ? g_dsiGpuSamples : 1;
-	MC_LOG_INFO("dsi.perf", "gpu polys=%ld/%d verts=%ld/%d (avg/max of 2048/6144) cull drawn=%lld face=%lld frustum=%lld quads tiles=%d/%uB\n",
+	MC_LOG_INFO("dsi.perf", "gpu polys=%ld/%d verts=%ld/%d (avg/max of 2048/6144) cull drawn=%lld face=%lld frustum=%lld quads tiles=%d/%uB shed=%d\n",
 		(long)(g_dsiGpuPolysSum / gpuSamples), g_dsiGpuPolysMax,
 		(long)(g_dsiGpuVertsSum / gpuSamples), g_dsiGpuVertsMax,
 		g_dsiCullQuadsDrawn, g_dsiCullQuadsSkippedFace, g_dsiCullQuadsSkippedFrustum,
-		dsiTileReadyCount(), (unsigned)dsiTileVramBytes());
+		dsiTileReadyCount(), (unsigned)dsiTileVramBytes(), ::g_dsiTerrainSectionsShed);
+	::g_dsiTerrainSectionsShed = 0;
 	g_dsiFastMeshReplays = 0;
 	g_dsiSlowMeshReplays = 0;
 	g_dsiFastMeshVertices = 0;
@@ -1843,6 +1844,32 @@ void dsiSetSectionCull(const DsiSectionCull* cull)
 // engine is still chewing on the tail of the frame this reads a little low,
 // which is fine for a diagnostic -- waiting here would push the swap past a
 // vblank exactly on the GE-bound frames this is meant to observe.
+// What the frame keeps back for everything drawn after the terrain. The DS
+// drops whatever is submitted past 2048 polygons / 6144 vertices, and the
+// HUD, the hand and an open menu come last -- they were what vanished when
+// the terrain filled the buffers (log 55ef4fc6). The counters lag the DMA a
+// little (geometry still in the FIFO is not counted yet), which the reserve
+// absorbs.
+namespace
+{
+int g_dsiGeomReservePolys = 400;
+int g_dsiGeomReserveVerts = 1400;
+}
+int g_dsiTerrainSectionsShed = 0;
+
+void dsiSetGeometryReserve(int polys, int verts)
+{
+	g_dsiGeomReservePolys = polys;
+	g_dsiGeomReserveVerts = verts;
+}
+
+bool dsiTerrainGeometryFull()
+{
+	const int polys = GFX_POLYGON_RAM_USAGE & 0x0FFF;
+	const int verts = GFX_VERTEX_RAM_USAGE & 0x1FFF;
+	return polys >= 2048 - g_dsiGeomReservePolys || verts >= 6144 - g_dsiGeomReserveVerts;
+}
+
 void dsiSampleGpuRamUsage()
 {
 	const int polys = GFX_POLYGON_RAM_USAGE & 0x0FFF;
@@ -2242,6 +2269,51 @@ bool drawInterleavedMeshSlow(const RenderInterleavedMesh& mesh)
 // texture dimensions to convert a float UV into t16 against -- the exact
 // same residency gate dsiRepackCapturedMeshStep()'s stage 0 already applies
 // before committing to texCoordIsT16).
+// (int)(f * 2^shift) from the float's bits: a power-of-two scale only moves
+// the exponent (see JavaArithmetic::floatTimes16ToIntBits()). The per-vertex
+// conversions in drawInterleavedMeshFast() were soft-float multiplies and
+// conversions -- ~20 library calls a vertex for entities, items, text and
+// the HUD, ~14% of all samples in a hardware profile (log 55ef4fc6).
+inline std::int32_t dsiFloatBitsTimesPow2(std::uint32_t bits, unsigned shift)
+{
+	const std::uint32_t exponent = (bits >> 23) & 0xffu;
+	if (exponent == 0u)
+		return 0;
+	if (exponent + shift >= 250u)
+	{
+		float value;
+		std::memcpy(&value, &bits, sizeof(value));
+		return JavaArithmetic::floatToIntBits(value * static_cast<float>(1u << shift));
+	}
+	return JavaArithmetic::floatBitsToIntBits(bits + (shift << 23));
+}
+
+// The lightmap cell lightmapColorAt() picks for a packed (sky << 16 | block)
+// brightness word, in integers.
+inline bool dsiLightmapColorPacked(std::int32_t packed, std::uint8_t& r8, std::uint8_t& g8, std::uint8_t& b8)
+{
+	if (g_lightmapColors.empty() || g_lightmapSide <= 0)
+		return false;
+	const int maxIndex = g_lightmapSide - 1;
+	const int u = std::min(static_cast<int>(packed & 0xffff), 256);
+	const int v = std::min(static_cast<int>((packed >> 16) & 0xffff), 256);
+	const int col = (u * maxIndex + 128) >> 8;
+	const int row = (v * maxIndex + 128) >> 8;
+	const std::uint32_t c = g_lightmapColors[static_cast<std::size_t>(row) * g_lightmapSide + col];
+	r8 = static_cast<std::uint8_t>((c >> 16) & 0xFF);
+	g8 = static_cast<std::uint8_t>((c >> 8) & 0xFF);
+	b8 = static_cast<std::uint8_t>(c & 0xFF);
+	return true;
+}
+
+inline unsigned dsiLog2Pow2(int value)
+{
+	unsigned n = 0;
+	while ((1 << (n + 1)) <= value)
+		++n;
+	return n;
+}
+
 bool drawInterleavedMeshFast(const RenderInterleavedMesh& mesh)
 {
 	if (!mesh.data || mesh.count <= 0 || mesh.stride <= 0)
@@ -2292,6 +2364,12 @@ bool drawInterleavedMeshFast(const RenderInterleavedMesh& mesh)
 		return false;
 	const float texW = texResident ? static_cast<float>(boundTex->width) : 0.0f;
 	const float texH = texResident ? static_cast<float>(boundTex->height) : 0.0f;
+	// t16 is texels * 16; DS textures are power-of-two sized, so u * width *
+	// 16 is a shift (anything else keeps the multiply).
+	const bool texPow2 = texResident && (boundTex->width & (boundTex->width - 1)) == 0 &&
+		(boundTex->height & (boundTex->height - 1)) == 0;
+	const unsigned texShiftU = texPow2 ? dsiLog2Pow2(boundTex->width) + 4u : 0u;
+	const unsigned texShiftV = texPow2 ? dsiLog2Pow2(boundTex->height) + 4u : 0u;
 
 	// Same translucency approximation as drawInterleavedMeshSlow() -- see its
 	// own comment on why first+last vertex alpha is sampled, not scanned.
@@ -2351,9 +2429,7 @@ bool drawInterleavedMeshFast(const RenderInterleavedMesh& mesh)
 		{
 			std::int32_t packedBrightness = 0;
 			std::memcpy(&packedBrightness, vertex + mesh.brightnessOffset, sizeof(packedBrightness));
-			const float lightU = static_cast<float>(packedBrightness & 0xffff) / 256.0f;
-			const float lightV = static_cast<float>((packedBrightness >> 16) & 0xffff) / 256.0f;
-			haveLightmapColor = lightmapColorAt(lightU, lightV, lightmapR, lightmapG, lightmapB);
+			haveLightmapColor = dsiLightmapColorPacked(packedBrightness, lightmapR, lightmapG, lightmapB);
 		}
 		if (mesh.hasColor)
 		{
@@ -2384,29 +2460,39 @@ bool drawInterleavedMeshFast(const RenderInterleavedMesh& mesh)
 		int outIdx = 2;
 		if (wantTexCoord)
 		{
-			float uv[2];
-			std::memcpy(uv, vertex + mesh.texCoordOffset, sizeof(uv));
-			out[outIdx++] = static_cast<std::uint32_t>(TEXTURE_PACK(
-				static_cast<t16>(floattot16(uv[0] * texW)),
-				static_cast<t16>(floattot16(uv[1] * texH))));
+			std::uint32_t uvBits[2];
+			std::memcpy(uvBits, vertex + mesh.texCoordOffset, sizeof(uvBits));
+			if (texPow2)
+			{
+				out[outIdx++] = static_cast<std::uint32_t>(TEXTURE_PACK(
+					static_cast<t16>(dsiFloatBitsTimesPow2(uvBits[0], texShiftU)),
+					static_cast<t16>(dsiFloatBitsTimesPow2(uvBits[1], texShiftV))));
+			}
+			else
+			{
+				float uv[2];
+				std::memcpy(uv, uvBits, sizeof(uv));
+				out[outIdx++] = static_cast<std::uint32_t>(TEXTURE_PACK(
+					static_cast<t16>(floattot16(uv[0] * texW)),
+					static_cast<t16>(floattot16(uv[1] * texH))));
+			}
 		}
 		if (wantNormal)
 		{
-			constexpr float kInvNormalScale = 1.0f / 127.0f;
+			// floattov10(n / 127): 0x1FF at +1, else (n * 512) / 127 toward zero.
 			std::int8_t normal[3];
 			std::memcpy(normal, vertex + mesh.normalOffset, sizeof(normal));
-			out[outIdx++] = static_cast<std::uint32_t>(NORMAL_PACK(
-				floattov10(normal[0] * kInvNormalScale),
-				floattov10(normal[1] * kInvNormalScale),
-				floattov10(normal[2] * kInvNormalScale)));
+			auto toV10 = [](int n) -> int { return n >= 127 ? 0x1FF : (n * 512) / 127; };
+			out[outIdx++] = static_cast<std::uint32_t>(NORMAL_PACK(toV10(normal[0]), toV10(normal[1]), toV10(normal[2])));
 		}
 
-		float position[3];
-		std::memcpy(position, vertex, sizeof(position));
+		// floattov16(p / 256) is (v16)(p * 16) (see dsiRepackCapturedMeshStep()).
+		std::uint32_t positionBits[3];
+		std::memcpy(positionBits, vertex, sizeof(positionBits));
 		const std::int32_t posV16[3] = {
-			floattov16(position[0] * kInvVertexScale),
-			floattov16(position[1] * kInvVertexScale),
-			floattov16(position[2] * kInvVertexScale),
+			static_cast<v16>(JavaArithmetic::floatTimes16ToIntBits(positionBits[0])),
+			static_cast<v16>(JavaArithmetic::floatTimes16ToIntBits(positionBits[1])),
+			static_cast<v16>(JavaArithmetic::floatTimes16ToIntBits(positionBits[2])),
 		};
 		out[outIdx++] = (static_cast<std::uint32_t>(static_cast<std::uint16_t>(posV16[1])) << 16)
 		       | (static_cast<std::uint32_t>(static_cast<std::uint16_t>(posV16[0])) & 0xFFFFu);
@@ -4026,7 +4112,7 @@ __attribute__((noinline)) bool dsiDrawCompiledQuadsSimple(const RenderCapturedMe
 }
 
 // dsiRelightCompiledMesh()'s per-frame allowance (reset by renderSubmitFrame()).
-constexpr std::uint32_t kDsiRelightWordsPerFrame = 16384;
+constexpr std::uint32_t kDsiRelightWordsPerFrame = 8192; // ~1 ms a frame at most (was 16384)
 std::uint32_t g_dsiRelightWordsThisFrame = 0;
 
 __attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
@@ -5467,7 +5553,7 @@ void renderSetLegacyPresentationGamma(bool enabled)
 	if (enabled)
 	{
 		REG_BLDCNT = BLEND_FADE_WHITE | BLEND_SRC_BG0;
-		REG_BLDY = 3;
+		REG_BLDY = 2; // 2/16 towards white: 3 read too grey (log 55ef4fc6)
 	}
 	else
 	{

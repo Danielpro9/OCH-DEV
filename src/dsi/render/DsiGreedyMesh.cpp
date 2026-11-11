@@ -1643,9 +1643,8 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 						const int_t seamGroup = face <= 1 ? seamGroupOfTile(key.texture, face) : 0;
 						if (seamGroup != 0)
 						{
-							overlap[0] = seamNeighbourAt(seamGroup, u - 1, v) ? 1 : 0;
+							// +u/+v edges only: see the merged-run case below.
 							overlap[1] = seamNeighbourAt(seamGroup, u + 1, v) ? 1 : 0;
-							overlap[2] = seamNeighbourAt(seamGroup, u, v - 1) ? 1 : 0;
 							overlap[3] = seamNeighbourAt(seamGroup, u, v + 1) ? 1 : 0;
 						}
 						emitSmoothQuad(face, key, sc, x, y, z, seamGroup != 0 ? overlap : nullptr);
@@ -1726,12 +1725,15 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					{
 						return seamNeighbourAt(seamGroup, uu, vv);
 					};
-					for (int_t dv = 0; dv < height && edgeOverlap[0] == 0; ++dv)
-						if (grassTopAt(u - 1, v + dv)) edgeOverlap[0] = 1;
+					// Pushed out over the +u and +v neighbours only: every seam
+					// between two of these faces is still covered (by the face
+					// on its -u/-v side), but by one sixteenth instead of the
+					// two that overlapping from both sides made -- half the
+					// visible stretch (user request, log 55ef4fc6: with smooth
+					// lighting most faces are single and it showed on each
+					// block). One sixteenth is the vertex format's step.
 					for (int_t dv = 0; dv < height && edgeOverlap[1] == 0; ++dv)
 						if (grassTopAt(u + width, v + dv)) edgeOverlap[1] = 1;
-					for (int_t du = 0; du < width && edgeOverlap[2] == 0; ++du)
-						if (grassTopAt(u + du, v - 1)) edgeOverlap[2] = 1;
 					for (int_t du = 0; du < width && edgeOverlap[3] == 0; ++du)
 						if (grassTopAt(u + du, v + height)) edgeOverlap[3] = 1;
 				}

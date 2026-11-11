@@ -29,55 +29,57 @@ void ChunkProviderEnd::generateTerrain(int_t chunkX, int_t chunkZ, byte_t *block
 	densities = initializeNoiseField(densities, JavaArithmetic::intMul(chunkX, horizontalCells), 0,
 	                                 JavaArithmetic::intMul(chunkZ, horizontalCells), horizontalPoints,
 	                                 verticalPoints, horizontalPoints);
-
 	for (int_t cellX = 0; cellX < horizontalCells; ++cellX)
-	{
 		for (int_t cellZ = 0; cellZ < horizontalCells; ++cellZ)
+			interpolateCell(blocks, cellX, cellZ);
+}
+
+void ChunkProviderEnd::interpolateCell(byte_t *blocks, int_t cellX, int_t cellZ)
+{
+	const int_t horizontalPoints = 3;
+	const int_t verticalPoints = 33;
+	for (int_t cellY = 0; cellY < 32; ++cellY)
+	{
+		const terrain_noise_real_t yStep = static_cast<terrain_noise_real_t>(0.25);
+		terrain_noise_real_t d00 = densities[((cellX + 0) * horizontalPoints + cellZ + 0) * verticalPoints + cellY];
+		terrain_noise_real_t d01 = densities[((cellX + 0) * horizontalPoints + cellZ + 1) * verticalPoints + cellY];
+		terrain_noise_real_t d10 = densities[((cellX + 1) * horizontalPoints + cellZ + 0) * verticalPoints + cellY];
+		terrain_noise_real_t d11 = densities[((cellX + 1) * horizontalPoints + cellZ + 1) * verticalPoints + cellY];
+		const terrain_noise_real_t dy00 = (densities[((cellX + 0) * horizontalPoints + cellZ + 0) * verticalPoints + cellY + 1] - d00) * yStep;
+		const terrain_noise_real_t dy01 = (densities[((cellX + 0) * horizontalPoints + cellZ + 1) * verticalPoints + cellY + 1] - d01) * yStep;
+		const terrain_noise_real_t dy10 = (densities[((cellX + 1) * horizontalPoints + cellZ + 0) * verticalPoints + cellY + 1] - d10) * yStep;
+		const terrain_noise_real_t dy11 = (densities[((cellX + 1) * horizontalPoints + cellZ + 1) * verticalPoints + cellY + 1] - d11) * yStep;
+
+		for (int_t subY = 0; subY < 4; ++subY)
 		{
-			for (int_t cellY = 0; cellY < 32; ++cellY)
+			const terrain_noise_real_t xStep = static_cast<terrain_noise_real_t>(0.125);
+			terrain_noise_real_t x0 = d00;
+			terrain_noise_real_t x1 = d01;
+			const terrain_noise_real_t dx0 = (d10 - d00) * xStep;
+			const terrain_noise_real_t dx1 = (d11 - d01) * xStep;
+
+			for (int_t subX = 0; subX < 8; ++subX)
 			{
-				const terrain_noise_real_t yStep = static_cast<terrain_noise_real_t>(0.25);
-				terrain_noise_real_t d00 = densities[((cellX + 0) * horizontalPoints + cellZ + 0) * verticalPoints + cellY];
-				terrain_noise_real_t d01 = densities[((cellX + 0) * horizontalPoints + cellZ + 1) * verticalPoints + cellY];
-				terrain_noise_real_t d10 = densities[((cellX + 1) * horizontalPoints + cellZ + 0) * verticalPoints + cellY];
-				terrain_noise_real_t d11 = densities[((cellX + 1) * horizontalPoints + cellZ + 1) * verticalPoints + cellY];
-				const terrain_noise_real_t dy00 = (densities[((cellX + 0) * horizontalPoints + cellZ + 0) * verticalPoints + cellY + 1] - d00) * yStep;
-				const terrain_noise_real_t dy01 = (densities[((cellX + 0) * horizontalPoints + cellZ + 1) * verticalPoints + cellY + 1] - d01) * yStep;
-				const terrain_noise_real_t dy10 = (densities[((cellX + 1) * horizontalPoints + cellZ + 0) * verticalPoints + cellY + 1] - d10) * yStep;
-				const terrain_noise_real_t dy11 = (densities[((cellX + 1) * horizontalPoints + cellZ + 1) * verticalPoints + cellY + 1] - d11) * yStep;
+				int_t index = (subX + cellX * 8) << 11 | (cellZ * 8) << 7 | cellY * 4 + subY;
+				const int_t zStride = 128;
+				const terrain_noise_real_t zStep = static_cast<terrain_noise_real_t>(0.125);
+				terrain_noise_real_t density = x0;
+				const terrain_noise_real_t dz = (x1 - x0) * zStep;
 
-				for (int_t subY = 0; subY < 4; ++subY)
+				for (int_t subZ = 0; subZ < 8; ++subZ)
 				{
-					const terrain_noise_real_t xStep = static_cast<terrain_noise_real_t>(0.125);
-					terrain_noise_real_t x0 = d00;
-					terrain_noise_real_t x1 = d01;
-					const terrain_noise_real_t dx0 = (d10 - d00) * xStep;
-					const terrain_noise_real_t dx1 = (d11 - d01) * xStep;
-
-					for (int_t subX = 0; subX < 8; ++subX)
-					{
-						int_t index = (subX + cellX * 8) << 11 | (cellZ * 8) << 7 | cellY * 4 + subY;
-						const int_t zStride = 128;
-						const terrain_noise_real_t zStep = static_cast<terrain_noise_real_t>(0.125);
-						terrain_noise_real_t density = x0;
-						const terrain_noise_real_t dz = (x1 - x0) * zStep;
-
-						for (int_t subZ = 0; subZ < 8; ++subZ)
-						{
-							blocks[index] = density > static_cast<terrain_noise_real_t>(0.0) ? (byte_t)Block::whiteStone->blockID : 0;
-							index += zStride;
-							density += dz;
-						}
-						x0 += dx0;
-						x1 += dx1;
-					}
-
-					d00 += dy00;
-					d01 += dy01;
-					d10 += dy10;
-					d11 += dy11;
+					blocks[index] = density > static_cast<terrain_noise_real_t>(0.0) ? (byte_t)Block::whiteStone->blockID : 0;
+					index += zStride;
+					density += dz;
 				}
+				x0 += dx0;
+				x1 += dx1;
 			}
+
+			d00 += dy00;
+			d01 += dy01;
+			d10 += dy10;
+			d11 += dy11;
 		}
 	}
 }
@@ -146,6 +148,11 @@ Chunk *ChunkProviderEnd::provideChunk(int_t x, int_t z)
 	generateTerrain(x, z, blocks.data(), biomesForGeneration);
 	replaceBlocksForBiome(x, z, blocks.data(), biomesForGeneration);
 
+	return buildChunk(x, z, blocks);
+}
+
+Chunk *ChunkProviderEnd::buildChunk(int_t x, int_t z, std::vector<byte_t> &blocks)
+{
 	Chunk *chunk = new Chunk(endWorld, blocks, x, z);
 	std::vector<byte_t> &biomeArray = chunk->getBiomeArray();
 	for (std::size_t i = 0; i < biomeArray.size() && i < biomesForGeneration.size(); ++i)
@@ -192,6 +199,12 @@ TerrainNoiseBuffer &ChunkProviderEnd::initializeNoiseField(TerrainNoiseBuffer &v
 	                                            scaleXZ, scaleY, scaleXZ);
 #endif
 
+	shapeDensities(values, x, z, sizeX, sizeY, sizeZ);
+	return values;
+}
+
+void ChunkProviderEnd::shapeDensities(TerrainNoiseBuffer &values, int_t x, int_t z, int_t sizeX, int_t sizeY, int_t sizeZ)
+{
 	int_t noiseIndex = 0;
 	int_t columnIndex = 0;
 	for (int_t localX = 0; localX < sizeX; ++localX)
@@ -261,7 +274,6 @@ TerrainNoiseBuffer &ChunkProviderEnd::initializeNoiseField(TerrainNoiseBuffer &v
 			}
 		}
 	}
-	return values;
 }
 
 bool ChunkProviderEnd::chunkExists(int_t, int_t)
@@ -295,3 +307,153 @@ ChunkPosition *ChunkProviderEnd::findClosestStructure(World *, const jstring &, 
 {
 	return nullptr;
 }
+
+#if PLATFORM_INCREMENTAL_CHUNK_GENERATION
+bool ChunkProviderEnd::beginGenerationTask(int_t chunkX, int_t chunkZ)
+{
+	if (task.active)
+		return false;
+	delete task.chunk;
+	task.chunk = nullptr;
+	task.blocks.assign(32768, 0);
+	task.x = chunkX;
+	task.z = chunkZ;
+	task.stage = StageSeed;
+	task.cursor = 0;
+	task.active = true;
+	return true;
+}
+
+const char *ChunkProviderEnd::generationTaskStageName() const
+{
+	switch (task.stage)
+	{
+	case StageSeed: return "EndSeed";
+	case StageNoise2D: return "EndNoise2D";
+	case StageNoise3D: return "EndNoise3D";
+	case StageShape: return "EndShape";
+	case StageInterp: return "EndInterp";
+	case StageReplace: return "EndReplace";
+	case StageFinish: return "EndFinish";
+	default: return "EndDone";
+	}
+}
+
+bool ChunkProviderEnd::advanceGenerationTask()
+{
+	if (!task.active || task.stage == StageDone)
+		return false;
+	const int_t cx = task.x, cz = task.z;
+	const int_t nx0 = JavaArithmetic::intMul(cx, 2), nz0 = JavaArithmetic::intMul(cz, 2);
+	switch (task.stage)
+	{
+	case StageSeed:
+	{
+		const long_t seedX = JavaArithmetic::longMul((long_t)cx, 341873128712LL);
+		const long_t seedZ = JavaArithmetic::longMul((long_t)cz, 132897987541LL);
+		endRNG.setSeed(JavaArithmetic::longAdd(seedX, seedZ));
+		endWorld->getWorldChunkManager()->loadBlockGeneratorData(
+			biomesForGeneration, JavaArithmetic::intMul(cx, 16), JavaArithmetic::intMul(cz, 16), 16, 16);
+		task.stage = StageNoise2D;
+		break;
+	}
+	case StageNoise2D:
+#if PLATFORM_FLOAT_TERRAIN_NOISE
+		noiseData4 = noiseGen4.getBiomeGenForCoordsFloat(noiseData4, nx0, nz0, 3, 3, 1.121f, 1.121f, 0.5f);
+		noiseData5 = noiseGen5.getBiomeGenForCoordsFloat(noiseData5, nx0, nz0, 3, 3, 200.0f, 200.0f, 0.5f);
+#else
+		noiseData4 = noiseGen4.getBiomeGenForCoords(noiseData4, nx0, nz0, 3, 3, 1.121, 1.121, 0.5);
+		noiseData5 = noiseGen5.getBiomeGenForCoords(noiseData5, nx0, nz0, 3, 3, 200.0, 200.0, 0.5);
+#endif
+		for (TerrainNoiseBuffer *buffer : {&noiseData1, &noiseData2, &noiseData3})
+			if (buffer->size() != 3u * 33u * 3u)
+				buffer->assign(3u * 33u * 3u, 0);
+		task.stage = StageNoise3D;
+		task.cursor = 0;
+		break;
+	case StageNoise3D:
+	{
+		// 9 (x,z) columns x 3 generators, each 1x33x1 of the 3x33x3 grid
+		// (layout (x*3 + z)*33 + y, as the one-shot field writes it).
+		const int_t cell = task.cursor / 3;
+		const int_t which = task.cursor % 3;
+		const int_t ix = cell / 3, iz = cell % 3;
+		TerrainNoiseBuffer &dst = which == 0 ? noiseData1 : (which == 1 ? noiseData2 : noiseData3);
+#if PLATFORM_FLOAT_TERRAIN_NOISE
+		const float scaleXZ = 684.412f * 2.0f;
+		const float scaleY = 684.412f;
+		const terrain_coord_real_t nx = static_cast<terrain_coord_real_t>(nx0 + ix);
+		const terrain_coord_real_t nz = static_cast<terrain_coord_real_t>(nz0 + iz);
+		if (which == 0)
+			noiseSlice = noiseGen3.generateNoiseOctavesFloat(noiseSlice, nx, 0.0f, nz, 1, 33, 1, scaleXZ / 80.0f, scaleY / 160.0f, scaleXZ / 80.0f);
+		else if (which == 1)
+			noiseSlice = noiseGen1.generateNoiseOctavesFloat(noiseSlice, nx, 0.0f, nz, 1, 33, 1, scaleXZ, scaleY, scaleXZ);
+		else
+			noiseSlice = noiseGen2.generateNoiseOctavesFloat(noiseSlice, nx, 0.0f, nz, 1, 33, 1, scaleXZ, scaleY, scaleXZ);
+#else
+		const double scaleXZ = 684.412 * 2.0;
+		const double scaleY = 684.412;
+		if (which == 0)
+			noiseSlice = noiseGen3.generateNoiseOctaves(noiseSlice, nx0 + ix, 0, nz0 + iz, 1, 33, 1, scaleXZ / 80.0, scaleY / 160.0, scaleXZ / 80.0);
+		else if (which == 1)
+			noiseSlice = noiseGen1.generateNoiseOctaves(noiseSlice, nx0 + ix, 0, nz0 + iz, 1, 33, 1, scaleXZ, scaleY, scaleXZ);
+		else
+			noiseSlice = noiseGen2.generateNoiseOctaves(noiseSlice, nx0 + ix, 0, nz0 + iz, 1, 33, 1, scaleXZ, scaleY, scaleXZ);
+#endif
+		const std::size_t base = static_cast<std::size_t>(ix * 3 + iz) * 33u;
+		for (std::size_t y = 0; y < 33; ++y)
+			dst[base + y] = noiseSlice[y];
+		if (++task.cursor >= 9 * 3)
+			task.stage = StageShape;
+		break;
+	}
+	case StageShape:
+	{
+		const std::size_t required = checkedNoiseVolumeSize(3, 33, 3);
+		if (densities.size() != required)
+			densities.assign(required, 0);
+		shapeDensities(densities, nx0, nz0, 3, 33, 3);
+		task.stage = StageInterp;
+		task.cursor = 0;
+		break;
+	}
+	case StageInterp:
+		interpolateCell(task.blocks.data(), task.cursor / 2, task.cursor % 2);
+		if (++task.cursor >= 4)
+			task.stage = StageReplace;
+		break;
+	case StageReplace:
+		replaceBlocksForBiome(cx, cz, task.blocks.data(), biomesForGeneration);
+		task.stage = StageFinish;
+		break;
+	case StageFinish:
+		task.chunk = buildChunk(cx, cz, task.blocks);
+		task.stage = StageDone;
+		break;
+	default:
+		return false;
+	}
+	return true;
+}
+
+void ChunkProviderEnd::cancelGenerationTask()
+{
+	delete task.chunk;
+	task.chunk = nullptr;
+	task.active = false;
+	task.stage = StageSeed;
+	task.cursor = 0;
+}
+
+Chunk *ChunkProviderEnd::takeGeneratedChunk()
+{
+	if (!task.active || task.stage != StageDone)
+		return nullptr;
+	Chunk *chunk = task.chunk;
+	task.chunk = nullptr;
+	task.active = false;
+	task.stage = StageSeed;
+	task.cursor = 0;
+	return chunk;
+}
+#endif

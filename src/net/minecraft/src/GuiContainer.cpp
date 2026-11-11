@@ -107,10 +107,28 @@ void GuiContainer::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 	}
 
 	Slot *selectedSlot = controllerSlot;
+	// Y is Shift (InputBackend_DSI.cpp): held, a click is a shift-click --
+	// the stack moves straight between inventory and container, a crafting
+	// result crafts everything it can. Pressed on its own, it shift-clicks
+	// the selected slot (or the one under the stylus) at once.
+	const bool shiftHeld = lwjgl::Keyboard::isKeyDown(42) || lwjgl::Keyboard::isKeyDown(54);
 	if (selectedSlot != nullptr && navigator.consumePrimaryClick())
-		handleMouseClick(selectedSlot, selectedSlot->slotNumber, 0, false);
+		handleMouseClick(selectedSlot, selectedSlot->slotNumber, 0, shiftHeld);
 	if (selectedSlot != nullptr && navigator.consumeSecondaryClick())
-		handleMouseClick(selectedSlot, selectedSlot->slotNumber, 1, false);
+		handleMouseClick(selectedSlot, selectedSlot->slotNumber, 1, shiftHeld);
+#if defined(DSI_PLATFORM)
+	{
+		static bool s_shiftWasHeld = false;
+		const bool shiftPressed = shiftHeld && !s_shiftWasHeld;
+		s_shiftWasHeld = shiftHeld;
+		if (shiftPressed)
+		{
+			Slot *target = selectedSlot != nullptr ? selectedSlot : getSlotAtPosition(mouseX, mouseY);
+			if (target != nullptr && target->getHasStack())
+				handleMouseClick(target, target->slotNumber, 0, true);
+		}
+	}
+#endif
 	// Drop the held stack (DSi's R -- see ContainerSlotNavigator.cpp's own
 	// comment): slot-independent, so this fires whether or not a slot is
 	// currently selected, unlike primary/secondary above. slotId -999 with

@@ -219,6 +219,15 @@ float panFor(float x, float z)
 	return 64.0f + 50.0f * right;
 }
 
+// Ticks until the next track. Vanilla waits 10-20 minutes (12000-24000
+// ticks); on a DSi a session is shorter and the game often runs under 20
+// ticks a second, so a whole session could pass without a track (log
+// 55ef4fc6). 5-12.5 minutes here.
+static int dsiMusicGapTicks(Random &random)
+{
+	return random.nextInt(9000) + 6000;
+}
+
 // ---- music / record stream --------------------------------------------------
 
 constexpr int kRingSamples = 32768; // ~2s at 16 kHz, 64KB
@@ -451,7 +460,7 @@ SoundManager *s_manager = nullptr;
 
 SoundManager::SoundManager()
 	: soundPoolSounds(), soundPoolStreaming(), soundPoolMusic(), soundVolume(0),
-	  options(nullptr), rand(), ticksBeforeMusic(rand.nextInt(12000))
+	  options(nullptr), rand(), ticksBeforeMusic(rand.nextInt(6000) + 1200)
 {
 	s_manager = this;
 }
@@ -536,7 +545,7 @@ bool SoundManager::playMusicFileNow(const std::string &file)
 		return false;
 	if (!startStream(file, options->musicVolume, StreamKind::Music))
 		return false;
-	ticksBeforeMusic = rand.nextInt(12000) + 12000;
+	ticksBeforeMusic = dsiMusicGapTicks(rand);
 	return true;
 }
 
@@ -550,7 +559,7 @@ void SoundManager::playRandomMusicIfReady()
 		return;
 	}
 	SoundPoolEntry *entry = soundPoolMusic.getRandomSound();
-	ticksBeforeMusic = rand.nextInt(12000) + 12000;
+	ticksBeforeMusic = dsiMusicGapTicks(rand);
 	if (entry != nullptr && !startStream(entry->soundUrl, options->musicVolume, StreamKind::Music))
 		ticksBeforeMusic = 200; // not converted yet: try again (maybe another track) in 10s
 }
@@ -580,7 +589,7 @@ void SoundManager::playStreaming(const jstring &s, float x, float y, float z, fl
 		return;
 	SoundPoolEntry *entry = soundPoolStreaming.getRandomSoundFromSoundPool(s);
 	if (entry != nullptr && startStream(entry->soundUrl, 0.5f * attenuation * options->soundVolume, StreamKind::Record))
-		ticksBeforeMusic = rand.nextInt(12000) + 12000;
+		ticksBeforeMusic = dsiMusicGapTicks(rand);
 }
 
 void SoundManager::playSound(const jstring &s, float x, float y, float z, float volume, float pitch)
