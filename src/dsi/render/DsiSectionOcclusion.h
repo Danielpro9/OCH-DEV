@@ -20,7 +20,8 @@
 namespace DsiSectionOcclusion
 {
     static constexpr int kFaceCount = 6;
-    static constexpr int kMaxSections = 32;
+    // Up to radius 4: 9 x 9 columns x 2 sections.
+    static constexpr int kMaxSections = 9 * 9 * 2;
     static constexpr std::uint8_t kAllFaces = (1u << kFaceCount) - 1u;
 
     enum Face : int

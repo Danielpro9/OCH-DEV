@@ -48,4 +48,12 @@ void dsiBottomHotbarReset();
 // true if the touch was the hotbar's, so the camera-drag handler ignores it.
 bool dsiBottomHotbarTouch(int px, int py);
 
+// The rest of the bottom screen in a world: EaglercraftDS's touch layout
+// (pause, third person, debug screen; crafting, inventory, crouch toggle,
+// throw). A touch-down on one of its buttons acts and returns true; the
+// camera only takes touches that start elsewhere.
+bool dsiBottomTouchPress(int px, int py);
+// Once per frame before input: releases a key a button held for one frame.
+void dsiBottomTouchFrame();
+
 #endif // DSI_PLATFORM

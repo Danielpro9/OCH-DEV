@@ -21,6 +21,8 @@
 #include "net/minecraft/src/RenderBlocks.h"
 #include "net/minecraft/src/RenderEngine.h"
 #include "platform/Log.h"
+#include "dsi/minecraft/DsiTouchLayoutData.h"
+#include "lwjgl/Keyboard.h"
 
 namespace
 {
@@ -48,6 +50,12 @@ enum : std::uint8_t
 	kBarBack = 8,
 	kFirstDynamic = 16,
 };
+
+// The touch layout below the hotbar (EaglercraftDS's in-game bottom screen,
+// DsiTouchLayoutData.h) keeps the top of the palette and the tiles after the
+// hotbar's: its colours never move, so the hotbar redraws leave it alone.
+constexpr int kLayoutPaletteBase = 256 - kDsiTouchLayoutColours;
+constexpr int kLayoutFirstTile = 1 + (DSI_BOTTOM_HOTBAR_HEIGHT / 8) * (256 / 8);
 
 // 3x5 digits, one row per byte, bit 2 = leftmost column.
 const std::uint8_t kDigits[10][5] = {
@@ -96,6 +104,8 @@ void resetPalette()
 	g_palette[kBarBack] = RGB15(0, 0, 0);
 	for (int i = kBarBack + 1; i < kFirstDynamic; ++i)
 		g_palette[i] = RGB15(0, 0, 0);
+	for (int i = 0; i < kDsiTouchLayoutColours; ++i)
+		g_palette[kLayoutPaletteBase + i] = kDsiTouchLayoutPalette[i];
 	g_paletteCount = kFirstDynamic;
 	std::memset(g_colourKey, 0, sizeof(g_colourKey));
 }
@@ -111,7 +121,7 @@ std::uint8_t colourIndex(std::uint16_t c15)
 		const unsigned int slot = (h + probe) & 511u;
 		if (g_colourKey[slot] == 0)
 		{
-			if (g_paletteCount < 256)
+			if (g_paletteCount < kLayoutPaletteBase)
 			{
 				g_palette[g_paletteCount] = c15;
 				g_colourKey[slot] = static_cast<std::uint16_t>(c15 + 1);
@@ -256,6 +266,8 @@ bool ensureReady()
 	// are the 3D engine's texture image banks and E its palette bank
 	// (DsiEarlyVideo.cpp). Map at offset 0 (2KB), tiles at 16KB.
 	vramSetBankH(VRAM_H_SUB_BG);
+	// Bank I right after H: room for the touch layout's tiles.
+	vramSetBankI(VRAM_I_SUB_BG_0x06208000);
 	g_bg = bgInitSub(0, BgType_Text8bpp, BgSize_T_256x256, 0, 1);
 	if (g_bg < 0)
 	{
@@ -276,6 +288,26 @@ bool ensureReady()
 	volatile std::uint32_t *blank = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg));
 	for (int i = 0; i < 16; ++i)
 		blank[i] = 0;
+	// The touch layout: its tiles once (palette indices offset to its range),
+	// and the map rows under the hotbar strip.
+	{
+		volatile std::uint32_t *tiles = blank + kLayoutFirstTile * 16;
+		for (int t = 0; t < kDsiTouchLayoutTiles; ++t)
+			for (int w = 0; w < 16; ++w)
+			{
+				const std::uint8_t *px = &kDsiTouchLayoutTileData[t][w * 4];
+				tiles[t * 16 + w] = static_cast<std::uint32_t>(kLayoutPaletteBase + px[0]) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[1]) << 8) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[2]) << 16) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[3]) << 24);
+			}
+		for (int ty = 0; ty < kDsiTouchLayoutRows; ++ty)
+			for (int tx = 0; tx < 32; ++tx)
+				map[(kDsiTouchLayoutFirstRow + ty) * 32 + tx] =
+					static_cast<std::uint16_t>(kLayoutFirstTile + kDsiTouchLayoutMap[ty][tx]);
+		for (int i = 0; i < kDsiTouchLayoutColours; ++i)
+			BG_PALETTE_SUB[kLayoutPaletteBase + i] = kDsiTouchLayoutPalette[i];
+	}
 	BG_PALETTE_SUB[0] = RGB15(0, 0, 0);
 	MC_LOG_INFO("dsi", "bottom hotbar: sub BG0 on VRAM bank H ready\n");
 	return true;
@@ -393,6 +425,71 @@ void dsiBottomHotbarAfterSwap()
 		return;
 	if (++g_framesSinceHud > 10)
 		setVisible(false);
+}
+
+namespace
+{
+// A key held down for one frame by a touch button (released at the next
+// dsiBottomTouchFrame()), and the crouch toggle's state.
+int g_touchKeyToRelease = -1;
+bool g_touchCrouch = false;
+
+void tapKey(int key)
+{
+	lwjgl::Keyboard::detail::pushKey(key, true);
+	g_touchKeyToRelease = key;
+}
+}
+
+void dsiBottomTouchFrame()
+{
+	if (g_touchKeyToRelease >= 0)
+	{
+		lwjgl::Keyboard::detail::pushKey(g_touchKeyToRelease, false);
+		g_touchKeyToRelease = -1;
+	}
+	Minecraft *mc = Minecraft::getMinecraft();
+	if (g_touchCrouch && (mc == nullptr || mc->currentScreen != nullptr || !g_visible))
+	{
+		// Leaving the world or opening a screen ends the toggled crouch.
+		g_touchCrouch = false;
+		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_LSHIFT, false);
+	}
+}
+
+// Zones measured on ingamesubscreen.png (EaglercraftDS's GameplayHotbar.cpp).
+int dsiBottomTouchButton(int px, int py)
+{
+	if (!g_visible)
+		return 0;
+	if (px >= 210 && px <= 233 && py >= 46 && py <= 67)
+		return 1; // pause
+	if (px >= 210 && px <= 233 && py >= 84 && py <= 105)
+		return 2; // third person
+	if (px >= 210 && px <= 233 && py >= 122 && py <= 143)
+		return 3; // debug screen
+	if (py >= 162 && py <= 191)
+		return 4 + px / 64; // 4 crafting, 5 inventory, 6 crouch, 7 throw
+	return 0;
+}
+
+bool dsiBottomTouchPress(int px, int py)
+{
+	const int button = dsiBottomTouchButton(px, py);
+	switch (button)
+	{
+	case 1: tapKey(lwjgl::Keyboard::KEY_ESCAPE); return true;
+	case 2: tapKey(lwjgl::Keyboard::KEY_F5); return true;
+	case 3: tapKey(lwjgl::Keyboard::KEY_F3); return true;
+	case 4:
+	case 5: tapKey(lwjgl::Keyboard::KEY_E); return true;
+	case 6:
+		g_touchCrouch = !g_touchCrouch;
+		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_LSHIFT, g_touchCrouch);
+		return true;
+	case 7: tapKey(lwjgl::Keyboard::KEY_Q); return true;
+	default: return false;
+	}
 }
 
 bool dsiBottomHotbarTouch(int px, int py)

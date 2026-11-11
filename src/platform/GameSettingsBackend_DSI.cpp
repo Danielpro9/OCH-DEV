@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "platform/GameSettingsBackend.h"
 
 #include <algorithm>
@@ -63,12 +64,37 @@ int_t platformGameSettingsClampRenderDistance(int_t) { return PLATFORM_DEFAULT_R
 // (min 32 > max 16), so this returns the fixed distance outright instead of
 // clamping towards it -- render distance is not fine-adjustable on DSi any
 // more than it is on PS2, just for a different-looking reason in the code.
-int_t platformGameSettingsClampFineRenderDistance(int_t)
+namespace
 {
-	return PLATFORM_VISIBLE_CHUNK_RADIUS * 16;
+int g_dsiViewRadius = DSI_DEFAULT_VIEW_RADIUS;
+int clampViewRadius(int radius)
+{
+	return radius < 1 ? 1 : (radius > DSI_MAX_VIEW_RADIUS ? DSI_MAX_VIEW_RADIUS : radius);
+}
 }
 
-void platformGameSettingsUpdateRenderDistanceFromFine(int_t, int_t&) {}
+// The render distance in chunks (DsiWorldTuning.h): every PLATFORM_*_RADIUS
+// the renderer grid, the chunk window and the fog read goes through this.
+extern "C" int dsiViewRadius(void)
+{
+#if defined(DSI_NTR_BUILD)
+	return 1; // plain DS: 4 MB
+#else
+	return g_dsiViewRadius;
+#endif
+}
+
+// Fine distance in blocks, one chunk a step: 16 (radius 1) .. 64 (radius 4).
+int_t platformGameSettingsClampFineRenderDistance(int_t value)
+{
+	const int radius = clampViewRadius((int)((value + 8) / 16));
+	return radius * 16;
+}
+
+void platformGameSettingsUpdateRenderDistanceFromFine(int_t fine, int_t&)
+{
+	g_dsiViewRadius = clampViewRadius((int)(fine / 16));
+}
 
 // Anaglyph (red/cyan) 3D needs a double render pass with per-channel colour
 // masking that RenderAPI_DSI.cpp does not implement; force it off rather than
@@ -84,19 +110,46 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 		dsiSetFrameUnlock60(value == "true");
 		return true;
 	}
+	if (key == "dsiViewRadius")
+	{
+		g_dsiViewRadius = clampViewRadius(std::atoi(value.c_str()));
+		return true;
+	}
+	if (key == "dsiLighting")
+	{
+		dsiSetLighting(value != "false");
+		return true;
+	}
+	if (key == "dsiShadows")
+	{
+		dsiSetShadows(value == "true");
+		return true;
+	}
 	return false;
 }
 
 void platformGameSettingsFinalizeLoad(GameSettings& settings)
 {
+	// options.txt's own ofRenderDistanceFine is clamped to 32+ by the shared
+	// loader; dsiViewRadius is the value that counts here.
+	settings.ofRenderDistanceFine = dsiViewRadius() * 16;
 	settings.ofChunkUpdates = std::max(settings.ofChunkUpdates, (int_t)PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME);
 }
 
 void platformGameSettingsSyncControllerBindings(const GameSettings&) {}
-void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys) { keys.insert("dsiUnlock60"); }
+void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys)
+{
+	keys.insert("dsiUnlock60");
+	keys.insert("dsiLighting");
+	keys.insert("dsiViewRadius");
+	keys.insert("dsiShadows");
+}
 void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 {
 	out << "dsiUnlock60:" << (dsiGetFrameUnlock60() ? "true" : "false") << "\n";
+	out << "dsiViewRadius:" << dsiViewRadius() << "\n";
+	out << "dsiLighting:" << (dsiGetLighting() ? "true" : "false") << "\n";
+	out << "dsiShadows:" << (dsiGetShadows() ? "true" : "false") << "\n";
 }
 
 #endif // DSI_PLATFORM

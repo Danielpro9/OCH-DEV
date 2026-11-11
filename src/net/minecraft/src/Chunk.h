@@ -55,6 +55,10 @@ public:
 	// nibble of each entry is stored.
 	Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i, int_t j,
 	      const byte_t *metadata = nullptr);
+	// The import that constructor does, a range of sections at a time (see
+	// Chunk.cpp); call with 0..SECTION_COUNT in order, finish on the last.
+	void importGeneratedSections(const byte_t *blocks, std::size_t blockCount, const byte_t *metadata,
+	                             int_t firstSection, int_t endSection, bool finish);
 	virtual ~Chunk();
 
 	virtual bool isAtLocation(int_t i, int_t j);

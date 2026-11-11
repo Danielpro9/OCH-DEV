@@ -9,6 +9,7 @@
 #include "LegacyOptionText.h"
 #include "LegacyUiTheme.h"
 #include "net/minecraft/src/Config.h"
+#include "platform/PlatformTuning.h"
 #include "net/minecraft/src/EnumOptions.h"
 #include "net/minecraft/src/FontRenderer.h"
 #include "net/minecraft/src/GameSettings.h"
@@ -180,7 +181,11 @@ float_t LegacyOptionSlider::keyboardStep() const
         // step below one stop only ever moves the value down. One and a half
         // stops lands on the next stop in either direction whatever the float
         // rounding of the previous value does.
+#if PLATFORM_DSI
+        const int_t range = DSI_MAX_VIEW_RADIUS * 16 - 16;
+#else
         const int_t range = Config::getMaxRenderDistanceFine() - 32;
+#endif
         if (range <= 0)
             return 1.0f;
         return 24.0f / static_cast<float_t>(range);

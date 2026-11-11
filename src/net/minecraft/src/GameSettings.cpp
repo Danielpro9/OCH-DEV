@@ -483,10 +483,18 @@ void GameSettings::setOptionFloatValue(const EnumOptions *enumoptions, float f)
 	}
 	if (enumoptions == EnumOptions::RENDER_DISTANCE_FINE)
 	{
+#if PLATFORM_DSI
+		// DSi: 1-4 chunks (dsiViewRadius()), not the shared 32-block floor.
+		const int_t maxRenderDistance = DSI_MAX_VIEW_RADIUS * 16;
+		int_t newDistance = 16 + (int_t)(f * (float)(maxRenderDistance - 16) + 8.0f);
+		newDistance = (newDistance >> 4) << 4;
+		newDistance = Config::limit(newDistance, 16, maxRenderDistance);
+#else
 		const int_t maxRenderDistance = Config::getMaxRenderDistanceFine();
 		int_t newDistance = 32 + (int_t)(f * (float)(maxRenderDistance - 32));
 		newDistance = (newDistance >> 4) << 4;
 		newDistance = Config::limit(newDistance, 32, maxRenderDistance);
+#endif
 		if (newDistance != ofRenderDistanceFine)
 		{
 			ofRenderDistanceFine = newDistance;
@@ -874,8 +882,12 @@ float GameSettings::getOptionFloatValue(const EnumOptions *enumoptions)
 	if (enumoptions == EnumOptions::AO_LEVEL)
 		return ofAoLevel;
 	if (enumoptions == EnumOptions::RENDER_DISTANCE_FINE)
+#if PLATFORM_DSI
+		return (float)(ofRenderDistanceFine - 16) / (float)(DSI_MAX_VIEW_RADIUS * 16 - 16);
+#else
 		return (float)(ofRenderDistanceFine - 32) /
 		       (float)(Config::getMaxRenderDistanceFine() - 32);
+#endif
 	return 0.0f;
 }
 

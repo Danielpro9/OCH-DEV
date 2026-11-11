@@ -479,11 +479,24 @@ void EntityRenderer::updateLightmap()
         static float s_daylight = -1.0f;
         static float s_gamma = -1.0f;
         static bool s_lightning = false;
+        static int s_lighting = -1;
         const bool lightning = world->field_27172_i > 0;
+        const int lighting = dsiGetLighting() ? 1 : 0;
         const float gammaSetting = mc->gameSettings->ofBrightness;
         if (s_world == world && s_provider == world->worldProvider && s_daylight == daylight &&
-            s_gamma == gammaSetting && s_lightning == lightning)
+            s_gamma == gammaSetting && s_lightning == lightning && s_lighting == lighting)
             return;
+        s_lighting = lighting;
+        if (!lighting)
+        {
+            s_world = world;
+            s_provider = world->worldProvider;
+            s_daylight = daylight;
+            s_gamma = gammaSetting;
+            s_lightning = lightning;
+            renderSetLightmapColors(nullptr, 0);
+            return;
+        }
         s_world = world;
         s_provider = world->worldProvider;
         s_daylight = daylight;
@@ -556,7 +569,7 @@ void EntityRenderer::updateLightmap()
                                                (static_cast<uint_t>(g) << 8) | static_cast<uint_t>(b));
     }
 
-#if defined(PS2_PLATFORM) || (defined(DSI_PLATFORM) && PLATFORM_DSI_LIGHTMAP_ENABLED)
+#if defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
     // Real-hardware root cause found this round: RenderAPI_DSI.cpp's whole
     // "bake the lightmap into the per-vertex colour" scheme (see its own
     // long comment block -- built because this hardware has only one

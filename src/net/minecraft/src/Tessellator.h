@@ -114,7 +114,7 @@ public:
 	// every value it computes is an exact integer in v16/t16 units. False,
 	// nothing written, wherever addAxisAlignedFaceTiledDsi() would refuse.
 	bool addAxisAlignedFaceTiledSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
-		int_t tile);
+		int_t tile, const std::int32_t *cornerColors = nullptr);
 	// Only WorldRendererDsi.cpp's chunk builder drains the pre-converted
 	// stream (captureFastPreconverted()). Every other RenderBlocks user that
 	// meets the fast-face eligibility -- renderBlockFallingSand() (brightness

@@ -315,6 +315,13 @@ void dsiSetTerrainViewerPosition(double x, double y, double z);
 // "Fill Seams" (debug options): hardware anti-aliasing, which also makes the
 // rasteriser draw every polygon edge. See dsiCommitRenderEngineState().
 bool dsiGetEdgeFill();
+// "Lighting" (video options; saved as dsiLighting): light values on the
+// terrain and entities. A change needs every section rebuilt.
+bool dsiGetLighting();
+void dsiSetLighting(bool enabled);
+// "Entity Shadows" (video options; saved as dsiShadows).
+bool dsiGetShadows();
+void dsiSetShadows(bool enabled);
 void dsiSetEdgeFill(bool enabled);
 void dsiArmVBlankSlackWork(bool armed);
 void dsiRunVBlankSlackWork();

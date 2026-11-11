@@ -27,4 +27,7 @@ private:
     LegacyOptionCheckbox *fogCheckbox;
     // Wii only: the EFB->XFB deflicker filter; null elsewhere.
     LegacyOptionCheckbox *deflickerCheckbox;
+    // DSi only: "Lighting" and "Entity Shadows"; null elsewhere.
+    LegacyOptionCheckbox *lightingCheckbox;
+    LegacyOptionCheckbox *shadowsCheckbox;
 };

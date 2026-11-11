@@ -8,6 +8,9 @@
 #include "EntityAnimal.h"
 #include "platform/PlatformTuning.h"
 #include "platform/RenderAPI.h"
+#if defined(DSI_PLATFORM)
+#include "dsi/DsiEarlyInit.h"
+#endif
 
 
 
@@ -281,8 +284,80 @@ void Render::renderAABB(AxisAlignedBB* aabb) {
     tessellator->draw();
 }
 
+#if defined(DSI_PLATFORM)
+// "Entity Shadows" on DSi: one textured quad on the ground under the entity
+// instead of vanilla's per-block scan (a quad and two light lookups for every
+// block in the shadow's box, every entity, every frame). The ground is found
+// with at most three block reads straight down; nothing is drawn past 16
+// blocks or over open air.
+static void dsiRenderBlobShadow(RenderManager *manager, World *world, Entity *entity, double x, double y, double z,
+                                float shadowSize, float shadowOpaque, float partialTicks)
+{
+    const double distSq = manager->getDistanceToCamera(entity->posX, entity->posY, entity->posZ);
+    if (distSq >= 256.0)
+        return;
+    float size = shadowSize;
+    EntityLiving *living = dynamic_cast<EntityLiving *>(entity);
+    if (living != nullptr)
+    {
+        size *= living->getRenderSizeModifier();
+        EntityAnimal *animal = dynamic_cast<EntityAnimal *>(living);
+        if (animal != nullptr && animal->isChild())
+            size *= 0.5f;
+    }
+    const double ex = entity->lastTickPosX + (entity->posX - entity->lastTickPosX) * (double)partialTicks;
+    const double ey = entity->lastTickPosY + (entity->posY - entity->lastTickPosY) * (double)partialTicks + (double)entity->getShadowSize();
+    const double ez = entity->lastTickPosZ + (entity->posZ - entity->lastTickPosZ) * (double)partialTicks;
+    const int bx = MathHelper::floor_double(ex);
+    const int bz = MathHelper::floor_double(ez);
+    int ground = MathHelper::floor_double(ey);
+    bool found = false;
+    for (int step = 0; step < 3; ++step, --ground)
+    {
+        const int id = world->getBlockId(bx, ground - 1, bz);
+        if (id > 0 && Block::blocksList[id] != nullptr && Block::blocksList[id]->renderAsNormalBlock())
+        {
+            found = true;
+            break;
+        }
+    }
+    if (!found)
+        return;
+    const float opacity = (float)((1.0 - distSq / 256.0) * (double)shadowOpaque);
+    float alpha = (opacity - (float)(ey - (double)ground) * 0.5f) * 0.5f;
+    if (alpha <= 0.02f)
+        return;
+    if (alpha > 1.0f)
+        alpha = 1.0f;
+
+    renderEnable(RenderCapability::Blend);
+    renderBlendFunc(RenderBlendFactor::SrcAlpha, RenderBlendFactor::OneMinusSrcAlpha);
+    RenderEngine *renderengine = manager->renderEngine;
+    renderengine->bindTexture(renderengine->getTexture("%clamp%/misc/shadow.png"));
+    renderDepthMask(false);
+    const tess_coord_t sy = static_cast<tess_coord_t>(y + ((double)ground - ey) + (double)entity->getShadowSize() + 0.015625);
+    const tess_coord_t x0 = static_cast<tess_coord_t>(x - size), x1 = static_cast<tess_coord_t>(x + size);
+    const tess_coord_t z0 = static_cast<tess_coord_t>(z - size), z1 = static_cast<tess_coord_t>(z + size);
+    Tessellator *t = &Tessellator::instance;
+    t->startDrawingQuads();
+    t->setColorRGBA_F(1.0f, 1.0f, 1.0f, alpha);
+    t->addVertexWithUV(x0, sy, z0, 0.0f, 0.0f);
+    t->addVertexWithUV(x0, sy, z1, 0.0f, 1.0f);
+    t->addVertexWithUV(x1, sy, z1, 1.0f, 1.0f);
+    t->addVertexWithUV(x1, sy, z0, 1.0f, 0.0f);
+    t->draw();
+    renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    renderDisable(RenderCapability::Blend);
+    renderDepthMask(true);
+}
+#endif
+
 void Render::doRenderShadowAndFire(Entity* entity, double x, double y, double z, float yaw, float partialTicks) {
-#if PLATFORM_SKIP_ENTITY_SHADOWS
+#if defined(DSI_PLATFORM)
+    (void)yaw;
+    if (dsiGetShadows() && shadowSize > 0.0f)
+        dsiRenderBlobShadow(renderManager, getWorldFromRenderManager(), entity, x, y, z, shadowSize, shadowOpaque, partialTicks);
+#elif PLATFORM_SKIP_ENTITY_SHADOWS
     // See PS2_SKIP_ENTITY_SHADOWS: a 1-bit-alpha framebuffer turns the soft
     // shadow gradient into hard black squares, and the block scan behind it is
     // not affordable per entity per frame.

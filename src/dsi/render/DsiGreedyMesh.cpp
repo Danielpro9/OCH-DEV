@@ -737,16 +737,16 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab 
 	const unsigned char *shade = shaded[face];
 
 	key.texture = texture;
-#if PLATFORM_DSI_LIGHTMAP_ENABLED
-	key.brightness = block->getMixedBrightnessForBlock(&cc, nx, ny, nz);
-#else
-	// Lighting is off (DsiWorldTuning.h): no lightmap table exists, so the
-	// brightness word never reaches a colour. Reading it cost a light lookup
-	// per visible face, and faces that differed only in it (under a tree, in
-	// a cave mouth) looked the same but could not merge.
-	(void)nx; (void)ny; (void)nz;
-	key.brightness = 0x00F000F0;
-#endif
+	if (dsiGetLighting())
+		key.brightness = block->getMixedBrightnessForBlock(&cc, nx, ny, nz);
+	else
+	{
+		// Lighting off ("Lighting" option): no lightmap table exists, so the
+		// brightness word never reaches a colour. Reading it cost a light
+		// lookup per visible face, and faces that differed only in it (under
+		// a tree, in a cave mouth) looked the same but could not merge.
+		key.brightness = 0x00F000F0;
+	}
 	key.red = shade[(tint >> 16) & 0xff];
 	key.green = shade[(tint >> 8) & 0xff];
 	key.blue = shade[tint & 0xff];
@@ -870,7 +870,7 @@ static void emitQuad(int_t face, const FaceKey &key,
 	// See dsiGetStackLowWater()'s own comment (DsiEarlyInit.h).
 	dsiNoteStackDepth();
 	Tessellator &t = Tessellator::instance;
-	t.setBrightness(key.brightness);
+	t.setBrightness(key.brightness & 0x00FFFFFF); // bits 24-31: the smooth-lighting corner code
 	t.setColorOpaque((int_t)key.red, (int_t)key.green, (int_t)key.blue);
 
 	// Tiled merge: the run was allowed past DSI_GREEDY_MAX_MERGE because this
@@ -1111,13 +1111,13 @@ bool computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t face, i
 		case 4: --nx; uz = 1; vy = 1; break;
 		default: ++nx; uz = 1; vy = 1; break;
 	}
-#if !PLATFORM_DSI_LIGHTMAP_ENABLED
 	// Lighting off: the corner light cannot be seen (see makeFaceKey()), only
 	// the shade of the solid cells around each corner. The eight cells around
 	// the one in front of the face are always inside the slab (the section
 	// plus its one-cell border, corners included), so they are eight table
 	// reads off one index; their opacity bits pick the four corner shades
 	// from a 256-entry table (2 bits a corner: 256, 205, 154, 102).
+	if (!dsiGetLighting())
 	{
 		static std::uint8_t shadeCode[256];
 		static bool shadeCodeReady = false;
@@ -1173,7 +1173,6 @@ bool computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t face, i
 		out.shade[3] = kShadeLevel[(code >> 6) & 3u];
 		return code == 0x00u || code == 0x55u || code == 0xAAu || code == 0xFFu;
 	}
-#endif
 	bool solid[3][3];
 	std::uint8_t light[3][3];
 	for (int_t dv = -1; dv <= 1; ++dv)
@@ -1213,21 +1212,25 @@ bool computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t face, i
 // A face of one cell whose corners differ: four vertices, each with its own
 // light and colour (the key's red/green/blue are the unshaded base). Same
 // vertex order and texture mapping as emitQuad()'s manual path for 1 x 1.
+// A face's four vertices in the order the integer face emitter
+// (Tessellator::addAxisAlignedFaceSixteenthsDsi()) writes them, with the
+// corner (v * 2 + u) each one is.
+struct SmoothVtx { signed char dx, dy, dz, usel, vsel, corner; };
+const SmoothVtx kVerts[6][4] = {
+	{ {0, 0, 1, 0, 1, 2}, {0, 0, 0, 0, 0, 0}, {1, 0, 0, 1, 0, 1}, {1, 0, 1, 1, 1, 3} }, // Y-
+	{ {1, 1, 1, 1, 1, 3}, {1, 1, 0, 1, 0, 1}, {0, 1, 0, 0, 0, 0}, {0, 1, 1, 0, 1, 2} }, // Y+
+	{ {0, 1, 0, 1, 0, 2}, {1, 1, 0, 0, 0, 3}, {1, 0, 0, 0, 1, 1}, {0, 0, 0, 1, 1, 0} }, // Z-
+	{ {0, 1, 1, 0, 0, 2}, {0, 0, 1, 0, 1, 0}, {1, 0, 1, 1, 1, 1}, {1, 1, 1, 1, 0, 3} }, // Z+
+	{ {0, 1, 1, 1, 0, 3}, {0, 1, 0, 0, 0, 2}, {0, 0, 0, 0, 1, 0}, {0, 0, 1, 1, 1, 1} }, // X-
+	{ {1, 0, 1, 0, 1, 1}, {1, 0, 0, 1, 1, 0}, {1, 1, 0, 1, 0, 2}, {1, 1, 1, 0, 0, 3} }, // X+
+};
+
 // overlap: the seam overlap of a top/bottom face, in sixteenths per edge
 // ([0] -X, [1] +X, [2] -Z, [3] +Z), or nullptr.
 void emitSmoothQuad(int_t face, const FaceKey &key, const SmoothCorners &sc, int_t x, int_t y, int_t z,
 	                const int_t *overlap = nullptr)
 {
 	Tessellator &t = Tessellator::instance;
-	struct Vtx { signed char dx, dy, dz, usel, vsel, corner; };
-	static const Vtx kVerts[6][4] = {
-		{ {0, 0, 1, 0, 1, 2}, {0, 0, 0, 0, 0, 0}, {1, 0, 0, 1, 0, 1}, {1, 0, 1, 1, 1, 3} }, // Y-
-		{ {1, 1, 1, 1, 1, 3}, {1, 1, 0, 1, 0, 1}, {0, 1, 0, 0, 0, 0}, {0, 1, 1, 0, 1, 2} }, // Y+
-		{ {0, 1, 0, 1, 0, 2}, {1, 1, 0, 0, 0, 3}, {1, 0, 0, 0, 1, 1}, {0, 0, 0, 1, 1, 0} }, // Z-
-		{ {0, 1, 1, 0, 0, 2}, {0, 0, 1, 0, 1, 0}, {1, 0, 1, 1, 1, 1}, {1, 1, 1, 1, 0, 3} }, // Z+
-		{ {0, 1, 1, 1, 0, 3}, {0, 1, 0, 0, 0, 2}, {0, 0, 0, 0, 1, 0}, {0, 0, 1, 1, 1, 1} }, // X-
-		{ {1, 0, 1, 0, 1, 1}, {1, 0, 0, 1, 1, 0}, {1, 1, 0, 1, 0, 2}, {1, 1, 1, 0, 0, 3} }, // X+
-	};
 	// Integer path first: the same words the per-vertex calls below write
 	// (kVerts' corner order is the one addAxisAlignedFaceSixteenthsDsi() writes
 	// its four corners in), without their float conversions -- ~60 soft-float
@@ -1260,7 +1263,7 @@ void emitSmoothQuad(int_t face, const FaceKey &key, const SmoothCorners &sc, int
 	tileAtlasUv(key.texture, u0, u1, v0, v1);
 	for (int_t i = 0; i < 4; ++i)
 	{
-		const Vtx &vt = kVerts[face][i];
+		const SmoothVtx &vt = kVerts[face][i];
 		const int_t shade = sc.shade[vt.corner];
 		t.setBrightness(sc.light[vt.corner]);
 		t.setColorOpaque((int_t)((key.red * shade) >> 8), (int_t)((key.green * shade) >> 8),
@@ -1268,6 +1271,61 @@ void emitSmoothQuad(int_t face, const FaceKey &key, const SmoothCorners &sc, int
 		addVertex(t, (tess_coord_t)(x + vt.dx), (tess_coord_t)(y + vt.dy), (tess_coord_t)(z + vt.dz),
 		          vt.usel ? u1 : u0, vt.vsel ? v1 : v0);
 	}
+}
+
+// Smooth lighting's corner code, kept in bits 24-31 of a face key's
+// brightness word: 2 bits a corner (corner = v * 2 + u), 0..3 = shade 1.0,
+// 0.8, 0.6, 0.4; 0 for a face whose corners all agree (its shade is then
+// folded into the key's colour). Faces with the same code merge like any
+// other, along u only when no corner pair differs along u, along v only when
+// none differs along v -- the merged quad then interpolates exactly what the
+// separate faces showed. Without this every face with a gradient was a quad
+// of its own: 3-4x the quads, and the repack/compile time that scales with
+// them (log 7fc7fac0: 85-140 ms per section build with smooth lighting on).
+inline unsigned aoCodeOf(const FaceKey &key) { return static_cast<unsigned>(key.brightness) >> 24; }
+inline bool aoMergesAlongU(unsigned code)
+{
+	return code == 0u || ((code & 3u) == ((code >> 2) & 3u) && ((code >> 4) & 3u) == ((code >> 6) & 3u));
+}
+inline bool aoMergesAlongV(unsigned code)
+{
+	return code == 0u || ((code & 3u) == ((code >> 4) & 3u) && ((code >> 2) & 3u) == ((code >> 6) & 3u));
+}
+inline unsigned aoLevelOfShade(unsigned short shade)
+{
+	return shade >= 256 ? 0u : shade >= 205 ? 1u : shade >= 154 ? 2u : 3u;
+}
+
+// A run of faces with the same corner code: one quad, one colour per corner.
+// False when the integer emitters do not take it (the caller then writes the
+// faces one by one).
+bool emitAoRun(int_t face, const FaceKey &key, int_t x, int_t y, int_t z, int_t width, int_t height,
+	           bool tiled, const int_t *overlap)
+{
+	static const unsigned short kLevelShade[4] = {256, 205, 154, 102};
+	const unsigned code = aoCodeOf(key);
+	Tessellator &t = Tessellator::instance;
+	std::int32_t colors[4];
+	for (int_t i = 0; i < 4; ++i)
+	{
+		const int_t shade = kLevelShade[(code >> (kVerts[face][i].corner * 2)) & 3u];
+		colors[i] = Tessellator::packOpaqueColorWord((int_t)((key.red * shade) >> 8),
+			(int_t)((key.green * shade) >> 8), (int_t)((key.blue * shade) >> 8));
+	}
+	t.setBrightness(key.brightness & 0x00FFFFFF);
+	t.setColorOpaque((int_t)key.red, (int_t)key.green, (int_t)key.blue);
+	const int_t o0 = overlap != nullptr && face <= 1 ? overlap[0] : 0;
+	const int_t o1 = overlap != nullptr && face <= 1 ? overlap[1] : 0;
+	const int_t o2 = overlap != nullptr && face <= 1 ? overlap[2] : 0;
+	const int_t o3 = overlap != nullptr && face <= 1 ? overlap[3] : 0;
+	if (tiled && (width > 1 || height > 1))
+		return t.addAxisAlignedFaceTiledSixteenthsDsi(face, x * 16 - o0, y * 16, z * 16 - o2,
+			width * 16 + o0 + o1, height * 16 + o2 + o3, key.texture, colors);
+	TileUvT16 tileUv;
+	if (!tileUvT16(ConnectedTextures::peekTerrainTextureId(), key.texture, tileUv))
+		return false;
+	return t.addAxisAlignedFaceSixteenthsDsi(face, x * 16 - o0, y * 16, z * 16 - o2,
+		width * 16 + o0 + o1, height * 16 + o2 + o3, tileUv.u0, tileUv.u1, tileUv.v0, tileUv.v1, 0, colors);
 }
 
 static void faceCellCoordinates(int_t face, int_t slice, int_t u, int_t v,
@@ -1519,6 +1577,15 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 						key.green = static_cast<unsigned char>((key.green * sc.shade[0]) >> 8);
 						key.blue = static_cast<unsigned char>((key.blue * sc.shade[0]) >> 8);
 					}
+					else if (sc.light[1] == sc.light[0] && sc.light[2] == sc.light[0] && sc.light[3] == sc.light[0])
+					{
+						// One light, a shade gradient: stays in the merge with its
+						// corner code (see aoCodeOf()).
+						unsigned code = 0;
+						for (int_t c = 0; c < 4; ++c)
+							code |= aoLevelOfShade(sc.shade[c]) << (c * 2);
+						key.brightness = (sc.light[0] & 0x00FFFFFF) | static_cast<int_t>(code << 24);
+					}
 					else
 					{
 						validRows[v] &= ~(1u << u);
@@ -1553,8 +1620,11 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					dsiEnsureTerrainTile(atlasTextureId, (int)mask[first].texture);
 				const int_t runMerge = tiled ? tiledMerge : maxMerge;
 
+				const unsigned aoCode = aoCodeOf(mask[first]);
+				const int_t runMergeU = aoMergesAlongU(aoCode) ? runMerge : 1;
+				const int_t runMergeV = aoMergesAlongV(aoCode) ? runMerge : 1;
 				int_t width = 1;
-				while (width < runMerge && u + width < uCount)
+				while (width < runMergeU && u + width < uCount)
 				{
 					if (!openCell(u + width, v) || !sameKey(mask[first], mask[first + width]))
 						break;
@@ -1562,7 +1632,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				}
 
 				int_t height = 1;
-				while (height < runMerge && v + height < vCount)
+				while (height < runMergeV && v + height < vCount)
 				{
 					bool rowMatches = true;
 					for (int_t du = 0; du < width; ++du)
@@ -1615,7 +1685,32 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					for (int_t du = 0; du < width && edgeOverlap[3] == 0.0f; ++du)
 						if (grassTopAt(u + du, v + height)) edgeOverlap[3] = kDsiGreedySeamOverlap;
 				}
-				emitQuad(face, mask[first], x, y, z, width, height, tiled, grassTop ? edgeOverlap : nullptr);
+				if (aoCode != 0u)
+				{
+					int_t overlapI[4];
+					for (int_t edge = 0; edge < 4; ++edge)
+						overlapI[edge] = edgeOverlap[edge] != (tess_coord_t)0.0f ? 1 : 0;
+					if (!emitAoRun(face, mask[first], x, y, z, width, height, tiled, grassTop ? overlapI : nullptr))
+					{
+						// Not taken by the integer emitters: the faces one by one.
+						static const unsigned short kLevelShadeF[4] = {256, 205, 154, 102};
+						SmoothCorners sc;
+						for (int_t c = 0; c < 4; ++c)
+						{
+							sc.light[c] = mask[first].brightness & 0x00FFFFFF;
+							sc.shade[c] = kLevelShadeF[(aoCode >> (c * 2)) & 3u];
+						}
+						for (int_t dv = 0; dv < height; ++dv)
+							for (int_t du = 0; du < width; ++du)
+							{
+								int_t cx, cy, cz;
+								faceCellCoordinates(face, slice, u + du, v + dv, x0, y0, z0, cx, cy, cz);
+								emitSmoothQuad(face, mask[first], sc, cx, cy, cz);
+							}
+					}
+				}
+				else
+					emitQuad(face, mask[first], x, y, z, width, height, tiled, grassTop ? edgeOverlap : nullptr);
 				emittedAny = true;
 			}
 		}

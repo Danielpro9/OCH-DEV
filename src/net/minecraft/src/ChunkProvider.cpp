@@ -163,7 +163,7 @@ ChunkProvider::~ChunkProvider()
 	asyncGenerationScheduler = nullptr;
 #endif
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
-	if (IncrementalGenerator *generator = dynamic_cast<IncrementalGenerator *>(chunkProvider))
+	if (IncrementalGenerator *generator = incrementalGenerator())
 		generator->cancelGenerationTask();
 	generationQueue.clear();
 	generationQueued.clear();
@@ -796,7 +796,7 @@ void ChunkProvider::cancelQueuedGeneration(int_t i, int_t j)
 			}),
 		generationQueue.end());
 
-	IncrementalGenerator *generator = dynamic_cast<IncrementalGenerator *>(chunkProvider);
+	IncrementalGenerator *generator = incrementalGenerator();
 	if (generator != nullptr && generator->hasGenerationTask()
 		&& generator->generationTaskX() == i && generator->generationTaskZ() == j)
 	{
@@ -978,7 +978,7 @@ void dsiNoteStageCost(const char *name, unsigned us)
 bool ChunkProvider::dsiServiceSlackGeneration(long_t budgetUs, long_t softLimitUs, bool &pending)
 {
 	pending = false;
-	IncrementalGenerator *generator = dynamic_cast<IncrementalGenerator *>(chunkProvider);
+	IncrementalGenerator *generator = incrementalGenerator();
 	if (generator == nullptr)
 		return false;
 	bool ran = false;
@@ -1086,6 +1086,16 @@ void ChunkProvider::serviceWarmupGeneration()
 }
 #endif
 
+IncrementalGenerator *ChunkProvider::incrementalGenerator()
+{
+	if (!incrementalCacheResolved)
+	{
+		incrementalCache = dynamic_cast<IncrementalGenerator *>(chunkProvider);
+		incrementalCacheResolved = true;
+	}
+	return incrementalCache;
+}
+
 bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bool &publishedChunk)
 {
 	// publishedChunk reports the subset of the work below that actually adds a
@@ -1095,7 +1105,7 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 	if (stepBudget <= 0)
 		return false;
 
-	IncrementalGenerator *generator = dynamic_cast<IncrementalGenerator *>(chunkProvider);
+	IncrementalGenerator *generator = incrementalGenerator();
 	if (generator == nullptr)
 		return false;
 
@@ -1104,7 +1114,12 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 	// Both slices (tick and frame) come through here, so the shared frame
 	// allowance is applied once, in one place.
 	PlatformStreamingFrameBudgetScope frameBudgetScope;
-	budgetNs = PlatformStreamingFrameBudget::clampUs(budgetNs / 1000LL) * 1000LL;
+	// 32-bit division (budgets are a few ms; 1e9 is "unbounded"): the 64-bit
+	// one was a libgcc __aeabi_ldivmod call on every drain.
+	{
+		const std::int32_t budgetUs32 = budgetNs >= 2000000000LL ? 2000000 : static_cast<std::int32_t>(budgetNs) / 1000;
+		budgetNs = PlatformStreamingFrameBudget::clampUs(budgetUs32) * 1000LL;
+	}
 	const long_t budgetStartNs = budgetNs > 0 ? System::nanoTime() : 0;
 
 	while (steps < stepBudget)
@@ -1192,7 +1207,7 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 		// Per-step stage timing (a 64-bit division and a table walk per step:
 		// ~8% of an emulated walk's generation) only when the lines are logged.
 		{
-			const long_t dsiStepUs = (System::nanoTime() - dsiStepStartNs) / 1000;
+			const long_t dsiStepUs = static_cast<std::int32_t>(System::nanoTime() - dsiStepStartNs) / 1000;
 			// Per-stage totals, one summary line every 48 steps: which stage a
 			// chunk's generation actually spends its time in (the lines below
 			// only name the steps over 20 ms, which hides a stage made of many
@@ -1358,8 +1373,8 @@ Chunk *ChunkProvider::provideChunk(int_t i, int_t j)
 			critical = critical || (worldObj != nullptr && worldObj->isChunkRequiredByRetainedEntity(i, j));
 #endif
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
-			IncrementalGenerator *incrementalGenerator = dynamic_cast<IncrementalGenerator *>(chunkProvider);
-			if (incrementalGenerator != nullptr)
+			IncrementalGenerator *incGen = incrementalGenerator();
+			if (incGen != nullptr)
 			{
 				if (critical)
 				{

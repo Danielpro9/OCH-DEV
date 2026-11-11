@@ -4707,7 +4707,30 @@ bool World::updatingLighting()
                     metadataChunkBlock.skyBlock, metadataChunkBlock.minX,
                     metadataChunkBlock.minY, metadataChunkBlock.minZ));
             }
+#if PLATFORM_DSI
+            // Each cell of the job gets a complete update (dsiFloodLight()),
+            // which settles in one go what the per-cell relaxation spread
+            // over many more jobs -- and so many more ticks.
+            {
+                const int_t jobMinY = metadataChunkBlock.minY < 0 ? 0 : metadataChunkBlock.minY;
+                const int_t jobMaxY = metadataChunkBlock.maxY >= WorldHeight::HEIGHT ? WorldHeight::HEIGHT - 1 : metadataChunkBlock.maxY;
+                const long_t cells = static_cast<long_t>(metadataChunkBlock.maxX - metadataChunkBlock.minX + 1) *
+                    (jobMaxY - jobMinY + 1) * (metadataChunkBlock.maxZ - metadataChunkBlock.minZ + 1);
+                if (cells > 0 && cells <= 4096)
+                {
+                    for (int_t jx = metadataChunkBlock.minX; jx <= metadataChunkBlock.maxX; ++jx)
+                        for (int_t jz = metadataChunkBlock.minZ; jz <= metadataChunkBlock.maxZ; ++jz)
+                            for (int_t jy = jobMinY; jy <= jobMaxY; ++jy)
+                                dsiFloodLight(const_cast<EnumSkyBlock *>(metadataChunkBlock.skyBlock), jx, jy, jz);
+                }
+                else if (cells > 0)
+                {
+                    metadataChunkBlock.updateLight(this);
+                }
+            }
+#else
             metadataChunkBlock.updateLight(this);
+#endif
 
             // Returning true is what the callers already understand as "there is
             // still lighting queued", so yielding on the clock needs no new
@@ -4825,12 +4848,227 @@ int_t World::computeBlockLightValue(int_t currentLight, int_t x, int_t y, int_t 
     return result;
 }
 
+#if PLATFORM_DSI
+// The DSi light engine. The Beta-style queue the console path used before
+// (MetadataChunkBlock jobs, one cell relaxed per job, every changed
+// neighbour queued again) spread a torch's light a few cells per tick and,
+// with its 768-job cap, dropped updates outright while chunks streamed in --
+// the slow torches and the black patches of build d3b8eb1. This is the
+// release game's flood fill instead: the whole change around a cell in one
+// call, cells read straight from the section arrays of the 5x5 chunks around
+// it (every cell within the fill's reach of 17 is inside them).
+int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
+{
+    if (type == nullptr || y < 0 || y >= WorldHeight::HEIGHT)
+        return 0;
+    const bool sky = type == EnumSkyBlock::Sky;
+    if (sky && worldProvider != nullptr && worldProvider->hasNoSky)
+        return 0;
+
+    const int_t baseCX = JavaArithmetic::intShr(x, 4) - 2;
+    const int_t baseCZ = JavaArithmetic::intShr(z, 4) - 2;
+    Chunk *window[5][5];
+    for (int_t i = 0; i < 5; ++i)
+        for (int_t j = 0; j < 5; ++j)
+        {
+            Chunk *chunk = getChunkIfExists(baseCX + i, baseCZ + j);
+            window[i][j] = (chunk != nullptr && !chunk->isEmptyChunk()) ? chunk : nullptr;
+        }
+    if (window[2][2] == nullptr)
+        return 0;
+
+    const int_t defaultLight = type->defaultLightValue;
+    auto chunkAt = [&](int_t bx, int_t bz) -> Chunk *
+    {
+        const unsigned ci = static_cast<unsigned>(JavaArithmetic::intShr(bx, 4) - baseCX);
+        const unsigned cj = static_cast<unsigned>(JavaArithmetic::intShr(bz, 4) - baseCZ);
+        return (ci < 5u && cj < 5u) ? window[ci][cj] : nullptr;
+    };
+    // Light stored at a cell (Chunk::getSavedLightValue()'s answers: y
+    // clamped, a missing chunk or section gives the type's default).
+    auto lightAt = [&](int_t bx, int_t by, int_t bz) -> int_t
+    {
+        if (by < 0) by = 0;
+        else if (by >= WorldHeight::HEIGHT) by = WorldHeight::HEIGHT - 1;
+        Chunk *chunk = chunkAt(bx, bz);
+        if (chunk == nullptr)
+            return defaultLight;
+        const ExtendedBlockStorage *section = chunk->getBlockStorageArray()[by >> 4];
+        if (section == nullptr)
+            return defaultLight; // as Chunk::getSavedLightValue() answers
+        return sky ? section->getExtSkylightValue(bx & 15, by & 15, bz & 15)
+                   : section->getExtBlocklightValue(bx & 15, by & 15, bz & 15);
+    };
+    auto idAt = [&](int_t bx, int_t by, int_t bz) -> int_t
+    {
+        if (by < 0 || by >= WorldHeight::HEIGHT)
+            return 0;
+        Chunk *chunk = chunkAt(bx, bz);
+        if (chunk == nullptr)
+            return 0;
+        const ExtendedBlockStorage *section = chunk->getBlockStorageArray()[by >> 4];
+        return section != nullptr ? section->getExtBlockID(bx & 15, by & 15, bz & 15) : 0;
+    };
+    auto opacityOf = [](int_t id) -> int_t
+    {
+        const int_t o = (id > 0 && id < Block::BLOCK_REGISTRY_SIZE) ? Block::lightOpacity[id] : 0;
+        return o == 0 ? 1 : o;
+    };
+    int_t minX = x, minY = y, minZ = z, maxX = x, maxY = y, maxZ = z;
+    int_t changed = 0;
+    auto setLight = [&](int_t bx, int_t by, int_t bz, int_t value)
+    {
+        if (by < 0 || by >= WorldHeight::HEIGHT)
+            return;
+        Chunk *chunk = chunkAt(bx, bz);
+        if (chunk == nullptr)
+            return;
+        chunk->setLightValue(type, bx & 15, by, bz & 15, value);
+        ++changed;
+        if (bx < minX) minX = bx;
+        if (bx > maxX) maxX = bx;
+        if (by < minY) minY = by;
+        if (by > maxY) maxY = by;
+        if (bz < minZ) minZ = bz;
+        if (bz > maxZ) maxZ = bz;
+    };
+    // What the cell's light should be from its own emission/sky and its six
+    // neighbours (World::computeSkyLightValue()/computeBlockLightValue()).
+    auto targetAt = [&](int_t bx, int_t by, int_t bz) -> int_t
+    {
+        const int_t id = idAt(bx, by, bz);
+        const int_t opacity = opacityOf(id);
+        int_t result;
+        if (sky)
+        {
+            Chunk *chunk = chunkAt(bx, bz);
+            if (chunk != nullptr && by >= chunk->heightMap[(bz & 15) << 4 | (bx & 15)])
+                return 15;
+            result = 0;
+        }
+        else
+        {
+            result = (id > 0 && id < Block::BLOCK_REGISTRY_SIZE) ? Block::lightValue[id] : 0;
+        }
+        int_t n;
+        if ((n = lightAt(bx - 1, by, bz) - opacity) > result) result = n;
+        if ((n = lightAt(bx + 1, by, bz) - opacity) > result) result = n;
+        if ((n = lightAt(bx, by - 1, bz) - opacity) > result) result = n;
+        if ((n = lightAt(bx, by + 1, bz) - opacity) > result) result = n;
+        if ((n = lightAt(bx, by, bz - 1) - opacity) > result) result = n;
+        if ((n = lightAt(bx, by, bz + 1) - opacity) > result) result = n;
+        return result;
+    };
+
+    static const int_t kOffsets[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+    int_t *const list = lightUpdateBlockList.data();
+    const int_t listSize = static_cast<int_t>(lightUpdateBlockList.size());
+    int_t readIndex = 0;
+    int_t writeIndex = 0;
+    const int_t oldLight = lightAt(x, y, z);
+    const int_t newLight = targetAt(x, y, z);
+    if (newLight > oldLight)
+    {
+        list[writeIndex++] = 133152;
+    }
+    else if (newLight < oldLight)
+    {
+        // Darken everything this cell's old light reached.
+        list[writeIndex++] = 133152 + (oldLight << 18);
+        while (readIndex < writeIndex)
+        {
+            const int_t packed = list[readIndex++];
+            const int_t px = (packed & 63) - 32 + x;
+            const int_t py = ((packed >> 6) & 63) - 32 + y;
+            const int_t pz = ((packed >> 12) & 63) - 32 + z;
+            const int_t expected = (packed >> 18) & 15;
+            if (lightAt(px, py, pz) != expected)
+                continue;
+            setLight(px, py, pz, 0);
+            if (expected <= 0)
+                continue;
+            const int_t ax = px > x ? px - x : x - px;
+            const int_t ay = py > y ? py - y : y - py;
+            const int_t az = pz > z ? pz - z : z - pz;
+            if (ax + ay + az >= 17)
+                continue;
+            for (const auto &o : kOffsets)
+            {
+                const int_t nx = px + o[0], ny = py + o[1], nz = pz + o[2];
+                const int_t propagated = expected - opacityOf(idAt(nx, ny, nz));
+                if (lightAt(nx, ny, nz) == propagated && writeIndex < listSize)
+                    list[writeIndex++] = (nx - x + 32) | ((ny - y + 32) << 6) | ((nz - z + 32) << 12) | (propagated << 18);
+            }
+        }
+        readIndex = 0;
+    }
+    // Relight: every listed cell takes its target, and a cell that got
+    // brighter lists its darker neighbours.
+    while (readIndex < writeIndex)
+    {
+        const int_t packed = list[readIndex++];
+        const int_t px = (packed & 63) - 32 + x;
+        const int_t py = ((packed >> 6) & 63) - 32 + y;
+        const int_t pz = ((packed >> 12) & 63) - 32 + z;
+        const int_t current = lightAt(px, py, pz);
+        const int_t target = targetAt(px, py, pz);
+        if (target == current)
+            continue;
+        setLight(px, py, pz, target);
+        if (target <= current)
+            continue;
+        const int_t ax = px > x ? px - x : x - px;
+        const int_t ay = py > y ? py - y : y - py;
+        const int_t az = pz > z ? pz - z : z - pz;
+        if (ax + ay + az >= 17 || writeIndex >= listSize - 6)
+            continue;
+        for (const auto &o : kOffsets)
+        {
+            const int_t nx = px + o[0], ny = py + o[1], nz = pz + o[2];
+            if (lightAt(nx, ny, nz) < target)
+                list[writeIndex++] = (nx - x + 32) | ((ny - y + 32) << 6) | ((nz - z + 32) << 12);
+        }
+    }
+
+    if (changed > 0)
+    {
+        // One mark for the whole box (a section rebuild picks up every cell
+        // in it). Inside a lighting pass it goes to the pass's own batch.
+        if (lightingDirtyRegions.isActive() && !markingFromPlayerEdit)
+        {
+            // The batch keeps one box per section: give each section the
+            // box touches its own two corners.
+            for (int_t sx = JavaArithmetic::intShr(minX, 4); sx <= JavaArithmetic::intShr(maxX, 4); ++sx)
+                for (int_t sy = minY >> 4; sy <= (maxY >> 4); ++sy)
+                    for (int_t sz = JavaArithmetic::intShr(minZ, 4); sz <= JavaArithmetic::intShr(maxZ, 4); ++sz)
+                    {
+                        auto clampTo = [](int_t v, int_t lo) { return v < lo ? lo : (v > lo + 15 ? lo + 15 : v); };
+                        lightingDirtyRegions.add(this, clampTo(minX, sx << 4), clampTo(minY, sy << 4), clampTo(minZ, sz << 4));
+                        lightingDirtyRegions.add(this, clampTo(maxX, sx << 4), clampTo(maxY, sy << 4), clampTo(maxZ, sz << 4));
+                    }
+        }
+        else
+        {
+            const bool wasLighting = markingFromLighting;
+            markingFromLighting = !markingFromPlayerEdit;
+            markBlocksDirty(minX - 1, minY - 1, minZ - 1, maxX + 1, maxY + 1, maxZ + 1);
+            markingFromLighting = wasLighting;
+        }
+    }
+    return changed;
+}
+#endif
+
 void World::updateLightByType(EnumSkyBlock *type, int_t x, int_t y, int_t z)
 {
     if (type == nullptr)
         return;
 
-#if PLATFORM_CONSOLE_LOW
+#if PLATFORM_DSI
+    // DSi: the flood fill, through direct section access (dsiFloodLight()).
+    dsiFloodLight(type, x, y, z);
+    return;
+#elif PLATFORM_CONSOLE_LOW
     // The low-memory console backend deliberately keeps OptiCraft's deferred and
     // mergeable lighting scheduler.  It preserves the result while avoiding the
     // synchronous 32K-entry flood fill on the gameplay thread.
@@ -4978,6 +5216,17 @@ void World::scheduleLightingUpdate_do(EnumSkyBlock* enumSkyBlock, int minX, int 
 
     if (batchPopulationLightingUpdate(enumSkyBlock, minX, minY, minZ, maxX, maxY, maxZ))
         return;
+
+#if PLATFORM_DSI
+    // A block the player just placed or broke: its light is settled now, in
+    // full, so the rebuild this edit already asks for (urgent lane) shows a
+    // torch's whole glow at once instead of growing over the next ticks.
+    if (markingFromPlayerEdit && minX == maxX && minY == maxY && minZ == maxZ)
+    {
+        dsiFloodLight(enumSkyBlock, minX, minY, minZ);
+        return;
+    }
+#endif
     
     lightingUpdatesScheduled++;
     

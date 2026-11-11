@@ -60,6 +60,17 @@
 static_assert(PLATFORM_TESSELLATOR_CONVERT_QUADS == 0,
 	"DSi must keep terrain as native quads -- converting to triangles halves the geometry the DS can draw per frame");
 
+// "Lighting" (video options): sky and torch light on the terrain. Off, no
+// lightmap table is set and every compiled vertex keeps its own colour.
+static bool g_dsiLighting = true;
+bool dsiGetLighting() { return g_dsiLighting; }
+void dsiSetLighting(bool enabled) { g_dsiLighting = enabled; }
+// "Entity Shadows" (video options, off by default): the cheap blob shadow
+// Render::doRenderShadowAndFire() draws on DSi.
+static bool g_dsiShadows = false;
+bool dsiGetShadows() { return g_dsiShadows; }
+void dsiSetShadows(bool enabled) { g_dsiShadows = enabled; }
+
 // See dsi/DsiEarlyInit.h (dsiMeshStepExpired()); set by the slack scheduler.
 std::uint64_t g_dsiMeshStepDeadlineUs = 0;
 
@@ -1299,9 +1310,11 @@ bool lightmapColorAt(float u, float v, std::uint8_t& r8, std::uint8_t& g8, std::
 	const int row = clampIndex(v, sqrtSide - 1);
 	const std::uint32_t packed = g_lightmapColors[static_cast<std::size_t>(row) * sqrtSide + col];
 
-	r8 = static_cast<std::uint8_t>((packed >> 0) & 0xFF);
+	// 0xAARRGGBB, as EntityRenderer::updateLightmap() packs it (red and blue
+	// were read swapped: torch light came out blue).
+	r8 = static_cast<std::uint8_t>((packed >> 16) & 0xFF);
 	g8 = static_cast<std::uint8_t>((packed >> 8) & 0xFF);
-	b8 = static_cast<std::uint8_t>((packed >> 16) & 0xFF);
+	b8 = static_cast<std::uint8_t>((packed >> 0) & 0xFF);
 	return true;
 }
 
@@ -2743,85 +2756,36 @@ std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, con
 // three divisions per vertex.
 std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
 {
-#if !PLATFORM_DSI_LIGHTMAP_ENABLED
-	// Lighting off: the colour is the vertex's own colour word (bytes r, g, b,
-	// a in memory order), five bits a channel -- nothing to look up or keep.
-	if (!mesh.hasColor)
-		return static_cast<std::uint32_t>(RGB15(31, 31, 31));
-	std::uint8_t rgba[4];
-	std::memcpy(rgba, vertex + mesh.colorOffset, sizeof(rgba));
-	return static_cast<std::uint32_t>(RGB15(rgba[0] >> 3, rgba[1] >> 3, rgba[2] >> 3));
-#else
-	static struct
-	{
-		bool valid = false;
-		bool hasBrightness = false, hasColor = false;
-		std::int32_t brightness = 0, color = 0;
-		unsigned int generation = 0;
-		std::uint32_t result = 0;
-	} memo;
-	std::int32_t brightness = 0;
-	std::int32_t color = 0;
-#if PLATFORM_DSI_LIGHTMAP_ENABLED
-	if (mesh.hasBrightness)
-		dsiLoadVertexWords(&brightness, vertex + mesh.brightnessOffset, 1);
-#endif
-	// Lighting off (no lightmap table is ever set): the brightness word cannot
-	// change the colour, so it is not part of the memo key either -- vertices
-	// that differ only in light share the answer.
+	std::uint8_t rgba[4] = {255, 255, 255, 255};
 	if (mesh.hasColor)
-		dsiLoadVertexWords(&color, vertex + mesh.colorOffset, 1);
-	if (memo.valid && memo.hasBrightness == mesh.hasBrightness && memo.hasColor == mesh.hasColor &&
-		memo.brightness == brightness && memo.color == color && memo.generation == g_lightmapGeneration)
-		return memo.result;
-	memo.result = dsiCompiledVertexColorUncached(mesh, vertex);
-	memo.valid = true;
-	memo.hasBrightness = mesh.hasBrightness;
-	memo.hasColor = mesh.hasColor;
-	memo.brightness = brightness;
-	memo.color = color;
-	memo.generation = g_lightmapGeneration;
-	return memo.result;
-#endif
+		std::memcpy(rgba, vertex + mesh.colorOffset, sizeof(rgba));
+	if (!mesh.hasBrightness || g_lightmapSide != 16)
+	{
+		// Lighting off (no lightmap table): the vertex's own colour, five bits
+		// a channel -- nothing to look up.
+		return static_cast<std::uint32_t>(RGB15(rgba[0] >> 3, rgba[1] >> 3, rgba[2] >> 3));
+	}
+	// Lighting on: the 16x16 table entry for the packed (sky << 20) |
+	// (block << 4) word, in integers -- the same cell lightmapColorAt()
+	// picks with two soft-float conversions and a float multiply per axis.
+	std::int32_t packed = 0;
+	std::memcpy(&packed, vertex + mesh.brightnessOffset, sizeof(packed));
+	int col = (((packed & 0xffff) * 15) + 128) >> 8;
+	int row = ((((packed >> 16) & 0xffff) * 15) + 128) >> 8;
+	if (col > 15) col = 15;
+	if (row > 15) row = 15;
+	const std::uint32_t lm = g_lightmapColors[static_cast<std::size_t>(row) * 16u + static_cast<std::size_t>(col)];
+	// The table is 0xAARRGGBB (EntityRenderer::updateLightmap()).
+	const unsigned lr = (lm >> 16) & 0xFFu, lg = (lm >> 8) & 0xFFu, lb = lm & 0xFFu;
+	const unsigned r = (lr * rgba[0] + 255u) >> 8;
+	const unsigned g = (lg * rgba[1] + 255u) >> 8;
+	const unsigned b = (lb * rgba[2] + 255u) >> 8;
+	return static_cast<std::uint32_t>(RGB15(r >> 3, g >> 3, b >> 3));
 }
 
 std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
 {
-	std::uint8_t r = 255, g = 255, b = 255;
-	bool haveLightmapColor = false;
-	std::uint8_t lightmapR = 255, lightmapG = 255, lightmapB = 255;
-#if PLATFORM_DSI_LIGHTMAP_ENABLED
-	// (Lighting off: lightmapColorAt() has no table and answers false; the two
-	// soft-float conversions before it were paid on every memo miss for nothing.)
-	if (mesh.hasBrightness)
-	{
-		std::int32_t packedBrightness = 0;
-		std::memcpy(&packedBrightness, vertex + mesh.brightnessOffset, sizeof(packedBrightness));
-		const float lightU = static_cast<float>(packedBrightness & 0xffff) / 256.0f;
-		const float lightV = static_cast<float>((packedBrightness >> 16) & 0xffff) / 256.0f;
-		haveLightmapColor = lightmapColorAt(lightU, lightV, lightmapR, lightmapG, lightmapB);
-	}
-#endif
-	if (mesh.hasColor)
-	{
-		std::uint8_t rgba[4];
-		std::memcpy(rgba, vertex + mesh.colorOffset, sizeof(rgba));
-		if (haveLightmapColor)
-		{
-			r = static_cast<std::uint8_t>((static_cast<int>(lightmapR) * rgba[0]) / 255);
-			g = static_cast<std::uint8_t>((static_cast<int>(lightmapG) * rgba[1]) / 255);
-			b = static_cast<std::uint8_t>((static_cast<int>(lightmapB) * rgba[2]) / 255);
-		}
-		else
-		{
-			r = rgba[0]; g = rgba[1]; b = rgba[2];
-		}
-	}
-	else if (haveLightmapColor)
-	{
-		r = lightmapR; g = lightmapG; b = lightmapB;
-	}
-	return static_cast<std::uint32_t>(RGB15(r >> 3, g >> 3, b >> 3));
+	return dsiCompiledVertexColor(mesh, vertex);
 }
 
 // drawCapturedMeshFast()'s first+last-vertex alpha approximation (see
@@ -2952,10 +2916,7 @@ bool dsiEmitFlatQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, s
 	(void)brightnessWord;
 	for (int k = 1; k < 4; ++k)
 	{
-		if (
-#if PLATFORM_DSI_LIGHTMAP_ENABLED
-			(mesh.hasBrightness && corner[k][brightnessWord] != corner[0][brightnessWord]) ||
-#endif
+		if ((g_lightmapSide != 0 && mesh.hasBrightness && corner[k][brightnessWord] != corner[0][brightnessWord]) ||
 			(mesh.hasColor && corner[k][colorWord] != corner[0][colorWord]))
 			return false;
 	}
@@ -3014,11 +2975,96 @@ bool dsiEmitFlatQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, s
 	return true;
 }
 
+// Every other word-aligned quad (smooth lighting's corner colours, a tile
+// switch in front): the same record the general encoder below writes, built
+// straight from the corner words. The general one, with its per-command
+// bookkeeping, was ~3x the cost of the flat path per quad, and with smooth
+// lighting on most quads went through it (an ARM-emulated section build:
+// 700k of its 2.3M instructions). Returns the words written, 0 = not taken.
+std::uint32_t dsiEmitAlignedQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, std::uint32_t texFormat,
+	std::uint32_t* out)
+{
+	if (((reinterpret_cast<std::uintptr_t>(quad) | static_cast<std::uintptr_t>(mesh.stride) |
+		static_cast<std::uintptr_t>(mesh.texCoordOffset) | static_cast<std::uintptr_t>(mesh.colorOffset)) & 3u) != 0u)
+		return 0;
+	const std::size_t strideWords = static_cast<std::size_t>(mesh.stride) >> 2;
+	const std::size_t texWord = static_cast<std::size_t>(mesh.texCoordOffset) >> 2;
+	// Written in one pass: a header word is opened every fourth command and
+	// each command's parameters follow it directly.
+	std::uint32_t words = 0;
+	std::uint32_t headerAt = 0;
+	unsigned inHeader = 4;
+	auto command = [&](std::uint32_t id)
+	{
+		if (inHeader == 4)
+		{
+			headerAt = words++;
+			out[headerAt] = 0;
+			inHeader = 0;
+		}
+		out[headerAt] |= id << (8u * inHeader);
+		++inHeader;
+	};
+	if (texFormat != 0)
+	{
+		command(FIFO_TEX_FORMAT);
+		out[words++] = texFormat;
+		command(FIFO_BEGIN);
+		out[words++] = GL_QUADS;
+	}
+	const std::int32_t* corner = reinterpret_cast<const std::int32_t*>(quad);
+	const std::int32_t* prev = corner;
+	std::uint32_t prevColor = 0;
+	for (int k = 0; k < 4; ++k, prev = corner, corner += strideWords)
+	{
+		const std::uint32_t color = dsiCompiledVertexColor(mesh, reinterpret_cast<const std::uint8_t*>(corner));
+		if (k == 0 || color != prevColor)
+		{
+			command(FIFO_COLOR);
+			out[words++] = color;
+		}
+		prevColor = color;
+		command(FIFO_TEX_COORD);
+		out[words++] = static_cast<std::uint32_t>(TEXTURE_PACK(static_cast<t16>(corner[texWord]), static_cast<t16>(corner[texWord + 1])));
+		const std::uint32_t x = static_cast<std::uint16_t>(corner[0]);
+		const std::uint32_t y = static_cast<std::uint16_t>(corner[1]);
+		const std::uint32_t z = static_cast<std::uint16_t>(corner[2]);
+		if (k > 0 && corner[2] == prev[2])
+		{
+			command(FIFO_VERTEX_XY);
+			out[words++] = x | (y << 16);
+		}
+		else if (k > 0 && corner[1] == prev[1])
+		{
+			command(FIFO_VERTEX_XZ);
+			out[words++] = x | (z << 16);
+		}
+		else if (k > 0 && corner[0] == prev[0])
+		{
+			command(FIFO_VERTEX_YZ);
+			out[words++] = y | (z << 16);
+		}
+		else
+		{
+			command(FIFO_VERTEX16);
+			out[words++] = x | (y << 16);
+			out[words++] = z;
+		}
+	}
+	return words;
+}
+
 std::uint32_t dsiEmitCompactQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, std::uint32_t texFormat,
 	std::uint32_t* out)
 {
 	if (texFormat == 0 && out != nullptr && dsiEmitFlatQuad(mesh, quad, out))
 		return 13;
+	if (out != nullptr)
+	{
+		const std::uint32_t words = dsiEmitAlignedQuad(mesh, quad, texFormat, out);
+		if (words != 0)
+			return words;
+	}
 	std::uint8_t cmd[16];
 	std::uint8_t cmdParams[16];
 	std::uint32_t params[24];

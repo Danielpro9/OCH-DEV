@@ -46,8 +46,20 @@
 // than PS2's 32 MB. If a real run shows headroom, raising this to PS2's radius 2
 // is the first knob to try, one step at a time, watching the enforced heap
 // ceiling in DsiEarlyMemory.cpp as the fitness function.
+// Render distance slider (video options, "Render Distance: 1-4"): the radius
+// is a runtime value now (dsiViewRadius(), GameSettingsBackend_DSI.cpp),
+// the way the Wii version's slider works. Only the horizontal extent grows:
+// the renderer grid stays PLATFORM_VERTICAL_CHUNK_COUNT sections tall around
+// the player, so caves below that band are never meshed. 4 is experimental
+// (memory and the GPU's ~2048-polygon budget); the plain-DS build stays at 1.
+#ifdef __cplusplus
+extern "C"
+#endif
+int dsiViewRadius(void);
+#define DSI_MAX_VIEW_RADIUS                      4
+#define DSI_DEFAULT_VIEW_RADIUS                  2
 #undef  PLATFORM_VISIBLE_CHUNK_RADIUS
-#define PLATFORM_VISIBLE_CHUNK_RADIUS            1
+#define PLATFORM_VISIBLE_CHUNK_RADIUS            (dsiViewRadius())
 #undef  PLATFORM_VERTICAL_CHUNK_COUNT
 #define PLATFORM_VERTICAL_CHUNK_COUNT            2
 #undef  PLATFORM_CENTER_VERTICAL_RENDERERS
@@ -69,10 +81,13 @@
 // PLATFORM_MAX_SCHEDULED_TICK_UPDATES comment already documents chasing.
 // Referencing PLATFORM_VISIBLE_CHUNK_RADIUS (not a literal 1) so this stays
 // correct automatically if that radius is ever raised.
+// Kept at 1 whatever the render distance: random block ticks and mob
+// spawning around the player cost CPU per chunk, and a farther view does not
+// need either.
 #undef  PLATFORM_RANDOM_TICK_CHUNK_RADIUS
-#define PLATFORM_RANDOM_TICK_CHUNK_RADIUS        PLATFORM_VISIBLE_CHUNK_RADIUS
+#define PLATFORM_RANDOM_TICK_CHUNK_RADIUS        1
 #undef  PLATFORM_MOB_SPAWN_CHUNK_RADIUS
-#define PLATFORM_MOB_SPAWN_CHUNK_RADIUS          PLATFORM_VISIBLE_CHUNK_RADIUS
+#define PLATFORM_MOB_SPAWN_CHUNK_RADIUS          1
 
 // World::func_48461_r()'s ambient self-heal probe (one random block near a
 // random player, checked every tick in vanilla, "so local lighting changes
@@ -135,9 +150,9 @@
 // Unload radius keeps PS2's one-larger hysteresis margin so crossing a chunk
 // border does not immediately delete/reload the column just left.
 #undef  PLATFORM_CHUNK_CACHE_RADIUS
-#define PLATFORM_CHUNK_CACHE_RADIUS              1
+#define PLATFORM_CHUNK_CACHE_RADIUS              (dsiViewRadius())
 #undef  PLATFORM_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_CHUNK_UNLOAD_RADIUS             2
+#define PLATFORM_CHUNK_UNLOAD_RADIUS             (dsiViewRadius() + 1)
 #undef  PLATFORM_CHUNK_MAP_RESERVE
 #define PLATFORM_CHUNK_MAP_RESERVE               16
 

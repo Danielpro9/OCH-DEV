@@ -780,6 +780,37 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		break;
 #endif
 	case GenerationStage::BuildChunk:
+#if PLATFORM_DSI
+	{
+		// A quarter of the chunk (two sections) per step: the whole import
+		// was one ~9 ms step, which never fitted the time left before a
+		// vblank at 60 FPS and so ran inside a frame (log 7fc7fac0).
+		if (generationTask.chunk == nullptr)
+		{
+			generationTask.chunk = new Chunk(worldObj, generationTask.chunkX, generationTask.chunkZ);
+			std::vector<byte_t> &biomeArray = generationTask.chunk->getBiomeArray();
+			for (std::size_t index = 0; index < biomeArray.size() && index < 256; ++index)
+				biomeArray[index] = generationTask.biomeIds[index];
+			generationTask.sourceCursor = 0;
+		}
+		const int_t first = generationTask.sourceCursor;
+		const int_t end = first + 2 < Chunk::SECTION_COUNT ? first + 2 : Chunk::SECTION_COUNT;
+		generationTask.chunk->importGeneratedSections(blocks, generationTask.blocks.size(),
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+			generationTask.metadata.data(),
+#else
+			nullptr,
+#endif
+			first, end, end >= Chunk::SECTION_COUNT);
+		generationTask.sourceCursor = end;
+		if (end >= Chunk::SECTION_COUNT)
+		{
+			generationTask.sourceCursor = 0;
+			generationTask.stage = GenerationStage::Skylight;
+		}
+		break;
+	}
+#else
 		generationTask.chunk = buildGeneratedChunk(
 			generationTask.chunkX, generationTask.chunkZ, generationTask.biomeIds,
 			blocks, generationTask.blocks.size()
@@ -789,6 +820,7 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 			);
 		generationTask.stage = GenerationStage::Skylight;
 		break;
+#endif
 	case GenerationStage::Skylight:
 		finishGeneratedChunkLighting(generationTask.chunk);
 		generationTask.stage = GenerationStage::Done;

@@ -726,7 +726,7 @@ bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, 
 }
 
 bool Tessellator::addAxisAlignedFaceTiledSixteenthsDsi(int_t side, int_t x, int_t y, int_t z,
-	int_t width, int_t height, int_t tile)
+	int_t width, int_t height, int_t tile, const std::int32_t *cornerColors)
 {
 	if (!dsiTerrainFastEmit || !isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
 		side < 0 || side > 5 || convertQuadsToTriangles || width <= 0 || height <= 0)
@@ -742,7 +742,7 @@ bool Tessellator::addAxisAlignedFaceTiledSixteenthsDsi(int_t side, int_t x, int_
 	const std::int32_t v1 = height * texels;
 	if (u1 > 32767 || v1 > 32767)
 		return false;
-	return addAxisAlignedFaceSixteenthsDsi(side, x, y, z, width, height, 0, u1, 0, v1, tag);
+	return addAxisAlignedFaceSixteenthsDsi(side, x, y, z, width, height, 0, u1, 0, v1, tag, cornerColors);
 }
 
 bool Tessellator::addAxisAlignedFaceTiledDsi(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,

@@ -23,6 +23,7 @@ class AnvilChunkLoader;
 class ChunkGenerationScheduler;
 
 // net.minecraft.src.ChunkProvider
+class IncrementalGenerator;
 class ChunkProvider : public IChunkProvider
 {
 public:
@@ -236,6 +237,13 @@ private:
 	std::unordered_set<std::uint64_t>       droppedChunksSet;
 	Chunk                                *blankChunk;       // field_28064_b
 	IChunkProvider                       *chunkProvider;
+	// chunkProvider as an IncrementalGenerator, resolved once: the
+	// dynamic_cast it replaces ran on every generation drain (an
+	// ARM-emulated chunk-streaming profile: ~6% of its instructions in the
+	// cast and its type_info string compares).
+	IncrementalGenerator *incrementalCache = nullptr;
+	bool incrementalCacheResolved = false;
+	IncrementalGenerator *incrementalGenerator();
 	IChunkLoader                         *chunkLoader;
 	std::unordered_map<std::uint64_t, Chunk *> chunkMap;
 	std::vector<Chunk *>                   chunkList;

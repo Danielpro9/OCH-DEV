@@ -318,10 +318,11 @@ void dsiUpdateTouchCameraDelta(bool inMenu)
 	// A touch that starts on the bottom-screen hotbar strip belongs to it for
 	// as long as the stylus stays down: it selects the slot under it (sliding
 	// along the strip moves the selection) and never turns the camera.
+	dsiBottomTouchFrame();
 	if (touching && !inMenu)
 	{
 		if (!g_touchWasDown)
-			g_touchOnHotbar = dsiBottomHotbarTouch(touch.px, touch.py);
+			g_touchOnHotbar = dsiBottomHotbarTouch(touch.px, touch.py) || dsiBottomTouchPress(touch.px, touch.py);
 		else if (g_touchOnHotbar)
 			dsiBottomHotbarTouch(touch.px, touch.py);
 	}

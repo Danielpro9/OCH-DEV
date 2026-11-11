@@ -11,6 +11,10 @@
 #include "net/minecraft/src/Minecraft.h"
 #include "platform/PlatformConfig.h"
 #include "platform/PlatformUserSettings.h"
+#include "net/minecraft/src/RenderGlobal.h"
+#if PLATFORM_DSI
+#include "dsi/DsiEarlyInit.h"
+#endif
 
 namespace
 {
@@ -24,6 +28,8 @@ enum LegacyVideoButtonId
     BUTTON_FOG = 305,
     BUTTON_BRIGHTNESS = 306,
     BUTTON_DEFLICKER = 307,
+    BUTTON_LIGHTING = 308,
+    BUTTON_SHADOWS = 309,
     BUTTON_DONE = 399
 };
 
@@ -32,7 +38,8 @@ enum LegacyVideoButtonId
 LegacyVideoOptions::LegacyVideoOptions(GuiScreen *parent, GameSettings *settingsValue,
     LegacyOptionsBackgroundMode backgroundModeValue)
     : LegacyOptionsScreen(parent, settingsValue, backgroundModeValue), graphicsCheckbox(nullptr), smoothLightingCheckbox(nullptr),
-      viewBobbingCheckbox(nullptr), cloudsCheckbox(nullptr), fogCheckbox(nullptr), deflickerCheckbox(nullptr)
+      viewBobbingCheckbox(nullptr), cloudsCheckbox(nullptr), fogCheckbox(nullptr), deflickerCheckbox(nullptr),
+      lightingCheckbox(nullptr), shadowsCheckbox(nullptr)
 {
 }
 
@@ -62,7 +69,20 @@ void LegacyVideoOptions::initGui()
     controlList.push_back(smoothLightingCheckbox);
     controlList.push_back(viewBobbingCheckbox);
 
-#if !(PLATFORM_PS2 || PLATFORM_WII)
+#if PLATFORM_DSI
+    // Clouds are never drawn on DSi; their row holds Lighting and Entity
+    // Shadows, side by side.
+    lightingCheckbox = new LegacyOptionCheckbox(BUTTON_LIGHTING, x, legacyLayout.rowY(row), w / 2 - 2, h,
+        "Lighting", dsiGetLighting());
+    shadowsCheckbox = new LegacyOptionCheckbox(BUTTON_SHADOWS, x + w / 2 + 2, legacyLayout.rowY(row++), w - (w / 2 + 2), h,
+        "Shadows", dsiGetShadows());
+    controlList.push_back(lightingCheckbox);
+    controlList.push_back(shadowsCheckbox);
+    cloudsCheckbox = nullptr;
+    fogCheckbox = new LegacyOptionCheckbox(BUTTON_FOG, x, legacyLayout.rowY(row++), w, h,
+        "Fog", legacyFogChecked(settings->ofFogOff));
+    controlList.push_back(fogCheckbox);
+#elif !(PLATFORM_PS2 || PLATFORM_WII)
     cloudsCheckbox = new LegacyOptionCheckbox(BUTTON_CLOUDS, x, legacyLayout.rowY(row++), w, h,
         "Render Clouds", legacyCloudsChecked(settings->ofClouds));
     fogCheckbox = new LegacyOptionCheckbox(BUTTON_FOG, x, legacyLayout.rowY(row++), w, h,
@@ -102,6 +122,12 @@ void LegacyVideoOptions::syncCheckboxes()
         fogCheckbox->setChecked(legacyFogChecked(settings->ofFogOff));
     if (deflickerCheckbox != nullptr)
         deflickerCheckbox->setChecked(settings->wiiDeflicker);
+#if PLATFORM_DSI
+    if (lightingCheckbox != nullptr)
+        lightingCheckbox->setChecked(dsiGetLighting());
+    if (shadowsCheckbox != nullptr)
+        shadowsCheckbox->setChecked(dsiGetShadows());
+#endif
 }
 
 void LegacyVideoOptions::actionPerformed(GuiButton *button)
@@ -140,6 +166,21 @@ void LegacyVideoOptions::actionPerformed(GuiButton *button)
         settings->saveOptions();
         syncCheckboxes();
         return;
+#if PLATFORM_DSI
+    case BUTTON_LIGHTING:
+        dsiSetLighting(!dsiGetLighting());
+        settings->saveOptions();
+        // Every section's colours depend on it.
+        if (mc != nullptr && mc->renderGlobal != nullptr)
+            mc->renderGlobal->markAllRenderersDirty();
+        syncCheckboxes();
+        return;
+    case BUTTON_SHADOWS:
+        dsiSetShadows(!dsiGetShadows());
+        settings->saveOptions();
+        syncCheckboxes();
+        return;
+#endif
     case BUTTON_DONE:
         returnToParent();
         return;

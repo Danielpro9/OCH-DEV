@@ -129,6 +129,16 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
              const byte_t *metadata)
 	: Chunk(world, i, j)
 {
+	importGeneratedSections(blocks, blockCount, metadata, 0, SECTION_COUNT, true);
+}
+
+// The generated-chunk import above, for sections [firstSection, endSection);
+// finish = this call covers the last of them (heightmap and stats). Called in
+// pieces by the incremental generator on DSi, where the whole import as one
+// step (~9 ms) never fitted the time left before a vblank at 60 FPS.
+void Chunk::importGeneratedSections(const byte_t *blocks, std::size_t blockCount, const byte_t *metadata,
+                                    int_t firstSection, int_t endSection, bool finish)
+{
 	WORLD_LOAD_STAGE("Chunk fill");
 #if PLATFORM_DSI
 	dsiNoteStackDepth("chunk");
@@ -206,7 +216,7 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 	// line), all of which stay cached while x runs across them, and each source
 	// column (16 aligned bytes) is read once, as four words -- an all-air
 	// column, most of the world above ground, costs four loads and a compare.
-	for (int_t sectionIndex = 0; sectionIndex < SECTION_COUNT; ++sectionIndex)
+	for (int_t sectionIndex = firstSection; sectionIndex < endSection; ++sectionIndex)
 	{
 		const int_t sectionBaseY = sectionIndex << 4;
 		if (sectionBaseY >= sourceHeight)
@@ -302,7 +312,7 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 #endif
 	}
 #if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
-	if (wordAligned)
+	if (wordAligned && finish)
 	{
 		// The word path does not track heights; see topLightBlocker().
 		for (int_t z = 0; z < 16; ++z)
@@ -322,7 +332,7 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 	(void)sectionMetadata;
 	const unsigned long long dsiFillEndUs = PlatformCompat::getMonotonicMicros();
 #else
-	for (int_t sectionIndex = 0; sectionIndex < SECTION_COUNT; ++sectionIndex)
+	for (int_t sectionIndex = firstSection; sectionIndex < endSection; ++sectionIndex)
 	{
 		const int_t sectionBaseY = sectionIndex << 4;
 		if (sectionBaseY >= sourceHeight)
@@ -378,7 +388,7 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 
 #endif
 
-	for (int_t section = 0; section < SECTION_COUNT; ++section)
+	for (int_t section = firstSection; section < endSection; ++section)
 	{
 		if (storageArrays[section] == nullptr)
 			continue;
@@ -394,6 +404,14 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 	const unsigned long long dsiCountEndUs = PlatformCompat::getMonotonicMicros();
 #endif
 #if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
+	if (!finish)
+	{
+#if PLATFORM_DSI
+		g_dsiBuildChunkFillUs += dsiFillEndUs - dsiFillStartUs;
+		g_dsiBuildChunkCountUs += dsiCountEndUs - dsiFillEndUs;
+#endif
+		return;
+	}
 	const int_t scanTop = std::min(getTopFilledSegment() + 15, WORLD_HEIGHT - 1);
 	for (int_t x = 0; x < 16; ++x)
 	{

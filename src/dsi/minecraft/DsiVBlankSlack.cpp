@@ -43,6 +43,13 @@
 
 namespace
 {
+// Decaying maximum of how far past its deadline a mesh call ran.
+unsigned g_dsiMeshTailUs = 1000;
+unsigned g_dsiMeshTailMaxUs = 0; // for the perf line
+}
+
+namespace
+{
 bool g_dsiSlackArmed = false;
 
 long long g_dsiSlackUsedUs = 0;
@@ -88,10 +95,12 @@ void dsiReportVBlankSlackIfDue()
 {
 	if (++g_dsiSlackFrames < 300)
 		return;
-	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d paced30=%d fps60frames=%d raises=%d drops=%d work<8ms=%d <12=%d <16.7=%d <33=%d more=%d\n",
+	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d paced30=%d fps60frames=%d raises=%d drops=%d work<8ms=%d <12=%d <16.7=%d <33=%d more=%d tail=%u/%uus\n",
 		(long)(g_dsiSlackUsedUs / g_dsiSlackFrames), g_dsiSlackWorkCalls, g_dsiSlackFrames, g_dsiSlackOverruns,
 		g_dsiPacedFrames, g_dsiFrames60, g_dsiPaceRaises, g_dsiPaceDrops,
-		g_dsiWorkBuckets[0], g_dsiWorkBuckets[1], g_dsiWorkBuckets[2], g_dsiWorkBuckets[3], g_dsiWorkBuckets[4]);
+		g_dsiWorkBuckets[0], g_dsiWorkBuckets[1], g_dsiWorkBuckets[2], g_dsiWorkBuckets[3], g_dsiWorkBuckets[4],
+		g_dsiMeshTailUs, g_dsiMeshTailMaxUs);
+	g_dsiMeshTailMaxUs = 0;
 	{
 		unsigned ioN = 0, commitN = 0, ioMax = 0, commitMax = 0;
 		unsigned long long ioUs = 0, commitUs = 0;
@@ -133,6 +142,18 @@ void noteWaiting(std::uint64_t &since, bool ran, bool pending)
 		since = 0;
 	else if (since == 0)
 		since = PlatformCompat::getMonotonicMicros();
+}
+
+void noteTail(unsigned &tail, unsigned overUs)
+{
+	if (overUs > 12000u)
+		overUs = 12000u; // an SD write inside the call says nothing about the job
+	if (overUs > g_dsiMeshTailMaxUs)
+		g_dsiMeshTailMaxUs = overUs;
+	const unsigned decayed = tail - (tail >> 5);
+	tail = overUs + 300u > decayed ? overUs + 300u : decayed;
+	if (tail < 300u)
+		tail = 300u;
 }
 
 bool waitedTooLong(std::uint64_t since)
@@ -216,13 +237,21 @@ void dsiRunVBlankSlackWork()
 	}
 	for (int call = 0; call < DSI_VBLANK_SLACK_MAX_CALLS && !meshIdle; ++call)
 	{
-		const long left = leftUs();
+		// A mesh step stops at the deadline, but the start of one (a new
+		// section: chunk cache, slab, tables) and the end of one (a mesh
+		// handed over, a pass compiled) cannot be cut. g_dsiMeshTailUs is how
+		// far past the deadline the calls have been running lately; no step
+		// is started that close to the deadline (log 7fc7fac0: a third of
+		// the frames missed their vblank with a fixed 2 ms guard).
+		const long left = leftUs() - (long)g_dsiMeshTailUs;
 		if (left < DSI_VBLANK_SLACK_MIN_US)
 			break;
 		g_dsiMeshStepDeadlineUs = deadlineUs;
 		meshIdle = mc->renderGlobal->dsiUpdateRenderersWithin(mc->renderViewEntity, left);
 		g_dsiMeshStepDeadlineUs = 0;
 		meshRan = true;
+		const uint64_t endUs = PlatformCompat::getMonotonicMicros();
+		noteTail(g_dsiMeshTailUs, endUs > deadlineUs ? (unsigned)(endUs - deadlineUs) : 0u);
 	}
 	if (provider != nullptr && genPending && !genRan)
 	{
