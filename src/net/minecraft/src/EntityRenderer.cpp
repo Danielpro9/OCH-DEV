@@ -1497,7 +1497,10 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         // Geometry the terrain leaves for what is drawn after it: hand and
         // HUD always, ~36 quads a nearby entity (up to 16), and a whole menu
         // when one is open on the top screen.
-        const int entities = static_cast<int>(std::min<std::size_t>(16u, mc->theWorld->loadedEntityList.size()));
+        // Entities actually drawn last frame, not the loaded ones: a world
+        // full of cows far away must not take quads from the terrain.
+        extern int g_dsiEntitiesDrawnLastFrame;
+        const int entities = std::min(16, g_dsiEntitiesDrawnLastFrame);
         const bool screen = mc->currentScreen != nullptr;
         dsiSetGeometryReserve(260 + entities * 36 + (screen ? 700 : 0), 1000 + entities * 110 + (screen ? 2400 : 0));
     }

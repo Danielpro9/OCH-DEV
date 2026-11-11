@@ -31,14 +31,14 @@ void ChunkProviderEnd::generateTerrain(int_t chunkX, int_t chunkZ, byte_t *block
 	                                 verticalPoints, horizontalPoints);
 	for (int_t cellX = 0; cellX < horizontalCells; ++cellX)
 		for (int_t cellZ = 0; cellZ < horizontalCells; ++cellZ)
-			interpolateCell(blocks, cellX, cellZ);
+			interpolateCell(blocks, cellX, cellZ, 0, 32);
 }
 
-void ChunkProviderEnd::interpolateCell(byte_t *blocks, int_t cellX, int_t cellZ)
+void ChunkProviderEnd::interpolateCell(byte_t *blocks, int_t cellX, int_t cellZ, int_t cellYBegin, int_t cellYEnd)
 {
 	const int_t horizontalPoints = 3;
 	const int_t verticalPoints = 33;
-	for (int_t cellY = 0; cellY < 32; ++cellY)
+	for (int_t cellY = cellYBegin; cellY < cellYEnd; ++cellY)
 	{
 		const terrain_noise_real_t yStep = static_cast<terrain_noise_real_t>(0.25);
 		terrain_noise_real_t d00 = densities[((cellX + 0) * horizontalPoints + cellZ + 0) * verticalPoints + cellY];
@@ -87,6 +87,10 @@ void ChunkProviderEnd::interpolateCell(byte_t *blocks, int_t cellX, int_t cellZ)
 void ChunkProviderEnd::replaceBlocksForBiome(int_t, int_t, byte_t *blocks,
                                              const std::vector<BiomeGenBase *> &)
 {
+	// The End terrain holds only end stone and air (interpolateCell), never
+	// the plain stone this pass rewrites: a full 32K-block scan (~5 ms on
+	// hardware) that changed nothing.
+	return;
 	for (int_t x = 0; x < 16; ++x)
 	{
 		for (int_t z = 0; z < 16; ++z)
@@ -418,8 +422,11 @@ bool ChunkProviderEnd::advanceGenerationTask()
 		break;
 	}
 	case StageInterp:
-		interpolateCell(task.blocks.data(), task.cursor / 2, task.cursor % 2);
-		if (++task.cursor >= 4)
+		// 4 cells x 4 slices of 8 layers: ~2.7 ms a step (a whole cell
+		// column was 10.8 ms, too long for the slack scheduler to start).
+		interpolateCell(task.blocks.data(), (task.cursor >> 2) / 2, (task.cursor >> 2) % 2,
+		                (task.cursor & 3) * 8, (task.cursor & 3) * 8 + 8);
+		if (++task.cursor >= 16)
 			task.stage = StageReplace;
 		break;
 	case StageReplace:

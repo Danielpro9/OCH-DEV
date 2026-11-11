@@ -462,6 +462,11 @@ RenderGlobal::~RenderGlobal()
 #endif
 }
 
+#if PLATFORM_DSI
+// Entities drawn the previous frame; EntityRenderer sizes the geometry reserve from it.
+int g_dsiEntitiesDrawnLastFrame = 0;
+#endif
+
 void RenderGlobal::renderStars()
 {
 	if (!Config::isStarsEnabled()) // OptiFine: Stars OFF
@@ -878,7 +883,9 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 		}
 
 #if PLATFORM_DSI
-		if (dsiMobsDrawn >= DSI_MOB_DRAW_HARD_MAX && entity1->dsiThrottleableMob())
+		// Bounded work only: the nearest DSI_MOB_DRAW_HARD_MAX are kept after
+		// the loop (below), not the first ones in list order.
+		if (dsiMobsDrawn >= DSI_MOB_DRAW_HARD_MAX * 3 && entity1->dsiThrottleableMob())
 			continue;
 #endif
 		int_t l = MathHelper::floor_double(entity1->posY);
@@ -944,6 +951,34 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 	// Which entities are drawn is decided above in the old order; only the
 	// order they are drawn in changes (insertion sort, stable, a few dozen
 	// at most).
+	//
+	// Over DSI_MOB_DRAW_HARD_MAX living mobs: drop the farthest ones first
+	// (list order used to decide, so a far mob could be drawn and a near one
+	// not). Each mob drawn costs ~0.5 ms on hardware.
+	while (dsiMobsDrawn > DSI_MOB_DRAW_HARD_MAX)
+	{
+		std::size_t farIdx = dsiDrawList.size();
+		double farD = -1.0;
+		for (std::size_t a = 0; a < dsiDrawList.size(); ++a)
+		{
+			Entity *e = dsiDrawList[a];
+			if (!e->dsiThrottleableMob())
+				continue;
+			const double dx = e->posX - mc->renderViewEntity->posX;
+			const double dz = e->posZ - mc->renderViewEntity->posZ;
+			const double d = dx * dx + dz * dz;
+			if (d > farD)
+			{
+				farD = d;
+				farIdx = a;
+			}
+		}
+		if (farIdx >= dsiDrawList.size())
+			break;
+		dsiDrawList.erase(dsiDrawList.begin() + static_cast<std::ptrdiff_t>(farIdx));
+		--dsiMobsDrawn;
+	}
+	g_dsiEntitiesDrawnLastFrame = static_cast<int>(dsiDrawList.size());
 	for (std::size_t a = 1; a < dsiDrawList.size(); ++a)
 	{
 		Entity *e = dsiDrawList[a];
@@ -989,11 +1024,44 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 #if PLATFORM_PROFILE_RENDER_PHASES
 	const std::uint32_t cycTileDraw = platformProfileRenderPhaseBegin();
 #endif
+#if PLATFORM_DSI
+	// Every tile entity of every built section is on this list, in view or not
+	// (a chest or sign costs ~0.1 ms to draw, ~0.4 ms with text). Skip those
+	// beyond what the fog shows and those behind the camera: float maths,
+	// ~1% of one draw.
+	const float dsiTeCamX = static_cast<float>(TileEntityRenderer::staticPlayerX);
+	const float dsiTeCamY = static_cast<float>(TileEntityRenderer::staticPlayerY);
+	const float dsiTeCamZ = static_cast<float>(TileEntityRenderer::staticPlayerZ);
+	const float dsiTeYaw = entityliving->rotationYaw * 0.017453292f;
+	const float dsiTePitch = entityliving->rotationPitch * 0.017453292f;
+	const float dsiTeCosP = MathHelper::cos(dsiTePitch);
+	const float dsiTeLookX = -MathHelper::sin(dsiTeYaw) * dsiTeCosP;
+	const float dsiTeLookY = -MathHelper::sin(dsiTePitch);
+	const float dsiTeLookZ = MathHelper::cos(dsiTeYaw) * dsiTeCosP;
+#endif
 	for (size_t k = 0; k < tileEntities.size(); )
 	{
 		TileEntity *tileEntity = tileEntities[k];
-		if (tileEntity == nullptr || tileEntity->isInvalid() || worldObj == nullptr ||
-			worldObj->getBlockTileEntity(tileEntity->xCoord, tileEntity->yCoord, tileEntity->zCoord) != tileEntity)
+		if (tileEntity == nullptr || tileEntity->isInvalid() || worldObj == nullptr)
+		{
+			tileEntities.erase(tileEntities.begin() + k);
+			continue;
+		}
+#if PLATFORM_DSI
+		{
+			const float dx = static_cast<float>(tileEntity->xCoord) + 0.5f - dsiTeCamX;
+			const float dy = static_cast<float>(tileEntity->yCoord) + 0.5f - dsiTeCamY;
+			const float dz = static_cast<float>(tileEntity->zCoord) + 0.5f - dsiTeCamZ;
+			const float d2 = dx * dx + dy * dy + dz * dz;
+			if (d2 > DSI_TILE_ENTITY_RANGE_BLOCKS * DSI_TILE_ENTITY_RANGE_BLOCKS ||
+			    (d2 > 6.0f && dx * dsiTeLookX + dy * dsiTeLookY + dz * dsiTeLookZ < 0.0f))
+			{
+				++k;
+				continue;
+			}
+		}
+#endif
+		if (worldObj->getBlockTileEntity(tileEntity->xCoord, tileEntity->yCoord, tileEntity->zCoord) != tileEntity)
 		{
 			tileEntities.erase(tileEntities.begin() + k);
 			continue;

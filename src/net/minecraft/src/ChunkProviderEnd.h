@@ -66,7 +66,7 @@ public:
 
 private:
 	void shapeDensities(TerrainNoiseBuffer &values, int_t x, int_t z, int_t sizeX, int_t sizeY, int_t sizeZ);
-	void interpolateCell(byte_t *blocks, int_t cellX, int_t cellZ);
+	void interpolateCell(byte_t *blocks, int_t cellX, int_t cellZ, int_t cellYBegin, int_t cellYEnd);
 	Chunk *buildChunk(int_t x, int_t z, std::vector<byte_t> &blocks);
 	TerrainNoiseBuffer &initializeNoiseField(TerrainNoiseBuffer &values, int_t x, int_t y, int_t z,
 	                                        int_t sizeX, int_t sizeY, int_t sizeZ);

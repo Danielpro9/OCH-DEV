@@ -2332,8 +2332,93 @@ void RenderBlocks::renderCropsCrossed(Block *block, int_t i, tess_coord_t d, tes
 	tessellator->addVertexWithUV(d7, y + 1.0f, d10, d4, d5);
 }
 
+#ifdef DSI_PLATFORM
+// The top of a still fluid surface that is level all round: a source block
+// whose eight horizontal neighbours are source blocks of the same fluid, with
+// none of the nine blocks above it the same fluid. That is nearly every block
+// of an ocean, lake or lava sea. Every corner is then the same height, there
+// is no flow (the plain top texture, no rotation), the four sides and the
+// bottom are hidden, so the quad comes out exactly as the general path writes
+// it, from 27 block reads instead of ~60 and without the flow/height maths.
+// Returns false (nothing written) for anything else.
+bool RenderBlocks::renderBlockFluidFlatTop(Block *block, int_t i, int_t j, int_t k)
+{
+	const int_t fluidPair = block->blockID >> 1;
+	if (fluidPair < 4 || fluidPair > 5 || renderAllFaces || dsiSkipFaces != 0)
+		return false;
+	if (accessGetBlockMetadata(i, j, k) != 0)
+		return false;
+	for (int_t dz = -1; dz <= 1; ++dz)
+		for (int_t dx = -1; dx <= 1; ++dx)
+		{
+			const int_t x = i + dx;
+			const int_t z = k + dz;
+			const int_t above = accessGetBlockId(x, j + 1, z);
+			if ((above >> 1) == fluidPair)
+				return false;
+			if (dx == 0 && dz == 0)
+				continue;
+			const int_t beside = accessGetBlockId(x, j, z);
+			if ((beside >> 1) != fluidPair || accessGetBlockMetadata(x, j, z) != 0)
+				return false;
+		}
+	if (shouldRenderFace(block, i, j - 1, k, 0))
+		return false;
+
+	// The corner height and the (zero-flow) texture rotation, computed once
+	// with the same expressions the general path evaluates.
+	static float s_flatHeight = 0.0f;
+	static float s_rotU = 0.0f;
+	static float s_rotV = 0.0f;
+	static bool s_init = false;
+	if (!s_init)
+	{
+		int_t cnt = 0;
+		float sum = 0.0f;
+		for (int_t c = 0; c < 4; ++c)
+		{
+			sum += BlockFluid::getPercentAir(0) * 10.0f;
+			cnt += 10;
+			sum += BlockFluid::getPercentAir(0);
+			cnt++;
+		}
+		s_flatHeight = 1.0f - sum / (float)cnt;
+		s_rotV = (MathHelper::sin(0.0f) * 8.0f) / 256.0f;
+		s_rotU = (MathHelper::cos(0.0f) * 8.0f) / 256.0f;
+		s_init = true;
+	}
+
+	Tessellator *tessellator = &Tessellator::instance;
+	const int_t l = CustomColorizer::getFluidColor(block, blockAccess, i, j, k);
+	const float f = (float)(l >> 16 & 0xff) * (1.0f / 255.0f);
+	const float f1 = (float)(l >> 8 & 0xff) * (1.0f / 255.0f);
+	const float f2 = (float)(l & 0xff) * (1.0f / 255.0f);
+	const int_t tex = block->getBlockTextureFromSideAndMetadata(1, 0);
+	const int_t i2 = (tex & 0xf) << 4;
+	const int_t k2 = tex & 0xf0;
+	const tess_coord_t d2 = ((tess_coord_t)i2 + 8.0f) / 256.0f;
+	const tess_coord_t d3 = ((tess_coord_t)k2 + 8.0f) / 256.0f;
+	tessellator->setBrightness(block->getMixedBrightnessForBlock(blockAccess, i, j, k));
+	tessellator->setColorOpaque_F(1.0f * f, 1.0f * f1, 1.0f * f2);
+	const tess_coord_t rotU = (tess_coord_t)s_rotU;
+	const tess_coord_t rotV = (tess_coord_t)s_rotV;
+	const float top = (float)j + s_flatHeight;
+	tessellator->addVertexWithUV(i + 0, top, k + 0, d2 - rotU - rotV, (d3 - rotU) + rotV);
+	tessellator->addVertexWithUV(i + 0, top, k + 1, (d2 - rotU) + rotV, d3 + rotU + rotV);
+	tessellator->addVertexWithUV(i + 1, top, k + 1, d2 + rotU + rotV, (d3 + rotU) - rotV);
+	tessellator->addVertexWithUV(i + 1, top, k + 0, (d2 + rotU) - rotV, d3 - rotU - rotV);
+	block->minY = 0.0;
+	block->maxY = 1.0;
+	return true;
+}
+#endif
+
 bool RenderBlocks::renderBlockFluids(Block *block, int_t i, int_t j, int_t k)
 {
+#ifdef DSI_PLATFORM
+	if (renderBlockFluidFlatTop(block, i, j, k))
+		return true;
+#endif
 	Tessellator *tessellator = &Tessellator::instance;
 	int_t l = CustomColorizer::getFluidColor(block, blockAccess, i, j, k);
 	float f = (float)(l >> 16 & 0xff) * (1.0f / 255.0f);

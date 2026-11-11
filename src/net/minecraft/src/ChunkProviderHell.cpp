@@ -633,10 +633,11 @@ bool ChunkProviderHell::advanceGenerationTask()
 		break;
 
 	case StageInterp:
-		// 4 x slabs, each in two halves of 8 layers.
-		interpolateHellTerrain(task.blocks.data(), task.cursor / 2, task.cursor / 2 + 1,
-			(task.cursor % 2) * 8, (task.cursor % 2) * 8 + 8);
-		if (++task.cursor >= 8)
+		// 4 x slabs, each in four quarters of 4 layers (~3.7 ms a step on
+		// hardware; halves were 7.3 ms, too long for the slack scheduler).
+		interpolateHellTerrain(task.blocks.data(), task.cursor / 4, task.cursor / 4 + 1,
+			(task.cursor % 4) * 4, (task.cursor % 4) * 4 + 4);
+		if (++task.cursor >= 16)
 		{
 			task.stage = StageReplaceNoise;
 			task.cursor = 0;
@@ -661,20 +662,32 @@ bool ChunkProviderHell::advanceGenerationTask()
 
 	case StageReplaceColumns:
 		hellRNG = task.rng;
-		replaceHellColumns(cx, cz, task.blocks.data(), task.cursor * 4, task.cursor * 4 + 4);
+		// One row of 16 columns a step (~2.5 ms; four rows were 9.8 ms).
+		replaceHellColumns(cx, cz, task.blocks.data(), task.cursor, task.cursor + 1);
 		task.rng = hellRNG;
-		if (++task.cursor >= 4)
+		if (++task.cursor >= 16)
+		{
 			task.stage = StageCaves;
+			task.cursor = 0;
+		}
 		break;
 
 	case StageCaves:
-		caveGenerator->generate(this, worldObj, cx, cz, task.blocks.data());
-		task.stage = StageBridge;
+		// The source sweep a few columns a step, same blocks as the whole
+		// generate() (it was one ~30+ ms step the slack scheduler never ran).
+		if (caveGenerator->generateRange(worldObj, cx, cz, task.blocks.data(), task.cursor, 3))
+		{
+			task.stage = StageBridge;
+			task.cursor = 0;
+		}
 		break;
 
 	case StageBridge:
-		netherBridgeGenerator->generate(this, worldObj, cx, cz, task.blocks.data());
-		task.stage = StageFinish;
+		if (netherBridgeGenerator->generateRange(worldObj, cx, cz, task.blocks.data(), task.cursor, 4))
+		{
+			task.stage = StageFinish;
+			task.cursor = 0;
+		}
 		break;
 
 	case StageFinish:

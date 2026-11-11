@@ -6087,7 +6087,16 @@ void World::updateBlocksAndPlayCaveSounds()
 
         if (tickableSectionCount > 0)
         {
+#if PLATFORM_DSI
+            // The Nether has no crops, grass or leaves: what random-ticks there
+            // is lava (a rare fire-spread probe), so a quarter of the probes
+            // are enough. They were ~5 ms of a frame (log 4b0f04b0).
+            int_t attempts = (int_t)(PLATFORM_RANDOM_BLOCK_TICKS_PER_CHUNK * randomTickScale);
+            if (worldProvider != nullptr && worldProvider->isHellWorld)
+                attempts = (attempts + 3) >> 2;
+#else
             const int_t attempts = (int_t)(PLATFORM_RANDOM_BLOCK_TICKS_PER_CHUNK * randomTickScale);
+#endif
             const int_t sectionStart = (int_t)((s_tickCursor + visited) % (size_t)tickableSectionCount);
             for (int_t attempt = 0; attempt < attempts; ++attempt)
             {

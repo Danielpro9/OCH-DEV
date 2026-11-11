@@ -79,6 +79,9 @@ private:
 	int_t accessGetBlockId(int_t i, int_t j, int_t k);
 	int_t accessGetBlockMetadata(int_t i, int_t j, int_t k);
 	Material *accessGetBlockMaterial(int_t i, int_t j, int_t k);
+#ifdef DSI_PLATFORM
+	bool renderBlockFluidFlatTop(Block *block, int_t i, int_t j, int_t k);
+#endif
 	bool accessIsBlockNormalCube(int_t i, int_t j, int_t k);
 	bool accessIsBlockOpaqueCube(int_t i, int_t j, int_t k);
 	bool accessIsAirBlock(int_t i, int_t j, int_t k);
