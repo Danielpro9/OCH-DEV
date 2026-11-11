@@ -2754,6 +2754,51 @@ std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, con
 // answer is kept, keyed on those words, the mesh's field layout and the
 // lightmap generation, instead of redoing the soft-float lightmap lookup and
 // three divisions per vertex.
+// Day and night without rebuilding meshes (log 2d4032ef: the lightmap was
+// pinned to daylight because its colours are baked into compiled terrain,
+// so nights looked like noon). GX's COLOR parameter only uses bits 0-14;
+// a lit compiled colour carries in bits 15-22 the lightmap cell it was
+// looked up in (sky << 4 | block) and in bits 23-31 its unlit base colour,
+// as 1 + an index into this palette (0 = untagged). When the table moves
+// with the time of day, dsiRelightCompiledMesh() walks a mesh's command
+// words and recomputes each tagged colour from those two -- a few
+// instructions per colour, where a rebuild was ~75 ms per section.
+constexpr unsigned kDsiBasePaletteSize = 511;
+std::uint32_t g_dsiBasePalette[kDsiBasePaletteSize]; // 0x00RRGGBB
+std::uint16_t g_dsiBasePaletteHash[1024];             // palette index + 1, 0 = empty
+unsigned g_dsiBasePaletteCount = 0;
+
+// The tag (1 + palette index) of an unlit colour, 0 once the palette is full.
+inline unsigned dsiBasePaletteTag(std::uint32_t rgb)
+{
+	unsigned slot = (rgb * 2654435761u) >> 22;
+	for (unsigned probe = 0; probe < 1024u; ++probe, slot = (slot + 1u) & 1023u)
+	{
+		const unsigned entry = g_dsiBasePaletteHash[slot];
+		if (entry == 0u)
+		{
+			if (g_dsiBasePaletteCount >= kDsiBasePaletteSize)
+				return 0u;
+			g_dsiBasePalette[g_dsiBasePaletteCount] = rgb;
+			g_dsiBasePaletteHash[slot] = static_cast<std::uint16_t>(++g_dsiBasePaletteCount);
+			return g_dsiBasePaletteCount;
+		}
+		if (g_dsiBasePalette[entry - 1u] == rgb)
+			return entry;
+	}
+	return 0u;
+}
+
+inline std::uint32_t dsiLitColor15(std::uint32_t lm, unsigned r8, unsigned g8, unsigned b8)
+{
+	// The table is 0xAARRGGBB (EntityRenderer::updateLightmap()).
+	const unsigned lr = (lm >> 16) & 0xFFu, lg = (lm >> 8) & 0xFFu, lb = lm & 0xFFu;
+	const unsigned r = (lr * r8 + 255u) >> 8;
+	const unsigned g = (lg * g8 + 255u) >> 8;
+	const unsigned b = (lb * b8 + 255u) >> 8;
+	return static_cast<std::uint32_t>(RGB15(r >> 3, g >> 3, b >> 3));
+}
+
 std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
 {
 	std::uint8_t rgba[4] = {255, 255, 255, 255};
@@ -2774,13 +2819,68 @@ std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::
 	int row = ((((packed >> 16) & 0xffff) * 15) + 128) >> 8;
 	if (col > 15) col = 15;
 	if (row > 15) row = 15;
-	const std::uint32_t lm = g_lightmapColors[static_cast<std::size_t>(row) * 16u + static_cast<std::size_t>(col)];
-	// The table is 0xAARRGGBB (EntityRenderer::updateLightmap()).
-	const unsigned lr = (lm >> 16) & 0xFFu, lg = (lm >> 8) & 0xFFu, lb = lm & 0xFFu;
-	const unsigned r = (lr * rgba[0] + 255u) >> 8;
-	const unsigned g = (lg * rgba[1] + 255u) >> 8;
-	const unsigned b = (lb * rgba[2] + 255u) >> 8;
-	return static_cast<std::uint32_t>(RGB15(r >> 3, g >> 3, b >> 3));
+	const unsigned cell = static_cast<unsigned>(row) * 16u + static_cast<unsigned>(col);
+	const std::uint32_t lm = g_lightmapColors[cell];
+	const unsigned tag = dsiBasePaletteTag((static_cast<std::uint32_t>(rgba[0]) << 16) |
+		(static_cast<std::uint32_t>(rgba[1]) << 8) | rgba[2]);
+	return dsiLitColor15(lm, rgba[0], rgba[1], rgba[2]) | (cell << 15) | (tag << 23);
+}
+
+// Recolours a compiled mesh's tagged COLOR words against the current
+// lightmap (see dsiBasePaletteTag()). The words are packed GX records --
+// a header of four command ids, then each command's parameters -- walked
+// with the parameter counts of the commands the compiler writes; anything
+// else stops the walk (the mesh keeps its colours). Returns the words
+// walked.
+std::uint32_t dsiRelightCompiledMesh(RenderCapturedMesh& mesh)
+{
+	mesh.dsiLightGen = g_lightmapGeneration;
+	if (g_lightmapSide != 16)
+		return 0;
+	std::uint32_t* const words = mesh.compiledCommands.data();
+	const std::uint32_t count = static_cast<std::uint32_t>(mesh.compiledCommands.size());
+	const std::uint32_t* const table = g_lightmapColors.data();
+	std::uint32_t i = 0;
+	while (i < count)
+	{
+		const std::uint32_t header = words[i++];
+		for (unsigned k = 0; k < 4u; ++k)
+		{
+			const unsigned id = (header >> (8u * k)) & 0xFFu;
+			switch (id)
+			{
+				case 0x00: // NOP
+				case 0x41: // END
+					break;
+				case 0x20: // COLOR
+				{
+					if (i >= count)
+						return i;
+					const std::uint32_t word = words[i];
+					const unsigned tag = word >> 23;
+					if (tag != 0u && tag <= g_dsiBasePaletteCount)
+					{
+						const unsigned cell = (word >> 15) & 0xFFu;
+						const std::uint32_t rgb = g_dsiBasePalette[tag - 1u];
+						words[i] = dsiLitColor15(table[cell], (rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu) |
+							(word & 0xFFFF8000u);
+					}
+					++i;
+					break;
+				}
+				case 0x23: // VTX_16
+					i += 2;
+					break;
+				case 0x21: case 0x22: case 0x24: case 0x25: case 0x26: case 0x27: case 0x28:
+				case 0x29: case 0x2A: case 0x2B: case 0x30: case 0x31: case 0x40:
+					i += 1;
+					break;
+				default:
+					return i;
+			}
+		}
+	}
+	return i;
 }
 
 std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
@@ -2990,19 +3090,27 @@ std::uint32_t dsiEmitAlignedQuad(const RenderCapturedMesh& mesh, const std::uint
 	const std::size_t strideWords = static_cast<std::size_t>(mesh.stride) >> 2;
 	const std::size_t texWord = static_cast<std::size_t>(mesh.texCoordOffset) >> 2;
 	// Written in one pass: a header word is opened every fourth command and
-	// each command's parameters follow it directly.
+	// each command's parameters follow it directly. The open header is built
+	// in a register and stored when the next one opens (and at the end):
+	// or-ing each command id into memory was a load and a store per command,
+	// ~17% of this function in an ARM-emulated smooth-lighting build.
 	std::uint32_t words = 0;
 	std::uint32_t headerAt = 0;
+	std::uint32_t header = 0;
 	unsigned inHeader = 4;
+	bool headerOpen = false;
 	auto command = [&](std::uint32_t id)
 	{
 		if (inHeader == 4)
 		{
+			if (headerOpen)
+				out[headerAt] = header;
+			headerOpen = true;
 			headerAt = words++;
-			out[headerAt] = 0;
+			header = 0;
 			inHeader = 0;
 		}
-		out[headerAt] |= id << (8u * inHeader);
+		header |= id << (8u * inHeader);
 		++inHeader;
 	};
 	if (texFormat != 0)
@@ -3051,6 +3159,8 @@ std::uint32_t dsiEmitAlignedQuad(const RenderCapturedMesh& mesh, const std::uint
 			out[words++] = z;
 		}
 	}
+	if (headerOpen)
+		out[headerAt] = header;
 	return words;
 }
 
@@ -3527,6 +3637,8 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 	// (dsiCompileCompactStep()); groupFaces additionally splits opaque
 	// terrain into DsiCompiledGroups' face/cluster cells for the draw-time
 	// cull. Meshes with normals keep the legacy fixed-size records below.
+	if (cursor == 0)
+		mesh.dsiLightGen = g_lightmapGeneration;
 	if (!mesh.hasNormals && (mesh.vertexCount & 3) == 0)
 		return dsiCompileCompactStep(mesh, vertexBudget, stage, cursor, groupFaces);
 
@@ -3888,6 +4000,10 @@ __attribute__((noinline)) bool dsiDrawCompiledQuadsSimple(const RenderCapturedMe
 	return true;
 }
 
+// dsiRelightCompiledMesh()'s per-frame allowance (reset by renderSubmitFrame()).
+constexpr std::uint32_t kDsiRelightWordsPerFrame = 16384;
+std::uint32_t g_dsiRelightWordsThisFrame = 0;
+
 __attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
 {
 	if (mesh.empty())
@@ -3945,6 +4061,14 @@ __attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& me
 	glPushMatrix();
 	glScalef32(kVertexScaleFixed, kVertexScaleFixed, kVertexScaleFixed);
 
+	if (!mesh.compiledCommands.empty() && mesh.dsiLightGen != g_lightmapGeneration &&
+		g_dsiRelightWordsThisFrame < kDsiRelightWordsPerFrame)
+	{
+		// The daylight moved since this mesh was compiled: recolour it (a
+		// bounded number of words a frame; the rest catch up over the next
+		// frames, each step of the daylight being a small one).
+		g_dsiRelightWordsThisFrame += dsiRelightCompiledMesh(const_cast<RenderCapturedMesh&>(mesh));
+	}
 	if (!mesh.compiledCommands.empty())
 	{
 		// Fast path: dsiRepackCapturedMeshStep() (see its own banner comment
@@ -4701,7 +4825,7 @@ void renderResetResources()
 // leaving the right/bottom ones to the neighbour, which is what leaves one-
 // pixel gaps where a merged face meets smaller ones (their shared edge is
 // cut at different pixels). No CPU cost: one bit of DISP3DCNT.
-static bool g_dsiEdgeFill = false;
+static bool g_dsiEdgeFill = true; // on by default (user request, log 2d4032ef)
 bool dsiGetEdgeFill() { return g_dsiEdgeFill; }
 void dsiSetEdgeFill(bool enabled) { g_dsiEdgeFill = enabled; }
 
@@ -4926,6 +5050,7 @@ void renderSubmitFrame()
 	dsiReportDmaWaitIfDue();
 	dsiReportCapturedMeshReplayIfDue();
 	g_tileCache.createdThisFrame = 0;
+	g_dsiRelightWordsThisFrame = 0;
 }
 
 // ASSUMED (real-hardware report: in-world sky renders solid black instead of
@@ -5299,13 +5424,31 @@ bool renderCopyFramebufferToBoundTexture(int, int, int, int)
 	return false;
 }
 
-void renderSetLegacyPresentationGamma(bool)
+void renderSetLegacyPresentationGamma(bool enabled)
 {
-	// See the doc comment on this function in RenderAPI.h: Wii maps it to a
-	// GX copy gamma, PS2 to its LUT fallback. Neither has an equivalent wired
-	// up here yet; the DS 3D engine's own gamma/brightness fade registers
-	// (see nds/arm9/video.h) are the place to add it if the Legacy Look
-	// preset needs it later.
+	// Legacy Look's screen-wide grade (Wii: GX copy gamma; PS2: a LUT). On
+	// the DS the main engine's colour special effect does it in hardware, at
+	// scan-out and for free: "brighten" on BG0 -- the 3D layer -- with
+	// EVY = 3/16 lifts every channel by (31 - c) * 3/16, close to Legacy4J's
+	// pow(c, 0.8) curve through the mid-tones (0.5 -> 0.59 vs 0.57) and
+	// the highlights. Before this only the 16 light levels were graded,
+	// which changes nothing in full daylight (user report: no visible
+	// effect).
+	static int s_state = -1;
+	const int state = enabled ? 1 : 0;
+	if (state == s_state)
+		return;
+	s_state = state;
+	if (enabled)
+	{
+		REG_BLDCNT = BLEND_FADE_WHITE | BLEND_SRC_BG0;
+		REG_BLDY = 3;
+	}
+	else
+	{
+		REG_BLDCNT = 0;
+		REG_BLDY = 0;
+	}
 }
 
 // Marks the entity-drawing window for the dmawait log line (dsi/DsiEarlyInit.h).

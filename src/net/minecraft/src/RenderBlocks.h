@@ -215,6 +215,14 @@ public:
 	int_t ps2FaceY = 0;
 	int_t ps2FaceZ = 0;
 #endif
+#ifdef DSI_PLATFORM
+	// Faces (bit = side) the next renderStandardBlock() leaves out because
+	// they are always covered: a fence rail's end against the next fence's
+	// rail, a stair step's face lying on its slab. Every one of them was a
+	// polygon of the GPU's 2048 (log 2d4032ef: villages went over and
+	// geometry dropped out).
+	unsigned char dsiSkipFaces = 0;
+#endif
 #ifdef WII_PLATFORM
 	unsigned char wiiFaceMask = 0x3f;
 	bool wiiFaceMaskActive = false;

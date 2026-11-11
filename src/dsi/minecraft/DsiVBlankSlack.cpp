@@ -226,7 +226,12 @@ void dsiRunVBlankSlackWork()
 	// whatever is left.
 	static int s_passesSinceGeneration = 1;
 	const bool meshWaiting = mc->renderGlobal->dsiHasRendererUpdatesQueued();
-	if (provider != nullptr && (!meshWaiting || s_passesSinceGeneration >= 1))
+	// A block the player placed or broke: its section gets the whole slack
+	// until it is published. Generation's share used to halve it, and a
+	// smooth-lit section is ~75 ms of work: placed blocks showed up 0.4-2.8 s
+	// late (log 2d4032ef).
+	const bool urgentWaiting = meshWaiting && mc->renderGlobal->dsiHasUrgentRendererUpdate();
+	if (provider != nullptr && !urgentWaiting && (!meshWaiting || s_passesSinceGeneration >= 1))
 	{
 		const long share = meshWaiting ? budgetUs * DSI_SLACK_GENERATION_SHARE_PCT / 100 : budgetUs;
 		genRan = provider->dsiServiceSlackGeneration(budgetUs, share, genPending);
@@ -253,7 +258,7 @@ void dsiRunVBlankSlackWork()
 		const uint64_t endUs = PlatformCompat::getMonotonicMicros();
 		noteTail(g_dsiMeshTailUs, endUs > deadlineUs ? (unsigned)(endUs - deadlineUs) : 0u);
 	}
-	if (provider != nullptr && genPending && !genRan)
+	if (provider != nullptr && genPending && !genRan && !urgentWaiting)
 	{
 		const long left = leftUs();
 		bool stillPending = false;

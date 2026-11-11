@@ -464,14 +464,13 @@ void EntityRenderer::updateLightmap()
     // flicker, and the table is rebuilt only when one of its inputs actually
     // changed -- a few times per in-game hour instead of 30 times a second.
     //
-    // Lighting is on again (DsiWorldTuning.h, PLATFORM_DSI_LIGHTMAP_ENABLED): the
-    // terrain's colours are baked into its meshes when they are built, so the
-    // table must not move with the hour -- chunks built at noon and chunks built
-    // at dusk would not match, and every mesh would need rebuilding as the day
-    // goes by. The sky already tells day from night; what this table gives is the
-    // dark of caves and rooms and the light of torches, so it is the daylight
-    // one, fixed.
-    const float daylight = 1.0f;
+    // The terrain's colours are baked into its compiled meshes, so this table
+    // used to stay pinned to noon (nights looked like day, log 2d4032ef).
+    // Compiled colours now carry their lightmap cell and unlit colour
+    // (RenderAPI_DSI.cpp, dsiRelightCompiledMesh()), so a new table recolours
+    // the meshes in place over a few frames: daylight moves in 1/16 steps --
+    // about a dozen recolours over a dusk, none in between.
+    const float daylight = static_cast<float>(static_cast<int>(world->func_35464_b(1.0f) * 16.0f + 0.5f)) / 16.0f;
     const float dsiTorchFlicker = 0.0f;
     {
         static const void *s_world = nullptr;
@@ -1485,6 +1484,12 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         fpsLimitChar = '(';  // ~40 fps
     }
     
+#if PLATFORM_DSI
+    // A display register, applied at scan-out: on in the world with Legacy
+    // Look, off in the menus.
+    renderSetLegacyPresentationGamma(mc->theWorld != nullptr && mc->gameSettings != nullptr &&
+                                     mc->gameSettings->legacyLook);
+#endif
     if (mc->theWorld != nullptr)
     {
 #if PLATFORM_PS2

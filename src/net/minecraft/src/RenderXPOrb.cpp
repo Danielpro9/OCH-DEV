@@ -8,7 +8,13 @@
 
 RenderXPOrb::RenderXPOrb()
 {
+#if defined(DSI_PLATFORM)
+	// No Entity Shadows blob under dropped items/orbs: one more quad and
+	// three block reads each, for something hard to notice (user request).
+	shadowSize = 0.0f;
+#else
 	shadowSize = 0.15f;
+#endif
 	shadowOpaque = 12.0f / 16.0f;
 }
 

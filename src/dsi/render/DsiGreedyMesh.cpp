@@ -637,6 +637,10 @@ static int_t biomeTint(const SectionSlab &slab, const int_t *grid, int_t x, int_
 	return ((red * 7282) >> 16 & 255) << 16 | ((green * 7282) >> 16 & 255) << 8 | ((blue * 7282) >> 16 & 255);
 }
 
+// Smooth Lighting for the section being built (set per call of
+// dsi_greedy_mesh_face()).
+bool g_dsiGreedySmooth = false;
+
 PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
 {
 	FaceKey key = { 0, 0, 0, 0, 0, false };
@@ -737,8 +741,36 @@ PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab 
 	const unsigned char *shade = shaded[face];
 
 	key.texture = texture;
-	if (dsiGetLighting())
-		key.brightness = block->getMixedBrightnessForBlock(&cc, nx, ny, nz);
+	if (g_dsiGreedySmooth)
+	{
+		// The smooth pass gives every face its light from its corners: a
+		// read here would be thrown away.
+		key.brightness = 0x00F000F0;
+	}
+	else if (dsiGetLighting())
+	{
+		// Block::getMixedBrightnessForBlock() for a greedy cube (none of them
+		// overrides it): ChunkCache::getLightBrightnessForSkyBlocks()'s fast
+		// branch, inline -- the neighbour's id is already in the slab, so the
+		// section read, the borrow check and two virtual calls go (~18k calls
+		// a 72-section bench mesh, ~100 instructions each).
+		key.brightness = -1;
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+		const int_t neighbourId = slab.at(nx, ny, nz);
+		const ExtendedBlockStorage *section = Block::useNeighborBrightness[neighbourId] ? nullptr : cc.dsiFastSectionAt(nx, ny, nz);
+		if (section != nullptr)
+		{
+			const int_t sx = nx & 15, sy = ny & 15, sz = nz & 15;
+			int_t blockLight = section->getExtBlocklightValue(sx, sy, sz);
+			const int_t emitted = Block::lightValue[id];
+			if (blockLight < emitted)
+				blockLight = emitted;
+			key.brightness = (section->getExtSkylightValue(sx, sy, sz) << 20) | (blockLight << 4);
+		}
+#endif
+		if (key.brightness < 0)
+			key.brightness = block->getMixedBrightnessForBlock(&cc, nx, ny, nz);
+	}
 	else
 	{
 		// Lighting off ("Lighting" option): no lightmap table exists, so the
@@ -860,13 +892,24 @@ static bool tileUvT16(int textureId, int_t texture, TileUvT16 &out)
 	return true;
 }
 
-// edgeOverlap: how far to push each edge out (see kDsiGreedySeamOverlap) --
-// [0] -X, [1] +X, [2] -Z, [3] +Z; only ever non-null for grass top faces.
+// edgeOverlap: which edges to push out, by one sixteenth each (see
+// kDsiGreedySeamOverlap) -- [0] -X, [1] +X, [2] -Z, [3] +Z, 1 = pushed; only
+// ever non-null for grass top faces. Integers: as floats every test of them
+// was a soft-float comparison call (~60k a smooth bench mesh).
 static void emitQuad(int_t face, const FaceKey &key,
 	                 int_t x, int_t y, int_t z,
 	                 int_t width, int_t height, bool tiled,
-	                 const tess_coord_t *edgeOverlap = nullptr)
+	                 const int_t *edgeOverlap = nullptr)
 {
+	const int_t overlap[4] = {
+		edgeOverlap != nullptr && face <= 1 ? edgeOverlap[0] : 0,
+		edgeOverlap != nullptr && face <= 1 ? edgeOverlap[1] : 0,
+		edgeOverlap != nullptr && face <= 1 ? edgeOverlap[2] : 0,
+		edgeOverlap != nullptr && face <= 1 ? edgeOverlap[3] : 0};
+	auto overlapF = [&overlap](int_t edge) -> tess_coord_t
+	{
+		return overlap[edge] != 0 ? kDsiGreedySeamOverlap : (tess_coord_t)0.0f;
+	};
 	// See dsiGetStackLowWater()'s own comment (DsiEarlyInit.h).
 	dsiNoteStackDepth();
 	Tessellator &t = Tessellator::instance;
@@ -885,25 +928,17 @@ static void emitQuad(int_t face, const FaceKey &key,
 		// it stretches by under 6.25% of a block per overlapped edge.
 		tess_coord_t tx = (tess_coord_t)x, tz = (tess_coord_t)z;
 		tess_coord_t tw = (tess_coord_t)width, th = (tess_coord_t)height;
-		if (edgeOverlap != nullptr && face <= 1)
-		{
-			tx -= edgeOverlap[0];
-			tw += edgeOverlap[0] + edgeOverlap[1];
-			tz -= edgeOverlap[2];
-			th += edgeOverlap[2] + edgeOverlap[3];
-		}
 		// The same face on integer sixteenths first (the seam overlap is one
 		// sixteenth, kDsiGreedySeamOverlap): no float or double work per vertex.
+		if (t.addAxisAlignedFaceTiledSixteenthsDsi(face, x * 16 - overlap[0], y * 16, z * 16 - overlap[2],
+				width * 16 + overlap[0] + overlap[1], height * 16 + overlap[2] + overlap[3], key.texture))
+			return;
+		if (overlap[0] | overlap[1] | overlap[2] | overlap[3])
 		{
-			int_t overlap[4] = {0, 0, 0, 0};
-			if (edgeOverlap != nullptr && face <= 1)
-			{
-				for (int_t edge = 0; edge < 4; ++edge)
-					overlap[edge] = edgeOverlap[edge] != (tess_coord_t)0.0f ? 1 : 0;
-			}
-			if (t.addAxisAlignedFaceTiledSixteenthsDsi(face, x * 16 - overlap[0], y * 16, z * 16 - overlap[2],
-					width * 16 + overlap[0] + overlap[1], height * 16 + overlap[2] + overlap[3], key.texture))
-				return;
+			tx -= overlapF(0);
+			tw += overlapF(0) + overlapF(1);
+			tz -= overlapF(2);
+			th += overlapF(2) + overlapF(3);
 		}
 		if (t.addAxisAlignedFaceTiledDsi(face, tx, (tess_coord_t)y, tz, tw, th, key.texture))
 		{
@@ -931,12 +966,6 @@ static void emitQuad(int_t face, const FaceKey &key,
 	TileUvT16 tileUv;
 	if (tileUvT16(ConnectedTextures::peekTerrainTextureId(), key.texture, tileUv))
 	{
-		int_t overlap[4] = {0, 0, 0, 0};
-		if (edgeOverlap != nullptr && face <= 1)
-		{
-			for (int_t edge = 0; edge < 4; ++edge)
-				overlap[edge] = edgeOverlap[edge] != (tess_coord_t)0.0f ? 1 : 0;
-		}
 		if (t.addAxisAlignedFaceSixteenthsDsi(face, x * 16 - overlap[0], y * 16, z * 16 - overlap[2],
 				width * 16 + overlap[0] + overlap[1], height * 16 + overlap[2] + overlap[3],
 				tileUv.u0, tileUv.u1, tileUv.v0, tileUv.v1))
@@ -954,12 +983,12 @@ static void emitQuad(int_t face, const FaceKey &key,
 	tess_coord_t fz = (tess_coord_t)z;
 	tess_coord_t fw = (tess_coord_t)width;
 	tess_coord_t fh = (tess_coord_t)height;
-	if (edgeOverlap != nullptr && face <= 1)
+	if (overlap[0] | overlap[1] | overlap[2] | overlap[3])
 	{
-		fx -= edgeOverlap[0];
-		fw += edgeOverlap[0] + edgeOverlap[1];
-		fz -= edgeOverlap[2];
-		fh += edgeOverlap[2] + edgeOverlap[3];
+		fx -= overlapF(0);
+		fw += overlapF(0) + overlapF(1);
+		fz -= overlapF(2);
+		fh += overlapF(2) + overlapF(3);
 	}
 	// Tessellator.h's addAxisAlignedFaceWithUVFast() guard now also admits
 	// DSI_PLATFORM. Verified bit-for-bit against the manual per-vertex
@@ -1037,7 +1066,6 @@ static void tileAtlasUv(int_t texture, tess_coord_t &u0, tess_coord_t &u1, tess_
 // A face whose corners agree ("flat") keeps the plain path with that light
 // and shade, so it merges as usual; a face with a gradient is taken out of the
 // merge and written on its own with one light and colour per corner.
-bool g_dsiGreedySmooth = false;
 
 struct SmoothCorners
 {
@@ -1060,37 +1088,27 @@ inline bool slabHasCell(const SectionSlab &s, int_t x, int_t y, int_t z)
 	return x >= s.ox - 1 && x <= s.ox + 16 && y >= s.oy - 1 && y <= s.oy + 16 && z >= s.oz - 1 && z <= s.oz + 16;
 }
 
-inline bool smoothOpaque(ChunkCache &cc, const SectionSlab &s, int_t x, int_t y, int_t z)
+// A cell's light as sky << 4 | block: the section's nibbles directly when the
+// slab holds the cell and its block does not borrow its neighbours' light
+// (ChunkCache::getLightBrightnessForSkyBlocks()'s fast branch, without its
+// virtual calls), else that accessor.
+inline std::uint8_t smoothLightRead(ChunkCache &cc, const SectionSlab &s, int_t x, int_t y, int_t z)
 {
-	if (slabHasCell(s, x, y, z))
-		return s.opaque[s.at(x, y, z)];
-	return isOpaque(cc, x, y, z);
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+	if (slabHasCell(s, x, y, z) && !Block::useNeighborBrightness[s.at(x, y, z)])
+	{
+		if (const ExtendedBlockStorage *section = cc.dsiFastSectionAt(x, y, z))
+		{
+			const int_t sx = x & 15, sy = y & 15, sz = z & 15;
+			return static_cast<std::uint8_t>((section->getExtSkylightValue(sx, sy, sz) << 4) |
+			                                 section->getExtBlocklightValue(sx, sy, sz));
+		}
+	}
+#endif
+	const int_t packed = cc.getLightBrightnessForSkyBlocks(x, y, z, 0);
+	return static_cast<std::uint8_t>((((packed >> 20) & 15) << 4) | ((packed >> 4) & 15));
 }
 
-std::uint8_t smoothLight(ChunkCache &cc, const SectionSlab &s, int_t x, int_t y, int_t z)
-{
-	if (!g_smoothLight.valid || g_smoothLight.ox != s.ox || g_smoothLight.oy != s.oy || g_smoothLight.oz != s.oz)
-	{
-		std::memset(g_smoothLight.light, 0xFF, sizeof(g_smoothLight.light));
-		g_smoothLight.ox = s.ox;
-		g_smoothLight.oy = s.oy;
-		g_smoothLight.oz = s.oz;
-		g_smoothLight.valid = true;
-	}
-	const int_t lx = x - s.ox + 2, ly = y - s.oy + 2, lz = z - s.oz + 2;
-	if (lx < 0 || lx >= 20 || ly < 0 || ly >= 20 || lz < 0 || lz >= 20)
-	{
-		const int_t packed = cc.getLightBrightnessForSkyBlocks(x, y, z, 0);
-		return static_cast<std::uint8_t>((((packed >> 20) & 15) << 4) | ((packed >> 4) & 15));
-	}
-	std::uint8_t &slot = g_smoothLight.light[(ly * 20 + lz) * 20 + lx];
-	if (slot == 0xFF)
-	{
-		const int_t packed = cc.getLightBrightnessForSkyBlocks(x, y, z, 0);
-		slot = static_cast<std::uint8_t>((((packed >> 20) & 15) << 4) | ((packed >> 4) & 15));
-	}
-	return slot;
-}
 
 // The face of cell (x, y, z) on `face`: its four corners. Per corner the light
 // is the average of the cell in front of the face and the three around that
@@ -1173,38 +1191,64 @@ bool computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t face, i
 		out.shade[3] = kShadeLevel[(code >> 6) & 3u];
 		return code == 0x00u || code == 0x55u || code == 0xAAu || code == 0xFFu;
 	}
-	bool solid[3][3];
-	std::uint8_t light[3][3];
-	for (int_t dv = -1; dv <= 1; ++dv)
+	// Lighting on: the eight cells around the one in front of the face are in
+	// the slab (opacity) and in the section's light cache (two cells of
+	// border), each a fixed stride off one index in both. Per corner the
+	// four lights are summed with sky and block packed apart in one word
+	// (sky << 8 | block: four 4-bit values cannot carry into each other).
+	if (!g_smoothLight.valid || g_smoothLight.ox != slab.ox || g_smoothLight.oy != slab.oy || g_smoothLight.oz != slab.oz)
 	{
-		for (int_t du = -1; du <= 1; ++du)
-		{
-			const int_t cx = nx + du * ux + dv * vx;
-			const int_t cy = ny + du * uy + dv * vy;
-			const int_t cz = nz + du * uz + dv * vz;
-			const bool op = (du != 0 || dv != 0) && smoothOpaque(cc, slab, cx, cy, cz);
-			solid[dv + 1][du + 1] = op;
-			light[dv + 1][du + 1] = op ? 0 : smoothLight(cc, slab, cx, cy, cz);
-		}
+		std::memset(g_smoothLight.light, 0xFF, sizeof(g_smoothLight.light));
+		g_smoothLight.ox = slab.ox;
+		g_smoothLight.oy = slab.oy;
+		g_smoothLight.oz = slab.oz;
+		g_smoothLight.valid = true;
 	}
-	const int_t centerSky = light[1][1] >> 4, centerBlock = light[1][1] & 15;
-	static const unsigned short kShade[3] = {256, 205, 154};
-	for (int_t cv = 0; cv < 2; ++cv)
+	const int_t stepU = ux + uz * kSlabSide + uy * kSlabSide * kSlabSide;
+	const int_t stepV = vx + vz * kSlabSide + vy * kSlabSide * kSlabSide;
+	const std::uint8_t *centre = slab.ids +
+		((ny - slab.oy + 1) * kSlabSide + (nz - slab.oz + 1)) * kSlabSide + (nx - slab.ox + 1);
+	const int_t lightStepU = ux + uz * 20 + uy * 400;
+	const int_t lightStepV = vx + vz * 20 + vy * 400;
+	std::uint8_t *const lightCentre = g_smoothLight.light + ((ny - slab.oy + 2) * 20 + (nz - slab.oz + 2)) * 20 + (nx - slab.ox + 2);
+	const bool *opaque = slab.opaque;
+	// A neighbour's light, packed: from the cache, read on a miss (its world
+	// coordinates are only worked out then).
+	auto packedLight = [&](int_t du, int_t dv) -> unsigned
 	{
-		for (int_t cu = 0; cu < 2; ++cu)
-		{
-			const int_t iu = cu ? 2 : 0, iv = cv ? 2 : 0;
-			const bool s1 = solid[1][iu], s2 = solid[iv][1], c = solid[iv][iu];
-			const std::uint8_t l1 = s1 ? light[1][1] : light[1][iu];
-			const std::uint8_t l2 = s2 ? light[1][1] : light[iv][1];
-			const std::uint8_t lc = (c || (s1 && s2)) ? light[1][1] : light[iv][iu];
-			const int_t sky = (centerSky + (l1 >> 4) + (l2 >> 4) + (lc >> 4)) >> 2;
-			const int_t block = (centerBlock + (l1 & 15) + (l2 & 15) + (lc & 15)) >> 2;
-			const int_t corner = cv * 2 + cu;
-			out.light[corner] = (sky << 20) | (block << 4);
-			out.shade[corner] = (s1 && s2) ? 102 : kShade[(s1 ? 1 : 0) + (s2 ? 1 : 0) + (c ? 1 : 0)];
-		}
-	}
+		std::uint8_t &slot = lightCentre[du * lightStepU + dv * lightStepV];
+		if (slot == 0xFF)
+			slot = smoothLightRead(cc, slab, nx + du * ux + dv * vx, ny + du * uy + dv * vy, nz + du * uz + dv * vz);
+		const unsigned l = slot;
+		return ((l >> 4) << 8) | (l & 15u);
+	};
+	const unsigned centreLight = packedLight(0, 0);
+	// The eight cells around, by hand: a solid one counts as the cell in
+	// front (and its light is never read).
+	const bool sMM = opaque[centre[-stepV - stepU]], sM0 = opaque[centre[-stepV]], sMP = opaque[centre[-stepV + stepU]];
+	const bool s0M = opaque[centre[-stepU]], s0P = opaque[centre[stepU]];
+	const bool sPM = opaque[centre[stepV - stepU]], sP0 = opaque[centre[stepV]], sPP = opaque[centre[stepV + stepU]];
+	const unsigned lM0 = sM0 ? centreLight : packedLight(0, -1);
+	const unsigned l0M = s0M ? centreLight : packedLight(-1, 0);
+	const unsigned l0P = s0P ? centreLight : packedLight(1, 0);
+	const unsigned lP0 = sP0 ? centreLight : packedLight(0, 1);
+	// A corner cell only counts when not both of its sides are solid.
+	const unsigned lMM = (sMM || (sM0 && s0M)) ? centreLight : packedLight(-1, -1);
+	const unsigned lMP = (sMP || (sM0 && s0P)) ? centreLight : packedLight(1, -1);
+	const unsigned lPM = (sPM || (sP0 && s0M)) ? centreLight : packedLight(-1, 1);
+	const unsigned lPP = (sPP || (sP0 && s0P)) ? centreLight : packedLight(1, 1);
+	static const unsigned short kShade[4] = {256, 205, 154, 102};
+	auto corner = [&](int_t index, bool s1, bool s2, bool c, unsigned l1, unsigned l2, unsigned lc)
+	{
+		const unsigned sum = centreLight + l1 + l2 + lc;
+		out.light[index] = static_cast<int_t>(((sum >> 10) << 20) | (((sum & 0xFFu) >> 2) << 4));
+		out.shade[index] = kShade[(s1 && s2) ? 3 : (s1 ? 1 : 0) + (s2 ? 1 : 0) + (c ? 1 : 0)];
+	};
+	// corner = v * 2 + u: (u side, v side, the diagonal)
+	corner(0, s0M, sM0, sMM, l0M, lM0, lMM);
+	corner(1, s0P, sM0, sMP, l0P, lM0, lMP);
+	corner(2, s0M, sP0, sPM, l0M, lP0, lPM);
+	corner(3, s0P, sP0, sPP, l0P, lP0, lPP);
 	return out.light[1] == out.light[0] && out.light[2] == out.light[0] && out.light[3] == out.light[0] &&
 	       out.shade[1] == out.shade[0] && out.shade[2] == out.shade[0] && out.shade[3] == out.shade[0];
 }
@@ -1234,20 +1278,23 @@ void emitSmoothQuad(int_t face, const FaceKey &key, const SmoothCorners &sc, int
 	// Integer path first: the same words the per-vertex calls below write
 	// (kVerts' corner order is the one addAxisAlignedFaceSixteenthsDsi() writes
 	// its four corners in), without their float conversions -- ~60 soft-float
-	// operations a face. Needs one light for the face, which is always the
-	// case with lighting off.
-	if (sc.light[1] == sc.light[0] && sc.light[2] == sc.light[0] && sc.light[3] == sc.light[0])
+	// operations a face. A face whose corners differ in light gets a
+	// brightness word per vertex too.
 	{
 		TileUvT16 tileUv;
 		if (tileUvT16(ConnectedTextures::peekTerrainTextureId(), key.texture, tileUv))
 		{
 			std::int32_t colors[4];
+			std::int32_t lights[4];
 			for (int_t i = 0; i < 4; ++i)
 			{
-				const int_t shade = sc.shade[kVerts[face][i].corner];
+				const int_t corner = kVerts[face][i].corner;
+				const int_t shade = sc.shade[corner];
 				colors[i] = Tessellator::packOpaqueColorWord((int_t)((key.red * shade) >> 8),
 					(int_t)((key.green * shade) >> 8), (int_t)((key.blue * shade) >> 8));
+				lights[i] = sc.light[corner];
 			}
+			const bool oneLight = sc.light[1] == sc.light[0] && sc.light[2] == sc.light[0] && sc.light[3] == sc.light[0];
 			t.setBrightness(sc.light[0]);
 			t.setColorOpaque((int_t)key.red, (int_t)key.green, (int_t)key.blue);
 			const int_t o0 = overlap != nullptr && face <= 1 ? overlap[0] : 0;
@@ -1255,7 +1302,8 @@ void emitSmoothQuad(int_t face, const FaceKey &key, const SmoothCorners &sc, int
 			const int_t o2 = overlap != nullptr && face <= 1 ? overlap[2] : 0;
 			const int_t o3 = overlap != nullptr && face <= 1 ? overlap[3] : 0;
 			if (t.addAxisAlignedFaceSixteenthsDsi(face, x * 16 - o0, y * 16, z * 16 - o2,
-					16 + o0 + o1, 16 + o2 + o3, tileUv.u0, tileUv.u1, tileUv.v0, tileUv.v1, 0, colors))
+					16 + o0 + o1, 16 + o2 + o3, tileUv.u0, tileUv.u1, tileUv.v0, tileUv.v1, 0, colors,
+					oneLight ? nullptr : lights))
 				return;
 		}
 	}
@@ -1661,7 +1709,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				// pushed out only on an edge where the next cell over is also
 				// a visible grass top -- inside this slice's mask, or read
 				// from the chunk cache across the section border.
-				tess_coord_t edgeOverlap[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+				int_t edgeOverlap[4] = {0, 0, 0, 0};
 				// Only the top faces of grass, mycelium and end stone take the
 				// overlap, towards a visible top face of one of those beside
 				// them (hardware report: on leaves and the like it is seen as
@@ -1676,21 +1724,18 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					{
 						return seamNeighbourAt(seamGroup, uu, vv);
 					};
-					for (int_t dv = 0; dv < height && edgeOverlap[0] == 0.0f; ++dv)
-						if (grassTopAt(u - 1, v + dv)) edgeOverlap[0] = kDsiGreedySeamOverlap;
-					for (int_t dv = 0; dv < height && edgeOverlap[1] == 0.0f; ++dv)
-						if (grassTopAt(u + width, v + dv)) edgeOverlap[1] = kDsiGreedySeamOverlap;
-					for (int_t du = 0; du < width && edgeOverlap[2] == 0.0f; ++du)
-						if (grassTopAt(u + du, v - 1)) edgeOverlap[2] = kDsiGreedySeamOverlap;
-					for (int_t du = 0; du < width && edgeOverlap[3] == 0.0f; ++du)
-						if (grassTopAt(u + du, v + height)) edgeOverlap[3] = kDsiGreedySeamOverlap;
+					for (int_t dv = 0; dv < height && edgeOverlap[0] == 0; ++dv)
+						if (grassTopAt(u - 1, v + dv)) edgeOverlap[0] = 1;
+					for (int_t dv = 0; dv < height && edgeOverlap[1] == 0; ++dv)
+						if (grassTopAt(u + width, v + dv)) edgeOverlap[1] = 1;
+					for (int_t du = 0; du < width && edgeOverlap[2] == 0; ++du)
+						if (grassTopAt(u + du, v - 1)) edgeOverlap[2] = 1;
+					for (int_t du = 0; du < width && edgeOverlap[3] == 0; ++du)
+						if (grassTopAt(u + du, v + height)) edgeOverlap[3] = 1;
 				}
 				if (aoCode != 0u)
 				{
-					int_t overlapI[4];
-					for (int_t edge = 0; edge < 4; ++edge)
-						overlapI[edge] = edgeOverlap[edge] != (tess_coord_t)0.0f ? 1 : 0;
-					if (!emitAoRun(face, mask[first], x, y, z, width, height, tiled, grassTop ? overlapI : nullptr))
+					if (!emitAoRun(face, mask[first], x, y, z, width, height, tiled, grassTop ? edgeOverlap : nullptr))
 					{
 						// Not taken by the integer emitters: the faces one by one.
 						static const unsigned short kLevelShadeF[4] = {256, 205, 154, 102};

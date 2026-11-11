@@ -480,6 +480,10 @@ private:
 	// same, no chunk was loaded or unloaded, so the check's nine lookups give
 	// the same answer and dsiBuildRendererStep() skips them.
 	std::uint32_t dsiSetupTopology = 0;
+	// Crops in this section's mesh were built as their far form (two crossed
+	// planes, RenderBlocks::renderBlockCrops()); drawCapturedTerrain() asks
+	// for a rebuild once the viewer comes near.
+	bool dsiCropLod = false;
 	int_t dsiBuildPass;
 	int_t dsiBuildCursor;
 	// Which greedy face direction the opaque pass will sweep next, 0..6.

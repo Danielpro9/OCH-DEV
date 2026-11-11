@@ -94,6 +94,8 @@ public:
 	bool dsiUpdateRenderersWithin(EntityLiving *entityliving, long long budgetUs);
 	// Anything waiting for a mesh build (the slack scheduler's "is there work").
 	bool dsiHasRendererUpdatesQueued() const;
+	// A section the player just edited is waiting for its rebuild (urgent lane).
+	bool dsiHasUrgentRendererUpdate() const;
 #endif
 	void drawBlockBreaking(EntityPlayer *entityplayer, MovingObjectPosition *movingobjectposition, int_t i, ItemStack *itemstack, float f);
 	void drawSelectionBox(EntityPlayer *entityplayer, MovingObjectPosition *movingobjectposition, int_t i, ItemStack *itemstack, float f);

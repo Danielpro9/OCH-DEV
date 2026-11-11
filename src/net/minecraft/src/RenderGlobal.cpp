@@ -2160,6 +2160,16 @@ bool RenderGlobal::dsiHasRendererUpdatesQueued() const
 	return !worldRenderersToUpdate.empty();
 }
 
+bool RenderGlobal::dsiHasUrgentRendererUpdate() const
+{
+	for (const WorldRenderer *renderer : worldRenderersToUpdate)
+	{
+		if (renderer != nullptr && renderer->urgentRebuild && renderer->needsUpdate)
+			return true;
+	}
+	return false;
+}
+
 bool RenderGlobal::dsiUpdateRenderersWithin(EntityLiving *entityliving, long long budgetUs)
 {
 	dsiMeshBudgetOverrideUs = budgetUs > 0 ? budgetUs : 1;

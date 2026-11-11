@@ -119,6 +119,9 @@
 #include <cstdint>
 #include <utility>
 
+extern bool g_dsiCropLod;     // RenderBlocks.cpp
+extern bool g_dsiCropLodUsed;
+
 namespace
 {
 	// How many source ChunkCache columns (of the up to 3x3 a section's 1-block
@@ -501,6 +504,7 @@ void WorldRenderer::dsiResetBuildState()
 void WorldRenderer::dsiBeginBuildState()
 {
 	dsiResetBuildState();
+	dsiCropLod = false;
 	dsiBuildActive = true;
 	// This build reads every change marked so far; marks from here on belong
 	// to the next rebuild (markDirtyFromLighting()).
@@ -687,11 +691,21 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		{
 			dsi_set_greedy_max_merge_override(-1);
 		}
+		g_dsiCropLod = dx * dx + dy * dy + dz * dz > DSI_CROP_LOD_DISTANCE_SQ;
 	}
 	else
 	{
 		dsi_set_greedy_max_merge_override(-1);
+		g_dsiCropLod = false;
 	}
+	g_dsiCropLodUsed = false;
+	// Whatever this step built with a far-form crop marks the section for a
+	// rebuild when the viewer comes near (drawCapturedTerrain()).
+	struct CropLodNote
+	{
+		WorldRenderer *self;
+		~CropLodNote() { if (g_dsiCropLodUsed) self->dsiCropLod = true; g_dsiCropLodUsed = false; }
+	} cropLodNote{this};
 
 	const uint64_t stepStartUs = PlatformCompat::getMonotonicMicros();
 	g_dsiMeshBuildProfile.setupUs += stepStartUs - dsiStepEntryUs;
@@ -1489,6 +1503,20 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 		return false;
 	if (!isInFrustum || !isInitialized || _skipRenderPass[pass])
 		return false;
+	if (dsiCropLod && !dsiBuildActive && g_dsiTerrainViewerValid && worldObj != nullptr)
+	{
+		// Its crops were built in their far form: rebuild once the viewer is
+		// near enough to tell (a soft mark, coalesced like a lighting change).
+		const double nx = std::max((double)posX, std::min(g_dsiTerrainViewerX, (double)(posX + 16)));
+		const double ny = std::max((double)posY, std::min(g_dsiTerrainViewerY, (double)(posY + 16)));
+		const double nz = std::max((double)posZ, std::min(g_dsiTerrainViewerZ, (double)(posZ + 16)));
+		const double dx = g_dsiTerrainViewerX - nx, dy = g_dsiTerrainViewerY - ny, dz = g_dsiTerrainViewerZ - nz;
+		if (dx * dx + dy * dy + dz * dz < DSI_CROP_LOD_DISTANCE_SQ * 0.6)
+		{
+			dsiCropLod = false;
+			worldObj->markBlocksDirty(posX + 1, posY + 1, posZ + 1, posX + 14, posY + 14, posZ + 14);
+		}
+	}
 
 	renderPushMatrix();
 	dsiRenderTranslateInt(posXClip, posYClip, posZClip);

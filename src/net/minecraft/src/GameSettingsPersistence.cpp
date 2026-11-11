@@ -1,4 +1,5 @@
 #include "platform/Log.h"
+#include "platform/PlatformConfig.h"
 #include "GameSettings.h"
 #include "Minecraft.h"
 #include "Session.h"
@@ -421,9 +422,38 @@ void GameSettings::saveOptions()
 
 	std::vector<std::string> preservedLines;
 	std::vector<unsigned char> existingBytes;
+#if PLATFORM_DSI
+	// DSi: options.txt as this session last read or wrote it. Every button of
+	// the pause menu's option screens saves (most of them with nothing
+	// changed), and each save read the file back and rewrote it on the SD
+	// card: 200-1000 ms hitches while just moving between screens (log
+	// 2d4032ef). Nothing else writes the file while the game runs, so the
+	// read happens once and an unchanged result writes nothing.
+	static std::string s_dsiOptionsPath;
+	static std::string s_dsiOptionsText;
+	static bool s_dsiOptionsCached = false;
+	bool haveExisting = false;
+	std::string existingText;
+	if (s_dsiOptionsCached && s_dsiOptionsPath == optionsFile)
+	{
+		existingText = s_dsiOptionsText;
+		haveExisting = true;
+	}
+	else if (PlatformStorage::readFile(optionsFile, existingBytes))
+	{
+		existingText.assign(existingBytes.begin(), existingBytes.end());
+		haveExisting = true;
+		s_dsiOptionsPath = optionsFile;
+		s_dsiOptionsText = existingText;
+		s_dsiOptionsCached = true;
+	}
+	if (haveExisting)
+	{
+#else
 	if (PlatformStorage::readFile(optionsFile, existingBytes))
 	{
 		const std::string existingText(existingBytes.begin(), existingBytes.end());
+#endif
 		std::string line;
 #ifdef PS2_PLATFORM
 		std::size_t existingPosition = 0;
@@ -543,6 +573,10 @@ void GameSettings::saveOptions()
 	printwriter << "ofAnimatedTextures:" << (ofAnimatedTextures ? "true" : "false") << "\n";
 
 	const std::string output = printwriter.str();
+#if PLATFORM_DSI
+	if (s_dsiOptionsCached && s_dsiOptionsPath == optionsFile && output == s_dsiOptionsText)
+		return;
+#endif
 	bool saved = false;
 	if (PlatformStorage::supportsAtomicRename())
 	{
@@ -558,5 +592,13 @@ void GameSettings::saveOptions()
 		saved = PlatformStorage::writeFile(optionsFile, output.data(), output.size());
 	if (!saved)
 		MC_LOG_WARN("settings", "Failed to save options: %s\n", optionsFile.c_str());
+#if PLATFORM_DSI
+	if (saved)
+	{
+		s_dsiOptionsPath = optionsFile;
+		s_dsiOptionsText = output;
+		s_dsiOptionsCached = true;
+	}
+#endif
 }
 

@@ -141,7 +141,13 @@ RenderItem::RenderItem() {
     random = Random();
     field_27004_a = true;
     zLevel = 0.0f;
+#if defined(DSI_PLATFORM)
+    // No Entity Shadows blob under dropped items/orbs: one more quad and
+    // three block reads each, for something hard to notice (user request).
+    shadowSize = 0.0f;
+#else
     shadowSize = 0.15f;
+#endif
     shadowOpaque = 0.75f;
 }
 

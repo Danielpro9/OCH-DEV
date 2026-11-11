@@ -129,6 +129,13 @@ extern bool g_dsiCollidableEntitySeen; // Chunk.cpp
 #endif
 #endif
 
+#if PLATFORM_DSI
+// dsiFloodLight()'s cached chunk window belongs to this world (nullptr: none);
+// cleared when that world goes, so a new one at the same address cannot
+// reuse its chunk pointers.
+static const World *g_dsiFloodWindowWorld = nullptr;
+#endif
+
 #if PLATFORM_BOUNDED_WORLD
 static int_t platformFindTopSpawnBlockY(World *world, int_t x, int_t z)
 {
@@ -247,6 +254,10 @@ WorldChunkManager* World::getWorldChunkManager()
 
 World::~World()
 {
+#if PLATFORM_DSI
+    if (g_dsiFloodWindowWorld == this)
+        g_dsiFloodWindowWorld = nullptr;
+#endif
     // The same object can appear in the world list, a chunk list and an unload
     // queue.  Destroy each allocation once, after providers no longer use it.
     std::unordered_set<Entity *> entities;
@@ -1094,8 +1105,23 @@ bool World::isChunkInLoadRadius(int chunkX, int chunkZ)
 #if PLATFORM_BOUNDED_WORLD
     // Only the bounded ServerChunkCache knows its load radius; for other providers
     // (PC, client, nether/sky) a missing chunk is never a deferred-generation case.
-    if (ChunkProvider* cp = dynamic_cast<ChunkProvider*>(chunkProvider))
-        return cp->canChunkExist(chunkX, chunkZ);
+    // The section builder asks this for every source chunk of every step:
+    // the cast is resolved once per provider instead of every call (the
+    // DSi's sample profile had ~1.5% of all time in dynamic_cast).
+    // Keyed on the object and its vtable, so a provider allocated where an
+    // old one of another type was cannot reuse that one's answer.
+    static IChunkProvider *s_castFrom = nullptr;
+    static const void *s_castVtable = nullptr;
+    static ChunkProvider *s_castTo = nullptr;
+    const void *vtable = chunkProvider != nullptr ? *reinterpret_cast<const void *const *>(chunkProvider) : nullptr;
+    if (chunkProvider != s_castFrom || vtable != s_castVtable)
+    {
+        s_castFrom = chunkProvider;
+        s_castVtable = vtable;
+        s_castTo = dynamic_cast<ChunkProvider*>(chunkProvider);
+    }
+    if (s_castTo != nullptr)
+        return s_castTo->canChunkExist(chunkX, chunkZ);
 #else
     (void)chunkX; (void)chunkZ;
 #endif
@@ -4857,6 +4883,138 @@ int_t World::computeBlockLightValue(int_t currentLight, int_t x, int_t y, int_t 
 // release game's flood fill instead: the whole change around a cell in one
 // call, cells read straight from the section arrays of the 5x5 chunks around
 // it (every cell within the fill's reach of 17 is inside them).
+namespace
+{
+#define DSI_FLOOD_INLINE inline __attribute__((always_inline))
+// dsiFloodLight()'s view of the 5x5 chunks around the cell it starts from:
+// every storage section's pointer resolved once, so a cell read is a table
+// index and a nibble read (an ARM-emulated torch placement spent 70% of its
+// ~6M instructions finding chunks and sections again for every read).
+struct DsiFloodWindow
+{
+    static constexpr int_t kSections = WorldHeight::SECTION_COUNT;
+    int_t baseX = 0, baseZ = 0; // block coordinates of the window's corner
+    bool sky = false;
+    int_t defaultLight = 0;
+    Chunk *chunks[25];
+    // Section pointers, re-read every call (a block write can create a
+    // section without any chunk loading): first only for the columns the
+    // check of the start cell reads, all 25 once the fill really runs -- a
+    // lighting job floods cell after cell, most of them changing nothing.
+    ExtendedBlockStorage *sections[25 * kSections];
+
+    // The window column of (bx, bz), -1 outside it or where no chunk is.
+    DSI_FLOOD_INLINE int_t column(int_t bx, int_t bz) const
+    {
+        const unsigned lx = static_cast<unsigned>(bx - baseX);
+        const unsigned lz = static_cast<unsigned>(bz - baseZ);
+        if (lx >= 80u || lz >= 80u)
+            return -1;
+        const int_t c = static_cast<int_t>((lx >> 4) * 5u + (lz >> 4));
+        return chunks[c] != nullptr ? c : -1;
+    }
+    void loadColumn(int_t c)
+    {
+        ExtendedBlockStorage **storage = chunks[c] != nullptr ? chunks[c]->getBlockStorageArray() : nullptr;
+        for (int_t s = 0; s < kSections; ++s)
+            sections[c * kSections + s] = storage != nullptr ? storage[s] : nullptr;
+    }
+    void loadColumnAt(int_t bx, int_t bz)
+    {
+        const unsigned lx = static_cast<unsigned>(bx - baseX);
+        const unsigned lz = static_cast<unsigned>(bz - baseZ);
+        if (lx < 80u && lz < 80u)
+            loadColumn(static_cast<int_t>((lx >> 4) * 5u + (lz >> 4)));
+    }
+    // Chunk::getSavedLightValue()'s answers: y clamped, a missing chunk or
+    // section gives the type's default.
+    DSI_FLOOD_INLINE int_t lightAt(int_t bx, int_t by, int_t bz) const
+    {
+        if (by < 0) by = 0;
+        else if (by >= WorldHeight::HEIGHT) by = WorldHeight::HEIGHT - 1;
+        const int_t c = column(bx, bz);
+        if (c < 0)
+            return defaultLight;
+        const ExtendedBlockStorage *section = sections[c * kSections + (by >> 4)];
+        if (section == nullptr)
+            return defaultLight;
+        return sky ? section->getExtSkylightValue(bx & 15, by & 15, bz & 15)
+                   : section->getExtBlocklightValue(bx & 15, by & 15, bz & 15);
+    }
+    DSI_FLOOD_INLINE int_t idAt(int_t bx, int_t by, int_t bz) const
+    {
+        if (by < 0 || by >= WorldHeight::HEIGHT)
+            return 0;
+        const int_t c = column(bx, bz);
+        if (c < 0)
+            return 0;
+        const ExtendedBlockStorage *section = sections[c * kSections + (by >> 4)];
+        return section != nullptr ? section->getExtBlockID(bx & 15, by & 15, bz & 15) : 0;
+    }
+    static DSI_FLOOD_INLINE int_t opacityOf(int_t id)
+    {
+        const int_t o = (id > 0 && id < Block::BLOCK_REGISTRY_SIZE) ? Block::lightOpacity[id] : 0;
+        return o == 0 ? 1 : o;
+    }
+    // Chunk::setLightValue(): a missing section is created through it (and
+    // its pointer re-read); an existing one is written directly.
+    DSI_FLOOD_INLINE bool setLight(EnumSkyBlock *type, int_t bx, int_t by, int_t bz, int_t value)
+    {
+        if (by < 0 || by >= WorldHeight::HEIGHT)
+            return false;
+        const int_t c = column(bx, bz);
+        if (c < 0)
+            return false;
+        ExtendedBlockStorage *&section = sections[c * kSections + (by >> 4)];
+        Chunk *chunk = chunks[c];
+        if (section == nullptr)
+        {
+            chunk->setLightValue(type, bx & 15, by, bz & 15, value);
+            section = chunk->getBlockStorageArray()[by >> 4];
+            return true;
+        }
+        chunk->isModified = true;
+        if (sky)
+            section->setExtSkylightValue(bx & 15, by & 15, bz & 15, value);
+        else
+            section->setExtBlocklightValue(bx & 15, by & 15, bz & 15, value);
+        return true;
+    }
+    // What the cell's light should be from its own emission/sky and its six
+    // neighbours (World::computeSkyLightValue()/computeBlockLightValue()).
+    DSI_FLOOD_INLINE int_t targetAt(int_t bx, int_t by, int_t bz) const
+    {
+        const int_t id = idAt(bx, by, bz);
+        const int_t opacity = opacityOf(id);
+        int_t result;
+        if (sky)
+        {
+            const int_t c = column(bx, bz);
+            if (c >= 0 && by >= chunks[c]->heightMap[(bz & 15) << 4 | (bx & 15)])
+                return 15;
+            result = 0;
+        }
+        else
+        {
+            result = (id > 0 && id < Block::BLOCK_REGISTRY_SIZE) ? Block::lightValue[id] : 0;
+        }
+        // No neighbour can give more than 15 - opacity: stop reading once
+        // that is reached (a lit cell next to the source, most of a torch's
+        // first ring).
+        const int_t ceiling = 15 - opacity;
+        int_t n;
+        if (result >= ceiling) return result;
+        if ((n = lightAt(bx - 1, by, bz) - opacity) > result && (result = n) >= ceiling) return result;
+        if ((n = lightAt(bx + 1, by, bz) - opacity) > result && (result = n) >= ceiling) return result;
+        if ((n = lightAt(bx, by - 1, bz) - opacity) > result && (result = n) >= ceiling) return result;
+        if ((n = lightAt(bx, by + 1, bz) - opacity) > result && (result = n) >= ceiling) return result;
+        if ((n = lightAt(bx, by, bz - 1) - opacity) > result && (result = n) >= ceiling) return result;
+        if ((n = lightAt(bx, by, bz + 1) - opacity) > result) result = n;
+        return result;
+    }
+};
+}
+
 int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
 {
     if (type == nullptr || y < 0 || y >= WorldHeight::HEIGHT)
@@ -4867,63 +5025,54 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
 
     const int_t baseCX = JavaArithmetic::intShr(x, 4) - 2;
     const int_t baseCZ = JavaArithmetic::intShr(z, 4) - 2;
-    Chunk *window[5][5];
-    for (int_t i = 0; i < 5; ++i)
-        for (int_t j = 0; j < 5; ++j)
-        {
-            Chunk *chunk = getChunkIfExists(baseCX + i, baseCZ + j);
-            window[i][j] = (chunk != nullptr && !chunk->isEmptyChunk()) ? chunk : nullptr;
-        }
-    if (window[2][2] == nullptr)
+    // The window lives in static storage (1.7 KB would be a lot of the DTCM
+    // stack); a nested call -- none is expected -- gets its own on the heap.
+    static DsiFloodWindow s_window;
+    static bool s_windowBusy = false;
+    // Its chunk pointers stay valid while no chunk loads or unloads (the
+    // provider's topology version): the jobs of a lighting pass flood cell
+    // after cell of the same area, and each looked up its 25 chunks again.
+    static std::uint32_t s_windowTopology = 0;
+    struct WindowLease
+    {
+        DsiFloodWindow *window;
+        bool heap;
+        WindowLease() : window(s_windowBusy ? new DsiFloodWindow : &s_window), heap(s_windowBusy) { if (!heap) s_windowBusy = true; }
+        ~WindowLease() { if (heap) delete window; else s_windowBusy = false; }
+    } lease;
+    DsiFloodWindow &w = *lease.window;
+    const std::uint32_t topology = getChunkTopologyVersion();
+    const bool reuseChunks = !lease.heap && topology != 0u && g_dsiFloodWindowWorld == this &&
+        s_windowTopology == topology && w.baseX == baseCX * 16 && w.baseZ == baseCZ * 16;
+    w.baseX = baseCX * 16;
+    w.baseZ = baseCZ * 16;
+    w.sky = sky;
+    w.defaultLight = type->defaultLightValue;
+    if (!reuseChunks)
+    {
+        for (int_t i = 0; i < 5; ++i)
+            for (int_t j = 0; j < 5; ++j)
+            {
+                Chunk *chunk = getChunkIfExists(baseCX + i, baseCZ + j);
+                if (chunk != nullptr && chunk->isEmptyChunk())
+                    chunk = nullptr;
+                w.chunks[i * 5 + j] = chunk;
+            }
+    }
+    if (!lease.heap)
+    {
+        g_dsiFloodWindowWorld = this;
+        s_windowTopology = topology;
+    }
+    if (w.chunks[12] == nullptr)
         return 0;
 
-    const int_t defaultLight = type->defaultLightValue;
-    auto chunkAt = [&](int_t bx, int_t bz) -> Chunk *
-    {
-        const unsigned ci = static_cast<unsigned>(JavaArithmetic::intShr(bx, 4) - baseCX);
-        const unsigned cj = static_cast<unsigned>(JavaArithmetic::intShr(bz, 4) - baseCZ);
-        return (ci < 5u && cj < 5u) ? window[ci][cj] : nullptr;
-    };
-    // Light stored at a cell (Chunk::getSavedLightValue()'s answers: y
-    // clamped, a missing chunk or section gives the type's default).
-    auto lightAt = [&](int_t bx, int_t by, int_t bz) -> int_t
-    {
-        if (by < 0) by = 0;
-        else if (by >= WorldHeight::HEIGHT) by = WorldHeight::HEIGHT - 1;
-        Chunk *chunk = chunkAt(bx, bz);
-        if (chunk == nullptr)
-            return defaultLight;
-        const ExtendedBlockStorage *section = chunk->getBlockStorageArray()[by >> 4];
-        if (section == nullptr)
-            return defaultLight; // as Chunk::getSavedLightValue() answers
-        return sky ? section->getExtSkylightValue(bx & 15, by & 15, bz & 15)
-                   : section->getExtBlocklightValue(bx & 15, by & 15, bz & 15);
-    };
-    auto idAt = [&](int_t bx, int_t by, int_t bz) -> int_t
-    {
-        if (by < 0 || by >= WorldHeight::HEIGHT)
-            return 0;
-        Chunk *chunk = chunkAt(bx, bz);
-        if (chunk == nullptr)
-            return 0;
-        const ExtendedBlockStorage *section = chunk->getBlockStorageArray()[by >> 4];
-        return section != nullptr ? section->getExtBlockID(bx & 15, by & 15, bz & 15) : 0;
-    };
-    auto opacityOf = [](int_t id) -> int_t
-    {
-        const int_t o = (id > 0 && id < Block::BLOCK_REGISTRY_SIZE) ? Block::lightOpacity[id] : 0;
-        return o == 0 ? 1 : o;
-    };
     int_t minX = x, minY = y, minZ = z, maxX = x, maxY = y, maxZ = z;
     int_t changed = 0;
-    auto setLight = [&](int_t bx, int_t by, int_t bz, int_t value)
+    auto setLight = [&](int_t bx, int_t by, int_t bz, int_t value) __attribute__((always_inline))
     {
-        if (by < 0 || by >= WorldHeight::HEIGHT)
+        if (!w.setLight(type, bx, by, bz, value))
             return;
-        Chunk *chunk = chunkAt(bx, bz);
-        if (chunk == nullptr)
-            return;
-        chunk->setLightValue(type, bx & 15, by, bz & 15, value);
         ++changed;
         if (bx < minX) minX = bx;
         if (bx > maxX) maxX = bx;
@@ -4932,101 +5081,155 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
         if (bz < minZ) minZ = bz;
         if (bz > maxZ) maxZ = bz;
     };
-    // What the cell's light should be from its own emission/sky and its six
-    // neighbours (World::computeSkyLightValue()/computeBlockLightValue()).
-    auto targetAt = [&](int_t bx, int_t by, int_t bz) -> int_t
-    {
-        const int_t id = idAt(bx, by, bz);
-        const int_t opacity = opacityOf(id);
-        int_t result;
-        if (sky)
-        {
-            Chunk *chunk = chunkAt(bx, bz);
-            if (chunk != nullptr && by >= chunk->heightMap[(bz & 15) << 4 | (bx & 15)])
-                return 15;
-            result = 0;
-        }
-        else
-        {
-            result = (id > 0 && id < Block::BLOCK_REGISTRY_SIZE) ? Block::lightValue[id] : 0;
-        }
-        int_t n;
-        if ((n = lightAt(bx - 1, by, bz) - opacity) > result) result = n;
-        if ((n = lightAt(bx + 1, by, bz) - opacity) > result) result = n;
-        if ((n = lightAt(bx, by - 1, bz) - opacity) > result) result = n;
-        if ((n = lightAt(bx, by + 1, bz) - opacity) > result) result = n;
-        if ((n = lightAt(bx, by, bz - 1) - opacity) > result) result = n;
-        if ((n = lightAt(bx, by, bz + 1) - opacity) > result) result = n;
-        return result;
-    };
 
-    static const int_t kOffsets[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+    // Level-by-level fill (the later releases' engine) instead of 1.2.5's
+    // relight, which recomputed every listed cell from all six neighbours and
+    // listed each one again for every brighter neighbour it had: an emulated
+    // torch placement popped ~10x the cells it lit. Same light at the end.
+    //
+    // List entries: offsets from (x, y, z) + 32 in 6 bits each, the level in
+    // bits 18-21. Reach: a darkening runs at most 15 cells out and the refill
+    // only raises cells it zeroed (or, when brightening, cells within 14), so
+    // every offset fits in [-32, 31] and every cell read is in the window.
     int_t *const list = lightUpdateBlockList.data();
     const int_t listSize = static_cast<int_t>(lightUpdateBlockList.size());
-    int_t readIndex = 0;
+    auto pack = [x, y, z](int_t bx, int_t by, int_t bz, int_t level)
+    {
+        return (bx - x + 32) | ((by - y + 32) << 6) | ((bz - z + 32) << 12) | (level << 18);
+    };
+    // The light a cell has of its own: its block's emission, or for sky 15 at
+    // or above the column's height.
+    auto baseLightAt = [&w](int_t bx, int_t by, int_t bz) -> int_t
+    {
+        if (w.sky)
+        {
+            const int_t c = w.column(bx, bz);
+            return (c >= 0 && by >= w.chunks[c]->heightMap[(bz & 15) << 4 | (bx & 15)]) ? 15 : 0;
+        }
+        const int_t id = w.idAt(bx, by, bz);
+        return (id > 0 && id < Block::BLOCK_REGISTRY_SIZE) ? Block::lightValue[id] : 0;
+    };
+    // The start cell and its four horizontal neighbours' columns (at most
+    // three distinct ones) answer the check; most calls end there.
+    w.loadColumnAt(x, z);
+    if (((x - 1) >> 4) != (x >> 4)) w.loadColumnAt(x - 1, z);
+    if (((x + 1) >> 4) != (x >> 4)) w.loadColumnAt(x + 1, z);
+    if (((z - 1) >> 4) != (z >> 4)) w.loadColumnAt(x, z - 1);
+    if (((z + 1) >> 4) != (z >> 4)) w.loadColumnAt(x, z + 1);
+    const int_t oldLight = w.lightAt(x, y, z);
+    const int_t newLight = w.targetAt(x, y, z);
+    if (newLight == oldLight)
+        return 0;
+    for (int_t c = 0; c < 25; ++c)
+        w.loadColumn(c);
+    // Brightening sources wait at the top of the list while a darkening
+    // runs up from the bottom (they cannot meet: neither half outgrows the
+    // cells within 15 of the start).
+    int_t seedTop = listSize;
     int_t writeIndex = 0;
-    const int_t oldLight = lightAt(x, y, z);
-    const int_t newLight = targetAt(x, y, z);
-    if (newLight > oldLight)
+    if (newLight < oldLight)
     {
-        list[writeIndex++] = 133152;
-    }
-    else if (newLight < oldLight)
-    {
-        // Darken everything this cell's old light reached.
-        list[writeIndex++] = 133152 + (oldLight << 18);
+        // Darken: every cell this one's old light could have reached goes to
+        // 0; a neighbour at least as bright as what came through here is lit
+        // from elsewhere and becomes a source of the refill.
+        setLight(x, y, z, 0);
+        list[writeIndex++] = pack(x, y, z, oldLight);
+        int_t readIndex = 0;
         while (readIndex < writeIndex)
         {
             const int_t packed = list[readIndex++];
             const int_t px = (packed & 63) - 32 + x;
             const int_t py = ((packed >> 6) & 63) - 32 + y;
             const int_t pz = ((packed >> 12) & 63) - 32 + z;
-            const int_t expected = (packed >> 18) & 15;
-            if (lightAt(px, py, pz) != expected)
-                continue;
-            setLight(px, py, pz, 0);
-            if (expected <= 0)
-                continue;
-            const int_t ax = px > x ? px - x : x - px;
-            const int_t ay = py > y ? py - y : y - py;
-            const int_t az = pz > z ? pz - z : z - pz;
-            if (ax + ay + az >= 17)
-                continue;
-            for (const auto &o : kOffsets)
+            const int_t level = (packed >> 18) & 15;
+            for (int_t side = 0; side < 6; ++side)
             {
-                const int_t nx = px + o[0], ny = py + o[1], nz = pz + o[2];
-                const int_t propagated = expected - opacityOf(idAt(nx, ny, nz));
-                if (lightAt(nx, ny, nz) == propagated && writeIndex < listSize)
-                    list[writeIndex++] = (nx - x + 32) | ((ny - y + 32) << 6) | ((nz - z + 32) << 12) | (propagated << 18);
+                int_t nx = px, ny = py, nz = pz;
+                switch (side)
+                {
+                    case 0: --nx; break;
+                    case 1: ++nx; break;
+                    case 2: --ny; break;
+                    case 3: ++ny; break;
+                    case 4: --nz; break;
+                    default: ++nz; break;
+                }
+                if (ny < 0 || ny >= WorldHeight::HEIGHT)
+                    continue;
+                const int_t neighbourLight = w.lightAt(nx, ny, nz);
+                if (neighbourLight == 0)
+                    continue;
+                if (neighbourLight < level)
+                {
+                    setLight(nx, ny, nz, 0);
+                    if (writeIndex < seedTop)
+                        list[writeIndex++] = pack(nx, ny, nz, neighbourLight);
+                    const int_t base = baseLightAt(nx, ny, nz);
+                    if (base > 0 && seedTop > writeIndex)
+                        list[--seedTop] = pack(nx, ny, nz, base);
+                }
+                else if (seedTop > writeIndex)
+                {
+                    list[--seedTop] = pack(nx, ny, nz, neighbourLight);
+                }
             }
         }
-        readIndex = 0;
+        const int_t base = baseLightAt(x, y, z);
+        if (base > 0 && seedTop > writeIndex)
+            list[--seedTop] = pack(x, y, z, base);
+        // The sources to the bottom of the list, for the refill.
+        writeIndex = 0;
+        for (int_t i = seedTop; i < listSize; ++i)
+        {
+            const int_t packed = list[i];
+            const int_t px = (packed & 63) - 32 + x;
+            const int_t py = ((packed >> 6) & 63) - 32 + y;
+            const int_t pz = ((packed >> 12) & 63) - 32 + z;
+            const int_t level = (packed >> 18) & 15;
+            if (w.lightAt(px, py, pz) < level)
+                setLight(px, py, pz, level);
+            list[writeIndex++] = packed;
+        }
     }
-    // Relight: every listed cell takes its target, and a cell that got
-    // brighter lists its darker neighbours.
+    else if (newLight > oldLight)
+    {
+        setLight(x, y, z, newLight);
+        list[writeIndex++] = pack(x, y, z, newLight);
+    }
+    // Refill: each listed cell gives its neighbours its level less their
+    // opacity, where that is more than they have. An entry whose cell has
+    // since been raised further is stale (the raise listed it again).
+    int_t readIndex = 0;
     while (readIndex < writeIndex)
     {
         const int_t packed = list[readIndex++];
         const int_t px = (packed & 63) - 32 + x;
         const int_t py = ((packed >> 6) & 63) - 32 + y;
         const int_t pz = ((packed >> 12) & 63) - 32 + z;
-        const int_t current = lightAt(px, py, pz);
-        const int_t target = targetAt(px, py, pz);
-        if (target == current)
+        const int_t level = (packed >> 18) & 15;
+        if (level <= 1 || w.lightAt(px, py, pz) != level)
             continue;
-        setLight(px, py, pz, target);
-        if (target <= current)
-            continue;
-        const int_t ax = px > x ? px - x : x - px;
-        const int_t ay = py > y ? py - y : y - py;
-        const int_t az = pz > z ? pz - z : z - pz;
-        if (ax + ay + az >= 17 || writeIndex >= listSize - 6)
-            continue;
-        for (const auto &o : kOffsets)
+        for (int_t side = 0; side < 6; ++side)
         {
-            const int_t nx = px + o[0], ny = py + o[1], nz = pz + o[2];
-            if (lightAt(nx, ny, nz) < target)
-                list[writeIndex++] = (nx - x + 32) | ((ny - y + 32) << 6) | ((nz - z + 32) << 12);
+            int_t nx = px, ny = py, nz = pz;
+            switch (side)
+            {
+                case 0: --nx; break;
+                case 1: ++nx; break;
+                case 2: --ny; break;
+                case 3: ++ny; break;
+                case 4: --nz; break;
+                default: ++nz; break;
+            }
+            if (ny < 0 || ny >= WorldHeight::HEIGHT)
+                continue;
+            const int_t candidate = level - DsiFloodWindow::opacityOf(w.idAt(nx, ny, nz));
+            if (candidate > w.lightAt(nx, ny, nz))
+            {
+                setLight(nx, ny, nz, candidate);
+                if (writeIndex < listSize)
+                    list[writeIndex++] = pack(nx, ny, nz, candidate);
+            }
         }
     }
 

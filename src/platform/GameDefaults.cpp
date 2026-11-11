@@ -19,7 +19,13 @@ const PlatformGameDefaults& platformGameDefaults()
         // light values and blends four corner brightnesses, which is most of
         // the per-face cost of RenderBlocks on a chunk build. The setting stays
         // available in the options.
-        d.ambientOcclusion = false; // DSi: Smooth Lighting starts off (aoLevel 0 too)
+#if PLATFORM_DSI
+        // DSi: Smooth Lighting starts on -- the greedy mesher's corner
+        // shading is cheap enough now (user request, log 2d4032ef).
+        d.ambientOcclusion = true;
+#else
+        d.ambientOcclusion = false;
+#endif
 #if PLATFORM_PC_LEGACY
         d.particleSetting = 2;
 #elif PLATFORM_WII
@@ -38,14 +44,14 @@ const PlatformGameDefaults& platformGameDefaults()
 #else
         d.limitFramerate = 2;
 #endif
-#if PLATFORM_PS2 || PLATFORM_WII
+#if PLATFORM_PS2 || PLATFORM_WII || PLATFORM_DSI
         d.viewBobbing = true;
 #else
         d.viewBobbing = false;
 #endif
         d.fogOff = PLATFORM_PS2 != 0;
         d.brightness = (PLATFORM_PS2 || PLATFORM_WII) ? 1.0f : 0.0f;
-        d.aoLevel = 0.0f;
+        d.aoLevel = d.ambientOcclusion ? 1.0f : 0.0f;
 #if PLATFORM_PC_LEGACY
         d.smoothFps = false;
 #else

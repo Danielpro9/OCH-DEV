@@ -5,6 +5,7 @@
 #include "IBlockAccess.h"
 #include "java/Type.h"
 #include "platform/PlatformTuning.h"
+#include "WorldHeight.h"
 
 class World;
 class Chunk;
@@ -26,6 +27,13 @@ class ChunkCache final : public IBlockAccess
 public:
 	ChunkCache(World *world, int_t i, int_t j, int_t k, int_t l, int_t i1, int_t j1);
 	~ChunkCache();
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+	// The storage section holding cell (x, y, z), or nullptr when the fast
+	// bases are not resolved, y is outside the world, the cell's chunk is not
+	// in the cache or it has no section there (callers then take the normal
+	// accessors). For the DSi mesher's per-face light read.
+	const ExtendedBlockStorage *dsiFastSectionAt(int_t x, int_t y, int_t z) const;
+#endif
 
 	int_t getBlockId(int_t i, int_t j, int_t k) override;
 	bool hasResidentChunkAtBlock(int_t i, int_t k) const;
@@ -152,3 +160,16 @@ private:
 	// getLightBrightnessForSkyBlocks()'s comment in ChunkCache.cpp.
 	int_t getSkyBlockTypeBrightnessForBlockId(EnumSkyBlock *type, int_t blockId, int_t i, int_t j, int_t k);
 };
+
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+inline const ExtendedBlockStorage *ChunkCache::dsiFastSectionAt(int_t x, int_t y, int_t z) const
+{
+	if (!fastBasesValid || y < 0 || y >= WorldHeight::HEIGHT)
+		return nullptr;
+	const int_t localX = (x >> 4) - chunkX;
+	const int_t localZ = (z >> 4) - chunkZ;
+	if (localX < 0 || localX >= chunkArrayWidth || localZ < 0 || localZ >= chunkArrayDepth)
+		return nullptr;
+	return sectionBase[cellIndex(localX, localZ) * WorldHeight::SECTION_COUNT + (y >> 4)];
+}
+#endif

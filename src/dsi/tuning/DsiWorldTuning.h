@@ -50,13 +50,14 @@
 // is a runtime value now (dsiViewRadius(), GameSettingsBackend_DSI.cpp),
 // the way the Wii version's slider works. Only the horizontal extent grows:
 // the renderer grid stays PLATFORM_VERTICAL_CHUNK_COUNT sections tall around
-// the player, so caves below that band are never meshed. 4 is experimental
-// (memory and the GPU's ~2048-polygon budget); the plain-DS build stays at 1.
+// the player, so caves below that band are never meshed. Capped at 3: at 4
+// the GPU's ~2048-polygon budget overflowed and geometry dropped out
+// (user report); the plain-DS build stays at 1.
 #ifdef __cplusplus
 extern "C"
 #endif
 int dsiViewRadius(void);
-#define DSI_MAX_VIEW_RADIUS                      4
+#define DSI_MAX_VIEW_RADIUS                      3
 #define DSI_DEFAULT_VIEW_RADIUS                  2
 #undef  PLATFORM_VISIBLE_CHUNK_RADIUS
 #define PLATFORM_VISIBLE_CHUNK_RADIUS            (dsiViewRadius())
@@ -307,6 +308,11 @@ int dsiViewRadius(void);
 
 #undef  DSI_DECORATIVE_CULL_DISTANCE_SQ
 #define DSI_DECORATIVE_CULL_DISTANCE_SQ ((PLATFORM_VISIBLE_CHUNK_RADIUS * 16.0f * 0.55f) * (PLATFORM_VISIBLE_CHUNK_RADIUS * 16.0f * 0.55f))
+// Crops in a section whose nearest point is farther than this from the eye
+// are meshed as two crossed planes instead of four (RenderBlocks::
+// renderBlockCrops()); the section is rebuilt in full when the eye comes
+// back within ~0.77 of it (WorldRenderer::drawCapturedTerrain()).
+#define DSI_CROP_LOD_DISTANCE_SQ (20.0f * 20.0f)
 
 // Eviction rate: reused from PS2 as-is. These bound how many chunks unload
 // (write to SD + free) per tick, not how much RAM the cache holds, so they do

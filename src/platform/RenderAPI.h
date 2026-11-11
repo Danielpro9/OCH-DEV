@@ -299,6 +299,12 @@ struct RenderCapturedMesh
     // DsiGreedyMesh.cpp). Only ever set for the fast pre-converted terrain
     // stream, whose writer zero-fills that word for every other quad.
     bool tileTagged = false;
+
+    // The lightmap generation (RenderAPI_DSI.cpp's g_lightmapGeneration) the
+    // COLOR words of compiledCommands were worked out against. When the
+    // daylight moves, a stale mesh has those words recoloured in place
+    // (dsiRelightCompiledMesh()) instead of being rebuilt.
+    std::uint32_t dsiLightGen = 0;
 #endif
 
     // A compiled mesh may have released raw (DSi publishes terrain that way)

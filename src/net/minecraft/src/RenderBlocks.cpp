@@ -258,6 +258,10 @@ bool RenderBlocks::accessIsAirBlock(int_t i, int_t j, int_t k)
 
 bool RenderBlocks::shouldRenderFace(Block *block, int_t i, int_t j, int_t k, int_t side)
 {
+#ifdef DSI_PLATFORM
+	if ((dsiSkipFaces >> side) & 1u)
+		return false;
+#endif
 #ifdef WII_PLATFORM
 	if (wiiFaceMaskActive && side >= 0 && side < 6)
 	{
@@ -2151,11 +2155,29 @@ bool RenderBlocks::renderBlockReed(Block *block, int_t i, int_t j, int_t k)
 }
 
 
+#ifdef DSI_PLATFORM
+// Set by the DSi section builder for a section away from the viewer
+// (WorldRendererDsi.cpp); g_dsiCropLodUsed records that a crop took it.
+bool g_dsiCropLod = false;
+bool g_dsiCropLodUsed = false;
+#endif
+
 bool RenderBlocks::renderBlockCrops(Block *block, int_t i, int_t j, int_t k)
 {
 	Tessellator *tessellator = &Tessellator::instance;
 	tessellator->setBrightness(block->getMixedBrightnessForBlock(blockAccess, i, j, k));
 	tessellator->setColorOpaque_F(1.0f, 1.0f, 1.0f);
+#ifdef DSI_PLATFORM
+	// Far away a crop is two crossed planes (4 quads, ~2 facing the eye)
+	// instead of four (7 quads, ~4 facing it): a wheat field was enough to
+	// push a frame past the GPU's 2048 polygons (log 2d4032ef).
+	if (g_dsiCropLod)
+	{
+		g_dsiCropLodUsed = true;
+		renderCrossedSquares(block, accessGetBlockMetadata(i, j, k), i, (float)j - 0.0625f, k);
+		return true;
+	}
+#endif
 	renderCropsCrossed(block, accessGetBlockMetadata(i, j, k), i, (float)j - 0.0625f, k);
 	return true;
 }
@@ -2588,6 +2610,15 @@ bool RenderBlocks::renderStandardBlock(Block *block, int_t i, int_t j, int_t k)
 		f1 = f4;
 		f2 = f5;
 	}
+#if defined(DSI_PLATFORM)
+	// DSi: the cubes greedy-mesh with their own smooth lighting
+	// (DsiGreedyMesh.cpp); what still comes through here -- stairs, fences,
+	// slabs, doors and the few cubes the greedy mesher leaves out -- takes
+	// the flat path even with Smooth Lighting on. The vanilla AO path cost
+	// ~3 ms per block (log 2d4032ef: five such blocks were 15 ms of a village
+	// section's build) for a shade hardly visible on shapes that small.
+	return renderStandardBlockWithColorMultiplier(block, i, j, k, f, f1, f2);
+#else
 	if (Minecraft::isAmbientOcclusionEnabled() && Block::lightValue[block->blockID] == 0)
 	{
 		return renderStandardBlockWithAmbientOcclusion(block, i, j, k, f, f1, f2);
@@ -2596,6 +2627,7 @@ bool RenderBlocks::renderStandardBlock(Block *block, int_t i, int_t j, int_t k)
 	{
 		return renderStandardBlockWithColorMultiplier(block, i, j, k, f, f1, f2);
 	}
+#endif
 }
 
 int_t RenderBlocks::fixAoSideGrassTexture(int_t texture, int_t x, int_t y, int_t z, int_t side, float red, float green, float blue)
@@ -3719,16 +3751,31 @@ bool RenderBlocks::renderBlockFence(Block *block, int_t i, int_t j, int_t k)
 	const float maxX = east ? 1.0f : maxRail;
 	const float minZ = north ? 0.0f : minRail;
 	const float maxZ = south ? 1.0f : maxRail;
+	// A rail's end against the next fence's rail end is never seen.
+	const unsigned railXSkip = (west ? 1u << 4 : 0u) | (east ? 1u << 5 : 0u);
+	const unsigned railZSkip = (north ? 1u << 2 : 0u) | (south ? 1u << 3 : 0u);
+	auto dsiFenceRail = [this](unsigned mask)
+	{
+#ifdef DSI_PLATFORM
+		dsiSkipFaces = static_cast<unsigned char>(mask);
+#else
+		(void)mask;
+#endif
+	};
 	if (connectX)
 	{
 		block->setBlockBounds(minX, railMinY, minRail, maxX, railMaxY, maxRail);
+		dsiFenceRail(railXSkip);
 		renderStandardBlock(block, i, j, k);
+		dsiFenceRail(0);
 		rendered = true;
 	}
 	if (connectZ)
 	{
 		block->setBlockBounds(minRail, railMinY, minZ, maxRail, railMaxY, maxZ);
+		dsiFenceRail(railZSkip);
 		renderStandardBlock(block, i, j, k);
+		dsiFenceRail(0);
 		rendered = true;
 	}
 
@@ -3737,13 +3784,17 @@ bool RenderBlocks::renderBlockFence(Block *block, int_t i, int_t j, int_t k)
 	if (connectX)
 	{
 		block->setBlockBounds(minX, railMinY, minRail, maxX, railMaxY, maxRail);
+		dsiFenceRail(railXSkip);
 		renderStandardBlock(block, i, j, k);
+		dsiFenceRail(0);
 		rendered = true;
 	}
 	if (connectZ)
 	{
 		block->setBlockBounds(minRail, railMinY, minZ, maxRail, railMaxY, maxZ);
+		dsiFenceRail(railZSkip);
 		renderStandardBlock(block, i, j, k);
+		dsiFenceRail(0);
 		rendered = true;
 	}
 
@@ -3770,6 +3821,11 @@ bool RenderBlocks::renderBlockStairs(Block *block, int_t i, int_t j, int_t k)
 
 	block->setBlockBounds(0.0f, slabMinY, 0.0f, 1.0f, slabMaxY, 1.0f);
 	renderStandardBlock(block, i, j, k);
+#ifdef DSI_PLATFORM
+	// The step's face that lies on the slab (its bottom, or its top on an
+	// upside-down stair) is always covered by it.
+	dsiSkipFaces = static_cast<unsigned char>((metadata & 4) != 0 ? 1u << 1 : 1u << 0);
+#endif
 	if (direction == 0)
 	{
 		block->setBlockBounds(0.5f, stepMinY, 0.0f, 1.0f, stepMaxY, 1.0f);
@@ -3791,6 +3847,9 @@ bool RenderBlocks::renderBlockStairs(Block *block, int_t i, int_t j, int_t k)
 		renderStandardBlock(block, i, j, k);
 	}
 
+#ifdef DSI_PLATFORM
+	dsiSkipFaces = 0;
+#endif
 	block->setBlockBounds(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f);
 	return true;
 }

@@ -104,9 +104,11 @@ public:
 	// take the face either, or the corners are outside the range that holds.
 	bool addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
 		std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1, std::uint32_t tileTag = 0,
-		const std::int32_t *cornerColors = nullptr);
+		const std::int32_t *cornerColors = nullptr, const std::int32_t *cornerBrightness = nullptr);
 	// The colour word setColorOpaque() stores, for cornerColors above: one per
-	// written vertex, in the order the face's four corners are written.
+	// written vertex, in the order the face's four corners are written
+	// (cornerBrightness likewise: a brightness word per vertex, as
+	// setBrightness() takes it, in place of the current one).
 	static std::int32_t packOpaqueColorWord(int_t red, int_t green, int_t blue);
 	// addAxisAlignedFaceTiledDsi() on integer corners in sixteenths of a block
 	// (the greedy mesher's merged faces, seam overlap included): the same
