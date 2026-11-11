@@ -248,6 +248,9 @@ private:
 	// per-call wall-clock cap updateRenderers() then applies instead of its
 	// usual per-frame budgets.
 	long long dsiMeshBudgetOverrideUs = 0;
+	// Queued sections the last scheduling pass left parked (underground beyond
+	// the near ring): queued, but not work the slack scheduler is waiting on.
+	std::size_t dsiParkedCount = 0;
 #endif
 #else
 	int_t starGLCallList = 0;

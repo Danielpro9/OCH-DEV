@@ -220,8 +220,11 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
         s_peacefulPhase = 0;
         attemptPeaceful = true;
     }
-    spawnHostiles = spawnHostiles && attemptHostile;
-    spawnPeaceful = spawnPeaceful && attemptPeaceful;
+    // Day: animals only; night: monsters only (user request -- animals out
+    // at night took the point out of a night, and the other way round).
+    const bool dsiDay = world->isDaytime();
+    spawnHostiles = spawnHostiles && attemptHostile && !dsiDay;
+    spawnPeaceful = spawnPeaceful && attemptPeaceful && dsiDay;
     if (!spawnHostiles && !spawnPeaceful)
         return 0;
     // The global cap only gates the hostile pass here: the per-type caps below
@@ -601,6 +604,10 @@ void SpawnerAnimals::performWorldGenSpawning(World *world, BiomeGenBase *biome,
         return;
 #if PLATFORM_DSI
     if (g_dsiLanSuppressSpawns)
+        return;
+    // No animals with terrain generated at night (see the natural spawner):
+    // the day's natural spawns fill those chunks later.
+    if (!world->isDaytime())
         return;
 #endif
 

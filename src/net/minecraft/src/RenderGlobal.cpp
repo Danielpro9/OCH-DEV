@@ -77,6 +77,7 @@
 #include "ItemPotion.h"
 #include "ItemStack.h"
 #include "MathHelper.h"
+#include "Chunk.h"
 #include "MovingObjectPosition.h"
 #include "RenderBlocks.h"
 #include "RenderEngine.h"
@@ -156,6 +157,82 @@ inline bool dsiSectionBeyondFog(WorldRenderer *renderer,
 	const float dy = eyeY < minY ? minY - eyeY : (eyeY > maxY ? eyeY - maxY : 0.0f);
 	const float dz = eyeZ < minZ ? minZ - eyeZ : (eyeZ > maxZ ? eyeZ - maxZ : 0.0f);
 	return dx * dx + dy * dy + dz * dz > distance * distance;
+}
+
+// Lowest Y at which every column of the chunk is covered by a solid block.
+// The heightmap stops at water and ice (both let light through but are
+// see-through), so their columns are followed down to the first block under
+// them that is neither: a lake or sea floor seen from afar stays drawn.
+// Cached in the chunk against its block revisions.
+int_t dsiChunkMinSolidSurfaceY(Chunk *chunk)
+{
+	std::uint32_t key = 0;
+	for (int_t s = 0; s < Chunk::SECTION_COUNT; ++s)
+		key += chunk->blockSectionRevision[s];
+	if (chunk->dsiSurfaceKey == key)
+		return chunk->dsiMinSolidSurfaceY;
+	int_t minY = WorldHeight::HEIGHT;
+	for (int_t i = 0; i < 256 && minY > 0; ++i)
+	{
+		int_t y = chunk->heightMap[i];
+		while (y > 0)
+		{
+			const int_t id = chunk->getBlockID(i & 15, y - 1, i >> 4);
+			Block *block = id > 0 ? Block::blocksList[id] : nullptr;
+			if (block == nullptr || (!block->blockMaterial->isLiquid() && block != Block::ice))
+				break;
+			--y;
+		}
+		if (y < minY)
+			minY = y;
+	}
+	chunk->dsiSurfaceKey = key;
+	chunk->dsiMinSolidSurfaceY = minY;
+	return minY;
+}
+
+// Radius 2-3: a section with every column of its chunk and of the four
+// next to it covering it -- all of it underground, only to be seen from
+// inside a cave -- is neither built nor drawn outside the ring of chunks
+// around the player's own. Caves show as far as at radius 1; the surface
+// keeps the whole radius (user request: builds were what made chunks load
+// slowly at 2 and 3).
+unsigned g_dsiUndergroundFrame = 0;
+inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ)
+{
+	if (world == nullptr || renderer == nullptr || PLATFORM_VISIBLE_CHUNK_RADIUS < 2 ||
+		world->worldProvider == nullptr || world->worldProvider->hasNoSky)
+		return false;
+	const int_t chunkX = renderer->posX >> 4;
+	const int_t chunkZ = renderer->posZ >> 4;
+	const int_t dx = chunkX - playerChunkX;
+	const int_t dz = chunkZ - playerChunkZ;
+	if (dx >= -1 && dx <= 1 && dz >= -1 && dz <= 1)
+		return false;
+	const std::uint32_t topology = world->getChunkTopologyVersion();
+	if (renderer->dsiSurfaceTopology != topology || g_dsiUndergroundFrame - renderer->dsiSurfaceFrame > 120u)
+	{
+		renderer->dsiSurfaceTopology = topology;
+		renderer->dsiSurfaceFrame = g_dsiUndergroundFrame;
+		static const int_t kNeighbours[5][2] = {{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+		int_t minY = WorldHeight::HEIGHT;
+		for (const auto &n : kNeighbours)
+		{
+			Chunk *chunk = world->getChunkIfExists(chunkX + n[0], chunkZ + n[1]);
+			if (chunk == nullptr || chunk->isEmptyChunk())
+			{
+				minY = -1; // a missing neighbour: nothing known, keep the section
+				break;
+			}
+			const int_t y = dsiChunkMinSolidSurfaceY(chunk);
+			if (y < minY)
+				minY = y;
+		}
+		renderer->dsiMinSurfaceY = minY;
+	}
+	// The section is covered when its top layer is below the lowest covering
+	// block in every column.
+	return renderer->dsiMinSurfaceY >= 0 && renderer->posY + renderer->sizeHeight < renderer->dsiMinSurfaceY;
 }
 #endif
 }
@@ -1606,6 +1683,8 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 	float dsiFogEyeX = 0.0f;
 	float dsiFogEyeY = 0.0f;
 	float dsiFogEyeZ = 0.0f;
+	if (k == 0)
+		++g_dsiUndergroundFrame;
 	if ((k == 0 || k == 1) && mc != nullptr && mc->renderViewEntity != nullptr &&
 		mc->theWorld != nullptr && mc->theWorld->worldProvider != nullptr &&
 		!mc->theWorld->worldProvider->isNether)
@@ -1685,6 +1764,10 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 #if PLATFORM_DSI
 		if (dsiCullTerrainByFog &&
 			dsiSectionBeyondFog(sortedRenderer, dsiFogEyeX, dsiFogEyeY, dsiFogEyeZ, dsiTerrainCullDistance))
+			continue;
+		if (dsiCullTerrainByFog &&
+			dsiUndergroundBeyondNear(mc->theWorld, sortedRenderer, MathHelper::floor_float(dsiFogEyeX) >> 4,
+				MathHelper::floor_float(dsiFogEyeZ) >> 4))
 			continue;
 #endif
 
@@ -2157,7 +2240,7 @@ void RenderGlobal::buildCloudMesh()
 
 bool RenderGlobal::dsiHasRendererUpdatesQueued() const
 {
-	return !worldRenderersToUpdate.empty();
+	return worldRenderersToUpdate.size() > dsiParkedCount;
 }
 
 bool RenderGlobal::dsiHasUrgentRendererUpdate() const
@@ -2677,10 +2760,26 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 #endif
 
 	rendererUpdateCandidates.clear();
+#ifdef DSI_PLATFORM
+	const int_t dsiPlayerChunkX = MathHelper::floor_double(entityliving->posX) >> 4;
+	const int_t dsiPlayerChunkZ = MathHelper::floor_double(entityliving->posZ) >> 4;
+	dsiParkedCount = 0;
+#endif
 	for (WorldRenderer *candidate : worldRenderersToUpdate)
 	{
 		if (candidate == nullptr || !candidate->needsUpdate)
 			continue;
+#ifdef DSI_PLATFORM
+		// Underground beyond the near ring: not built until the player comes
+		// near (it stays queued; see dsiUndergroundBeyondNear()). A build
+		// already under way is let finish.
+		if (!candidate->isTerrainBuildInProgress() && !candidate->urgentRebuild &&
+			dsiUndergroundBeyondNear(worldObj, candidate, dsiPlayerChunkX, dsiPlayerChunkZ))
+		{
+			++dsiParkedCount;
+			continue;
+		}
+#endif
 #if PLATFORM_PS2
 		if ((flag || ps2MeshPressure) && !candidate->isInFrustum && !candidate->isTerrainBuildInProgress())
 			continue;
@@ -3116,7 +3215,13 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	}
 #endif
 
+#ifdef DSI_PLATFORM
+	// Only parked sections left: idle as far as the scheduler is concerned.
+	return worldRenderersToUpdate.size() <= dsiParkedCount ||
+		(rendererUpdateCandidates.empty() && dsiParkedCount > 0);
+#else
 	return worldRenderersToUpdate.empty();
+#endif
 #else
 	// OptiFine C6 chooses work by distance instead of sorting/rebuilding the
 	// complete dirty list. Sections outside the frustum are penalized fourfold,

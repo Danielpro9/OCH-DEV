@@ -176,6 +176,11 @@ public:
 	// Buckets only gain entries through addEntity(), so while the epoch is
 	// unchanged the per-candidate isLoadedEntityPointer() check can be skipped.
 	std::uint32_t entityValidEpoch[SECTION_COUNT];
+	// RenderGlobal's underground cull: the lowest Y at which every column of
+	// this chunk is covered by a solid (non-liquid, non-ice) block, cached
+	// against the sum of blockSectionRevision (~0u: not computed yet).
+	std::uint32_t dsiSurfaceKey = ~0u;
+	int_t dsiMinSolidSurfaceY = -1;
 #endif
 #if PLATFORM_ENTITY_QUERY_CACHE
 	std::uint32_t entitySectionRevision[SECTION_COUNT];

@@ -1072,14 +1072,14 @@ struct SmoothCorners
 	int_t light[4];           // packed (sky << 20) | (block << 4); corner = v * 2 + u
 	unsigned short shade[4];  // 256 = unshaded
 };
-// Light of the cells around the section being built (two cells of border),
+// Light of the cells around the section being built (the slab's one-cell border, same layout),
 // sky << 4 | block, 0xFF = not read yet: each is read once per section
 // instead of once per face that needs it.
 struct SmoothLightCache
 {
 	bool valid = false;
 	int_t ox = 0, oy = 0, oz = 0;
-	std::uint8_t light[20 * 20 * 20];
+	std::uint8_t light[kSlabSide * kSlabSide * kSlabSide];
 };
 SmoothLightCache g_smoothLight;
 
@@ -1192,7 +1192,7 @@ bool computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t face, i
 		return code == 0x00u || code == 0x55u || code == 0xAAu || code == 0xFFu;
 	}
 	// Lighting on: the eight cells around the one in front of the face are in
-	// the slab (opacity) and in the section's light cache (two cells of
+	// the slab (opacity) and in the section's light cache (one cell of
 	// border), each a fixed stride off one index in both. Per corner the
 	// four lights are summed with sky and block packed apart in one word
 	// (sky << 8 | block: four 4-bit values cannot carry into each other).
@@ -1208,9 +1208,11 @@ bool computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t face, i
 	const int_t stepV = vx + vz * kSlabSide + vy * kSlabSide * kSlabSide;
 	const std::uint8_t *centre = slab.ids +
 		((ny - slab.oy + 1) * kSlabSide + (nz - slab.oz + 1)) * kSlabSide + (nx - slab.ox + 1);
-	const int_t lightStepU = ux + uz * 20 + uy * 400;
-	const int_t lightStepV = vx + vz * 20 + vy * 400;
-	std::uint8_t *const lightCentre = g_smoothLight.light + ((ny - slab.oy + 2) * 20 + (nz - slab.oz + 2)) * 20 + (nx - slab.ox + 2);
+	// Same layout and strides as the slab: every cell read is in the section
+	// or its one-cell border (see above), so the cache is slab-sized.
+	std::uint8_t *const lightCentre = g_smoothLight.light + (centre - slab.ids);
+	const int_t lightStepU = stepU;
+	const int_t lightStepV = stepV;
 	const bool *opaque = slab.opaque;
 	// A neighbour's light, packed: from the cache, read on a miss (its world
 	// coordinates are only worked out then).

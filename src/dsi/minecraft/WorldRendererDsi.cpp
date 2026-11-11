@@ -373,22 +373,22 @@ void WorldRenderer::updateRenderer()
 		const std::uint64_t otherUs = profile.totalUs > profile.greedyUs + profile.blocksUs
 			? profile.totalUs - profile.greedyUs - profile.blocksUs : 0;
 		MC_LOG_INFO("dsi.perf", "section builds (128): %lluus per section -- greedy=%llu blocks=%llu repack=%llu publish=%llu capture=%llu other=%llu (setup=%llu prep=%llu) us, %u steps\n",
-			(unsigned long long)(profile.totalUs / 32u), (unsigned long long)(profile.greedyUs / 32u),
-			(unsigned long long)(profile.blocksUs / 32u), (unsigned long long)(profile.repackUs / 32u),
-			(unsigned long long)(profile.publishUs / 32u), (unsigned long long)(profile.captureUs / 32u),
+			(unsigned long long)(profile.totalUs / 128u), (unsigned long long)(profile.greedyUs / 128u),
+			(unsigned long long)(profile.blocksUs / 128u), (unsigned long long)(profile.repackUs / 128u),
+			(unsigned long long)(profile.publishUs / 128u), (unsigned long long)(profile.captureUs / 128u),
 			(unsigned long long)(otherUs > profile.repackUs + profile.publishUs + profile.captureUs
-				? (otherUs - profile.repackUs - profile.publishUs - profile.captureUs) / 32u : 0u),
-			(unsigned long long)(profile.setupUs / 32u),
-			(unsigned long long)(profile.prepUs / 32u),
+				? (otherUs - profile.repackUs - profile.publishUs - profile.captureUs) / 128u : 0u),
+			(unsigned long long)(profile.setupUs / 128u),
+			(unsigned long long)(profile.prepUs / 128u),
 			(unsigned)profile.steps);
 		MC_LOG_INFO("dsi.perf", "section blocks by type (128): cube=%u/%lluus cross=%u/%lluus torch=%u/%lluus fluid=%u/%lluus crops=%u/%lluus other=%u/%lluus (count/us per section)\n",
-			(unsigned)(profile.typeCount[0] / 32u), (unsigned long long)(profile.typeUs[0] / 32u),
-			(unsigned)(profile.typeCount[1] / 32u), (unsigned long long)(profile.typeUs[1] / 32u),
-			(unsigned)(profile.typeCount[2] / 32u), (unsigned long long)(profile.typeUs[2] / 32u),
-			(unsigned)(profile.typeCount[4] / 32u), (unsigned long long)(profile.typeUs[4] / 32u),
-			(unsigned)(profile.typeCount[6] / 32u), (unsigned long long)(profile.typeUs[6] / 32u),
-			(unsigned)((profile.typeCount[3] + profile.typeCount[5] + profile.typeCount[7]) / 32u),
-			(unsigned long long)((profile.typeUs[3] + profile.typeUs[5] + profile.typeUs[7]) / 32u));
+			(unsigned)(profile.typeCount[0] / 128u), (unsigned long long)(profile.typeUs[0] / 128u),
+			(unsigned)(profile.typeCount[1] / 128u), (unsigned long long)(profile.typeUs[1] / 128u),
+			(unsigned)(profile.typeCount[2] / 128u), (unsigned long long)(profile.typeUs[2] / 128u),
+			(unsigned)(profile.typeCount[4] / 128u), (unsigned long long)(profile.typeUs[4] / 128u),
+			(unsigned)(profile.typeCount[6] / 128u), (unsigned long long)(profile.typeUs[6] / 128u),
+			(unsigned)((profile.typeCount[3] + profile.typeCount[5] + profile.typeCount[7]) / 128u),
+			(unsigned long long)((profile.typeUs[3] + profile.typeUs[5] + profile.typeUs[7]) / 128u));
 		profile = DsiMeshBuildProfile{};
 	}
 }
@@ -1182,7 +1182,41 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 
 		static RenderCapturedMesh stepMesh;
 		stepMesh.clear();
-		if (tessellator->capture(stepMesh))
+		// Build buffers start at the size this section's last mesh was:
+		// grown from empty they were reallocated and copied over and over
+		// (memmove led the data-cache misses of an emulated build).
+		auto reserveBuild = [](std::vector<std::int32_t> &buffer, int_t previousVertices)
+		{
+			if (buffer.capacity() == 0 && previousVertices > 0)
+			{
+				std::size_t words = static_cast<std::size_t>(previousVertices) * 8u + 512u;
+				if (words > 32768u)
+					words = 32768u;
+				buffer.reserve(words);
+			}
+		};
+		reserveBuild(dsiBuildRawBuffer[dsiBuildPass], dsiLiveMesh[dsiBuildPass].captured.vertexCount);
+		reserveBuild(dsiBuildRawBufferFast[dsiBuildPass], dsiLiveMeshFast[dsiBuildPass].captured.vertexCount);
+		bool dsiCapturedDirect = false;
+		if (dsiBuildPass == 0)
+		{
+			// Opaque pass: the step's vertices go straight onto the end of the
+			// build buffer (one copy) instead of into stepMesh and then onto it
+			// (two). The translucent pass keeps stepMesh: its water merge
+			// works on one step's quads at a time.
+			stepMesh.raw.swap(dsiBuildRawBuffer[0]);
+			if (tessellator->capture(stepMesh, true))
+			{
+				dsiBuildVertexCount[0] += stepMesh.vertexCount;
+				dsiBuildHasTexture[0] |= stepMesh.hasTexture;
+				dsiBuildHasColor[0] |= stepMesh.hasColor;
+				dsiBuildHasBrightness[0] |= stepMesh.hasBrightness;
+			}
+			stepMesh.raw.swap(dsiBuildRawBuffer[0]);
+			stepMesh.clear();
+			dsiCapturedDirect = true;
+		}
+		if (!dsiCapturedDirect && tessellator->capture(stepMesh))
 		{
 #if PLATFORM_ENABLE_GREEDY_MESH
 			// Still-water top-face merge, scoped to this step's own quads only
@@ -1239,18 +1273,26 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			const RenderPrimitive primitive = Tessellator::convertQuadsToTriangles
 				? RenderPrimitive::Triangles : RenderPrimitive::Quads;
 
-			RenderInterleavedMesh mesh;
-			mesh.data = dsiBuildRawBuffer[dsiBuildPass].data();
-			mesh.stride = 32;
-			mesh.count = dsiBuildVertexCount[dsiBuildPass];
-			mesh.primitive = primitive;
-			mesh.hasTexture = dsiBuildHasTexture[dsiBuildPass];
-			mesh.texCoordOffset = 12;
-			mesh.hasColor = dsiBuildHasColor[dsiBuildPass];
-			mesh.colorOffset = 20;
-			mesh.hasBrightness = dsiBuildHasBrightness[dsiBuildPass];
-			mesh.brightnessOffset = 28;
-			renderStaticMeshCompile(dsiStagingMesh[dsiBuildPass], mesh);
+			// The build buffer becomes the staging mesh's raw (moved, not
+			// copied: renderStaticMeshCompile() would copy it whole).
+			RenderStaticMesh &staging = dsiStagingMesh[dsiBuildPass];
+			staging.persistentReady = false;
+			RenderCapturedMesh &captured = staging.captured;
+			captured.clear();
+			std::vector<std::int32_t> &built = dsiBuildRawBuffer[dsiBuildPass];
+			const std::size_t words = static_cast<std::size_t>(dsiBuildVertexCount[dsiBuildPass]) * 8u;
+			if (built.size() > words)
+				built.resize(words);
+			captured.raw = std::move(built);
+			captured.vertexCount = dsiBuildVertexCount[dsiBuildPass];
+			captured.stride = 32;
+			captured.primitive = primitive;
+			captured.hasTexture = dsiBuildHasTexture[dsiBuildPass];
+			captured.texCoordOffset = 12;
+			captured.hasColor = dsiBuildHasColor[dsiBuildPass];
+			captured.colorOffset = 20;
+			captured.hasBrightness = dsiBuildHasBrightness[dsiBuildPass];
+			captured.brightnessOffset = 28;
 			// Fixed-point repack (position/texcoord -> v16/t16, plus the GX
 			// command compile) no longer happens here -- see the budgeted
 			// dsiRepackCapturedMeshStep() phase right after this while loop

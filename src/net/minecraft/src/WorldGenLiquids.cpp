@@ -40,6 +40,16 @@ bool WorldGenLiquids::generate(World *world, Random &random, int_t i, int_t j, i
 	if (stoneNeighbors == 3 && airNeighbors == 1)
 	{
 		world->setBlockWithNotify(i, j, k, liquidBlockId);
+#if defined(DSI_PLATFORM)
+		// A water spring flows out over the following ticks (its placement
+		// already scheduled the block's update) instead of all at once here:
+		// the immediate cascade was single decoration steps of up to 26 ms
+		// (log 9926f7dd), far past a frame. Flowing water's tick reads no
+		// random numbers, so the rest of the decoration is unchanged; lava
+		// (whose tick does) keeps the original path.
+		if (liquidBlockId == Block::waterMoving->blockID)
+			return true;
+#endif
 		world->scheduledUpdatesAreImmediate = true;
 		Block::blocksList[liquidBlockId]->updateTick(world, i, j, k, random);
 		world->scheduledUpdatesAreImmediate = false;

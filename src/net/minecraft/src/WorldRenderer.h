@@ -130,6 +130,14 @@ public:
 	// Set by RenderGlobal for a block change next to the player; the scheduler
 	// runs these ahead of streaming work and to completion.
 	bool urgentRebuild = false;
+#ifdef DSI_PLATFORM
+	// RenderGlobal's "underground beyond the near ring" test (radius 2-3):
+	// the lowest surface of this column's chunk and its four neighbours,
+	// refreshed when chunks load/unload or every few seconds. -1 = unknown.
+	int_t dsiMinSurfaceY = -1;
+	std::uint32_t dsiSurfaceTopology = 0;
+	unsigned dsiSurfaceFrame = 0;
+#endif
 #if (PLATFORM_PS2 && MC_LOG_LEVEL >= 2) || PLATFORM_DSI
 	// Monotonic microseconds at the edit that set urgentRebuild; the urgent lane
 	// logs the edit-to-publish latency against it.

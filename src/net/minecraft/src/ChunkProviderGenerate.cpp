@@ -432,9 +432,11 @@ bool ChunkProviderGenerate::generateCavesStep(int_t chunkX, int_t chunkZ, byte_t
 #if PLATFORM_DSI
 	// A cave tunnel is a few milliseconds; a step used to carve every tunnel of
 	// four source columns at once (25-146ms in real-hardware log 75d09a53).
-	// Carve for about 6ms at a time instead -- the same blocks come out.
+	// Carve for about 3ms at a time instead -- the same blocks come out. (6ms
+	// steps ran to 7-9ms, past what the time before a vblank usually is: they
+	// waited for a rare long gap or overran it, log 9926f7dd.)
 	return caveGenerator->generateRangeTimed(worldObj, chunkX, chunkZ, blocks, cursor,
-		PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP, 6000);
+		PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP, 3000);
 #else
 	return caveGenerator->generateRange(worldObj, chunkX, chunkZ, blocks, cursor,
 		PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP);
