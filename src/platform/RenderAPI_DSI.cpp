@@ -2815,15 +2815,29 @@ std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::
 	// picks with two soft-float conversions and a float multiply per axis.
 	std::int32_t packed = 0;
 	std::memcpy(&packed, vertex + mesh.brightnessOffset, sizeof(packed));
+	// Neighbouring vertices mostly repeat the last one's colour and light:
+	// one remembered answer skips the palette hash probe and the combine.
+	static std::uint32_t s_lastRgb = 0xFFFFFFFFu;
+	static std::int32_t s_lastPacked = 0;
+	static std::uint32_t s_lastGen = 0;
+	static std::uint32_t s_lastColor = 0;
+	const std::uint32_t rgbKey = (static_cast<std::uint32_t>(rgba[0]) << 16) |
+		(static_cast<std::uint32_t>(rgba[1]) << 8) | rgba[2];
+	if (rgbKey == s_lastRgb && packed == s_lastPacked && s_lastGen == g_lightmapGeneration)
+		return s_lastColor;
 	int col = (((packed & 0xffff) * 15) + 128) >> 8;
 	int row = ((((packed >> 16) & 0xffff) * 15) + 128) >> 8;
 	if (col > 15) col = 15;
 	if (row > 15) row = 15;
 	const unsigned cell = static_cast<unsigned>(row) * 16u + static_cast<unsigned>(col);
 	const std::uint32_t lm = g_lightmapColors[cell];
-	const unsigned tag = dsiBasePaletteTag((static_cast<std::uint32_t>(rgba[0]) << 16) |
-		(static_cast<std::uint32_t>(rgba[1]) << 8) | rgba[2]);
-	return dsiLitColor15(lm, rgba[0], rgba[1], rgba[2]) | (cell << 15) | (tag << 23);
+	const unsigned tag = dsiBasePaletteTag(rgbKey);
+	const std::uint32_t color = dsiLitColor15(lm, rgba[0], rgba[1], rgba[2]) | (cell << 15) | (tag << 23);
+	s_lastRgb = rgbKey;
+	s_lastPacked = packed;
+	s_lastGen = g_lightmapGeneration;
+	s_lastColor = color;
+	return color;
 }
 
 // Recolours a compiled mesh's tagged COLOR words against the current
@@ -3306,7 +3320,8 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 		// A quad record is 13 words when flat-lit and axis aligned; the sweep
 		// writes straight into this and grows it only when a run of dearer
 		// quads outgrows the guess.
-		mesh.compileRecords.assign((std::size_t)(vertexCount >> 2) * 13u + kDsiMaxQuadRecordWords, 0u);
+		mesh.compileRecords.clear();
+		mesh.compileRecords.resize((std::size_t)(vertexCount >> 2) * 13u + kDsiMaxQuadRecordWords);
 		mesh.compileQuadMeta.reserve((std::size_t)(vertexCount >> 2));
 		mesh.dsiGroups.assign(1, DsiGroups{});
 		DsiGroups& init = mesh.dsiGroups[0];
@@ -3350,7 +3365,7 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 			if (!info.drop)
 			{
 				if (mesh.compileRecords.size() < (std::size_t)mesh.compileRecordEnd + kDsiMaxQuadRecordWords)
-					mesh.compileRecords.resize(mesh.compileRecords.size() * 2u + kDsiMaxQuadRecordWords, 0u);
+					mesh.compileRecords.resize(mesh.compileRecords.size() * 2u + kDsiMaxQuadRecordWords);
 				const std::uint32_t words = dsiEmitCompactQuad(mesh, quad, dsiTileSwitch(table, info),
 					mesh.compileRecords.data() + mesh.compileRecordEnd);
 				mesh.compileRecordEnd += words;
@@ -3391,7 +3406,8 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 			table.endWord[g] = running;
 			running += words;
 		}
-		mesh.compiledCommands.assign(running, 0u);
+		mesh.compiledCommands.clear();
+		mesh.compiledCommands.resize(running);
 		// Yield between the sweeps, the same way stage 0 yields before stage
 		// 1: keeps one call's cost to one sweep's budget.
 		return false;
@@ -3425,7 +3441,7 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 	if (stoppedAt < vertexCount)
 		return false;
 
-	std::vector<std::uint32_t>().swap(mesh.compileRecords);
+	RenderWordVector().swap(mesh.compileRecords);
 	std::vector<std::uint16_t>().swap(mesh.compileQuadMeta);
 	mesh.compiledAlpha31 = dsiCompiledMeshAlpha31(mesh);
 	table.hasTilePart = table.endWord[DsiGroups::kGroupCount - 1] > table.endWord[DsiGroups::kCellCount - 1];
@@ -3476,6 +3492,15 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 		vertexBudget = mesh.vertexCount;
 
 	std::uint8_t* raw = reinterpret_cast<std::uint8_t*>(mesh.raw.data());
+
+	// Already converted by its writer (the chunk builder's pre-converted
+	// stream): nothing for stage 0 to do -- go straight on to the compile
+	// rather than walking every vertex and spending a step on it.
+	if (stage == 0 && mesh.positionIsV16 && (!mesh.hasTexture || mesh.texCoordIsT16))
+	{
+		stage = 1;
+		cursor = 0;
+	}
 
 	if (stage == 0)
 	{

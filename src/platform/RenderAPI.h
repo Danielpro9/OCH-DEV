@@ -4,6 +4,37 @@
 #include <cstdint>
 #include <vector>
 #include "platform/PlatformConfig.h"
+#include <memory>
+#include <new>
+#include <utility>
+
+// std::allocator, except that value-less construction (vector::resize(n))
+// leaves the words uninitialised: the compiled-command buffers are always
+// written in full before they are read, and zero-filling them first was
+// ~3% of a section build in an ARM-emulated profile.
+template <typename T>
+struct RenderNoInitAllocator : std::allocator<T>
+{
+    template <typename U>
+    struct rebind
+    {
+        using other = RenderNoInitAllocator<U>;
+    };
+    RenderNoInitAllocator() noexcept = default;
+    template <typename U>
+    RenderNoInitAllocator(const RenderNoInitAllocator<U>&) noexcept {}
+    template <typename U>
+    void construct(U* p) noexcept
+    {
+        ::new (static_cast<void*>(p)) U;
+    }
+    template <typename U, typename... Args>
+    void construct(U* p, Args&&... args)
+    {
+        ::new (static_cast<void*>(p)) U(std::forward<Args>(args)...);
+    }
+};
+using RenderWordVector = std::vector<std::uint32_t, RenderNoInitAllocator<std::uint32_t>>;
 
 
 enum class RenderPrimitive
@@ -266,7 +297,7 @@ struct RenderCapturedMesh
     // uses its ordinary per-vertex path, the same as if this field did not
     // exist. Ignored on every other backend, same as positionIsV16/
     // texCoordIsT16.
-    std::vector<std::uint32_t> compiledCommands;
+    RenderWordVector compiledCommands;
 
 #ifdef DSI_PLATFORM
     // DSi-only (RenderAPI_DSI.cpp's dsiRepackCapturedMeshStep()/
@@ -288,7 +319,7 @@ struct RenderCapturedMesh
     // or kDsiQuadDropped. The sweep that measures the groups writes the
     // records once; the second only moves them into group order. Both are
     // released when the compile ends.
-    std::vector<std::uint32_t> compileRecords;
+    RenderWordVector compileRecords;
     std::vector<std::uint16_t> compileQuadMeta;
     std::uint32_t compileRecordPos = 0;
     std::uint32_t compileRecordEnd = 0;
@@ -347,7 +378,7 @@ struct RenderCapturedMesh
         dsiGroups.clear();
         compiledAlpha31 = 31;
         tileTagged = false;
-        std::vector<std::uint32_t>().swap(compileRecords);
+        RenderWordVector().swap(compileRecords);
         std::vector<std::uint16_t>().swap(compileQuadMeta);
 #endif
     }
