@@ -29,6 +29,11 @@ public:
 	perlin_real_t getBlockMetadata(int_t i, perlin_real_t d, perlin_real_t d1);
 	perlin_real_t grad(int_t i, perlin_real_t d, perlin_real_t d1, perlin_real_t d2);
 	perlin_real_t getDropItemId(perlin_real_t d, perlin_real_t d1);
+#if defined(DSI_PLATFORM)
+	void getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
+	                int_t i, int_t j, int_t k,
+	                perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, perlin_real_t d6);
+#endif
 	void getCanSpawnHere(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
 	                int_t i, int_t j, int_t k,
 	                perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, perlin_real_t d6);

@@ -238,16 +238,14 @@ perlin_real_t NoiseGeneratorPerlin::generateNoise(perlin_real_t d, perlin_real_t
 // compete with it for the 8KB instruction cache. PLATFORM_FAST_CODE is
 // ITCM_CODE there and nothing elsewhere; a size that does not fit is a
 // link error, not a runtime fault.
-#if defined(DSI_PLATFORM)
-// ARM, not Thumb: the fixed-point path's 64-bit products are one smull here
-// and a __muldi3 library call in Thumb code (30% of an emulated Nether chunk).
+#if defined(DSI_PLATFORM) && PLATFORM_FLOAT_TERRAIN_NOISE && !defined(DSI_FLOAT_PERLIN)
+// Out of line on purpose: the ITCM has no room for it inside the hot
+// getCanSpawnHere() (link error "region itcm overflowed by 1968 bytes").
 __attribute__((target("arm")))
-#endif
-PLATFORM_FAST_CODE void NoiseGeneratorPerlin::getCanSpawnHere(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
+void NoiseGeneratorPerlin::getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
                                       int_t i, int_t j, int_t k,
                                       perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, perlin_real_t d6)
 {
-#if defined(DSI_PLATFORM) && PLATFORM_FLOAT_TERRAIN_NOISE && !defined(DSI_FLOAT_PERLIN)
     {
         const std::int64_t qx0 = floatToQ16Floor((float)d + (float)xCoord);
         const std::int64_t qy0 = floatToQ16Floor((float)d1 + (float)yCoord);
@@ -331,6 +329,21 @@ PLATFORM_FAST_CODE void NoiseGeneratorPerlin::getCanSpawnHere(TerrainNoiseBuffer
         }
         return;
     }
+}
+#endif
+
+#if defined(DSI_PLATFORM)
+// ARM, not Thumb: the fixed-point path's 64-bit products are one smull here
+// and a __muldi3 library call in Thumb code (30% of an emulated Nether chunk).
+__attribute__((target("arm")))
+#endif
+PLATFORM_FAST_CODE void NoiseGeneratorPerlin::getCanSpawnHere(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
+                                      int_t i, int_t j, int_t k,
+                                      perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, perlin_real_t d6)
+{
+#if defined(DSI_PLATFORM) && PLATFORM_FLOAT_TERRAIN_NOISE && !defined(DSI_FLOAT_PERLIN)
+    getCanSpawnHereFixed(ad, d, d1, d2, i, j, k, d3, d4, d5, d6);
+    return;
 #endif
     const terrain_coord_real_t baseX = (terrain_coord_real_t)d;
     const terrain_coord_real_t baseY = (terrain_coord_real_t)d1;
