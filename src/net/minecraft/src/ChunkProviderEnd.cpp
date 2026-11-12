@@ -13,6 +13,7 @@
 #include "WorldChunkManager.h"
 #include "java/Arithmetic.h"
 #include "java/Math.h"
+#include <cstring>
 
 ChunkProviderEnd::ChunkProviderEnd(World *world, long_t seed) :
 	endRNG(seed), noiseGen1(endRNG, 16), noiseGen2(endRNG, 16), noiseGen3(endRNG, 8),
@@ -34,6 +35,28 @@ void ChunkProviderEnd::generateTerrain(int_t chunkX, int_t chunkZ, byte_t *block
 			interpolateCell(blocks, cellX, cellZ, 0, 32);
 }
 
+#if PLATFORM_DSI
+// 1 / -1 when the eight corner densities all lie above / below zero by more
+// than 1/4096 of the largest one (far beyond the float steps' rounding), else 0.
+static int dsiEndCornerSign(const terrain_noise_real_t *c)
+{
+	terrain_noise_real_t lo = c[0], hi = c[0], big = c[0] < 0 ? -c[0] : c[0];
+	for (int n = 1; n < 8; ++n)
+	{
+		if (c[n] < lo) lo = c[n];
+		if (c[n] > hi) hi = c[n];
+		const terrain_noise_real_t a = c[n] < 0 ? -c[n] : c[n];
+		if (a > big) big = a;
+	}
+	const terrain_noise_real_t margin = big * static_cast<terrain_noise_real_t>(1.0f / 4096.0f);
+	if (lo > margin)
+		return 1;
+	if (hi < -margin)
+		return -1;
+	return 0;
+}
+#endif
+
 void ChunkProviderEnd::interpolateCell(byte_t *blocks, int_t cellX, int_t cellZ, int_t cellYBegin, int_t cellYEnd)
 {
 	const int_t horizontalPoints = 3;
@@ -45,6 +68,27 @@ void ChunkProviderEnd::interpolateCell(byte_t *blocks, int_t cellX, int_t cellZ,
 		terrain_noise_real_t d01 = densities[((cellX + 0) * horizontalPoints + cellZ + 1) * verticalPoints + cellY];
 		terrain_noise_real_t d10 = densities[((cellX + 1) * horizontalPoints + cellZ + 0) * verticalPoints + cellY];
 		terrain_noise_real_t d11 = densities[((cellX + 1) * horizontalPoints + cellZ + 1) * verticalPoints + cellY];
+#if PLATFORM_DSI
+		// Same blocks without the per-block soft-float when all eight corners
+		// are clearly on one side of zero (most of the End is void): see
+		// dsiCornerSign() -- trilinear values stay within the corners' range.
+		{
+			const terrain_noise_real_t c[8] = {d00, d01, d10, d11,
+				densities[((cellX + 0) * horizontalPoints + cellZ + 0) * verticalPoints + cellY + 1],
+				densities[((cellX + 0) * horizontalPoints + cellZ + 1) * verticalPoints + cellY + 1],
+				densities[((cellX + 1) * horizontalPoints + cellZ + 0) * verticalPoints + cellY + 1],
+				densities[((cellX + 1) * horizontalPoints + cellZ + 1) * verticalPoints + cellY + 1]};
+			const int sign = dsiEndCornerSign(c);
+			if (sign != 0)
+			{
+				const byte_t fill = sign > 0 ? (byte_t)Block::whiteStone->blockID : (byte_t)0;
+				for (int_t subX = 0; subX < 8; ++subX)
+					for (int_t subZ = 0; subZ < 8; ++subZ)
+						std::memset(blocks + ((subX + cellX * 8) << 11 | (subZ + cellZ * 8) << 7 | cellY * 4), fill, 4);
+				continue;
+			}
+		}
+#endif
 		const terrain_noise_real_t dy00 = (densities[((cellX + 0) * horizontalPoints + cellZ + 0) * verticalPoints + cellY + 1] - d00) * yStep;
 		const terrain_noise_real_t dy01 = (densities[((cellX + 0) * horizontalPoints + cellZ + 1) * verticalPoints + cellY + 1] - d01) * yStep;
 		const terrain_noise_real_t dy10 = (densities[((cellX + 1) * horizontalPoints + cellZ + 0) * verticalPoints + cellY + 1] - d10) * yStep;

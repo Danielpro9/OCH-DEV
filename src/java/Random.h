@@ -32,6 +32,8 @@ public:
 	double nextDouble();
 	float nextDoubleFloat();
 	int_t nextInt5();
+	// Advances exactly as nextInt5() does, without working out the value.
+	void skipInt5();
 
 	// C++ does not preserve Java's left-to-right evaluation order for every
 	// expression. These helpers sequence common multi-draw Java expressions.

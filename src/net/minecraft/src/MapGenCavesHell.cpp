@@ -170,6 +170,44 @@ void MapGenCavesHell::generateCaveRoom(int_t i, int_t j, byte_t abyte0[], CaveHe
 #if PLATFORM_FLOAT_CAVE_GENERATION
                 const CaveHellReal horizontalSq = normalizedXSq + normalizedZ * normalizedZ;
 #endif
+#if PLATFORM_DSI && PLATFORM_FLOAT_CAVE_GENERATION
+                // The voxels carved in a column are one run: normalizedY falls
+                // monotonically with blockY and every operation of the test is
+                // monotonic, so start at the voxel nearest the centre (smallest
+                // |normalizedY|, inside if any voxel is) and walk out each way
+                // until the test fails -- the same test on the same voxels as
+                // the full loop below, without evaluating the ones above and
+                // below the run.
+                {
+                    const auto inside = [&](int_t blockY) -> bool {
+                        const CaveHellReal normalizedY = (caveHellReal(blockY) + caveHellReal(0.5) - y) * inverseVerticalRadius;
+                        return normalizedY > caveHellReal(-0.7) && horizontalSq + normalizedY * normalizedY < caveHellReal(1.0);
+                    };
+                    int_t centre = caveHellFloor(y);
+                    if (centre > maxY - 1) centre = maxY - 1;
+                    if (centre < minY) centre = minY;
+                    if (minY > maxY - 1 || !inside(centre))
+                        continue;
+                    int_t top = centre;
+                    while (top + 1 <= maxY - 1 && inside(top + 1))
+                        ++top;
+                    int_t bottom = centre;
+                    while (bottom - 1 >= minY && inside(bottom - 1))
+                        --bottom;
+                    // The full loop's index runs one above the voxel tested.
+                    byte_t *column = abyte0 + (localX * 16 + localZ) * 128 + 1;
+                    const byte_t netherrackId = static_cast<byte_t>(Block::netherrack->blockID);
+                    const byte_t dirtId = static_cast<byte_t>(Block::dirt->blockID);
+                    const byte_t grassId = static_cast<byte_t>(Block::grass->blockID);
+                    for (int_t blockY = top; blockY >= bottom; --blockY)
+                    {
+                        const byte_t blockId = column[blockY];
+                        if (blockId == netherrackId || blockId == dirtId || blockId == grassId)
+                            column[blockY] = 0;
+                    }
+                    continue;
+                }
+#endif
                 int_t index = (localX * 16 + localZ) * 128 + maxY;
                 for (int_t blockY = maxY - 1; blockY >= minY; --blockY)
                 {

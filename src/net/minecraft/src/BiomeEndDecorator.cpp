@@ -31,7 +31,15 @@ BiomeEndDecorator::BiomeEndDecorator(BiomeGenBase *biome)
 
 void BiomeEndDecorator::decorate()
 {
+#if !defined(DSI_PLATFORM)
+    // Every ore vein (and dirt/gravel) replaces plain stone only, and the End
+    // has none: on DSi the whole pass -- ~60 ms of block reads per chunk, the
+    // "populate drain" hitch of every new End chunk -- is skipped. Its random
+    // draws only moved where the world RNG stood (vanilla's End decoration
+    // draws from the shared world RNG, so the spike positions were never
+    // reproducible anyway).
     generateOres();
+#endif
 
     if (randomGenerator->nextInt(5) == 0)
     {

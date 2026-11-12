@@ -488,6 +488,11 @@ private:
 	// same, no chunk was loaded or unloaded, so the check's nine lookups give
 	// the same answer and dsiBuildRendererStep() skips them.
 	std::uint32_t dsiSetupTopology = 0;
+	// Topology version at which the last step found a source chunk missing
+	// and asked for it: until a chunk is loaded or unloaded the answer cannot
+	// change, so the step returns at once instead of re-checking (a waiting
+	// section was re-polled every frame by the scheduler, uncharged).
+	std::uint32_t dsiWaitTopology = 0;
 	// Crops in this section's mesh were built as their far form (two crossed
 	// planes, RenderBlocks::renderBlockCrops()); drawCapturedTerrain() asks
 	// for a rebuild once the viewer comes near.

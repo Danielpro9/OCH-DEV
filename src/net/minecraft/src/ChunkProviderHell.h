@@ -38,6 +38,11 @@ public:
 
 	bool    chunkExists(int_t i, int_t j) override;
 	void    populate(IChunkProvider *ichunkprovider, int_t i, int_t j) override;
+#if PLATFORM_DSI
+	// populate() in steps of a few milliseconds (structures, lava+fire, each
+	// glowstone cluster, mushrooms), like the overworld's sliced decoration.
+	bool    populateStep(IChunkProvider *ichunkprovider, int_t i, int_t j) override;
+#endif
 	bool    saveChunks(bool flag, IProgressUpdate *iprogressupdate) override;
 	bool    unload100OldestChunks() override;
 	bool    canSave() override;
@@ -121,5 +126,18 @@ private:
 	};
 	HellTask task;
 	TerrainNoiseBuffer noiseSlice;
+#endif
+#if PLATFORM_DSI
+	struct HellPopulateTask
+	{
+		bool active = false;
+		int_t x = 0, z = 0;
+		int_t stage = 0;
+		int_t index = 0;
+		int_t count = 0;
+		Random rng;     // hellRNG between steps: the same draws as one populate()
+		HellPopulateTask() : rng(0LL) {}
+	};
+	HellPopulateTask popTask;
 #endif
 };

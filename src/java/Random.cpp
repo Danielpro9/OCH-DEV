@@ -327,6 +327,15 @@ int_t Random::nextInt5()
 	}
 }
 
+void Random::skipInt5()
+{
+	// nextInt5() draws again only when u - u % 5 + 4 overflows, i.e. when the
+	// multiple of 5 at or below u is 2147483645: u >= 2147483645.
+	while (next(31) >= 2147483645)
+	{
+	}
+}
+
 int_t Random::nextIntDifference(int_t bound)
 {
 	const int_t first = nextInt(bound);

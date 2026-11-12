@@ -223,7 +223,8 @@ inline bool dsiNetherBeyondView(World *world, WorldRenderer *renderer, double ey
 }
 
 unsigned g_dsiUndergroundFrame = 0;
-inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ)
+inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ,
+	float eyeY)
 {
 	if (world == nullptr || renderer == nullptr || PLATFORM_VISIBLE_CHUNK_RADIUS < 2 ||
 		world->worldProvider == nullptr || world->worldProvider->hasNoSky)
@@ -232,10 +233,15 @@ inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_
 	const int_t chunkZ = renderer->posZ >> 4;
 	const int_t dx = chunkX - playerChunkX;
 	const int_t dz = chunkZ - playerChunkZ;
-	if (dx >= -1 && dx <= 1 && dz >= -1 && dz <= 1)
-		return false;
+	// The ring around the player too, while the player stands on the surface
+	// (eye 4+ blocks above the covering layer of that section's area): what
+	// lies wholly under it cannot be seen from there. Below that height --
+	// in a cave, down a shaft -- everything near is kept. Refreshed more
+	// often near the player, where a dug hole lowers the surface.
+	const bool nearRing = dx >= -1 && dx <= 1 && dz >= -1 && dz <= 1;
 	const std::uint32_t topology = world->getChunkTopologyVersion();
-	if (renderer->dsiSurfaceTopology != topology || g_dsiUndergroundFrame - renderer->dsiSurfaceFrame > 120u)
+	if (renderer->dsiSurfaceTopology != topology ||
+		g_dsiUndergroundFrame - renderer->dsiSurfaceFrame > (nearRing ? 15u : 120u))
 	{
 		renderer->dsiSurfaceTopology = topology;
 		renderer->dsiSurfaceFrame = g_dsiUndergroundFrame;
@@ -257,7 +263,9 @@ inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_
 	}
 	// The section is covered when its top layer is below the lowest covering
 	// block in every column.
-	return renderer->dsiMinSurfaceY >= 0 && renderer->posY + renderer->sizeHeight < renderer->dsiMinSurfaceY;
+	if (renderer->dsiMinSurfaceY < 0 || renderer->posY + renderer->sizeHeight >= renderer->dsiMinSurfaceY)
+		return false;
+	return !nearRing || eyeY > static_cast<float>(renderer->dsiMinSurfaceY + 4);
 }
 #endif
 }
@@ -883,9 +891,7 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 		}
 
 #if PLATFORM_DSI
-		// Bounded work only: the nearest DSI_MOB_DRAW_HARD_MAX are kept after
-		// the loop (below), not the first ones in list order.
-		if (dsiMobsDrawn >= DSI_MOB_DRAW_HARD_MAX * 3 && entity1->dsiThrottleableMob())
+		if (dsiMobsDrawn >= DSI_MOB_DRAW_HARD_MAX && entity1->dsiThrottleableMob())
 			continue;
 #endif
 		int_t l = MathHelper::floor_double(entity1->posY);
@@ -951,33 +957,6 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 	// Which entities are drawn is decided above in the old order; only the
 	// order they are drawn in changes (insertion sort, stable, a few dozen
 	// at most).
-	//
-	// Over DSI_MOB_DRAW_HARD_MAX living mobs: drop the farthest ones first
-	// (list order used to decide, so a far mob could be drawn and a near one
-	// not). Each mob drawn costs ~0.5 ms on hardware.
-	while (dsiMobsDrawn > DSI_MOB_DRAW_HARD_MAX)
-	{
-		std::size_t farIdx = dsiDrawList.size();
-		double farD = -1.0;
-		for (std::size_t a = 0; a < dsiDrawList.size(); ++a)
-		{
-			Entity *e = dsiDrawList[a];
-			if (!e->dsiThrottleableMob())
-				continue;
-			const double dx = e->posX - mc->renderViewEntity->posX;
-			const double dz = e->posZ - mc->renderViewEntity->posZ;
-			const double d = dx * dx + dz * dz;
-			if (d > farD)
-			{
-				farD = d;
-				farIdx = a;
-			}
-		}
-		if (farIdx >= dsiDrawList.size())
-			break;
-		dsiDrawList.erase(dsiDrawList.begin() + static_cast<std::ptrdiff_t>(farIdx));
-		--dsiMobsDrawn;
-	}
 	g_dsiEntitiesDrawnLastFrame = static_cast<int>(dsiDrawList.size());
 	for (std::size_t a = 1; a < dsiDrawList.size(); ++a)
 	{
@@ -1866,7 +1845,7 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 			continue;
 		if (dsiCullTerrainByFog &&
 			dsiUndergroundBeyondNear(mc->theWorld, sortedRenderer, MathHelper::floor_float(dsiFogEyeX) >> 4,
-				MathHelper::floor_float(dsiFogEyeZ) >> 4))
+				MathHelper::floor_float(dsiFogEyeZ) >> 4, dsiFogEyeY))
 			continue;
 #endif
 
@@ -2873,7 +2852,9 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		// near (it stays queued; see dsiUndergroundBeyondNear()). A build
 		// already under way is let finish.
 		if (!candidate->isTerrainBuildInProgress() && !candidate->urgentRebuild &&
-			(dsiUndergroundBeyondNear(worldObj, candidate, dsiPlayerChunkX, dsiPlayerChunkZ) ||
+			// The ring around the player is still built (only not drawn while
+			// on the surface), so going down into a cave shows it at once.
+			(dsiUndergroundBeyondNear(worldObj, candidate, dsiPlayerChunkX, dsiPlayerChunkZ, -1.0e9f) ||
 			 dsiNetherBeyondView(worldObj, candidate, entityliving->posX, entityliving->posZ)))
 		{
 			++dsiParkedCount;

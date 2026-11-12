@@ -3,6 +3,7 @@
 #include "java/Arithmetic.h"
 
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 #include "World.h"
@@ -57,6 +58,44 @@ void ChunkProviderHell::generateHellTerrain(int_t i, int_t j, byte_t *abyte0)
 	interpolateHellTerrain(abyte0, 0, byte0);
 }
 
+#if PLATFORM_DSI
+// Shared by the Hell and End interpolations: true (and the cell written) when
+// the eight corner densities all lie on one side of zero with a margin of
+// 1/4096 of the largest one.
+static int dsiCornerSign(const terrain_noise_real_t *c)
+{
+	terrain_noise_real_t lo = c[0], hi = c[0], big = c[0] < 0 ? -c[0] : c[0];
+	for (int n = 1; n < 8; ++n)
+	{
+		if (c[n] < lo) lo = c[n];
+		if (c[n] > hi) hi = c[n];
+		const terrain_noise_real_t a = c[n] < 0 ? -c[n] : c[n];
+		if (a > big) big = a;
+	}
+	const terrain_noise_real_t margin = big * static_cast<terrain_noise_real_t>(1.0f / 4096.0f);
+	if (lo > margin)
+		return 1;
+	if (hi < -margin)
+		return -1;
+	return 0;
+}
+
+// Hell cell: 4 x by 4 z by 8 y blocks starting at (i1*4, k1*8, j1*4).
+static bool dsiHellCellUniform(const terrain_noise_real_t *c, byte_t *blocks, int_t i1, int_t j1, int_t k1, int_t lavaTop)
+{
+	const int sign = dsiCornerSign(c);
+	if (sign == 0)
+		return false;
+	// y = k1*8 .. k1*8+7 lies wholly below or above lavaTop (32, a multiple of 8).
+	const byte_t fill = sign > 0 ? (byte_t)Block::netherrack->blockID
+	                             : (k1 * 8 < lavaTop ? (byte_t)Block::lavaStill->blockID : (byte_t)0);
+	for (int_t i2 = 0; i2 < 4; ++i2)
+		for (int_t k2 = 0; k2 < 4; ++k2)
+			std::memset(blocks + ((i2 + i1 * 4) << 11 | (k2 + j1 * 4) << 7 | (k1 * 8)), fill, 8);
+	return true;
+}
+#endif
+
 // The interpolation half of generateHellTerrain(): expands the 5x17x5 noise
 // grid in field_4163_o into blocks, one x slab (4 columns of blocks) at a
 // time. slabBegin..slabEnd are slab indices, 0..4.
@@ -80,6 +119,24 @@ void ChunkProviderHell::interpolateHellTerrain(byte_t *abyte0, int_t slabBegin, 
 				terrain_noise_real_t d2 = field_4163_o[((i1 + 0) * l + (j1 + 1)) * byte2 + (k1 + 0)];
 				terrain_noise_real_t d3 = field_4163_o[((i1 + 1) * l + (j1 + 0)) * byte2 + (k1 + 0)];
 				terrain_noise_real_t d4 = field_4163_o[((i1 + 1) * l + (j1 + 1)) * byte2 + (k1 + 0)];
+#if PLATFORM_DSI
+				// A cell whose eight corners are all clearly above zero is solid
+				// netherrack throughout, all clearly below zero is lava/air by
+				// height: trilinear values never leave [min, max] of the corners,
+				// and the float steps below stray from the exact value by far less
+				// than the 1/4096 of the largest corner kept as margin. Same
+				// blocks, ~70% of the cells, none of the per-block soft-float.
+				{
+					const terrain_noise_real_t c[8] = {
+						d1, d2, d3, d4,
+						field_4163_o[((i1 + 0) * l + (j1 + 0)) * byte2 + (k1 + 1)],
+						field_4163_o[((i1 + 0) * l + (j1 + 1)) * byte2 + (k1 + 1)],
+						field_4163_o[((i1 + 1) * l + (j1 + 0)) * byte2 + (k1 + 1)],
+						field_4163_o[((i1 + 1) * l + (j1 + 1)) * byte2 + (k1 + 1)]};
+					if (dsiHellCellUniform(c, abyte0, i1, j1, k1, byte1))
+						continue;
+				}
+#endif
 				terrain_noise_real_t d5 = (field_4163_o[((i1 + 0) * l + (j1 + 0)) * byte2 + (k1 + 1)] - d1) * d;
 				terrain_noise_real_t d6 = (field_4163_o[((i1 + 0) * l + (j1 + 1)) * byte2 + (k1 + 1)] - d2) * d;
 				terrain_noise_real_t d7 = (field_4163_o[((i1 + 1) * l + (j1 + 0)) * byte2 + (k1 + 1)] - d3) * d;
@@ -207,6 +264,17 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 			for (int_t k1 = 127; k1 >= 0; k1--)
 			{
 				int_t l1 = (l * 16 + k) * 128 + k1;
+#if PLATFORM_DSI && PLATFORM_FLOAT_TERRAIN_NOISE
+				// Between y 5 and 122 neither bedrock test can pass (the draws
+				// are 0..4): advance the RNG the same way, skip the value.
+				if (k1 >= 5 && k1 <= 122)
+				{
+					hellRNG.skipInt5();
+					hellRNG.skipInt5();
+				}
+				else
+				{
+#endif
 #if PLATFORM_FLOAT_TERRAIN_NOISE
 				if (k1 >= 127 - hellRNG.nextInt5())
 #else
@@ -225,6 +293,9 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 					abyte0[l1] = (byte_t)Block::bedrock->blockID;
 					continue;
 				}
+#if PLATFORM_DSI && PLATFORM_FLOAT_TERRAIN_NOISE
+				}
+#endif
 				byte_t byte3 = abyte0[l1];
 				if (byte3 == 0) { j1 = -1; continue; }
 				if (byte3 != (byte_t)Block::netherrack->blockID) continue;
@@ -485,6 +556,109 @@ void ChunkProviderHell::populate(IChunkProvider *ichunkprovider, int_t i, int_t 
 	BlockSand::fallInstantly = false;
 }
 
+#if PLATFORM_DSI
+bool ChunkProviderHell::populateStep(IChunkProvider *ichunkprovider, int_t i, int_t j)
+{
+	// Another chunk asked for while one is part-way: do it whole, keep ours.
+	if (popTask.active && (popTask.x != i || popTask.z != j))
+	{
+		populate(ichunkprovider, i, j);
+		return true;
+	}
+	if (!popTask.active)
+	{
+		popTask.active = true;
+		popTask.x = i;
+		popTask.z = j;
+		popTask.stage = 0;
+		popTask.index = 0;
+		popTask.count = 0;
+		popTask.rng = hellRNG;
+	}
+	// Same calls in the same order as populate(), on the RNG state it would
+	// have had: generation steps in between overwrite hellRNG.
+	hellRNG = popTask.rng;
+	BlockSand::fallInstantly = true;
+	const int_t k = JavaArithmetic::intMul(i, 16);
+	const int_t l = JavaArithmetic::intMul(j, 16);
+	bool done = false;
+	switch (popTask.stage)
+	{
+	case 0:
+		netherBridgeGenerator->generateStructuresInChunk(worldObj, hellRNG, i, j);
+		popTask.stage = 1;
+		break;
+	case 1:
+	{
+		for (int_t i1 = 0; i1 < 8; i1++)
+		{
+			int_t k1 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, hellRNG.nextInt(16)), 8);
+			int_t i3 = hellRNG.nextInt(120) + 4;
+			int_t k4 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(l, hellRNG.nextInt(16)), 8);
+			WorldGenHellLava(Block::lavaMoving->blockID).generate(worldObj, hellRNG, k1, i3, k4);
+		}
+		const int_t fires = hellRNG.nextInt(hellRNG.nextInt(10) + 1) + 1;
+		for (int_t l1 = 0; l1 < fires; l1++)
+		{
+			int_t j3 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, hellRNG.nextInt(16)), 8);
+			int_t l4 = hellRNG.nextInt(120) + 4;
+			int_t i6 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(l, hellRNG.nextInt(16)), 8);
+			WorldGenFire().generate(worldObj, hellRNG, j3, l4, i6);
+		}
+		popTask.count = hellRNG.nextInt(hellRNG.nextInt(10) + 1);
+		popTask.index = 0;
+		popTask.stage = popTask.count > 0 ? 2 : 3;
+		break;
+	}
+	case 2:
+	{
+		int_t k3 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, hellRNG.nextInt(16)), 8);
+		int_t i5 = hellRNG.nextInt(120) + 4;
+		int_t j6 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(l, hellRNG.nextInt(16)), 8);
+		WorldGenGlowStone1().generate(worldObj, hellRNG, k3, i5, j6);
+		if (++popTask.index >= popTask.count)
+		{
+			popTask.stage = 3;
+			popTask.index = 0;
+		}
+		break;
+	}
+	case 3:
+	{
+		int_t l3 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, hellRNG.nextInt(16)), 8);
+		int_t j5 = hellRNG.nextInt(128);
+		int_t k6 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(l, hellRNG.nextInt(16)), 8);
+		WorldGenGlowStone2().generate(worldObj, hellRNG, l3, j5, k6);
+		if (++popTask.index >= 10)
+			popTask.stage = 4;
+		break;
+	}
+	default:
+		if (hellRNG.nextInt(1) == 0)
+		{
+			int_t k2 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, hellRNG.nextInt(16)), 8);
+			int_t i4 = hellRNG.nextInt(128);
+			int_t k5 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(l, hellRNG.nextInt(16)), 8);
+			WorldGenFlowers(Block::mushroomBrown->blockID).generate(worldObj, hellRNG, k2, i4, k5);
+		}
+		if (hellRNG.nextInt(1) == 0)
+		{
+			int_t l2 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, hellRNG.nextInt(16)), 8);
+			int_t j4 = hellRNG.nextInt(128);
+			int_t l5 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(l, hellRNG.nextInt(16)), 8);
+			WorldGenFlowers(Block::mushroomRed->blockID).generate(worldObj, hellRNG, l2, j4, l5);
+		}
+		done = true;
+		break;
+	}
+	BlockSand::fallInstantly = false;
+	popTask.rng = hellRNG;
+	if (done)
+		popTask.active = false;
+	return done;
+}
+#endif
+
 std::vector<SpawnListEntry> *ChunkProviderHell::getPossibleCreatures(const EnumCreatureType &type, int_t x, int_t y, int_t z)
 {
 	if (type.getCreatureTag() == EnumCreatureTypeTag::monster_tag && netherBridgeGenerator != nullptr &&
@@ -673,9 +847,10 @@ bool ChunkProviderHell::advanceGenerationTask()
 		break;
 
 	case StageCaves:
-		// The source sweep a few columns a step, same blocks as the whole
-		// generate() (it was one ~30+ ms step the slack scheduler never ran).
-		if (caveGenerator->generateRange(worldObj, cx, cz, task.blocks.data(), task.cursor, 3))
+		// The source sweep one column a step, same blocks as the whole
+		// generate(): a column with a cave system was 25-58 ms (log 086e9592),
+		// most hold none.
+		if (caveGenerator->generateRange(worldObj, cx, cz, task.blocks.data(), task.cursor, 1))
 		{
 			task.stage = StageBridge;
 			task.cursor = 0;
@@ -683,7 +858,8 @@ bool ChunkProviderHell::advanceGenerationTask()
 		break;
 
 	case StageBridge:
-		if (netherBridgeGenerator->generateRange(worldObj, cx, cz, task.blocks.data(), task.cursor, 4))
+		// 289 source columns of ~20 us (fortress starts only): 32 a step.
+		if (netherBridgeGenerator->generateRange(worldObj, cx, cz, task.blocks.data(), task.cursor, 32))
 		{
 			task.stage = StageFinish;
 			task.cursor = 0;

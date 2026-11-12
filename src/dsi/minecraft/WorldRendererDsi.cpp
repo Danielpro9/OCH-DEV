@@ -465,6 +465,7 @@ void WorldRenderer::dsiResetBuildState()
 	dsiBuildSourceAvailability = 0u;
 	dsiBuildSourceAvailabilityValid = false;
 	dsiSetupTopology = 0;
+	dsiWaitTopology = 0;
 	dsiBuildPass = 0;
 	dsiBuildCursor = 0;
 	dsiBuildGreedyFace = 0;
@@ -554,6 +555,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// unloaded, which bumps the topology version: same version as the last
 	// step that ran the check, same availability.
 	const std::uint32_t dsiTopology = worldObj->getChunkTopologyVersion();
+	if (dsiTopology != 0u && dsiTopology == dsiWaitTopology)
+		return false;
 	if (dsiBuildActive && dsiBuildSourceAvailabilityValid && dsiTopology != 0u && dsiTopology == dsiSetupTopology)
 	{
 		sourceAvailability = dsiBuildSourceAvailability;
@@ -596,11 +599,17 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				worldObj->getChunkFromChunkCoords(ccx, ccz);
 				++requestedDependencies;
 				if (requestedDependencies >= kDsiRendererDependencyRequestsPerStep)
+				{
+					dsiWaitTopology = dsiTopology;
 					return false;
+				}
 			}
 		}
 		if (requestedDependencies > 0)
+		{
+			dsiWaitTopology = dsiTopology;
 			return false;
+		}
 	}
 
 	if (!dsiBuildActive)

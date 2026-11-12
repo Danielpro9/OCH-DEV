@@ -7,7 +7,13 @@
 
 RenderEnderCrystal::RenderEnderCrystal() : crystalModel(new ModelEnderCrystal(0.0f))
 {
+#if defined(DSI_PLATFORM)
+    // No shadow blob under the End crystals (same as dropped items): one more
+    // quad and the ground reads under each of the ten pillars every frame.
+    shadowSize = 0.0f;
+#else
     shadowSize = 0.5f;
+#endif
 }
 
 RenderEnderCrystal::~RenderEnderCrystal()

@@ -181,12 +181,6 @@ void RenderItem::doRenderItem(EntityItem* entityitem, double d, double d1, doubl
     if (entityitem->item->stackSize > 20) {
         byte0 = 4;
     }
-#ifdef DSI_PLATFORM
-    // One copy whatever the stack size: the extra copies only thicken the
-    // pile on screen, and each one is another full draw (a single dropped
-    // block cost ~5 fps in log 4b0f04b0).
-    byte0 = 1;
-#endif
     renderTranslate((float)d, (float)d1 + f2, (float)d2);
     renderEnable(RenderCapability::RescaleNormal);
     if (itemstack->itemID >= 0 && itemstack->itemID < 256 && Block::blocksList[itemstack->itemID] != nullptr && RenderBlocks::renderItemIn3d(Block::blocksList[itemstack->itemID]->getRenderType())) {
