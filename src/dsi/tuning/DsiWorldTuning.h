@@ -1697,9 +1697,9 @@ int dsiViewRadius(void);
 // mobs at ~0.83 ms each, 15 ms of the frame.
 #define DSI_MOB_DRAW_HARD_MAX                     12
 #define DSI_ENTITY_RENDER_RADIUS_MIN              7.0f
-// Chests, signs and other tile entities: drawn out to vanilla's 64 blocks, but
-// not when they are behind the camera (never on screen there).
-#define DSI_TILE_ENTITY_RANGE_BLOCKS              64.0f
+// Chests, signs and other tile entities are drawn out to this many blocks, and
+// only in front of the camera (they were drawn to 64 blocks, all around).
+#define DSI_TILE_ENTITY_RANGE_BLOCKS              30.0f
 #define DSI_MOB_FAR_TICK_DIVISOR                  4
 
 // Entity brightness for rendering is reused for this many ticks per entity
@@ -1898,6 +1898,8 @@ int dsiViewRadius(void);
 #define DSI_MOB_DRAWN_MAX                         3
 #undef  DSI_MOB_DRAW_HARD_MAX
 #define DSI_MOB_DRAW_HARD_MAX                     4
+#undef  DSI_TILE_ENTITY_RANGE_BLOCKS
+#define DSI_TILE_ENTITY_RANGE_BLOCKS              20.0f
 #undef  DSI_MOB_NEAR_UPDATES_PER_TICK
 #define DSI_MOB_NEAR_UPDATES_PER_TICK             2
 #undef  DSI_NIGHT_CAP_MONSTER
