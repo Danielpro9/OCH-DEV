@@ -104,6 +104,38 @@ inline std::int32_t gradQ16(int_t hash, std::int32_t x, std::int32_t y, std::int
     return ((j & 1) != 0 ? -u : u) + ((j & 2) != 0 ? -v : v);
 }
 
+// gradQ16() split for dsiAddDensityOctave(): the y coefficient of each of the
+// 16 gradients (-1, 0 or 1); the x and z part is tabulated per lattice column
+// there.
+alignas(4) const std::int8_t kGradYQ16[16] = {1, 1, -1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1};
+
+// lerpQ16() for dsiAddDensityOctave(). Written as lerpQ16() the compiler keeps
+// a loop-invariant t sign-extended in two registers and multiplies 64 x 32
+// (mul, mla, umull and the fix-ups, 8 instructions); this is the one smull.
+#if defined(__arm__)
+__attribute__((target("arm"), always_inline))
+#endif
+inline std::int32_t lerpSmullQ16(std::int32_t t, std::int32_t a, std::int32_t b)
+{
+#if defined(__arm__)
+    std::int32_t lo, hi;
+    const std::int32_t d = b - a;
+    __asm__("smull %0, %1, %2, %3" : "=&r"(lo), "=&r"(hi) : "r"(t), "r"(d));
+    return a + static_cast<std::int32_t>((static_cast<std::uint32_t>(lo) >> 16) | (static_cast<std::uint32_t>(hi) << 16));
+#else
+    return lerpQ16(t, a, b);
+#endif
+}
+
+// table[h] = gx(h) * x + gz(h) * z for the 16 gradients.
+inline void fillGradXZ(std::int32_t *t, std::int32_t x, std::int32_t z)
+{
+    t[0] = x;      t[1] = -x;     t[2] = x;      t[3] = -x;
+    t[4] = x + z;  t[5] = z - x;  t[6] = x - z;  t[7] = -x - z;
+    t[8] = z;      t[9] = z;      t[10] = -z;    t[11] = -z;
+    t[12] = x;     t[13] = z;     t[14] = -x;    t[15] = -z;
+}
+
 // The 2D variant (getBlockMetadata()): x, z.
 inline std::int32_t grad2Q16(int_t hash, std::int32_t x, std::int32_t z)
 {
@@ -134,7 +166,7 @@ NoiseGeneratorPerlin::NoiseGeneratorPerlin(Random &random)
 #endif
     permutations.fill(0);
     for (int_t i = 0; i < 256; i++)
-        permutations[i] = i;
+        permutations[i] = static_cast<perm_t>(i);
     for (int_t j = 0; j < 256; j++)
     {
         int_t k = random.nextInt(256 - j) + j;
@@ -254,7 +286,7 @@ void NoiseGeneratorPerlin::getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_r
         const std::int64_t sy = floatToQ16Floor((float)d4);
         const std::int64_t sz = floatToQ16Floor((float)d5);
         const float ampQ = ((float)1.0f / (float)d6) * (1.0f / 65536.0f);
-        const int_t *perm = permutations.data();
+        const perm_t *perm = permutations.data();
         terrain_noise_real_t *out = ad.data();
         if (j == 1)
         {
@@ -328,6 +360,155 @@ void NoiseGeneratorPerlin::getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_r
             }
         }
         return;
+    }
+}
+#endif
+
+#if defined(DSI_PLATFORM) && PLATFORM_FLOAT_TERRAIN_NOISE && !defined(DSI_FLOAT_PERLIN)
+// The Nether/End density octave. Against getCanSpawnHereFixed() above, which
+// it replaces for those two generators:
+//  - the sum over the octaves is kept in integers (the float path converted,
+//    scaled and added every sample of every octave in soft-float: half of the
+//    instructions of a Nether chunk's noise);
+//  - everything that depends on y alone -- the cell, the fraction, its fade
+//    curve, where a run of samples in one cell starts -- is worked out once an
+//    octave instead of once a sample (17 or 33 of them, not 425 or 297);
+//  - it is called octave by octave over the whole field, so one 512-byte
+//    permutation table stays in the data cache for all the columns;
+//  - samples the caller will not read are skipped (mask).
+// The lattice points, the gradients and the "corner gradients taken with the
+// first sample of a y cell" quirk are those of the loop above.
+__attribute__((target("arm")))
+void NoiseGeneratorPerlin::dsiAddDensityOctave(std::int32_t *acc, int_t x0, int_t z0, int_t sizeX, int_t sizeY,
+                                               int_t sizeZ, std::uint32_t scaleXQ16, std::uint32_t scaleYQ16,
+                                               std::uint32_t scaleZQ16, int_t octave,
+                                               const std::uint64_t *mask) const
+{
+    enum { kMaxY = 40 };
+    if (sizeY > kMaxY)
+        sizeY = kMaxY;
+    const perm_t *p = permutations.data();
+    const std::int64_t offX = floatToQ16Floor(static_cast<float>(xCoord));
+    const std::int64_t offY = floatToQ16Floor(static_cast<float>(yCoord));
+    const std::int64_t offZ = floatToQ16Floor(static_cast<float>(zCoord));
+
+    // Per y: lattice cell, fade of the fraction, and the fraction of the first
+    // sample of the run of equal cells it belongs to.
+    std::uint8_t cellY[kMaxY];
+    std::uint8_t runOf[kMaxY];
+    std::int32_t fadeY[kMaxY];
+    std::int32_t runFy[kMaxY];
+    {
+        int_t last = -1;
+        int_t run = 0;
+        std::int32_t first = 0;
+        for (int_t y = 0; y < sizeY; ++y)
+        {
+            const std::int64_t qy = ((static_cast<std::int64_t>(y) * scaleYQ16) >> octave) + offY;
+            const int_t cell = static_cast<int_t>(qy >> 16) & 0xff;
+            const std::int32_t fy = static_cast<std::int32_t>(qy & 0xFFFF);
+            if (y == 0 || cell != last)
+            {
+                last = cell;
+                first = fy;
+                ++run;
+            }
+            cellY[y] = static_cast<std::uint8_t>(cell);
+            runOf[y] = static_cast<std::uint8_t>(run);
+            fadeY[y] = fadeQ16(fy);
+            runFy[y] = first;
+        }
+    }
+    // n is Q16 and weighs 2^octave; acc is in 1/256.
+    const int up = octave > 8 ? octave - 8 : 0;
+    const int down = octave < 8 ? 8 - octave : 0;
+
+    // A lattice cell has eight corner gradients, and at most of these octaves
+    // every sample falls in a cell of its own, so the corners are the cost:
+    // the branches of gradQ16() were ~25 instructions each with the spills.
+    // gradQ16(h, x, y, z) is gx(h) x + gy(h) y + gz(h) z with coefficients of
+    // -1, 0 or 1, and x and z are the same down a column: their part is
+    // tabulated once a column for the four (x, z) corner pairs, which leaves a
+    // corner two loads and a multiply-add. Same integers as gradQ16().
+    struct
+    {
+        std::int8_t gy[16];     // kGradYQ16, next to the tables it is read with
+        std::int32_t xz[4][16]; // [x corner * 2 + z corner]
+    } gradStorage;
+    std::memcpy(gradStorage.gy, kGradYQ16, sizeof(gradStorage.gy));
+    // Through a register the compiler cannot see through: addressed from sp,
+    // each table read was rebuilt from sp and a constant (four instructions
+    // for the one byte of gy).
+    auto *gradPtr = &gradStorage;
+#if defined(__arm__)
+    __asm__("" : "+r"(gradPtr));
+#endif
+    auto &grad = *gradPtr;
+    for (int_t ix = 0; ix < sizeX; ++ix)
+    {
+        const std::int64_t qx = ((static_cast<std::int64_t>(x0 + ix) * scaleXQ16) >> octave) + offX;
+        const int_t cx = static_cast<int_t>(qx >> 16) & 0xff;
+        const std::int32_t fx = static_cast<std::int32_t>(qx & 0xFFFF);
+        const std::int32_t ux = fadeQ16(fx);
+        const int_t pa = p[cx];
+        const int_t pb = p[cx + 1];
+        for (int_t iz = 0; iz < sizeZ; ++iz)
+        {
+            const int_t column = ix * sizeZ + iz;
+            std::uint64_t wanted = mask != nullptr ? mask[column] : ~static_cast<std::uint64_t>(0);
+            if (sizeY < 64)
+                wanted &= (static_cast<std::uint64_t>(1) << sizeY) - 1u;
+            if (wanted == 0u)
+                continue;
+            std::int32_t *out = acc + column * sizeY;
+            const std::int64_t qz = ((static_cast<std::int64_t>(z0 + iz) * scaleZQ16) >> octave) + offZ;
+            const int_t cz = static_cast<int_t>(qz >> 16) & 0xff;
+            const std::int32_t fz = static_cast<std::int32_t>(qz & 0xFFFF);
+            const std::int32_t uz = fadeQ16(fz);
+            fillGradXZ(grad.xz[0], fx, fz);
+            fillGradXZ(grad.xz[1], fx, fz - 65536);
+            fillGradXZ(grad.xz[2], fx - 65536, fz);
+            fillGradXZ(grad.xz[3], fx - 65536, fz - 65536);
+            int_t cachedRun = 0;
+            std::int32_t c13 = 0, c15 = 0, c16 = 0, c18 = 0;
+            std::uint32_t bits = static_cast<std::uint32_t>(wanted);
+            const std::uint32_t bitsHigh = static_cast<std::uint32_t>(wanted >> 32);
+            for (int_t y = 0; y < sizeY; ++y, bits >>= 1)
+            {
+                if (y == 32)
+                    bits = bitsHigh;
+                if ((bits & 1u) == 0u)
+                    continue;
+                if (runOf[y] != cachedRun)
+                {
+                    cachedRun = runOf[y];
+                    const int_t cy = cellY[y];
+                    const perm_t *pj = p + pa + cy;
+                    const perm_t *pi = p + pb + cy;
+                    std::int32_t fy = runFy[y];
+                    const perm_t *ka = p + pj[0] + cz;
+                    const perm_t *kb = p + pi[0] + cz;
+                    int_t h0 = ka[0] & 0xf, h1 = kb[0] & 0xf;
+                    c13 = lerpSmullQ16(ux, grad.xz[0][h0] + grad.gy[h0] * fy, grad.xz[2][h1] + grad.gy[h1] * fy);
+                    h0 = ka[1] & 0xf;
+                    h1 = kb[1] & 0xf;
+                    c16 = lerpSmullQ16(ux, grad.xz[1][h0] + grad.gy[h0] * fy, grad.xz[3][h1] + grad.gy[h1] * fy);
+                    fy -= 65536;
+                    ka = p + pj[1] + cz;
+                    kb = p + pi[1] + cz;
+                    h0 = ka[0] & 0xf;
+                    h1 = kb[0] & 0xf;
+                    c15 = lerpSmullQ16(ux, grad.xz[0][h0] + grad.gy[h0] * fy, grad.xz[2][h1] + grad.gy[h1] * fy);
+                    h0 = ka[1] & 0xf;
+                    h1 = kb[1] & 0xf;
+                    c18 = lerpSmullQ16(ux, grad.xz[1][h0] + grad.gy[h0] * fy, grad.xz[3][h1] + grad.gy[h1] * fy);
+                }
+                const std::int32_t uy = fadeY[y];
+                const std::int32_t n =
+                    lerpSmullQ16(uz, lerpSmullQ16(uy, c13, c15), lerpSmullQ16(uy, c16, c18));
+                out[y] += (n * (1 << up)) >> down;
+            }
+        }
     }
 }
 #endif

@@ -8,6 +8,9 @@
 #include "NoiseBuffer.h"
 #include "NoiseGeneratorOctaves.h"
 #include "java/Random.h"
+#if PLATFORM_DSI
+#include "dsi/world/DsiDensityField.h"
+#endif
 
 class BiomeGenBase;
 class World;
@@ -93,5 +96,12 @@ private:
 	};
 	EndTask task;
 	TerrainNoiseBuffer noiseSlice;
+#if PLATFORM_DSI
+	// The three density noises in integers (dsi/world/DsiDensityField.h).
+	DsiDensityField dsiDensity;
+	// The shaped 3x33x3 density lattice in 1/256 (interpolateCell()).
+	std::vector<std::int32_t> dsiDensityQ;
+	bool dsiDensityStep(DsiDensityField &field, int_t noiseX, int_t noiseZ, int_t &cursor);
+#endif
 #endif
 };

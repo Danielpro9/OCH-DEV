@@ -83,6 +83,22 @@ TerrainNoiseBuffer &NoiseGeneratorOctaves::generateNoiseOctaves(
 }
 
 
+#if defined(DSI_PLATFORM)
+void NoiseGeneratorOctaves::dsiAddDensityOctaves(std::int32_t *acc, int_t x0, int_t z0, int_t sizeX, int_t sizeY,
+                                                 int_t sizeZ, std::uint32_t scaleXQ16, std::uint32_t scaleYQ16,
+                                                 std::uint32_t scaleZQ16, int_t octaveBegin, int_t octaveEnd,
+                                                 const std::uint64_t *mask) const
+{
+    if (octaveBegin < firstOctave)
+        octaveBegin = firstOctave;
+    if (octaveEnd > octaves)
+        octaveEnd = octaves;
+    for (int_t i = octaveBegin; i < octaveEnd; ++i)
+        generatorCollection[i]->dsiAddDensityOctave(acc, x0, z0, sizeX, sizeY, sizeZ, scaleXQ16, scaleYQ16,
+                                                    scaleZQ16, i, mask);
+}
+#endif
+
 #if PLATFORM_FLOAT_TERRAIN_NOISE
 TerrainNoiseBuffer &NoiseGeneratorOctaves::generateNoiseOctavesFloat(
     TerrainNoiseBuffer &noise, terrain_coord_real_t x, terrain_coord_real_t y, terrain_coord_real_t z,

@@ -2,6 +2,7 @@
 #include "NoiseBuffer.h"
 
 #include <vector>
+#include <cstdint>
 
 #include <array>
 #include "NoiseGenerator.h"
@@ -30,6 +31,15 @@ public:
 	perlin_real_t grad(int_t i, perlin_real_t d, perlin_real_t d1, perlin_real_t d2);
 	perlin_real_t getDropItemId(perlin_real_t d, perlin_real_t d1);
 #if defined(DSI_PLATFORM)
+	// One octave of a Nether/End density field, in integers: adds this
+	// generator's noise at the lattice points (x0 + ix, y, z0 + iz) -- scaled
+	// by scale*Q16 / 2^octave like NoiseGeneratorOctaves does -- times 2^octave
+	// into acc[(ix * sizeZ + iz) * sizeY + y], in units of 1/256. mask (one
+	// word a column, bit y) leaves out the samples nobody will read; nullptr
+	// takes them all. See NoiseGeneratorOctaves::dsiAddDensityOctaves().
+	void dsiAddDensityOctave(std::int32_t *acc, int_t x0, int_t z0, int_t sizeX, int_t sizeY, int_t sizeZ,
+	                         std::uint32_t scaleXQ16, std::uint32_t scaleYQ16, std::uint32_t scaleZQ16,
+	                         int_t octave, const std::uint64_t *mask) const;
 	void getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
 	                int_t i, int_t j, int_t k,
 	                perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, perlin_real_t d6);
@@ -43,5 +53,13 @@ public:
 	perlin_real_t zCoord;
 
 private:
-	std::array<int_t, 512> permutations;
+#if defined(DSI_PLATFORM)
+	// Bytes: the values are 0..255, and a 2 KB table of ints is half of the
+	// ARM9's 4 KB data cache -- every octave of every column walked a
+	// different one.
+	using perm_t = std::uint8_t;
+#else
+	using perm_t = int_t;
+#endif
+	std::array<perm_t, 512> permutations;
 };

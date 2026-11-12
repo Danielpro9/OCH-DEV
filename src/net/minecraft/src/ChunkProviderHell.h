@@ -1,4 +1,8 @@
 #pragma once
+#include "platform/PlatformTuning.h"
+#if PLATFORM_DSI
+#include "dsi/world/DsiDensityField.h"
+#endif
 #include "NoiseBuffer.h"
 
 #include <vector>
@@ -128,6 +132,11 @@ private:
 	TerrainNoiseBuffer noiseSlice;
 #endif
 #if PLATFORM_DSI
+	// The three density noises in integers (dsi/world/DsiDensityField.h).
+	DsiDensityField dsiDensity;
+	// The shaped 5x17x5 density lattice in 1/256 (interpolateHellTerrain()).
+	std::vector<std::int32_t> dsiDensityQ;
+	bool dsiDensityStep(DsiDensityField &field, int_t noiseX, int_t noiseZ, int_t &cursor);
 	struct HellPopulateTask
 	{
 		bool active = false;

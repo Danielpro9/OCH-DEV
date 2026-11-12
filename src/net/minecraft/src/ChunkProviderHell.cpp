@@ -2,6 +2,7 @@
 #include "ChunkProviderHell.h"
 #include "java/Arithmetic.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -58,49 +59,80 @@ void ChunkProviderHell::generateHellTerrain(int_t i, int_t j, byte_t *abyte0)
 	interpolateHellTerrain(abyte0, 0, byte0);
 }
 
-#if PLATFORM_DSI
-// Shared by the Hell and End interpolations: true (and the cell written) when
-// the eight corner densities all lie on one side of zero with a margin of
-// 1/4096 of the largest one.
-static int dsiCornerSign(const terrain_noise_real_t *c)
-{
-	terrain_noise_real_t lo = c[0], hi = c[0], big = c[0] < 0 ? -c[0] : c[0];
-	for (int n = 1; n < 8; ++n)
-	{
-		if (c[n] < lo) lo = c[n];
-		if (c[n] > hi) hi = c[n];
-		const terrain_noise_real_t a = c[n] < 0 ? -c[n] : c[n];
-		if (a > big) big = a;
-	}
-	const terrain_noise_real_t margin = big * static_cast<terrain_noise_real_t>(1.0f / 4096.0f);
-	if (lo > margin)
-		return 1;
-	if (hi < -margin)
-		return -1;
-	return 0;
-}
-
-// Hell cell: 4 x by 4 z by 8 y blocks starting at (i1*4, k1*8, j1*4).
-static bool dsiHellCellUniform(const terrain_noise_real_t *c, byte_t *blocks, int_t i1, int_t j1, int_t k1, int_t lavaTop)
-{
-	const int sign = dsiCornerSign(c);
-	if (sign == 0)
-		return false;
-	// y = k1*8 .. k1*8+7 lies wholly below or above lavaTop (32, a multiple of 8).
-	const byte_t fill = sign > 0 ? (byte_t)Block::netherrack->blockID
-	                             : (k1 * 8 < lavaTop ? (byte_t)Block::lavaStill->blockID : (byte_t)0);
-	for (int_t i2 = 0; i2 < 4; ++i2)
-		for (int_t k2 = 0; k2 < 4; ++k2)
-			std::memset(blocks + ((i2 + i1 * 4) << 11 | (k2 + j1 * 4) << 7 | (k1 * 8)), fill, 8);
-	return true;
-}
-#endif
-
 // The interpolation half of generateHellTerrain(): expands the 5x17x5 noise
 // grid in field_4163_o into blocks, one x slab (4 columns of blocks) at a
 // time. slabBegin..slabEnd are slab indices, 0..4.
 void ChunkProviderHell::interpolateHellTerrain(byte_t *abyte0, int_t slabBegin, int_t slabEnd, int_t layerBegin, int_t layerEnd)
 {
+#if PLATFORM_DSI
+	// Integer form on the density lattice in 1/256 (dsiDensityQ, filled by
+	// shapeNoiseField()). The trilinear steps divide by 8 (y), 4 (x) and 4
+	// (z): with the corners scaled by 128 every step is an exact integer, so
+	// a block is solid exactly where the interpolated density is above zero
+	// -- the float loop below paid ~5 soft-float operations a block (58 ms of
+	// a Nether chunk in log 086e9592). A cell whose eight corners share a
+	// sign is filled outright.
+	if (dsiDensityQ.size() == 5u * 17u * 5u)
+	{
+		const std::int32_t *q = dsiDensityQ.data();
+		const byte_t rock = static_cast<byte_t>(Block::netherrack->blockID);
+		const byte_t lava = static_cast<byte_t>(Block::lavaStill->blockID);
+		for (int_t i1 = slabBegin; i1 < slabEnd; i1++)
+		{
+			for (int_t j1 = 0; j1 < 4; j1++)
+			{
+				const std::int32_t *c00 = q + ((i1 + 0) * 5 + (j1 + 0)) * 17;
+				const std::int32_t *c01 = q + ((i1 + 0) * 5 + (j1 + 1)) * 17;
+				const std::int32_t *c10 = q + ((i1 + 1) * 5 + (j1 + 0)) * 17;
+				const std::int32_t *c11 = q + ((i1 + 1) * 5 + (j1 + 1)) * 17;
+				for (int_t k1 = layerBegin; k1 < layerEnd; k1++)
+				{
+					// y = k1*8 .. k1*8+7 is wholly below or above the lava level (32).
+					const byte_t open = k1 * 8 < 32 ? lava : static_cast<byte_t>(0);
+					const std::int32_t lo = std::min(std::min(std::min(c00[k1], c01[k1]), std::min(c10[k1], c11[k1])),
+						std::min(std::min(c00[k1 + 1], c01[k1 + 1]), std::min(c10[k1 + 1], c11[k1 + 1])));
+					const std::int32_t hi = std::max(std::max(std::max(c00[k1], c01[k1]), std::max(c10[k1], c11[k1])),
+						std::max(std::max(c00[k1 + 1], c01[k1 + 1]), std::max(c10[k1 + 1], c11[k1 + 1])));
+					if (lo > 0 || hi <= 0)
+					{
+						const byte_t fill = lo > 0 ? rock : open;
+						for (int_t i2 = 0; i2 < 4; ++i2)
+							for (int_t k2 = 0; k2 < 4; ++k2)
+								std::memset(abyte0 + ((i2 + i1 * 4) << 11 | (k2 + j1 * 4) << 7 | (k1 * 8)), fill, 8);
+						continue;
+					}
+					std::int32_t v1 = c00[k1] * 128, v2 = c01[k1] * 128, v3 = c10[k1] * 128, v4 = c11[k1] * 128;
+					const std::int32_t s1 = (c00[k1 + 1] - c00[k1]) * 16, s2 = (c01[k1 + 1] - c01[k1]) * 16;
+					const std::int32_t s3 = (c10[k1 + 1] - c10[k1]) * 16, s4 = (c11[k1 + 1] - c11[k1]) * 16;
+					for (int_t l1 = 0; l1 < 8; l1++)
+					{
+						std::int32_t a = v1, b = v2;
+						const std::int32_t da = (v3 - v1) >> 2, db = (v4 - v2) >> 2;
+						for (int_t i2 = 0; i2 < 4; i2++)
+						{
+							byte_t *dst = abyte0 + ((i2 + i1 * 4) << 11 | (j1 * 4) << 7 | (k1 * 8 + l1));
+							std::int32_t value = a;
+							const std::int32_t dz = (b - a) >> 2;
+							for (int_t k2 = 0; k2 < 4; k2++)
+							{
+								*dst = value > 0 ? rock : open;
+								dst += 128;
+								value += dz;
+							}
+							a += da;
+							b += db;
+						}
+						v1 += s1;
+						v2 += s2;
+						v3 += s3;
+						v4 += s4;
+					}
+				}
+			}
+		}
+		return;
+	}
+#endif
 	const int_t byte0 = 4;
 	const int_t byte1 = 32;
 	int_t k = byte0 + 1;
@@ -119,24 +151,6 @@ void ChunkProviderHell::interpolateHellTerrain(byte_t *abyte0, int_t slabBegin, 
 				terrain_noise_real_t d2 = field_4163_o[((i1 + 0) * l + (j1 + 1)) * byte2 + (k1 + 0)];
 				terrain_noise_real_t d3 = field_4163_o[((i1 + 1) * l + (j1 + 0)) * byte2 + (k1 + 0)];
 				terrain_noise_real_t d4 = field_4163_o[((i1 + 1) * l + (j1 + 1)) * byte2 + (k1 + 0)];
-#if PLATFORM_DSI
-				// A cell whose eight corners are all clearly above zero is solid
-				// netherrack throughout, all clearly below zero is lava/air by
-				// height: trilinear values never leave [min, max] of the corners,
-				// and the float steps below stray from the exact value by far less
-				// than the 1/4096 of the largest corner kept as margin. Same
-				// blocks, ~70% of the cells, none of the per-block soft-float.
-				{
-					const terrain_noise_real_t c[8] = {
-						d1, d2, d3, d4,
-						field_4163_o[((i1 + 0) * l + (j1 + 0)) * byte2 + (k1 + 1)],
-						field_4163_o[((i1 + 0) * l + (j1 + 1)) * byte2 + (k1 + 1)],
-						field_4163_o[((i1 + 1) * l + (j1 + 0)) * byte2 + (k1 + 1)],
-						field_4163_o[((i1 + 1) * l + (j1 + 1)) * byte2 + (k1 + 1)]};
-					if (dsiHellCellUniform(c, abyte0, i1, j1, k1, byte1))
-						continue;
-				}
-#endif
 				terrain_noise_real_t d5 = (field_4163_o[((i1 + 0) * l + (j1 + 0)) * byte2 + (k1 + 1)] - d1) * d;
 				terrain_noise_real_t d6 = (field_4163_o[((i1 + 0) * l + (j1 + 1)) * byte2 + (k1 + 1)] - d2) * d;
 				terrain_noise_real_t d7 = (field_4163_o[((i1 + 1) * l + (j1 + 0)) * byte2 + (k1 + 1)] - d3) * d;
@@ -234,6 +248,110 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 {
 	(void)i; (void)j;
 	const int_t byte0 = 64;
+#if PLATFORM_DSI && PLATFORM_FLOAT_TERRAIN_NOISE
+	// The loop below, a column at a time, with the 118 layers that cannot be
+	// bedrock (the two draws are 0..4, so only y 123..127 and 0..4 can) walked
+	// as runs: air, the surface block and the few under it, then plain rock
+	// down to the next opening. The per-block form tested both bedrock bounds
+	// and every state on each of the 32768 blocks (~25 instructions each, 0.8M
+	// a chunk in the emulator) to change a few hundred of them. Same blocks,
+	// except that the two bedrock draws are only made where one can pass: 236
+	// draws a column only moved the sequence along, so the ragged bedrock and
+	// the soul sand / gravel edges come from other numbers than before.
+	const byte_t rock = static_cast<byte_t>(Block::netherrack->blockID);
+	const byte_t bedrock = static_cast<byte_t>(Block::bedrock->blockID);
+	const byte_t gravel = static_cast<byte_t>(Block::gravel->blockID);
+	const byte_t soulSand = static_cast<byte_t>(Block::slowSand->blockID);
+	const byte_t lava = static_cast<byte_t>(Block::lavaStill->blockID);
+	for (int_t k = rowBegin; k < rowEnd; k++)
+	{
+		for (int_t l = 0; l < 16; l++)
+		{
+			const std::size_t surfaceIndex = static_cast<std::size_t>(k + l * 16);
+			const terrain_noise_real_t soulSandRandom = static_cast<terrain_noise_real_t>(hellRNG.nextDoubleFloat());
+			const terrain_noise_real_t gravelRandom = static_cast<terrain_noise_real_t>(hellRNG.nextDoubleFloat());
+			const terrain_noise_real_t depthRandom = static_cast<terrain_noise_real_t>(hellRNG.nextDoubleFloat());
+			const bool flag = field_4162_p[surfaceIndex]
+				+ soulSandRandom * static_cast<terrain_noise_real_t>(0.2f) > static_cast<terrain_noise_real_t>(0.0f);
+			const bool flag1 = field_4161_q[surfaceIndex]
+				+ gravelRandom * static_cast<terrain_noise_real_t>(0.2f) > static_cast<terrain_noise_real_t>(0.0f);
+			const int_t i1 = JavaArithmetic::floatToInt(
+				field_4160_r[surfaceIndex] / static_cast<terrain_noise_real_t>(3.0f)
+				+ static_cast<terrain_noise_real_t>(3.0f)
+				+ depthRandom * static_cast<terrain_noise_real_t>(0.25f));
+			int_t j1 = -1;
+			byte_t byte1 = rock;
+			byte_t byte2 = rock;
+			byte_t *column = abyte0 + (l * 16 + k) * 128;
+
+			// A rock block that is the first under an opening (j1 == -1) or
+			// one of the j1 under it.
+			const auto surface = [&](int_t k1) {
+				if (j1 == -1)
+				{
+					if (i1 <= 0)
+					{
+						byte1 = 0;
+						byte2 = rock;
+					}
+					else if (k1 >= byte0 - 4 && k1 <= byte0 + 1)
+					{
+						byte1 = rock;
+						byte2 = rock;
+						if (flag1) byte1 = gravel;
+						if (flag) { byte1 = soulSand; byte2 = soulSand; }
+					}
+					if (k1 < byte0 && byte1 == 0)
+						byte1 = lava;
+					j1 = i1;
+					column[k1] = k1 >= byte0 - 1 ? byte1 : byte2;
+				}
+				else if (j1 > 0)
+				{
+					j1--;
+					column[k1] = byte2;
+				}
+			};
+			// The layers a bedrock draw can reach, as the per-block loop.
+			const auto edge = [&](int_t k1) {
+				if (k1 >= 127 - hellRNG.nextInt5() || k1 <= hellRNG.nextInt5())
+				{
+					column[k1] = bedrock;
+					return;
+				}
+				const byte_t id = column[k1];
+				if (id == 0)
+					j1 = -1;
+				else if (id == rock)
+					surface(k1);
+			};
+
+			for (int_t k1 = 127; k1 >= 123; k1--)
+				edge(k1);
+			int_t k1 = 122;
+			while (k1 >= 5)
+			{
+				const byte_t id = column[k1];
+				if (id == 0)
+				{
+					j1 = -1;
+					do { --k1; } while (k1 >= 5 && column[k1] == 0);
+				}
+				else if (id != rock)
+					--k1;
+				else if (j1 == -1 || j1 > 0)
+					surface(k1--);
+				else
+				{
+					// Nothing under the surface layers changes before the next opening.
+					do { --k1; } while (k1 >= 5 && column[k1] != 0);
+				}
+			}
+			for (k1 = 4; k1 >= 0; k1--)
+				edge(k1);
+		}
+	}
+#else
 	for (int_t k = rowBegin; k < rowEnd; k++)
 	{
 		for (int_t l = 0; l < 16; l++)
@@ -264,17 +382,6 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 			for (int_t k1 = 127; k1 >= 0; k1--)
 			{
 				int_t l1 = (l * 16 + k) * 128 + k1;
-#if PLATFORM_DSI && PLATFORM_FLOAT_TERRAIN_NOISE
-				// Between y 5 and 122 neither bedrock test can pass (the draws
-				// are 0..4): advance the RNG the same way, skip the value.
-				if (k1 >= 5 && k1 <= 122)
-				{
-					hellRNG.skipInt5();
-					hellRNG.skipInt5();
-				}
-				else
-				{
-#endif
 #if PLATFORM_FLOAT_TERRAIN_NOISE
 				if (k1 >= 127 - hellRNG.nextInt5())
 #else
@@ -293,9 +400,6 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 					abyte0[l1] = (byte_t)Block::bedrock->blockID;
 					continue;
 				}
-#if PLATFORM_DSI && PLATFORM_FLOAT_TERRAIN_NOISE
-				}
-#endif
 				byte_t byte3 = abyte0[l1];
 				if (byte3 == 0) { j1 = -1; continue; }
 				if (byte3 != (byte_t)Block::netherrack->blockID) continue;
@@ -333,6 +437,7 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 			}
 		}
 	}
+#endif
 }
 
 Chunk *ChunkProviderHell::prepareChunk(int_t i, int_t j)
@@ -348,12 +453,42 @@ ulong_t ChunkProviderHell::chunkSeedBits(int_t i, int_t j) const
 
 Chunk *ChunkProviderHell::provideChunk(int_t i, int_t j)
 {
+#if PLATFORM_DSI && PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	// A whole chunk asked for while a stepped one is part-way (a block read
+	// into a chunk not generated yet): this call fills the same noise and
+	// density buffers the stepped chunk's remaining steps read. They are put
+	// back afterwards -- the stepped chunk used to finish on this chunk's
+	// densities (a slab of another chunk's terrain inside it).
+	const bool dsiTaskMidWay = task.active && task.stage != StageDone;
+	TerrainNoiseBuffer savedNoise[9];
+	std::vector<std::int32_t> savedDensityQ;
+	TerrainNoiseBuffer *const sharedNoise[9] = {&field_4163_o, &field_4175_c, &field_4174_d, &field_4173_e,
+		&field_4172_f, &field_4171_g, &field_4162_p, &field_4161_q, &field_4160_r};
+	if (dsiTaskMidWay)
+	{
+		for (int n = 0; n < 9; ++n)
+			savedNoise[n] = *sharedNoise[n];
+		savedDensityQ = dsiDensityQ;
+	}
+	// So is the generator's random sequence: the stepped chunk's remaining
+	// surface rows went on from this chunk's seed.
+	const Random savedRandom = hellRNG;
+#endif
 	hellRNG.setSeed(JavaArithmetic::longFromBits(chunkSeedBits(i, j)));
 	std::vector<byte_t> abyte0(32768, 0);
 	generateHellTerrain(i, j, abyte0.data());
 	replaceHellBlocks(i, j, abyte0.data());
 	caveGenerator->generate(this, worldObj, i, j, abyte0.data());
 	netherBridgeGenerator->generate(this, worldObj, i, j, abyte0.data());
+#if PLATFORM_DSI && PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	if (dsiTaskMidWay)
+	{
+		for (int n = 0; n < 9; ++n)
+			sharedNoise[n]->swap(savedNoise[n]);
+		dsiDensityQ.swap(savedDensityQ);
+		hellRNG = savedRandom;
+	}
+#endif
 	return buildChunkFromBlocks(i, j, abyte0);
 }
 
@@ -392,9 +527,27 @@ TerrainNoiseBuffer &ChunkProviderHell::generateNoiseField(TerrainNoiseBuffer &ad
 	const terrain_coord_real_t noiseZ = static_cast<terrain_coord_real_t>(k);
 	field_4172_f = field_4177_a.generateNoiseOctavesFloat(field_4172_f, noiseX, noiseY, noiseZ, l, 1, j1, 1.0f, 0.0f, 1.0f);
 	field_4171_g = field_4176_b.generateNoiseOctavesFloat(field_4171_g, noiseX, noiseY, noiseZ, l, 1, j1, 100.0f, 0.0f, 100.0f);
+#if PLATFORM_DSI
+	if (l == 5 && i1 == 17 && j1 == 5 && j == 0)
+	{
+		// Same integer fields as the stepped generation, so a chunk comes out
+		// the same whichever way it is generated. Its own accumulator: a
+		// stepped chunk may be part-way through dsiDensity.
+		DsiDensityField whole;
+		whole.begin(5, 17, 5, static_cast<std::uint64_t>(1) << 16);
+		int_t densityCursor = 0;
+		while (!dsiDensityStep(whole, i, k, densityCursor))
+		{
+		}
+		whole.finish(field_4175_c, field_4174_d, field_4173_e);
+	}
+	else
+#endif
+	{
 	field_4175_c = field_4167_k.generateNoiseOctavesFloat(field_4175_c, noiseX, noiseY, noiseZ, l, i1, j1, d / 80.0f, d1 / 60.0f, d / 80.0f);
 	field_4174_d = field_4169_i.generateNoiseOctavesFloat(field_4174_d, noiseX, noiseY, noiseZ, l, i1, j1, d, d1, d);
 	field_4173_e = field_4168_j.generateNoiseOctavesFloat(field_4173_e, noiseX, noiseY, noiseZ, l, i1, j1, d, d1, d);
+	}
 #else
 	const double d  = 684.412;
 	const double d1 = 2053.236;
@@ -408,6 +561,23 @@ TerrainNoiseBuffer &ChunkProviderHell::generateNoiseField(TerrainNoiseBuffer &ad
 	shapeNoiseField(ad, i1, l, j1);
 	return ad;
 }
+
+#if PLATFORM_DSI
+// One step of the integer density noise at lattice origin (noiseX, noiseZ) =
+// (chunkX * 4, chunkZ * 4). Scales: 684.412 (x/z) and 2053.236 (y) for the two
+// fields, /80 and /60 of those for the selector, times 65536. The top lattice
+// layer (y = 16) is not sampled: shapeNoiseField() fades it to -10 with a
+// weight of exactly 1.
+bool ChunkProviderHell::dsiDensityStep(DsiDensityField &field, int_t noiseX, int_t noiseZ, int_t &cursor)
+{
+	static const DsiDensityScales kScales = {
+		static_cast<std::uint32_t>(684.412 / 80.0 * 65536.0 + 0.5),
+		static_cast<std::uint32_t>(2053.236 / 60.0 * 65536.0 + 0.5),
+		static_cast<std::uint32_t>(684.412 * 65536.0 + 0.5),
+		static_cast<std::uint32_t>(2053.236 * 65536.0 + 0.5)};
+	return field.step(field_4167_k, field_4169_i, field_4168_j, noiseX, noiseZ, kScales, cursor);
+}
+#endif
 
 // The second half of generateNoiseField(): turns the five raw noise octave
 // fields into the shaped 5x17x5 density grid in `ad`.
@@ -489,6 +659,22 @@ void ChunkProviderHell::shapeNoiseField(TerrainNoiseBuffer &ad, int_t i1, int_t 
 			}
 		}
 	}
+#if PLATFORM_DSI
+	// The lattice in 1/256 for interpolateHellTerrain()'s integer loop.
+	if (i1 == 17 && l == 5 && j1 == 5)
+	{
+		dsiDensityQ.resize(5u * 17u * 5u);
+		for (std::size_t n = 0; n < dsiDensityQ.size(); ++n)
+		{
+			float v = static_cast<float>(ad[n]) * 256.0f;
+			if (v > 8000000.0f) v = 8000000.0f;
+			if (v < -8000000.0f) v = -8000000.0f;
+			dsiDensityQ[n] = static_cast<std::int32_t>(v);
+		}
+	}
+	else
+		dsiDensityQ.clear();
+#endif
 }
 
 
@@ -763,6 +949,18 @@ bool ChunkProviderHell::advanceGenerationTask()
 
 	case StageNoise3D:
 	{
+#if PLATFORM_DSI
+		// The selector, then the two fields where it reads them, two octaves
+		// over the whole 5x17x5 lattice a step (dsi/world/DsiDensityField.h).
+		if (task.cursor == 0)
+			dsiDensity.begin(5, 17, 5, static_cast<std::uint64_t>(1) << 16);
+		if (dsiDensityStep(dsiDensity, cx * 4, cz * 4, task.cursor))
+		{
+			dsiDensity.finish(field_4175_c, field_4174_d, field_4173_e);
+			task.stage = StageShape;
+		}
+		break;
+#else
 		// 25 (x,z) cells x 3 generators, each a 1x17x1 column of the 5x17x5 grid
 		// (array layout (x*5 + z)*17 + y, as generateNoiseField() writes it).
 		const int_t cell = task.cursor / 3;
@@ -798,6 +996,7 @@ bool ChunkProviderHell::advanceGenerationTask()
 		if (++task.cursor >= 25 * 3)
 			task.stage = StageShape;
 		break;
+#endif
 	}
 
 	case StageShape:
@@ -848,8 +1047,10 @@ bool ChunkProviderHell::advanceGenerationTask()
 
 	case StageCaves:
 		// The source sweep one column a step, same blocks as the whole
-		// generate(): a column with a cave system was 25-58 ms (log 086e9592),
-		// most hold none.
+		// generate(). A column's caves are recorded once and replayed for
+		// each chunk they reach (MapGenCavesHell.h); walked again for every
+		// target, a column with a cave system was a 25-58 ms step (log
+		// 086e9592).
 		if (caveGenerator->generateRange(worldObj, cx, cz, task.blocks.data(), task.cursor, 1))
 		{
 			task.stage = StageBridge;

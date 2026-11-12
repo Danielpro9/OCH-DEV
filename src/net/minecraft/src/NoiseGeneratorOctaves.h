@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -38,6 +39,20 @@ public:
                                                   int_t sizeX, int_t sizeZ,
                                                   terrain_coord_real_t scaleX, terrain_coord_real_t scaleZ,
                                                   terrain_coord_real_t amplitudeScale);
+#endif
+
+#if defined(DSI_PLATFORM)
+    // Integer density noise for the Nether and End terrain: adds octaves
+    // [octaveBegin, octaveEnd) of this generator, each weighted 2^octave, at the
+    // lattice points (x0 + ix, y, z0 + iz) into acc[(ix * sizeZ + iz) * sizeY +
+    // y] in units of 1/256 (the float sum generateNoiseOctavesFloat() returns,
+    // times 256). scale*Q16 are the octave-0 coordinate scales times 65536.
+    // mask: one word a column, bit y set for the samples to compute; nullptr
+    // for all of them. Called a few octaves at a time by the generation steps.
+    void dsiAddDensityOctaves(std::int32_t *acc, int_t x0, int_t z0, int_t sizeX, int_t sizeY, int_t sizeZ,
+                              std::uint32_t scaleXQ16, std::uint32_t scaleYQ16, std::uint32_t scaleZQ16,
+                              int_t octaveBegin, int_t octaveEnd, const std::uint64_t *mask) const;
+    int_t octaveCount() const { return octaves; }
 #endif
 
 private:
