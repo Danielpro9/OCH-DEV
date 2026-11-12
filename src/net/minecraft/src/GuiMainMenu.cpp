@@ -10,6 +10,7 @@
 #include "GuiOptions.h"
 #include "legacy/LegacyHelpOptions.h"
 #include "legacy/LegacyLanguageOptions.h"
+#include "legacy/LegacyTexturePackOptions.h"
 #include "GuiSelectWorld.h"
 #include "GuiMultiplayer.h"
 #include "GuiTexturePacks.h"
@@ -473,7 +474,13 @@ void GuiMainMenu::actionPerformed(GuiButton *button)
 #else
     if (button->id == 2) mc->displayGuiScreen(new GuiMultiplayer(this));
 #endif
-    if (button->id == 3) mc->displayGuiScreen(new GuiTexturePacks(this));
+    if (button->id == 3)
+    {
+        if (mc->gameSettings != nullptr && mc->gameSettings->legacyUI)
+            mc->displayGuiScreen(new LegacyTexturePackOptions(this, mc->gameSettings));
+        else
+            mc->displayGuiScreen(new GuiTexturePacks(this));
+    }
     if (button->id == 4) mc->shutdown();
 }
 

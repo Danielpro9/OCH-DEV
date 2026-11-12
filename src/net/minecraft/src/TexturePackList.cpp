@@ -2,6 +2,7 @@
 #include "TexturePackList.h"
 
 #include <algorithm>
+#include <memory>
 #include <cctype>
 #if !defined(PS2_PLATFORM) && !defined(WII_PLATFORM) && !defined(DSI_PLATFORM)
 #include <filesystem>
@@ -9,6 +10,11 @@
 #include <iostream>
 #include "TexturePackDefault.h"
 #include "TexturePackCustom.h"
+#if defined(DSI_PLATFORM)
+#include "TexturePackFolder.h"
+#include "dsi/minecraft/DsiTexturePackZip.h"
+#include "java/File.h"
+#endif
 #include "Minecraft.h"
 #include "GameSettings.h"
 #include "java/String.h"
@@ -27,6 +33,15 @@ TexturePackList::TexturePackList(Minecraft *minecraft, const std::string &file) 
 	if (!fs::exists(texturePackDir))
 	{
 		fs::create_directories(texturePackDir);
+	}
+#endif
+#if defined(DSI_PLATFORM)
+	// sd:/OptiCraft/texturepacks, made on the first boot so there is a place
+	// to drop packs into (a folder each, or a .zip).
+	{
+		std::unique_ptr<File> directory(File::open(texturePackDir));
+		if (directory != nullptr && !directory->exists())
+			directory->mkdirs();
 	}
 #endif
 	currentTexturePack = minecraft->gameSettings->skin;
@@ -104,6 +119,63 @@ void TexturePackList::updateAvailableTexturePacks()
 			catch (std::exception &ioexception)
 			{
 				MC_LOG_ERROR("game", "%s\n", ioexception.what());
+			}
+		}
+	}
+#endif
+
+#if defined(DSI_PLATFORM)
+	// Every folder and every .zip in texturepacks is a pack (1.2.5 layout:
+	// terrain.png, gui/items.png, mob/... at its root). Textures go through
+	// the same size and colour reduction as the default ones when they are
+	// loaded (RenderEngine), whatever the pack ships.
+	{
+		std::unique_ptr<File> directory(File::open(texturePackDir));
+		if (directory != nullptr && !directory->exists())
+			directory->mkdirs();
+		if (directory != nullptr && directory->isDirectory())
+		{
+			for (const std::unique_ptr<File> &entry : directory->listFiles())
+			{
+				if (entry == nullptr)
+					continue;
+				const std::string name = entry->getName();
+				if (name.empty() || name[0] == '.')
+					continue;
+				const bool isDirectory = entry->isDirectory();
+				const jstring lowerName = String::toLowerCaseJava(jstring(name));
+				const bool isZip = !isDirectory && lowerName.size() > 4 &&
+					lowerName.compare(lowerName.size() - 4, 4, ".zip") == 0;
+				if (!isDirectory && !isZip)
+					continue;
+				const std::string key = name + (isDirectory ? std::string("/") : ":" + std::to_string((long long)entry->length()));
+				auto known = soundPool.find(key);
+				if (known == soundPool.end())
+				{
+					const std::string path = texturePackDir + "/" + name;
+					TexturePackBase *pack = nullptr;
+					if (isDirectory)
+					{
+						pack = new TexturePackFolder(path);
+					}
+					else
+					{
+						DsiTexturePackZip *zip = new DsiTexturePackZip(path, name);
+						if (!zip->valid())
+						{
+							delete zip;
+							continue;
+						}
+						pack = zip;
+					}
+					pack->texturePackFolder = key;
+					pack->getTexturePackFolder(mc);
+					known = soundPool.emplace(key, pack).first;
+				}
+				TexturePackBase *pack = known->second;
+				if (pack->texturePackFileName == currentTexturePack)
+					selectedTexturePack = pack;
+				arraylist.push_back(pack);
 			}
 		}
 	}

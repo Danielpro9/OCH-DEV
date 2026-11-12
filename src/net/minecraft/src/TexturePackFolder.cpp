@@ -6,6 +6,9 @@
 #include "java/File.h"
 #include "java/String.h"
 #include "platform/RenderAPI.h"
+#ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiTexturePackZip.h"
+#endif
 
 #include <memory>
 #include <string>
@@ -49,6 +52,11 @@ void TexturePackFolder::loadMetadata()
             secondDescriptionLine = truncateDescription(line);
     }
 
+#ifdef DSI_PLATFORM
+    // No thumbnail: it would be a decoded image in RAM and a texture in VRAM
+    // per pack for a list that only shows names.
+    return;
+#endif
     try
     {
         std::unique_ptr<std::istream> imageStream(getResourceAsStream("/pack.png"));
@@ -111,7 +119,12 @@ std::istream *TexturePackFolder::getResourceAsStream(const std::string &path)
         {
             std::istream *stream = resource->toStreamIn();
             if (stream != nullptr)
+            {
+#ifdef DSI_PLATFORM
+                dsiNotePackStream(stream, path);
+#endif
                 return stream;
+            }
         }
     }
 

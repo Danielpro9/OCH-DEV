@@ -473,6 +473,8 @@ bool RenderEngine::loadTextureInto(const std::string &s, int_t texture, bool app
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/java/DsiPngStream.h"
+#include "dsi/minecraft/DsiTexturePackZip.h"
+#include "GameResources.h"
 #include "dsi/render/DsiGreedyMesh.h"
 #include "dsi/tuning/DsiWorldTuning.h"
 #include "platform/PlatformCompat.h"
@@ -2868,11 +2870,41 @@ std::unique_ptr<BufferedImage> RenderEngine::readTextureImage(std::istream *inpu
 		if (dsiPngPeekSize(*inputstream, sourceWidth, sourceHeight))
 		{
 			int_t wantWidth = 0, wantHeight = 0;
+			// A texture pack's file is decoded no larger than the default
+			// pack's own (a 32x or 64x pack: halved until it is), so everything
+			// after this -- atlas sizes, the VRAM budget, the palette
+			// reduction -- sees what it sees with the default textures. The
+			// decoder box-filters while it reads, so the big image is never
+			// held in RAM.
+			{
+				std::string packPath;
+				if (dsiTakePackStreamPath(inputstream, packPath))
+				{
+					int limitWidth = 256, limitHeight = 256;
+					{
+						std::unique_ptr<std::istream> original = GameResources::open(packPath);
+						int ow = 0, oh = 0;
+						if (original != nullptr && *original && dsiPngPeekSize(*original, ow, oh) && ow > 0 && oh > 0)
+						{
+							limitWidth = ow;
+							limitHeight = oh;
+						}
+					}
+					int factor = 1;
+					while (sourceWidth / factor > limitWidth || sourceHeight / factor > limitHeight)
+						factor *= 2;
+					if (factor > 1)
+					{
+						wantWidth = std::max(1, sourceWidth / factor);
+						wantHeight = std::max(1, sourceHeight / factor);
+					}
+				}
+			}
 			if (scaleFor != nullptr)
 			{
 				int_t tw = 0, th = 0;
 				if (legacyPanoramaTargetSize(*scaleFor, sourceWidth, sourceHeight, tw, th) &&
-					tw <= sourceWidth && th <= sourceHeight)
+					tw <= sourceWidth && th <= sourceHeight && (wantWidth == 0 || tw < wantWidth))
 				{
 					wantWidth = tw;
 					wantHeight = th;
