@@ -4,30 +4,30 @@ section                 size       addr
 .crt0                    732   33556480
 .dldi                  16384   33557248
 .init                      8   33573632
-.text                1992472   33573640
-.fini                      8   35566112
-.rodata               347172   35566120
-.ARM.extab            114052   35913292
-ARM.exidx              72000   36027344
-.init_array              320   36099344
-.fini_array                4   36099664
-.ctors                     0   36099668
-.dtors                     0   36099668
-.eh_frame                  4   36099668
-.gcc_except_table          0   36099672
-.ewram                     0   36099672
-.data                  12420   36099672
-.tdata                     0   36112092
-.tbss                     48   36112092
+.text                1994000   33573640
+.fini                      8   35567640
+.rodata               347172   35567648
+.ARM.extab            114052   35914820
+ARM.exidx              71992   36028872
+.init_array              320   36100864
+.fini_array                4   36101184
+.ctors                     0   36101188
+.dtors                     0   36101188
+.eh_frame                  4   36101188
+.gcc_except_table          0   36101192
+.ewram                     0   36101192
+.data                  12420   36101192
+.tdata                     0   36113612
+.tbss                     48   36113612
 .dtcm                      0   50282496
 .itcm                  20784   16777216
 .sbss                    768   50282496
-.bss                  358636   36112092
-.noinit                    0   36470728
-.tls                      48   36470728
-.twl                     876   36470776
-.twl_bss                1716   36471652
-.twl_noinit                0   36473368
+.bss                  358588   36113612
+.noinit                    0   36472200
+.tls                      48   36472200
+.twl                     876   36472248
+.twl_bss                1716   36473124
+.twl_noinit                0   36474840
 .comment                  34          0
 .debug_aranges         50088          0
 .debug_info          4430114          0
@@ -39,306 +39,306 @@ ARM.exidx              72000   36027344
 .debug_loclists      2090293          0
 .debug_rnglists       302520          0
 .ARM.attributes           49          0
-Total               12259264
+Total               12260736
 
 
-020cf038 000004dc T WorldGenTrees::generate(World*, Random&, int, int, int)
-02124d94 000004dc t ItemMap::initDimension(World*, Entity*, MapData*) [clone .part.0]
-02021c5c 000004e0 T ComponentMineshaftCorridor::addComponentParts(World*, Random&, StructureBoundingBox const&)
-021cd1c4 000004e8 W std::__moneypunct_cache<wchar_t, false>::_M_cache(std::locale const&)
-021cd6ac 000004e8 W std::__moneypunct_cache<wchar_t, true>::_M_cache(std::locale const&)
-0215f738 000004ec T ModelBiped::setRotationAngles(float, float, float, float, float, float)
-02161814 000004ec t (anonymous namespace)::playSfx(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, float, float, float) [clone .part.0]
-022c7288 000004f0 b (anonymous namespace)::ctype_w
-0211ad80 000004f0 T ChunkProviderGenerate::heightmapColumns(signed char*, int, int)
-02120cec 000004f4 T BlockPumpkin::onBlockAdded(World*, int, int, int)
-020693c0 000004f4 T RenderBlocks::renderBlockLever(Block*, int, int, int)
-02234432 00000500 r kDsiTouchLayoutMap
-02052840 00000500 T World::updateEntities()
-0228c22c 00000500 b (anonymous namespace)::legacyGammaLut()::lut
-02054bcc 00000508 T RegionFile::RegionFile(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool)
-02054bcc 00000508 T RegionFile::RegionFile(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool)
-0206fe50 00000508 T ChunkProvider::unload100OldestChunks()
-02114488 0000050e T Potion::initPotions()
-0208b420 00000510 T ChunkLoader::convertToAnvilFormat(AnvilConverterData*, NBTTagCompound*, WorldChunkManager*)
-022a93b4 00000510 b (anonymous namespace)::fillSlab((anonymous namespace)::SectionSlab&, ChunkCache&, int, int, int)::rowOpaque
-020ac1ac 00000518 T ItemBucket::onItemRightClick(ItemStack*, World*, EntityPlayer*)
+020cf140 000004dc T WorldGenTrees::generate(World*, Random&, int, int, int)
+02124e98 000004dc t ItemMap::initDimension(World*, Entity*, MapData*) [clone .part.0]
+02021c74 000004e0 T ComponentMineshaftCorridor::addComponentParts(World*, Random&, StructureBoundingBox const&)
+021cd7bc 000004e8 W std::__moneypunct_cache<wchar_t, false>::_M_cache(std::locale const&)
+021cdca4 000004e8 W std::__moneypunct_cache<wchar_t, true>::_M_cache(std::locale const&)
+0215fd08 000004ec T ModelBiped::setRotationAngles(float, float, float, float, float, float)
+02161de4 000004ec t (anonymous namespace)::playSfx(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, float, float, float) [clone .part.0]
+022c7848 000004f0 b (anonymous namespace)::ctype_w
+0211ae84 000004f0 T ChunkProviderGenerate::heightmapColumns(signed char*, int, int)
+02120df0 000004f4 T BlockPumpkin::onBlockAdded(World*, int, int, int)
+02069324 000004f4 T RenderBlocks::renderBlockLever(Block*, int, int, int)
+02234a2a 00000500 r kDsiTouchLayoutMap
+020527a4 00000500 T World::updateEntities()
+0228c81c 00000500 b (anonymous namespace)::legacyGammaLut()::lut
+02054b30 00000508 T RegionFile::RegionFile(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool)
+02054b30 00000508 T RegionFile::RegionFile(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, bool)
+0206fdb4 00000508 T ChunkProvider::unload100OldestChunks()
+0211458c 0000050e T Potion::initPotions()
+0208b49c 00000510 T ChunkLoader::convertToAnvilFormat(AnvilConverterData*, NBTTagCompound*, WorldChunkManager*)
+022a9974 00000510 b (anonymous namespace)::fillSlab((anonymous namespace)::SectionSlab&, ChunkCache&, int, int, int)::rowOpaque
+020ac2b4 00000518 T ItemBucket::onItemRightClick(ItemStack*, World*, EntityPlayer*)
 0201ad18 0000051c T Minecraft::~Minecraft()
 0201ad18 0000051c T Minecraft::~Minecraft()
-0204efb0 0000051e T World::World(ISaveHandler*, jstring const&, WorldProvider*, long long)
-0204efb0 0000051e T World::World(ISaveHandler*, jstring const&, WorldProvider*, long long)
-021dd49c 00000520 W std::ostreambuf_iterator<char, std::char_traits<char> > std::__cxx11::money_put<char, std::ostreambuf_iterator<char, std::char_traits<char> > >::_M_insert<false>(std::ostreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, char, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) const
-021dcf7c 00000520 W std::ostreambuf_iterator<char, std::char_traits<char> > std::__cxx11::money_put<char, std::ostreambuf_iterator<char, std::char_traits<char> > >::_M_insert<true>(std::ostreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, char, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) const
+0204ef14 0000051e T World::World(ISaveHandler*, jstring const&, WorldProvider*, long long)
+0204ef14 0000051e T World::World(ISaveHandler*, jstring const&, WorldProvider*, long long)
+021dda94 00000520 W std::ostreambuf_iterator<char, std::char_traits<char> > std::__cxx11::money_put<char, std::ostreambuf_iterator<char, std::char_traits<char> > >::_M_insert<false>(std::ostreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, char, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) const
+021dd574 00000520 W std::ostreambuf_iterator<char, std::char_traits<char> > std::__cxx11::money_put<char, std::ostreambuf_iterator<char, std::char_traits<char> > >::_M_insert<true>(std::ostreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, char, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) const
 010027a0 0000052c T EntityLiving::onLivingUpdate()
-02050ad0 0000052c T World::func_48461_r()
-020a0884 00000530 T EntityRenderer::updateCameraAndRender(float)
-021a524c 00000530 T ip6_input
-0204aa14 00000534 T World::rayTraceBlocks(Vec3D*, Vec3D*, bool, bool)
-021b09d4 0000053c T std::locale::facet::_M_cow_shim(std::locale::id const*) const
-021b49a4 0000053c T std::locale::facet::_M_sso_shim(std::locale::id const*) const
-0204f4d0 00000540 T World::World(World*, WorldProvider*)
-0204f4d0 00000540 T World::World(World*, WorldProvider*)
-020da3f4 00000544 T RenderMinecart::renderMinecart(EntityMinecart*, double, double, double, float, float)
-020f0e2c 00000548 T EntityMinecart::applyEntityCollision(Entity*)
-02157ae8 00000554 T EntityEnderman::onLivingUpdate()
-0217e1a4 00000558 t (anonymous namespace)::emitQuad(int, (anonymous namespace)::FaceKey const&, int, int, int, int, int, bool, int const*)
-0209f784 00000564 T EntityRenderer::updateFogColor(float)
-02093660 0000056c T GuiMainMenu::initGui()
-02149b50 0000056c T NetClientHandler::handleVehicleSpawn(Packet23VehicleSpawn*)
-020cbe3c 00000570 T RenderFish::doRenderFish(EntityFish*, double, double, double, float, float)
-021493d4 00000570 T NetClientHandler::handleHandshake(Packet2Handshake*)
-020b6730 00000574 T MapGenCaves::carveCaveNode(int, int, signed char*, float, float, float, float, float)
-0215b6d0 00000574 T ItemRenderer::renderItem(EntityLiving*, ItemStack*, int)
-0206f8c8 00000574 T ChunkProvider::drainPendingGeneration(int, long long, bool&)
-021219e0 00000578 T BlockFire::randomDisplayTick(World*, int, int, int, Random&)
-02272480 00000580 B ClippingHelperImpl::instance
-0209fce8 0000059c T EntityRenderer::setupFogImpl(int, float)
-020f5778 000005a0 t __static_initialization_and_destruction_0()
-0212033c 000005a0 T EntityGhast::updatePlayerActionState()
-02062c18 000005a0 T RenderBlocks::renderWestFace(Block*, float, float, float, int)
-0213bb9c 000005a0 T BlockDispenser::dispenseItem(World*, int, int, int, Random&)
-0213d0b0 000005a0 T Explosion::doExplosionB(bool)
-02084624 000005ac T RecipesDyes::addRecipes(CraftingManager*)
-0206266c 000005ac T RenderBlocks::renderEastFace(Block*, float, float, float, int)
-020631b8 000005ac T RenderBlocks::renderNorthFace(Block*, float, float, float, int)
-02063764 000005ac T RenderBlocks::renderSouthFace(Block*, float, float, float, int)
-020620b8 000005b4 T RenderBlocks::renderTopFace(Block*, float, float, float, int)
-02061b00 000005b8 T RenderBlocks::renderBottomFace(Block*, float, float, float, int)
-021c9238 000005c8 T std::locale::locale(char const*)
-021c9238 000005c8 T std::locale::locale(char const*)
-020a02a8 000005dc T EntityRenderer::renderWorld(float, long long)
-0209cc30 000005e0 T WorldGenHugeTrees::generate(World*, Random&, int, int, int)
-02029194 000005e0 T ComponentNetherBridgeEntrance::addComponentParts(World*, Random&, StructureBoundingBox const&)
-021ddd8c 000005e0 W std::__cxx11::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::do_get_year(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, tm*) const
-020edf6c 000005ec T RenderEngine::setupTexture(BufferedImage*, int, bool, bool, bool)
-020f7d60 000005fc T MapGenRavine::generateRavine(long long, int, int, signed char*, float, float, float, float, float, float, int, int, float)
-0201f208 000005fc T LoadingScreenRenderer::setLoadingProgress(int)
-020c60f8 00000600 T ComponentStrongholdPortalRoom::addComponentParts(World*, Random&, StructureBoundingBox const&)
-022a8bb1 00000600 b (anonymous namespace)::makeFaceKey(ChunkCache&, (anonymous namespace)::SectionSlab const&, int, int, int, int)::shaded
-02043aac 00000604 T WorldGenLakes::generate(World*, Random&, int, int, int)
-020f8c6c 00000608 T EntityThrowable::onUpdate()
-020a2f48 00000608 T MapGenCavesHell::generateCaveRoom(int, int, signed char*, float, float, float, float, float, float, int, int, float)
-020a7b68 0000060c T GuiIngame::renderDebugOverlay(FontRenderer*, int)
-020dff40 00000614 T EntityPlayerSP::onLivingUpdate()
-0215dc30 00000614 T ConnectedTextures::getCtm(ConnectedProperties const&, IBlockAccess*, Block*, int, int, int, int, int)
-0217c0a8 00000618 T dsiBottomHotbarFrame(Minecraft*)
-0217090c 00000618 t stbi__bmp_load(stbi__context*, int*, int*, int*, int, stbi__result_info*) [clone .isra.0]
-0202506c 00000618 T AnvilSaveConverter::convertRegionFile(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, WorldChunkManager*, int, int, IProgressUpdate*)
-0212477c 00000618 T ComponentVillageHouse2::addComponentParts(World*, Random&, StructureBoundingBox const&)
-02122db8 0000061c T EntityEnderEye::onUpdate()
-0209ecd8 00000620 T EntityRenderer::orientCamera(float)
-020d1ea8 00000628 T AnvilChunkLoader::writeChunkToLevel(Chunk*, World*, NBTTagCompound*)
+02050a34 0000052c T World::func_48461_r()
+020a0908 00000530 T EntityRenderer::updateCameraAndRender(float)
+021a5844 00000530 T ip6_input
+0204a978 00000534 T World::rayTraceBlocks(Vec3D*, Vec3D*, bool, bool)
+021b0fcc 0000053c T std::locale::facet::_M_cow_shim(std::locale::id const*) const
+021b4f9c 0000053c T std::locale::facet::_M_sso_shim(std::locale::id const*) const
+0204f434 00000540 T World::World(World*, WorldProvider*)
+0204f434 00000540 T World::World(World*, WorldProvider*)
+020da4fc 00000544 T RenderMinecart::renderMinecart(EntityMinecart*, double, double, double, float, float)
+020f0f34 00000548 T EntityMinecart::applyEntityCollision(Entity*)
+021580b8 00000554 T EntityEnderman::onLivingUpdate()
+0217e79c 00000558 t (anonymous namespace)::emitQuad(int, (anonymous namespace)::FaceKey const&, int, int, int, int, int, bool, int const*)
+0209f808 00000564 T EntityRenderer::updateFogColor(float)
+020936e4 0000056c T GuiMainMenu::initGui()
+0214a144 0000056c T NetClientHandler::handleVehicleSpawn(Packet23VehicleSpawn*)
+020cbf44 00000570 T RenderFish::doRenderFish(EntityFish*, double, double, double, float, float)
+021499c8 00000570 T NetClientHandler::handleHandshake(Packet2Handshake*)
+020b6838 00000574 T MapGenCaves::carveCaveNode(int, int, signed char*, float, float, float, float, float)
+0215bca0 00000574 T ItemRenderer::renderItem(EntityLiving*, ItemStack*, int)
+0206f82c 00000574 T ChunkProvider::drainPendingGeneration(int, long long, bool&)
+02121ae4 00000578 T BlockFire::randomDisplayTick(World*, int, int, int, Random&)
+02272a70 00000580 B ClippingHelperImpl::instance
+0209fd6c 0000059c T EntityRenderer::setupFogImpl(int, float)
+020f5880 000005a0 t __static_initialization_and_destruction_0()
+02120440 000005a0 T EntityGhast::updatePlayerActionState()
+02062b7c 000005a0 T RenderBlocks::renderWestFace(Block*, float, float, float, int)
+0213bca0 000005a0 T BlockDispenser::dispenseItem(World*, int, int, int, Random&)
+0213d1b4 000005a0 T Explosion::doExplosionB(bool)
+020846a0 000005ac T RecipesDyes::addRecipes(CraftingManager*)
+020625d0 000005ac T RenderBlocks::renderEastFace(Block*, float, float, float, int)
+0206311c 000005ac T RenderBlocks::renderNorthFace(Block*, float, float, float, int)
+020636c8 000005ac T RenderBlocks::renderSouthFace(Block*, float, float, float, int)
+0206201c 000005b4 T RenderBlocks::renderTopFace(Block*, float, float, float, int)
+02061a64 000005b8 T RenderBlocks::renderBottomFace(Block*, float, float, float, int)
+021c9830 000005c8 T std::locale::locale(char const*)
+021c9830 000005c8 T std::locale::locale(char const*)
+020a032c 000005dc T EntityRenderer::renderWorld(float, long long)
+0209ccb4 000005e0 T WorldGenHugeTrees::generate(World*, Random&, int, int, int)
+020291ac 000005e0 T ComponentNetherBridgeEntrance::addComponentParts(World*, Random&, StructureBoundingBox const&)
+021de384 000005e0 W std::__cxx11::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::do_get_year(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, tm*) const
+020ee074 000005ec T RenderEngine::setupTexture(BufferedImage*, int, bool, bool, bool)
+020f7e68 000005fc T MapGenRavine::generateRavine(long long, int, int, signed char*, float, float, float, float, float, float, int, int, float)
+0201f220 000005fc T LoadingScreenRenderer::setLoadingProgress(int)
+020c6200 00000600 T ComponentStrongholdPortalRoom::addComponentParts(World*, Random&, StructureBoundingBox const&)
+022a9171 00000600 b (anonymous namespace)::makeFaceKey(ChunkCache&, (anonymous namespace)::SectionSlab const&, int, int, int, int)::shaded
+02043a10 00000604 T WorldGenLakes::generate(World*, Random&, int, int, int)
+020f8d74 00000608 T EntityThrowable::onUpdate()
+020a7c70 0000060c T GuiIngame::renderDebugOverlay(FontRenderer*, int)
+020e0048 00000614 T EntityPlayerSP::onLivingUpdate()
+0215e200 00000614 T ConnectedTextures::getCtm(ConnectedProperties const&, IBlockAccess*, Block*, int, int, int, int, int)
+0217c6a0 00000618 T dsiBottomHotbarFrame(Minecraft*)
+02170edc 00000618 t stbi__bmp_load(stbi__context*, int*, int*, int*, int, stbi__result_info*) [clone .isra.0]
+02025084 00000618 T AnvilSaveConverter::convertRegionFile(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, WorldChunkManager*, int, int, IProgressUpdate*)
+02124880 00000618 T ComponentVillageHouse2::addComponentParts(World*, Random&, StructureBoundingBox const&)
+02122ebc 0000061c T EntityEnderEye::onUpdate()
+0209ed5c 00000620 T EntityRenderer::orientCamera(float)
+020d1fb0 00000628 T AnvilChunkLoader::writeChunkToLevel(Chunk*, World*, NBTTagCompound*)
 0200fc08 0000062c T vorbis_synthesis_headerin
-0204fa10 00000644 T World::World(ISaveHandler*, jstring const&, WorldSettings*, WorldProvider*)
-0204fa10 00000644 T World::World(ISaveHandler*, jstring const&, WorldSettings*, WorldProvider*)
-021380dc 00000650 T ModelDragon::render(Entity*, float, float, float, float, float, float)
-02065c18 00000650 T RenderBlocks::renderBlockBed(Block*, int, int, int)
-02023078 00000658 T Teleporter::createPortal(World*, Entity*)
-0207fb70 0000065c T Entity::onEntityUpdate()
-02066578 00000664 T RenderBlocks::renderBlockFluids(Block*, int, int, int)
-021c8bcc 0000066c T std::locale::_Impl::_Impl(char const*, unsigned int)
-021c8bcc 0000066c T std::locale::_Impl::_Impl(char const*, unsigned int)
-02150ab4 00000670 T GameSettings::setDefaults()
-021678b0 0000067c T dsiRepackCapturedMeshStep(RenderCapturedMesh&, int, int, int&, int&, int&, bool)
-021d0c4c 0000067c W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<long>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, long&) const
+020a301c 0000063c T MapGenCavesHell::generateCaveRoom(int, int, signed char*, float, float, float, float, float, float, int, int, float)
+0204f974 00000644 T World::World(ISaveHandler*, jstring const&, WorldSettings*, WorldProvider*)
+0204f974 00000644 T World::World(ISaveHandler*, jstring const&, WorldSettings*, WorldProvider*)
+021381e0 00000650 T ModelDragon::render(Entity*, float, float, float, float, float, float)
+02065b7c 00000650 T RenderBlocks::renderBlockBed(Block*, int, int, int)
+02023090 00000658 T Teleporter::createPortal(World*, Entity*)
+020408b0 00000658 T RenderGlobal::renderEntities(Vec3D*, ICamera*, float)
+0207fbec 0000065c T Entity::onEntityUpdate()
+020664dc 00000664 T RenderBlocks::renderBlockFluids(Block*, int, int, int)
+021c91c4 0000066c T std::locale::_Impl::_Impl(char const*, unsigned int)
+021c91c4 0000066c T std::locale::_Impl::_Impl(char const*, unsigned int)
+02150f60 00000670 T GameSettings::setDefaults()
+02167e80 0000067c T dsiRepackCapturedMeshStep(RenderCapturedMesh&, int, int, int&, int&, int&, bool)
+021d1244 0000067c W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<long>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, long&) const
 02007234 00000684 T __kernel_rem_pio2
-0214d104 00000688 T EntityFireball::onUpdate()
-0212969c 00000688 T NoiseGeneratorPerlin::getCanSpawnHereFixed(std::vector<float, std::allocator<float> >&, float, float, float, int, int, int, float, float, float, float)
-02068cf4 000006ac T RenderBlocks::renderPistonExtension(Block*, int, int, int, bool)
-021d1ce4 000006b4 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<unsigned int>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, unsigned int&) const
-021d23c0 000006b4 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<unsigned long>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, unsigned long&) const
-022715f4 000006b4 b World::dsiFloodLight(EnumSkyBlock*, int, int, int)::s_window
-022c8364 000006b4 b fs_info_twl
-0226ec3c 000006c0 d (anonymous namespace)::g_cube
-0217eab0 000006c8 t (anonymous namespace)::fillSlab((anonymous namespace)::SectionSlab&, ChunkCache&, int, int, int)
-02090eec 000006d8 T SkinManager::scanCustomSkins()
-0209c2a0 000006d8 T ComponentVillageChurch::addComponentParts(World*, Random&, StructureBoundingBox const&)
-020f4ad4 000006d8 T ComponentVillageHouse1::addComponentParts(World*, Random&, StructureBoundingBox const&)
-021d15e4 000006d8 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<unsigned short>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, unsigned short&) const
-021c4ed8 000006de W std::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_name(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, int&, char const**, unsigned int, std::ios_base&, std::_Ios_Iostate&) const
-021c1d70 000006e0 W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<long>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, long&) const
-021d3bd0 000006e4 W std::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_name(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, int&, wchar_t const**, unsigned int, std::ios_base&, std::_Ios_Iostate&) const
-021c2ea4 000006f8 W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<unsigned int>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, unsigned int&) const
-021c35c4 000006f8 W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<unsigned long>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, unsigned long&) const
-020571ec 0000070e T ComponentStrongholdRoomCrossing::addComponentParts(World*, Random&, StructureBoundingBox const&)
-021c2768 00000714 W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<unsigned short>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, unsigned short&) const
-020b01d8 00000728 T ComponentVillageHall::addComponentParts(World*, Random&, StructureBoundingBox const&)
-020b2bbc 00000734 T RenderBlocks::renderBlockFenceGate(Block*, int, int, int)
-0207bbb8 00000738 T ComponentStrongholdLibrary::addComponentParts(World*, Random&, StructureBoundingBox const&)
-020d3d1c 00000740 t (anonymous namespace)::writeChunkNbtDirect(Chunk*, World*, std::vector<signed char, std::allocator<signed char> >&)
-020606a8 00000740 T ContainerCreative::ContainerCreative(EntityPlayer*)
-020606a8 00000740 T ContainerCreative::ContainerCreative(EntityPlayer*)
-0210d484 00000748 t (anonymous namespace)::playLegacyLogo(Minecraft*, char const*, bool&)
-020716ac 00000748 T ClippingHelperImpl::init()
-02040858 0000074c T RenderGlobal::renderEntities(Vec3D*, ICamera*, float)
-021d3290 0000074c W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<unsigned long long>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, unsigned long long&) const
+0214d5b0 00000688 T EntityFireball::onUpdate()
+021297a0 00000688 T NoiseGeneratorPerlin::getCanSpawnHereFixed(std::vector<float, std::allocator<float> >&, float, float, float, int, int, int, float, float, float, float)
+02068c58 000006ac T RenderBlocks::renderPistonExtension(Block*, int, int, int, bool)
+021d22dc 000006b4 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<unsigned int>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, unsigned int&) const
+021d29b8 000006b4 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<unsigned long>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, unsigned long&) const
+02271be4 000006b4 b World::dsiFloodLight(EnumSkyBlock*, int, int, int)::s_window
+022c8924 000006b4 b fs_info_twl
+0226f22c 000006c0 d (anonymous namespace)::g_cube
+0217f0a8 000006c8 t (anonymous namespace)::fillSlab((anonymous namespace)::SectionSlab&, ChunkCache&, int, int, int)
+02090f70 000006d8 T SkinManager::scanCustomSkins()
+0209c324 000006d8 T ComponentVillageChurch::addComponentParts(World*, Random&, StructureBoundingBox const&)
+020f4bdc 000006d8 T ComponentVillageHouse1::addComponentParts(World*, Random&, StructureBoundingBox const&)
+021d1bdc 000006d8 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<unsigned short>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, unsigned short&) const
+021c54d0 000006de W std::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_name(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, int&, char const**, unsigned int, std::ios_base&, std::_Ios_Iostate&) const
+021c2368 000006e0 W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<long>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, long&) const
+021d41c8 000006e4 W std::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_name(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, int&, wchar_t const**, unsigned int, std::ios_base&, std::_Ios_Iostate&) const
+021c349c 000006f8 W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<unsigned int>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, unsigned int&) const
+021c3bbc 000006f8 W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<unsigned long>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, unsigned long&) const
+02057150 0000070e T ComponentStrongholdRoomCrossing::addComponentParts(World*, Random&, StructureBoundingBox const&)
+021c2d60 00000714 W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<unsigned short>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, unsigned short&) const
+020b02e0 00000728 T ComponentVillageHall::addComponentParts(World*, Random&, StructureBoundingBox const&)
+020b2cc4 00000734 T RenderBlocks::renderBlockFenceGate(Block*, int, int, int)
+0207bc34 00000738 T ComponentStrongholdLibrary::addComponentParts(World*, Random&, StructureBoundingBox const&)
+020d3e24 00000740 t (anonymous namespace)::writeChunkNbtDirect(Chunk*, World*, std::vector<signed char, std::allocator<signed char> >&)
+0206060c 00000740 T ContainerCreative::ContainerCreative(EntityPlayer*)
+0206060c 00000740 T ContainerCreative::ContainerCreative(EntityPlayer*)
+0210d58c 00000748 t (anonymous namespace)::playLegacyLogo(Minecraft*, char const*, bool&)
+02071610 00000748 T ClippingHelperImpl::init()
+021d3888 0000074c W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<unsigned long long>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, unsigned long long&) const
 02017aac 00000758 T Minecraft::startGame()
-02037f54 0000075c T Chunk::importGeneratedSections(signed char const*, unsigned int, signed char const*, int, int, bool)
-021d2b0c 0000075c W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<long long>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, long long&) const
-02189764 00000764 T DsiLanEntities::guestHandle(Minecraft*, unsigned char, dsilan::Reader&)
-02163cdc 0000077c t (anonymous namespace)::drawCapturedMeshFast(RenderCapturedMesh const&)
-021685d4 00000780 T renderDrawInterleaved(RenderInterleavedMesh const&)
-0209003c 000007a8 t stbi_write_png_to_mem(unsigned char const*, int, int, int, int, int*) [clone .constprop.0]
-021c3d54 000007b8 W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<long long>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, long long&) const
-021c4534 000007bc W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<unsigned long long>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, unsigned long long&) const
-020d31b8 000007cc T AnvilChunkLoader::readChunkFromLevel(World*, NBTTagCompound*)
-0205a75c 000007e0 T RenderManager::getEntityRenderObject(Entity*)
-021ebcb8 000007e0 r table
-022999fc 000007e4 b stbi__compute_huffman_codes(stbi__zbuf*)::z_codelength
-021c8304 000007e8 T std::locale::_Impl::_Impl(unsigned int)
-021c8304 000007e8 T std::locale::_Impl::_Impl(unsigned int)
-02126cd4 000007f0 T RenderPlayer::renderSpecials(EntityPlayer*, float)
-02066bdc 000007f8 T RenderBlocks::renderStandardBlockWithColorMultiplier(Block*, int, int, int, float, float, float)
-02294fac 000007fc b (anonymous namespace)::g_dsiBasePalette
-022b231a 00000800 b (anonymous namespace)::s_visibilityScratch
-022947ac 00000800 b (anonymous namespace)::g_dsiBasePaletteHash
-0229ddc2 00000800 b (anonymous namespace)::paletteImage(BufferedImage const&, (anonymous namespace)::Sheet&)::key
-02270d9c 00000800 b WorldGenLakes::generate(World*, Random&, int, int, int)::aflag
+02037f6c 0000075c T Chunk::importGeneratedSections(signed char const*, unsigned int, signed char const*, int, int, bool)
+021d3104 0000075c W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_int<long long>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, long long&) const
+02189d5c 00000764 T DsiLanEntities::guestHandle(Minecraft*, unsigned char, dsilan::Reader&)
+021642ac 0000077c t (anonymous namespace)::drawCapturedMeshFast(RenderCapturedMesh const&)
+02168ba4 00000780 T renderDrawInterleaved(RenderInterleavedMesh const&)
+020900c0 000007a8 t stbi_write_png_to_mem(unsigned char const*, int, int, int, int, int*) [clone .constprop.0]
+021c434c 000007b8 W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<long long>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, long long&) const
+021c4b2c 000007bc W std::istreambuf_iterator<char, std::char_traits<char> > std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_int<unsigned long long>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, unsigned long long&) const
+020d32c0 000007cc T AnvilChunkLoader::readChunkFromLevel(World*, NBTTagCompound*)
+0205a6c0 000007e0 T RenderManager::getEntityRenderObject(Entity*)
+021ec2b0 000007e0 r table
+02299fbc 000007e4 b stbi__compute_huffman_codes(stbi__zbuf*)::z_codelength
+021c88fc 000007e8 T std::locale::_Impl::_Impl(unsigned int)
+021c88fc 000007e8 T std::locale::_Impl::_Impl(unsigned int)
+02126dd8 000007f0 T RenderPlayer::renderSpecials(EntityPlayer*, float)
+02066b40 000007f8 T RenderBlocks::renderStandardBlockWithColorMultiplier(Block*, int, int, int, float, float, float)
+0229559c 000007fc b (anonymous namespace)::g_dsiBasePalette
+022b28da 00000800 b (anonymous namespace)::s_visibilityScratch
+02294d9c 00000800 b (anonymous namespace)::g_dsiBasePaletteHash
+0229e382 00000800 b (anonymous namespace)::paletteImage(BufferedImage const&, (anonymous namespace)::Sheet&)::key
+0227138c 00000800 b WorldGenLakes::generate(World*, Random&, int, int, int)::aflag
 02000000 00000800 V __secure_area__
-022c50dc 00000800 b global_fifo_pool
-0220cfc0 00000800 r lenfix.1
-021f83fc 00000800 r vwin1024
-0214ef60 00000814 T GameSettings::setOptionValue(EnumOptions const*, int)
-0214bd68 00000824 T BiomeDecorator::advanceDecoration()
-022b1ae0 0000083a b (anonymous namespace)::s_occlusionScratch
-02093bdc 00000840 T GuiMainMenu::drawScreen(int, int, float)
-021b82c4 00000852 W std::__cxx11::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_name(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, int&, wchar_t const**, unsigned int, std::ios_base&, std::_Ios_Iostate&) const
-0213c7b8 00000856 T Explosion::doExplosionA()
-0205fd28 00000858 T GenLayer::func_48425_a(long long, WorldType*)
-02151304 00000868 T ComponentNetherBridgeNetherStalkRoom::addComponentParts(World*, Random&, StructureBoundingBox const&)
-0209b31c 00000870 T GuiContainer::drawScreen(int, int, float)
-021de36c 00000876 W std::__cxx11::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_name(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, int&, char const**, unsigned int, std::ios_base&, std::_Ios_Iostate&) const
-0213e9e4 00000880 T GuiAchievements::drawAchievementsPanel(int, int, float)
-02188ed8 0000088c T DsiLanEntities::hostTick(Minecraft*, int, bool, double, double, bool, bool, std::vector<unsigned char, std::allocator<unsigned char> >&, int)
-02095468 0000088e T StatList::initStats()
-021a0504 00000890 t tcp_receive
-02141314 000008a0 T GuiSlot::drawScreen(int, int, float)
-0203cc10 000008b4 T RenderGlobal::renderSky(float)
-020dcab4 000008c4 T BiomeGenBase::initialize()
-021c1140 00000900 W std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_float(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
-021714f4 00000924 t stbi__parse_png_file(stbi__png*, int, int)
-0203fe34 0000092c T RenderGlobal::updateRenderers(EntityLiving*, bool)
-020e6170 0000092c T AchievementList::initialize()
-020364d4 00000938 t (anonymous namespace)::initPacketMappings()::{lambda()#1}::operator()() const [clone .isra.0]
-021e5fcc 00000940 t __strftime.isra.0
-020db948 00000958 T ComponentVillageHouse3::addComponentParts(World*, Random&, StructureBoundingBox const&)
+022c569c 00000800 b global_fifo_pool
+0220d5b8 00000800 r lenfix.1
+021f89f4 00000800 r vwin1024
+0214f40c 00000814 T GameSettings::setOptionValue(EnumOptions const*, int)
+0214c214 00000824 T BiomeDecorator::advanceDecoration()
+022b20a0 0000083a b (anonymous namespace)::s_occlusionScratch
+02093c60 00000840 T GuiMainMenu::drawScreen(int, int, float)
+021b88bc 00000852 W std::__cxx11::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_name(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, int&, wchar_t const**, unsigned int, std::ios_base&, std::_Ios_Iostate&) const
+0213c8bc 00000856 T Explosion::doExplosionA()
+0205fc8c 00000858 T GenLayer::func_48425_a(long long, WorldType*)
+021517b0 00000868 T ComponentNetherBridgeNetherStalkRoom::addComponentParts(World*, Random&, StructureBoundingBox const&)
+0209b3a0 00000870 T GuiContainer::drawScreen(int, int, float)
+021de964 00000876 W std::__cxx11::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_name(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, int&, char const**, unsigned int, std::ios_base&, std::_Ios_Iostate&) const
+0213eae8 00000880 T GuiAchievements::drawAchievementsPanel(int, int, float)
+021894d0 0000088c T DsiLanEntities::hostTick(Minecraft*, int, bool, double, double, bool, bool, std::vector<unsigned char, std::allocator<unsigned char> >&, int)
+020954ec 0000088e T StatList::initStats()
+021a0afc 00000890 t tcp_receive
+02141908 000008a0 T GuiSlot::drawScreen(int, int, float)
+0203cc5c 000008b4 T RenderGlobal::renderSky(float)
+020dcbbc 000008c4 T BiomeGenBase::initialize()
+021c1738 00000900 W std::num_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_float(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
+02171ac4 00000924 t stbi__parse_png_file(stbi__png*, int, int)
+020e6278 0000092c T AchievementList::initialize()
+0203fe84 00000934 T RenderGlobal::updateRenderers(EntityLiving*, bool)
+020364ec 00000938 t (anonymous namespace)::initPacketMappings()::{lambda()#1}::operator()() const [clone .isra.0]
+021e65c4 00000940 t __strftime.isra.0
+020dba50 00000958 T ComponentVillageHouse3::addComponentParts(World*, Random&, StructureBoundingBox const&)
 02019d50 00000974 T Minecraft::run()
-021e6ef4 00000990 t __strftime.isra.0
-021cff54 000009a4 W std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_float(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
-02289aec 000009c4 B Particle::rng
+021e74ec 00000990 t __strftime.isra.0
+021d054c 000009a4 W std::num_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_float(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
+0228a0dc 000009c4 B Particle::rng
 02007fac 000009c4 T __ieee754_pow
 02012a78 000009c4 T deflate
-02175ca8 000009f0 T dsiPngDecodeRgba(std::istream&, int, int, std::unique_ptr<unsigned char [], std::default_delete<unsigned char []> >&, int&, int&)
-020b7b5c 00000a1c T MapGenCaves::generateRangeTimed(World*, int, int, signed char*, int&, int, long long)
-020a8174 00000a30 T GuiIngame::renderGameOverlay(float, bool, int, int, ScaledResolution const&)
-021e38b0 00000a38 T __d_vfscanf
-021e38b0 00000a38 T vfscanf
-021c7600 00000a4c W std::istreambuf_iterator<char, std::char_traits<char> > std::money_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract<false>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
-020aa128 00000a50 T SpawnerAnimals::performSpawning(World*, bool, bool)
-021e8318 00000a58 T _pow
-021e8318 00000a58 T pow
-021e8318 00000a58 T powl
-021d6578 00000a74 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::money_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract<false>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
-021d5b04 00000a74 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::money_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract<true>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
-021e9bf0 00000a74 T vfwprintf
-021161fc 00000ab0 T EntityBoat::onUpdate()
-021c6b50 00000ab0 W std::istreambuf_iterator<char, std::char_traits<char> > std::money_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract<true>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
-0213872c 00000ac4 T ModelDragon::ModelDragon(float)
-0213872c 00000ac4 T ModelDragon::ModelDragon(float)
-0206419c 00000afc T RenderBlocks::renderBlockOnInventory(Block*, int, float, RenderCapturedMesh*, bool)
-0228a958 00000b00 b DsiOreVein::tablesFor<WorldGenMinable::generate(World*, Random&, int, int, int)::{lambda(float)#2}>(int, WorldGenMinable::generate(World*, Random&, int, int, int)::{lambda(float)#2})::cache
-0228b468 00000b00 b DsiOreVein::tablesFor<WorldGenMinable::generate(World*, Random&, int, int, int)::{lambda(float)#1}>(int, WorldGenMinable::generate(World*, Random&, int, int, int)::{lambda(float)#1})::cache
-02067660 00000b04 T RenderBlocks::renderBlockFire(Block*, int, int, int)
-0206b28c 00000b28 T ActiveRenderInfo::updateRenderInfo(EntityPlayer*, bool)
-021e2c84 00000b2c T __d_vfprintf
-021e2c84 00000b2c T vfprintf
-020f6890 00000b38 T WorldGenMinable::generate(World*, Random&, int, int, int)
-02064f9c 00000b84 T RenderBlocks::renderBlockRedstoneWire(Block*, int, int, int)
-020cdcb0 00000bc8 T EntityFish::onUpdate()
-020ee558 00000be0 T RenderEngine::loadTextureStreamInto(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, int, std::istream*, bool)
-02166c2c 00000be0 t (anonymous namespace)::dsiCompileCompactStep(RenderCapturedMesh&, int, int&, int&, bool)
-022a56c8 00000c00 b dsi_greedy_mesh_face(ChunkCache&, int, int, int, int, int, int, int)::mask
-0229cdbc 00000c06 b (anonymous namespace)::s_sectionVisibilityFrameScratch
-021b6484 00000c44 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::__cxx11::money_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract<false>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) const
-021b5840 00000c44 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::__cxx11::money_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract<true>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) const
-021a6170 00000c94 T nd6_input
-0218fec0 00000ccc T __malloc_malloc
-0218fec0 00000ccc T malloc
-0215bc50 00000cd0 T ItemRenderer::renderItemInFirstPerson(float)
-02165cb4 00000ce0 t (anonymous namespace)::tryUploadPaletted(int, (anonymous namespace)::DsiTexture&, int, bool)
-021dc0d8 00000cfc W std::istreambuf_iterator<char, std::char_traits<char> > std::__cxx11::money_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract<false>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) const
-021db3dc 00000cfc W std::istreambuf_iterator<char, std::char_traits<char> > std::__cxx11::money_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract<true>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) const
-020c18c0 00000d4a T GameSettings::loadOptions()
-02111f54 00000d60 T EntityArrow::onUpdate()
-022c378c 00000d80 b (anonymous namespace)::s_link
-021c5b94 00000d8c W std::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_via_format(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, tm*, char const*, std::__time_get_state&) const
-021c5b94 00000d8c t std::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_via_format(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, tm*, char const*, std::__time_get_state&) const [clone .localalias]
-021a0d94 00000dec T tcp_input
-0226dc88 00000e20 d (anonymous namespace)::g_tileCache
-0203db54 00000e50 T RenderGlobal::playAuxSFX(EntityPlayer*, int, int, int, int, int)
-020998e8 00000e68 W EntityListInit::EntityListInit()
-020998e8 00000e68 W EntityListInit::EntityListInit()
+02176278 000009f0 T dsiPngDecodeRgba(std::istream&, int, int, std::unique_ptr<unsigned char [], std::default_delete<unsigned char []> >&, int&, int&)
+020b7c64 00000a1c T MapGenCaves::generateRangeTimed(World*, int, int, signed char*, int&, int, long long)
+020a827c 00000a30 T GuiIngame::renderGameOverlay(float, bool, int, int, ScaledResolution const&)
+021e3ea8 00000a38 T __d_vfscanf
+021e3ea8 00000a38 T vfscanf
+021c7bf8 00000a4c W std::istreambuf_iterator<char, std::char_traits<char> > std::money_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract<false>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
+020aa230 00000a50 T SpawnerAnimals::performSpawning(World*, bool, bool)
+021e8910 00000a58 T _pow
+021e8910 00000a58 T pow
+021e8910 00000a58 T powl
+021d6b70 00000a74 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::money_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract<false>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
+021d60fc 00000a74 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::money_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract<true>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
+021ea1e8 00000a74 T vfwprintf
+02116300 00000ab0 T EntityBoat::onUpdate()
+021c7148 00000ab0 W std::istreambuf_iterator<char, std::char_traits<char> > std::money_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract<true>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, std::string&) const
+02138830 00000ac4 T ModelDragon::ModelDragon(float)
+02138830 00000ac4 T ModelDragon::ModelDragon(float)
+02064100 00000afc T RenderBlocks::renderBlockOnInventory(Block*, int, float, RenderCapturedMesh*, bool)
+0228af48 00000b00 b DsiOreVein::tablesFor<WorldGenMinable::generate(World*, Random&, int, int, int)::{lambda(float)#2}>(int, WorldGenMinable::generate(World*, Random&, int, int, int)::{lambda(float)#2})::cache
+0228ba58 00000b00 b DsiOreVein::tablesFor<WorldGenMinable::generate(World*, Random&, int, int, int)::{lambda(float)#1}>(int, WorldGenMinable::generate(World*, Random&, int, int, int)::{lambda(float)#1})::cache
+020675c4 00000b04 T RenderBlocks::renderBlockFire(Block*, int, int, int)
+0206b1f0 00000b28 T ActiveRenderInfo::updateRenderInfo(EntityPlayer*, bool)
+021e327c 00000b2c T __d_vfprintf
+021e327c 00000b2c T vfprintf
+020f6998 00000b38 T WorldGenMinable::generate(World*, Random&, int, int, int)
+02064f00 00000b84 T RenderBlocks::renderBlockRedstoneWire(Block*, int, int, int)
+020cddb8 00000bc8 T EntityFish::onUpdate()
+020ee660 00000be0 T RenderEngine::loadTextureStreamInto(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, int, std::istream*, bool)
+021671fc 00000be0 t (anonymous namespace)::dsiCompileCompactStep(RenderCapturedMesh&, int, int&, int&, bool)
+022a5c88 00000c00 b dsi_greedy_mesh_face(ChunkCache&, int, int, int, int, int, int, int)::mask
+0229d37c 00000c06 b (anonymous namespace)::s_sectionVisibilityFrameScratch
+021b6a7c 00000c44 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::__cxx11::money_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract<false>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) const
+021b5e38 00000c44 W std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > std::__cxx11::money_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract<true>(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) const
+021a6768 00000c94 T nd6_input
+021904b8 00000ccc T __malloc_malloc
+021904b8 00000ccc T malloc
+0215c220 00000cd0 T ItemRenderer::renderItemInFirstPerson(float)
+02166284 00000ce0 t (anonymous namespace)::tryUploadPaletted(int, (anonymous namespace)::DsiTexture&, int, bool)
+021dc6d0 00000cfc W std::istreambuf_iterator<char, std::char_traits<char> > std::__cxx11::money_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract<false>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) const
+021db9d4 00000cfc W std::istreambuf_iterator<char, std::char_traits<char> > std::__cxx11::money_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract<true>(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) const
+020c19c8 00000d4a T GameSettings::loadOptions()
+02112058 00000d60 T EntityArrow::onUpdate()
+022c3d4c 00000d80 b (anonymous namespace)::s_link
+021c618c 00000d8c W std::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_via_format(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, tm*, char const*, std::__time_get_state&) const
+021c618c 00000d8c t std::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_via_format(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, tm*, char const*, std::__time_get_state&) const [clone .localalias]
+021a138c 00000dec T tcp_input
+0226e278 00000e20 d (anonymous namespace)::g_tileCache
+0203dba0 00000e50 T RenderGlobal::playAuxSFX(EntityPlayer*, int, int, int, int, int)
+0209996c 00000e68 W EntityListInit::EntityListInit()
+0209996c 00000e68 W EntityListInit::EntityListInit()
 02018acc 00000ed6 T Minecraft::runTick()
-021d4984 00000f30 W std::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_via_format(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, tm*, wchar_t const*, std::__time_get_state&) const
-021d4984 00000f30 t std::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_via_format(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, tm*, wchar_t const*, std::__time_get_state&) const [clone .localalias]
-02298a10 00000fec b stbi_zlib_decode_malloc_guesssize_headerflag::a
+021d4f7c 00000f30 W std::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_via_format(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, tm*, wchar_t const*, std::__time_get_state&) const
+021d4f7c 00000f30 t std::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_via_format(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, tm*, wchar_t const*, std::__time_get_state&) const [clone .localalias]
+02298fd0 00000fec b stbi_zlib_decode_malloc_guesssize_headerflag::a
 020138a8 00000fec T inflate
-02186024 00000ff8 T DsiLanSync::tick(Minecraft*)
-02214e50 00001000 R RegionFile::emptySector
-02296a00 00001000 b (anonymous namespace)::g_earlyLog
-02297a00 00001000 b (anonymous namespace)::g_fileBuffer
-022a7bb0 00001000 b (anonymous namespace)::g_tileUv
-02292c99 00001000 B EntityEnderman::canCarryBlocks
-0220bac8 00001000 r crc_braid_table
-021f938c 00001000 r sincos_lookup1
-021f73fc 00001000 r vwin2048
-021fa38c 00001008 r sincos_lookup0
-0204c4fc 00001034 T World::dsiFloodLight(EnumSkyBlock*, int, int, int)
-0207df14 00001040 T Entity::moveEntity(double, double, double)
-020d7e50 000010b0 T EntityDragon::updateDragon()
-020c2920 000010bc T GameSettings::saveOptions()
-020f1db0 000010ec T EntityMinecart::onUpdate()
-021844dc 000011e4 t (anonymous namespace)::receive(Minecraft*, int)
-0214f834 000011f0 T GameSettings::getKeyBinding[abi:cxx11](EnumOptions const*)
-0226f300 00001200 d (anonymous namespace)::s_renderInfo
-0220f6bc 0000122c r JavaUnicode::kUpper
-0220e46c 00001250 r JavaUnicode::kLower
+0218661c 00000ff8 T DsiLanSync::tick(Minecraft*)
+02215448 00001000 R RegionFile::emptySector
+02296fc0 00001000 b (anonymous namespace)::g_earlyLog
+02297fc0 00001000 b (anonymous namespace)::g_fileBuffer
+022a8170 00001000 b (anonymous namespace)::g_tileUv
+02293289 00001000 B EntityEnderman::canCarryBlocks
+0220c0c0 00001000 r crc_braid_table
+021f9984 00001000 r sincos_lookup1
+021f79f4 00001000 r vwin2048
+021fa984 00001008 r sincos_lookup0
+0204c460 00001034 T World::dsiFloodLight(EnumSkyBlock*, int, int, int)
+0207df90 00001040 T Entity::moveEntity(double, double, double)
+020d7f58 000010b0 T EntityDragon::updateDragon()
+020c2a28 000010bc T GameSettings::saveOptions()
+020f1eb8 000010ec T EntityMinecart::onUpdate()
+02184ad4 000011e4 t (anonymous namespace)::receive(Minecraft*, int)
+0214fce0 000011f0 T GameSettings::getKeyBinding[abi:cxx11](EnumOptions const*)
+0226f8f0 00001200 d (anonymous namespace)::s_renderInfo
+0220fcb4 0000122c r JavaUnicode::kUpper
+0220ea64 00001250 r JavaUnicode::kLower
 0200ba90 00001278 T mdct_backward
-0217f454 00001294 T dsi_greedy_mesh_face(ChunkCache&, int, int, int, int, int, int, int)
-021b9284 00001436 W std::__cxx11::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_via_format(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, tm*, wchar_t const*, std::__time_get_state&) const
-021b9284 00001436 t std::__cxx11::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_via_format(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, tm*, wchar_t const*, std::__time_get_state&) const [clone .localalias]
-02145f78 000014b4 t __static_initialization_and_destruction_0()
-0217812c 000015ec T WorldRenderer::dsiBuildRendererStep(int)
-022a63cc 000016d8 b (anonymous namespace)::g_smoothLight
-02280040 00001800 B Vec3D::pool
-021df364 0000188c W std::__cxx11::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_via_format(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, tm*, char const*, std::__time_get_state&) const
-021df364 0000188c t std::__cxx11::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_via_format(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, tm*, char const*, std::__time_get_state&) const [clone .localalias]
-020b3b60 000019f4 T RenderBlocks::renderBlockPane(Block*, int, int, int)
-020befb0 00001e2e T Item::initItems()
-02171e18 00001f68 t stbi__load_main(stbi__context*, int*, int*, int*, int, stbi__result_info*, int)
-022a16bc 00002000 b (anonymous namespace)::g_tiles
-022a36bc 00002000 b (anonymous namespace)::g_pixels
-02209a44 00002000 r crc_lookup
-021f53fc 00002000 r vwin4096
-0202a930 00002332 T CraftingManager::CraftingManager()
-0202a930 00002332 T CraftingManager::CraftingManager()
-0229a43c 000027d0 b (anonymous namespace)::g_dsiChunkCacheSlots
-0229e632 00002880 b (anonymous namespace)::g_icons
-0212f8dc 00002fe0 T Block::initialize()
-02281e30 00003000 B AxisAlignedBB::pool
+0217fa4c 00001294 T dsi_greedy_mesh_face(ChunkCache&, int, int, int, int, int, int, int)
+021b987c 00001436 W std::__cxx11::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_via_format(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, tm*, wchar_t const*, std::__time_get_state&) const
+021b987c 00001436 t std::__cxx11::time_get<wchar_t, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> > >::_M_extract_via_format(std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::istreambuf_iterator<wchar_t, std::char_traits<wchar_t> >, std::ios_base&, std::_Ios_Iostate&, tm*, wchar_t const*, std::__time_get_state&) const [clone .localalias]
+0214656c 000014b4 t __static_initialization_and_destruction_0()
+02178704 0000160c T WorldRenderer::dsiBuildRendererStep(int)
+022a698c 000016d8 b (anonymous namespace)::g_smoothLight
+02280630 00001800 B Vec3D::pool
+021df95c 0000188c W std::__cxx11::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_via_format(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, tm*, char const*, std::__time_get_state&) const
+021df95c 0000188c t std::__cxx11::time_get<char, std::istreambuf_iterator<char, std::char_traits<char> > >::_M_extract_via_format(std::istreambuf_iterator<char, std::char_traits<char> >, std::istreambuf_iterator<char, std::char_traits<char> >, std::ios_base&, std::_Ios_Iostate&, tm*, char const*, std::__time_get_state&) const [clone .localalias]
+020b3c68 000019f4 T RenderBlocks::renderBlockPane(Block*, int, int, int)
+020bf0b8 00001e2e T Item::initItems()
+021723e8 00001f68 t stbi__load_main(stbi__context*, int*, int*, int*, int, stbi__result_info*, int)
+022a1c7c 00002000 b (anonymous namespace)::g_tiles
+022a3c7c 00002000 b (anonymous namespace)::g_pixels
+0220a03c 00002000 r crc_lookup
+021f59f4 00002000 r vwin4096
+0202a948 00002332 T CraftingManager::CraftingManager()
+0202a948 00002332 T CraftingManager::CraftingManager()
+0229a9fc 000027d0 b (anonymous namespace)::g_dsiChunkCacheSlots
+0229ebf2 00002880 b (anonymous namespace)::g_icons
+0212f9e0 00002fe0 T Block::initialize()
+02282420 00003000 B AxisAlignedBB::pool
 02000b88 00003f78 t dldi_data_end
-0228caa8 00004000 B CustomColorizer::blockPalettes
-02285080 00004000 B Item::itemsList
-02277a3c 00004000 B StatList::useItemStatArray
-02273a3c 00004000 B StatList::breakItemStatArray
-0227ba3c 00004000 B StatList::craftItemStatArray
-021f13fc 00004000 r vwin8192
-022b2b4a 00004180 b (anonymous namespace)::s_ring
-022b709c 00004200 b (anonymous namespace)::s_peer
-021ec498 000045e8 r ctype_table
-02234932 00004600 r kDsiTouchLayoutTileData
-022a9ee0 00007c00 b (anonymous namespace)::g_slabs
-022bb3ac 00008120 b (anonymous namespace)::s_skin
+0228d098 00004000 B CustomColorizer::blockPalettes
+02285670 00004000 B Item::itemsList
+0227802c 00004000 B StatList::useItemStatArray
+0227402c 00004000 B StatList::breakItemStatArray
+0227c02c 00004000 B StatList::craftItemStatArray
+021f19f4 00004000 r vwin8192
+022b310a 00004180 b (anonymous namespace)::s_ring
+022b765c 00004200 b (anonymous namespace)::s_peer
+021eca90 000045e8 r ctype_table
+02234f2a 00004600 r kDsiTouchLayoutTileData
+022aa4a0 00007c00 b (anonymous namespace)::g_slabs
+022bb96c 00008120 b (anonymous namespace)::s_skin
 02380000 00c74000 R __ewram_end
 02ff8000 ff008800 R __dtcm_top
 02ff4000 ff00c800 R __dtcm_start
