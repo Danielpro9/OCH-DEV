@@ -5015,6 +5015,55 @@ struct DsiFloodWindow
 };
 }
 
+int_t World::dsiStitchBlockLight(Chunk *a, Chunk *b)
+{
+    if (a == nullptr || b == nullptr || a == b || a->isEmptyChunk() || b->isEmptyChunk())
+        return 0;
+    const bool east = b->xPosition != a->xPosition; // else south (z + 1)
+    const int_t baseAX = a->xPosition * 16, baseAZ = a->zPosition * 16;
+    const int_t baseBX = b->xPosition * 16, baseBZ = b->zPosition * 16;
+    int_t floods = 0;
+    for (int_t s = 0; s < WorldHeight::SECTION_COUNT; ++s)
+    {
+        for (int_t y = 0; y < 16; ++y)
+        {
+            // Read again each layer: a flood can create a section.
+            const ExtendedBlockStorage *sectionA = a->getBlockStorageArray()[s];
+            const ExtendedBlockStorage *sectionB = b->getBlockStorageArray()[s];
+            if (sectionA == nullptr && sectionB == nullptr)
+                break;
+            for (int_t t = 0; t < 16; ++t)
+            {
+                const int_t ax = east ? 15 : t, az = east ? t : 15;
+                const int_t bx = east ? 0 : t, bz = east ? t : 0;
+                const int_t lightA = sectionA != nullptr ? sectionA->getExtBlocklightValue(ax, y, az) : 0;
+                const int_t lightB = sectionB != nullptr ? sectionB->getExtBlocklightValue(bx, y, bz) : 0;
+                const int_t difference = lightA - lightB;
+                // Equal, or one apart: what a neighbour gives at best.
+                if (difference >= -1 && difference <= 1)
+                    continue;
+                const bool darkerIsB = difference > 0;
+                const ExtendedBlockStorage *darkSection = darkerIsB ? sectionB : sectionA;
+                const int_t darkId = darkSection != nullptr
+                    ? darkSection->getExtBlockID(darkerIsB ? bx : ax, y, darkerIsB ? bz : az) : 0;
+                int_t opacity = (darkId > 0 && darkId < Block::BLOCK_REGISTRY_SIZE) ? Block::lightOpacity[darkId] : 0;
+                if (opacity < 1)
+                    opacity = 1;
+                if ((darkerIsB ? lightA : lightB) - opacity <= (darkerIsB ? lightB : lightA))
+                    continue; // opaque, or already as bright as this neighbour makes it
+                if (darkerIsB)
+                    dsiFloodLight(EnumSkyBlock::Block, baseBX + bx, s * 16 + y, baseBZ + bz);
+                else
+                    dsiFloodLight(EnumSkyBlock::Block, baseAX + ax, s * 16 + y, baseAZ + az);
+                ++floods;
+                sectionA = a->getBlockStorageArray()[s];
+                sectionB = b->getBlockStorageArray()[s];
+            }
+        }
+    }
+    return floods;
+}
+
 int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
 {
     if (type == nullptr || y < 0 || y >= WorldHeight::HEIGHT)

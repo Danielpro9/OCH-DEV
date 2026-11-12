@@ -100,6 +100,38 @@ bool ChunkProviderGenerate::advancePopulateTask()
             // figure. Attribute it to its own bucket so the populate spike can
             // actually be diagnosed instead of guessed at.
             profilePhase = PlatformPopulatePhase::Structures;
+#if PLATFORM_DSI
+            if (mapFeaturesEnabled)
+            {
+                // A structure piece a step (MapGenStructure::
+                // dsiPlaceStructuresStep()), the three generators in vanilla's
+                // order; a generator with nothing in this chunk costs no step.
+                MapGenStructure *const generators[3] = {mineshaftGenerator, villageGenerator, strongholdGenerator};
+                bool yielded = false;
+                while (task.index < 3)
+                {
+                    bool generated = false;
+                    if (!generators[task.index]->dsiPlaceStructuresStep(
+                            worldObj, random, task.chunkX, task.chunkZ, generated))
+                    {
+                        yielded = true;
+                        break;
+                    }
+                    if (task.index == 1)
+                        task.villageGenerated = generated;
+                    ++task.index;
+                }
+                if (yielded)
+                    break; // same stage on the next step
+                task.index = 0;
+            }
+            else
+            {
+                didWork = false;
+            }
+            task.stage = PopulateStage::WaterLake;
+            break;
+#endif
             if (mapFeaturesEnabled)
             {
                 mineshaftGenerator->generateStructuresInChunk(worldObj, random, task.chunkX, task.chunkZ);

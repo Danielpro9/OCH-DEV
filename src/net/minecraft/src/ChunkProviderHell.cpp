@@ -1,6 +1,8 @@
 #include "java/Math.h"
 #include "ChunkProviderHell.h"
 #include "java/Arithmetic.h"
+#include "platform/Log.h"
+#include "platform/PlatformCompat.h"
 
 #include <algorithm>
 #include <cmath>
@@ -489,6 +491,20 @@ Chunk *ChunkProviderHell::provideChunk(int_t i, int_t j)
 		hellRNG = savedRandom;
 	}
 #endif
+#if PLATFORM_DSI
+	{
+		// Its own flood: a stepped chunk may be part-way through dsiBlockLight.
+		DsiChunkBlockLight stepped;
+		std::swap(stepped, dsiBlockLight);
+		dsiBlockLight.begin();
+		while (!dsiBlockLight.step(abyte0.data(), 1 << 20))
+		{
+		}
+		Chunk *whole = buildChunkFromBlocks(i, j, abyte0);
+		std::swap(stepped, dsiBlockLight);
+		return whole;
+	}
+#endif
 	return buildChunkFromBlocks(i, j, abyte0);
 }
 
@@ -504,7 +520,13 @@ Chunk *ChunkProviderHell::buildChunkFromBlocks(int_t i, int_t j, std::vector<byt
 		if (biomesForGeneration[index] != nullptr)
 			biomeArray[index] = static_cast<byte_t>(biomesForGeneration[index]->biomeID);
 	}
+#if PLATFORM_DSI
+	// The light was flooded from the block array (StageLight, or right here
+	// for a chunk generated in one call); no relight crawl is armed.
+	dsiBlockLight.apply(chunk);
+#else
 	chunk->resetRelightChecks();
+#endif
 	return chunk;
 }
 
@@ -738,6 +760,11 @@ void ChunkProviderHell::populate(IChunkProvider *ichunkprovider, int_t i, int_t 
 		int_t l5 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(l, hellRNG.nextInt(16)), 8);
 		WorldGenFlowers(Block::mushroomRed->blockID).generate(worldObj, hellRNG, l2, j4, l5);
 	}
+#if PLATFORM_DSI
+	// As populateStep()'s last two stages.
+	worldObj->dsiStitchBlockLight(worldObj->getChunkIfExists(i, j), worldObj->getChunkIfExists(i + 1, j));
+	worldObj->dsiStitchBlockLight(worldObj->getChunkIfExists(i, j), worldObj->getChunkIfExists(i, j + 1));
+#endif
 
 	BlockSand::fallInstantly = false;
 }
@@ -765,23 +792,34 @@ bool ChunkProviderHell::populateStep(IChunkProvider *ichunkprovider, int_t i, in
 	// have had: generation steps in between overwrite hellRNG.
 	hellRNG = popTask.rng;
 	BlockSand::fallInstantly = true;
+	const int dsiRanStage = popTask.stage;
+	const std::uint64_t dsiStepStartUs = PlatformCompat::getMonotonicMicros();
 	const int_t k = JavaArithmetic::intMul(i, 16);
 	const int_t l = JavaArithmetic::intMul(j, 16);
 	bool done = false;
 	switch (popTask.stage)
 	{
 	case 0:
-		netherBridgeGenerator->generateStructuresInChunk(worldObj, hellRNG, i, j);
-		popTask.stage = 1;
+	{
+		// A fortress piece a step (the whole chunk's pieces were one step of
+		// up to 99 ms, log 13b19d9b).
+		bool generated = false;
+		if (netherBridgeGenerator->dsiPlaceStructuresStep(worldObj, hellRNG, i, j, generated))
+			popTask.stage = 1;
 		break;
+	}
 	case 1:
 	{
-		for (int_t i1 = 0; i1 < 8; i1++)
+		// The eight lava springs one a step: a spring that opens runs its
+		// whole fall at once (the generator makes block updates immediate).
+		if (popTask.index < 8)
 		{
 			int_t k1 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, hellRNG.nextInt(16)), 8);
 			int_t i3 = hellRNG.nextInt(120) + 4;
 			int_t k4 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(l, hellRNG.nextInt(16)), 8);
 			WorldGenHellLava(Block::lavaMoving->blockID).generate(worldObj, hellRNG, k1, i3, k4);
+			++popTask.index;
+			break;
 		}
 		const int_t fires = hellRNG.nextInt(hellRNG.nextInt(10) + 1) + 1;
 		for (int_t l1 = 0; l1 < fires; l1++)
@@ -819,7 +857,7 @@ bool ChunkProviderHell::populateStep(IChunkProvider *ichunkprovider, int_t i, in
 			popTask.stage = 4;
 		break;
 	}
-	default:
+	case 4:
 		if (hellRNG.nextInt(1) == 0)
 		{
 			int_t k2 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, hellRNG.nextInt(16)), 8);
@@ -834,6 +872,18 @@ bool ChunkProviderHell::populateStep(IChunkProvider *ichunkprovider, int_t i, in
 			int_t l5 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(l, hellRNG.nextInt(16)), 8);
 			WorldGenFlowers(Block::mushroomRed->blockID).generate(worldObj, hellRNG, l2, j4, l5);
 		}
+		popTask.stage = 5;
+		break;
+	case 5:
+		// Block light across this chunk's east and south borders: each chunk
+		// was flooded on its own (DsiChunkBlockLight). A chunk is populated
+		// once, with these two neighbours present, so every border is settled
+		// exactly once.
+		worldObj->dsiStitchBlockLight(worldObj->getChunkIfExists(i, j), worldObj->getChunkIfExists(i + 1, j));
+		popTask.stage = 6;
+		break;
+	default:
+		worldObj->dsiStitchBlockLight(worldObj->getChunkIfExists(i, j), worldObj->getChunkIfExists(i, j + 1));
 		done = true;
 		break;
 	}
@@ -841,6 +891,15 @@ bool ChunkProviderHell::populateStep(IChunkProvider *ichunkprovider, int_t i, in
 	popTask.rng = hellRNG;
 	if (done)
 		popTask.active = false;
+	{
+		// Which stage is behind a long "populate drain" line (as the
+		// overworld's "populate stage" lines): 0 fortress piece, 1 lava spring
+		// or fire, 2-3 glowstone, 4 mushrooms, 5-6 light across the borders.
+		const std::uint64_t dsiStepUs = PlatformCompat::getMonotonicMicros() - dsiStepStartUs;
+		if (dsiStepUs >= 8000u)
+			MC_LOG_INFO("dsi", "hell populate stage %d at %d,%d took %lluus\n", dsiRanStage, (int)i, (int)j,
+				(unsigned long long)dsiStepUs);
+	}
 	return done;
 }
 #endif
@@ -910,6 +969,7 @@ const char *ChunkProviderHell::generationTaskStageName() const
 	case StageReplaceColumns: return "HellReplaceRows";
 	case StageCaves: return "HellCaves";
 	case StageBridge: return "HellBridge";
+	case StageLight: return "HellLight";
 	case StageFinish: return "HellFinish";
 	default: return "HellDone";
 	}
@@ -1062,10 +1122,26 @@ bool ChunkProviderHell::advanceGenerationTask()
 		// 289 source columns of ~20 us (fortress starts only): 32 a step.
 		if (netherBridgeGenerator->generateRange(worldObj, cx, cz, task.blocks.data(), task.cursor, 32))
 		{
+#if PLATFORM_DSI
+			task.stage = StageLight;
+			dsiBlockLight.begin();
+#else
+			task.stage = StageFinish;
+#endif
+			task.cursor = 0;
+		}
+		break;
+
+#if PLATFORM_DSI
+	case StageLight:
+		// 256 flood cells a step (~180 instructions each).
+		if (dsiBlockLight.step(task.blocks.data(), 256))
+		{
 			task.stage = StageFinish;
 			task.cursor = 0;
 		}
 		break;
+#endif
 
 	case StageFinish:
 		task.chunk = buildChunkFromBlocks(cx, cz, task.blocks);

@@ -383,6 +383,11 @@ public:
 	// what the cell lit, then relight), through direct section access in a
 	// 5x5-chunk window. Returns the number of cells it changed.
 	int_t dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z);
+	// Makes block light agree across the border of two neighbouring chunks
+	// (b one chunk east or south of a) whose light was each flooded on its
+	// own (DsiChunkBlockLight): where one side is brighter than the other
+	// can explain, the darker cell is flooded. Returns the floods started.
+	int_t dsiStitchBlockLight(Chunk *a, Chunk *b);
 #endif
 	void scheduleLightingUpdate(EnumSkyBlock *enumskyblock, int_t i, int_t j, int_t k, int_t l, int_t i1, int_t j1);
 	void scheduleLightingUpdate_do(EnumSkyBlock *enumskyblock, int_t i, int_t j, int_t k, int_t l, int_t i1, int_t j1, bool flag);

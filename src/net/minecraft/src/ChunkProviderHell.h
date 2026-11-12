@@ -2,6 +2,7 @@
 #include "platform/PlatformTuning.h"
 #if PLATFORM_DSI
 #include "dsi/world/DsiDensityField.h"
+#include "dsi/world/DsiChunkBlockLight.h"
 #endif
 #include "NoiseBuffer.h"
 
@@ -116,7 +117,7 @@ private:
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
 	enum HellStage { StageSeed, StageNoise2D, StageNoise3D, StageShape, StageInterp,
 	                 StageReplaceNoise, StageReplaceColumns, StageCaves, StageBridge,
-	                 StageFinish, StageDone };
+	                 StageLight, StageFinish, StageDone };
 	struct HellTask
 	{
 		bool active = false;
@@ -132,6 +133,9 @@ private:
 	TerrainNoiseBuffer noiseSlice;
 #endif
 #if PLATFORM_DSI
+	// The chunk's block light, flooded from its lava before the chunk exists
+	// (dsi/world/DsiChunkBlockLight.h) instead of vanilla's relight crawl.
+	DsiChunkBlockLight dsiBlockLight;
 	// The three density noises in integers (dsi/world/DsiDensityField.h).
 	DsiDensityField dsiDensity;
 	// The shaped 5x17x5 density lattice in 1/256 (interpolateHellTerrain()).

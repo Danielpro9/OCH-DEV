@@ -163,6 +163,82 @@ bool MapGenStructure::generateStructuresInChunk(World *world, Random &random,
 	return generated;
 }
 
+#if PLATFORM_DSI
+bool MapGenStructure::dsiPlaceStructuresStep(World *world, Random &random, int_t chunkX, int_t chunkZ,
+                                             bool &generated)
+{
+	DsiPlacement &p = dsiPlacement;
+	if (p.active && (p.chunkX != chunkX || p.chunkZ != chunkZ))
+	{
+		// Another chunk while one is part-way (a whole populate() from
+		// outside the stepped drain): that one in one go, ours is kept.
+		generated = generateStructuresInChunk(world, random, chunkX, chunkZ);
+		return true;
+	}
+	if (!p.active)
+	{
+		p.active = true;
+		p.chunkX = chunkX;
+		p.chunkZ = chunkZ;
+		p.keys = coordOrder.valuesInIterationOrder();
+		p.keyIndex = 0;
+		p.componentIndex = 0;
+		p.generated = false;
+		// Held until the last piece: trimStructureStarts() must not free a
+		// start between two steps.
+		++structureIterationDepth;
+	}
+
+	const int_t minX = JavaArithmetic::intAdd(JavaArithmetic::intShl(chunkX, 4), 8);
+	const int_t minZ = JavaArithmetic::intAdd(JavaArithmetic::intShl(chunkZ, 4), 8);
+	const int_t maxX = JavaArithmetic::intAdd(minX, 15);
+	const int_t maxZ = JavaArithmetic::intAdd(minZ, 15);
+	const StructureBoundingBox chunkBounds(minX, minZ, maxX, maxZ);
+
+	while (p.keyIndex < p.keys.size())
+	{
+		auto it = coordMap.find(p.keys[p.keyIndex]);
+		StructureStart *start = it != coordMap.end() ? it->second : nullptr;
+		if (start != nullptr && start->isSizeableStructure() && start->getBoundingBox() != nullptr &&
+		    start->getBoundingBox()->intersectsWith(minX, minZ, maxX, maxZ))
+		{
+			p.generated = true;
+			// StructureStart::generateStructure(), stopping after each piece
+			// that was actually placed.
+			std::vector<StructureComponent *> &components = start->getComponents();
+			while (p.componentIndex < components.size())
+			{
+				StructureComponent *component = components[p.componentIndex];
+				if (component == nullptr || component->getBoundingBox() == nullptr ||
+				    !component->getBoundingBox()->intersectsWith(chunkBounds))
+				{
+					++p.componentIndex;
+					continue;
+				}
+				if (!component->addComponentParts(world, random, chunkBounds))
+				{
+					delete component;
+					components.erase(components.begin() + static_cast<std::ptrdiff_t>(p.componentIndex));
+				}
+				else
+				{
+					++p.componentIndex;
+				}
+				return false;
+			}
+		}
+		++p.keyIndex;
+		p.componentIndex = 0;
+	}
+
+	--structureIterationDepth;
+	p.active = false;
+	std::vector<ulong_t>().swap(p.keys);
+	generated = p.generated;
+	return true;
+}
+#endif
+
 void MapGenStructure::trimStructureStarts(int_t minBlockX, int_t minBlockZ, int_t maxBlockX, int_t maxBlockZ)
 {
 	if (structureIterationDepth > 0)

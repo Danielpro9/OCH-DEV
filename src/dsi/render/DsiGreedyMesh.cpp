@@ -324,10 +324,13 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 			// bit 0 opaque, 1 greedy cube, 2 pass-0 drawable, 3 pass-1 drawable,
 			// 4 simple opaque cube (the per-block pass's row tests, see
 			// WorldRendererDsi.cpp).
+			// Bits 5 and 6: water and lava (still or flowing), for the rows of
+			// fluid cells no face of which can show (below).
 			tables.idFlags[id] = static_cast<std::uint8_t>((tables.opaque[id] ? 1u : 0u) | (tables.greedy[id] ? 2u : 0u) |
 				((notResident || (isBlock && (cf & DSI_CELL_GREEDY) == 0)) ? 4u : 0u) |
 				((notResident || (isBlock && (cf & DSI_CELL_PASS1) != 0)) ? 8u : 0u) |
-				((isBlock && (cf & DSI_CELL_SIMPLE_OPAQUE) != 0) ? 16u : 0u));
+				((isBlock && (cf & DSI_CELL_SIMPLE_OPAQUE) != 0) ? 16u : 0u) |
+				((id == 8 || id == 9) ? 32u : 0u) | ((id == 10 || id == 11) ? 64u : 0u));
 		}
 		tables.signature = signature;
 		tables.valid = true;
@@ -338,6 +341,8 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 	const std::uint8_t *const idFlags = tables.idFlags;
 	static std::uint32_t rowOpaque[kSlabSide][kSlabSide]; // [ly][lz], bit lx
 	static std::uint16_t rowCube[16][16];                  // [y][z], bit x
+	static std::uint32_t rowFluid[2][kSlabSide][kSlabSide]; // water, lava: [ly][lz], bit lx
+	bool anyFluid = false;
 
 	// The slab covers the section plus a one-block border, so it reads from
 	// the 3x3 chunks around the section and, in each, from the storage below
@@ -481,6 +486,9 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 			{
 				const std::uint32_t f = idFlags[first];
 				rowOpaque[ly][lz] = (f & 1u) ? 0x3FFFFu : 0u;
+				rowFluid[0][ly][lz] = (f & 32u) ? 0x3FFFFu : 0u;
+				rowFluid[1][ly][lz] = (f & 64u) ? 0x3FFFFu : 0u;
+				anyFluid |= (f & 96u) != 0u;
 				if (sectionRow && lz >= 1 && lz <= 16)
 				{
 					rowCube[ly - 1][lz - 1] = (f & 2u) ? 0xFFFFu : 0u;
@@ -503,12 +511,66 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 				return mask;
 			};
 			rowOpaque[ly][lz] = gather(0);
+			if (((flags.w[0] | flags.w[1] | flags.w[2] | flags.w[3] | flags.w[4]) & 0x60606060u) != 0u)
+			{
+				rowFluid[0][ly][lz] = gather(5);
+				rowFluid[1][ly][lz] = gather(6);
+				anyFluid = true;
+			}
+			else
+			{
+				rowFluid[0][ly][lz] = 0u;
+				rowFluid[1][ly][lz] = 0u;
+			}
 			if (sectionRow && lz >= 1 && lz <= 16)
 			{
 				rowCube[ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(1) >> 1);
 				slab.rowDrawable[0][ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(2) >> 1);
 				slab.rowDrawable[1][ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(3) >> 1);
 				slab.rowSimpleOpaque[ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(4) >> 1);
+			}
+		}
+	}
+
+	// Fluid cells with no face to show are taken out of the per-block pass's
+	// rows: the fluid above (so no top), and the same fluid or an opaque block
+	// below and on the four sides -- BlockFluid::shouldSideBeRendered() false
+	// six times. That is the inside of every ocean and lava sea, and each of
+	// those cells went through the pass twice (the opaque pass only to learn
+	// it belongs to the other) and through the whole fluid renderer up to its
+	// six face tests to draw nothing: 38 us a fluid block and 44 ms of a 73 ms
+	// section over an ocean (log 13b19d9b). Same mesh: a chunk that is not
+	// loaded counts as opaque in rowOpaque but reads as air to the fluid
+	// renderer, so its cells are left out of the walls here.
+	if (anyFluid)
+	{
+		std::uint32_t loaded[3]; // per z slot: the slab row's cells in loaded chunks
+		for (int_t czi = 0; czi < 3; ++czi)
+			loaded[czi] = (slots[0][czi].resident ? 0x1u : 0u) | (slots[1][czi].resident ? 0x1FFFEu : 0u) |
+				(slots[2][czi].resident ? 0x20000u : 0u);
+		const auto wall = [&](int_t ly, int_t lz) -> std::uint32_t
+		{
+			return rowOpaque[ly][lz] & loaded[lz == 0 ? 0 : (lz == kSlabSide - 1 ? 2 : 1)];
+		};
+		for (int_t kind = 0; kind < 2; ++kind)
+		{
+			for (int_t y = 0; y < 16; ++y)
+			{
+				for (int_t z = 0; z < 16; ++z)
+				{
+					const std::uint32_t fluid = rowFluid[kind][y + 1][z + 1];
+					if (fluid == 0u)
+						continue;
+					const std::uint32_t self = fluid | wall(y + 1, z + 1);
+					const std::uint32_t hidden = fluid & rowFluid[kind][y + 2][z + 1] &
+						(rowFluid[kind][y][z + 1] | wall(y, z + 1)) &
+						(rowFluid[kind][y + 1][z] | wall(y + 1, z)) &
+						(rowFluid[kind][y + 1][z + 2] | wall(y + 1, z + 2)) &
+						(self << 1) & (self >> 1);
+					const std::uint16_t keep = static_cast<std::uint16_t>(~(hidden >> 1));
+					slab.rowDrawable[0][y][z] &= keep;
+					slab.rowDrawable[1][y][z] &= keep;
+				}
 			}
 		}
 	}

@@ -160,6 +160,12 @@ public:
 	unsigned int ps2BuildRestarts = 0;
 #endif
 	bool lastTerrainBuildStepDidWork() const;
+#ifdef DSI_PLATFORM
+	// True while this section waits for a source chunk and no chunk has been
+	// loaded or unloaded since it asked (see dsiWaitTopology): a build step
+	// would return at once.
+	bool dsiWaitsForChunks(std::uint32_t topology) const { return topology != 0u && dsiWaitTopology == topology; }
+#endif
 #if PLATFORM_PC_LEGACY || PLATFORM_PS2 || PLATFORM_WII || PLATFORM_DSI
 	bool hasPublishedTerrain() const { return isInitialized; }
 #endif

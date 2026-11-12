@@ -326,6 +326,10 @@ unsigned long dsiGetStackLowWater()
 // v16/t16 repack, publish). Log e05ef249 puts the build phase at ~3.2 ms a
 // frame for ~1236 sections over the session, tens of ms per section, with no
 // breakdown to optimise against.
+// The part of a build step that last started, for the scheduler's "mesh call
+// ran past its deadline" line (DsiVBlankSlack.cpp).
+const char *g_dsiMeshStepPhase = "idle";
+
 namespace
 {
 struct DsiMeshBuildProfile
@@ -355,7 +359,12 @@ struct DsiProfileScope
 {
 	std::uint64_t &accumulator;
 	std::uint64_t start;
-	explicit DsiProfileScope(std::uint64_t &acc) : accumulator(acc), start(PlatformCompat::getMonotonicMicros()) {}
+	explicit DsiProfileScope(std::uint64_t &acc, const char *phase = nullptr)
+		: accumulator(acc), start(PlatformCompat::getMonotonicMicros())
+	{
+		if (phase != nullptr)
+			g_dsiMeshStepPhase = phase;
+	}
 	~DsiProfileScope() { accumulator += PlatformCompat::getMonotonicMicros() - start; }
 };
 }
@@ -528,6 +537,7 @@ bool WorldRenderer::lastTerrainBuildStepDidWork() const
 bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 {
 	const uint64_t dsiStepEntryUs = PlatformCompat::getMonotonicMicros();
+	g_dsiMeshStepPhase = "setup";
 	dsiStepDidWork = false;
 	if (worldObj == nullptr)
 	{
@@ -747,6 +757,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		bool stepDrew = false;
 		const std::uint64_t dsiPhaseStartUs = PlatformCompat::getMonotonicMicros();
 		g_dsiMeshBuildProfile.prepUs += dsiPhaseStartUs - dsiPrepStartUs;
+		g_dsiMeshStepPhase = "blocks";
 		bool dsiPhaseGreedy = false;
 		bool dsiBuriedSkip = false; // set by the greedy block below; always declared
 #if PLATFORM_ENABLE_GREEDY_MESH
@@ -935,6 +946,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			// to greedy calls too.
 			processed += dsiGreedyBatchesThisCall;
 			dsiPhaseGreedy = true;
+			g_dsiMeshStepPhase = "greedy";
 		}
 		else
 #endif
@@ -1179,7 +1191,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			else
 				g_dsiMeshBuildProfile.blocksUs += dsiPhaseUs;
 		}
-		DsiProfileScope captureScope(g_dsiMeshBuildProfile.captureUs);
+		DsiProfileScope captureScope(g_dsiMeshBuildProfile.captureUs, "capture");
 		tessellator->captureTextureGroups(dsiBuildExtraTextureMeshes[dsiBuildPass], true);
 		dsiBuildDrew[dsiBuildPass] = dsiBuildDrew[dsiBuildPass] || stepDrew;
 		// RenderBlocks is reconstructed fresh every call to this function (see
@@ -1414,7 +1426,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	{
 		if (dsiRepackStage[p] >= 2)
 			continue;
-		DsiProfileScope repackScope(g_dsiMeshBuildProfile.repackUs);
+		DsiProfileScope repackScope(g_dsiMeshBuildProfile.repackUs, "repack");
 		// This call always does real, budgeted conversion work (up to
 		// DSI_MESH_REPACK_VERTICES_PER_STEP vertices, or a command-compile
 		// pass) whether or not it finishes the stage -- same real CPU cost
@@ -1438,7 +1450,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	{
 		if (dsiRepackStageFast[p] >= 2)
 			continue;
-		DsiProfileScope repackFastScope(g_dsiMeshBuildProfile.repackUs);
+		DsiProfileScope repackFastScope(g_dsiMeshBuildProfile.repackUs, "repack");
 		// Same budgeted call as above, for dsiStagingMeshFast[p]. Starts at
 		// stage 1 (see the publish block's own comment), so this is almost
 		// always just the FIFO-compile pass -- stage 0 was already done at
@@ -1450,7 +1462,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			return false;
 	}
 
-	DsiProfileScope publishScope(g_dsiMeshBuildProfile.publishUs);
+	DsiProfileScope publishScope(g_dsiMeshBuildProfile.publishUs, "publish");
 	// Linear scans instead of hash sets -- see the PS2/Wii build paths in
 	// net/minecraft/src/WorldRenderer.cpp for why (small lists, called rarely
 	// relative to the per-block loop above).

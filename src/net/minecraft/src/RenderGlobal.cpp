@@ -2842,12 +2842,26 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	const int_t dsiPlayerChunkX = MathHelper::floor_double(entityliving->posX) >> 4;
 	const int_t dsiPlayerChunkZ = MathHelper::floor_double(entityliving->posZ) >> 4;
 	dsiParkedCount = 0;
+	const std::uint32_t dsiTopology = worldObj != nullptr ? worldObj->getChunkTopologyVersion() : 0u;
 #endif
 	for (WorldRenderer *candidate : worldRenderersToUpdate)
 	{
 		if (candidate == nullptr || !candidate->needsUpdate)
 			continue;
 #ifdef DSI_PLATFORM
+		// Waiting for a source chunk that is still being generated: its step
+		// returns at once until a chunk is loaded or unloaded (dsiWaitTopology),
+		// so it is not handed to the scheduler at all until then. Sorted,
+		// called and timed every pass, those sections were 370 calls for each
+		// one built while exploring the overworld (log 13b19d9b: 47194 steps
+		// and 12.8 ms of "other" per section) -- and, counted as queued work,
+		// they kept generation on its share of the slack while the mesher had
+		// nothing it could do.
+		if (!candidate->urgentRebuild && candidate->dsiWaitsForChunks(dsiTopology))
+		{
+			++dsiParkedCount;
+			continue;
+		}
 		// Underground beyond the near ring: not built until the player comes
 		// near (it stays queued; see dsiUndergroundBeyondNear()). A build
 		// already under way is let finish.

@@ -10,6 +10,7 @@
 #include "StructureBoundingBox.h"
 #include "java/Type.h"
 #include "java/HashSet.h"
+#include "platform/PlatformConfig.h"
 
 class ChunkPosition;
 class StructureStart;
@@ -23,6 +24,16 @@ public:
 	~MapGenStructure() override;
 
 	bool generateStructuresInChunk(World *world, Random &random, int_t chunkX, int_t chunkZ);
+#if PLATFORM_DSI
+	// generateStructuresInChunk() one structure piece a call: the same pieces
+	// in the same order on the same random sequence. Whole, a chunk crossed
+	// by a mineshaft or a fortress was one 10-46 ms populate step (log
+	// 13b19d9b: 67 of them while walking over one mineshaft), i.e. one to
+	// three frames lost for every such chunk. Returns true once every piece
+	// that reaches the chunk has been placed; `generated` is then what
+	// generateStructuresInChunk() would have returned.
+	bool dsiPlaceStructuresStep(World *world, Random &random, int_t chunkX, int_t chunkZ, bool &generated);
+#endif
 	bool isInsideStructure(int_t x, int_t y, int_t z) const;
 	void appendIntersectingComponentBounds(const StructureBoundingBox &area,
 	                                      std::vector<StructureBoundingBox> &out,
@@ -79,4 +90,16 @@ private:
 
 	// Depth of generateStructuresInChunk() calls in progress; guards trimStructureStarts().
 	int_t structureIterationDepth = 0;
+#if PLATFORM_DSI
+	struct DsiPlacement
+	{
+		bool active = false;
+		int_t chunkX = 0, chunkZ = 0;
+		std::vector<ulong_t> keys; // the starts, as generateStructuresInChunk() snapshots them
+		std::size_t keyIndex = 0;
+		std::size_t componentIndex = 0;
+		bool generated = false;
+	};
+	DsiPlacement dsiPlacement;
+#endif
 };

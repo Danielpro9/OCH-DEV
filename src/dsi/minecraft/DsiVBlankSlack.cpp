@@ -41,6 +41,8 @@
 #include "platform/PlatformTuning.h"
 #include "dsi/DsiEarlyInit.h"
 
+extern const char *g_dsiMeshStepPhase; // WorldRendererDsi.cpp
+
 namespace
 {
 // Decaying maximum of how far past its deadline a mesh call ran.
@@ -248,15 +250,43 @@ void dsiRunVBlankSlackWork()
 		// far past the deadline the calls have been running lately; no step
 		// is started that close to the deadline (log 7fc7fac0: a third of
 		// the frames missed their vblank with a fixed 2 ms guard).
-		const long left = leftUs() - (long)g_dsiMeshTailUs;
+		const long available = leftUs();
+		const long left = available - (long)g_dsiMeshTailUs;
 		if (left < DSI_VBLANK_SLACK_MIN_US)
+		{
+			// Kept out by the tail estimate alone: let it come down. It only
+			// moved when a mesh call ran, so after a few long calls (log
+			// 13b19d9b: 8-11 ms for minutes over an ocean, with ~5 ms of slack
+			// a frame) no call was started here again, the estimate stayed
+			// where it was, and every section was built by the frame's own
+			// fallback after DSI_SLACK_STARVE_US -- 25-40 ms inside a frame.
+			if (call == 0 && available >= DSI_VBLANK_SLACK_MIN_US && meshWaiting)
+			{
+				g_dsiMeshTailUs -= g_dsiMeshTailUs >> 3;
+				if (g_dsiMeshTailUs < 300u)
+					g_dsiMeshTailUs = 300u;
+			}
 			break;
+		}
 		g_dsiMeshStepDeadlineUs = deadlineUs;
 		meshIdle = mc->renderGlobal->dsiUpdateRenderersWithin(mc->renderViewEntity, left);
 		g_dsiMeshStepDeadlineUs = 0;
 		meshRan = true;
 		const uint64_t endUs = PlatformCompat::getMonotonicMicros();
-		noteTail(g_dsiMeshTailUs, endUs > deadlineUs ? (unsigned)(endUs - deadlineUs) : 0u);
+		const unsigned overUs = endUs > deadlineUs ? (unsigned)(endUs - deadlineUs) : 0u;
+		noteTail(g_dsiMeshTailUs, overUs);
+		// Which part of a build step cannot be cut short (the first 40 of a
+		// session: enough to name it, not enough to weigh on the log).
+		if (overUs >= 4000u)
+		{
+			static int s_logged = 0;
+			if (s_logged < 40)
+			{
+				++s_logged;
+				MC_LOG_INFO("dsi.perf", "mesh call ran %uus past its deadline (%ldus given), last in %s\n",
+					overUs, left, g_dsiMeshStepPhase);
+			}
+		}
 	}
 	if (provider != nullptr && genPending && !genRan && !urgentWaiting)
 	{
