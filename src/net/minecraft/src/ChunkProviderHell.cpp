@@ -1144,9 +1144,46 @@ bool ChunkProviderHell::advanceGenerationTask()
 #endif
 
 	case StageFinish:
+#if PLATFORM_DSI
+	{
+		// buildChunkFromBlocks() in pieces, as the overworld's BuildChunk
+		// stage: the chunk and its biomes, two sections of blocks a step, then
+		// the light. Whole it was one 8-9 ms step (log 13b19d9b:
+		// HellFinish=56772us/7), more than a frame at 60 FPS has left.
+		if (task.cursor == 0)
+		{
+			delete task.chunk;
+			task.chunk = new Chunk(worldObj, cx, cz);
+			worldObj->getWorldChunkManager()->loadBlockGeneratorData(
+				biomesForGeneration, JavaArithmetic::intMul(cx, 16), JavaArithmetic::intMul(cz, 16), 16, 16);
+			std::vector<byte_t> &biomeArray = task.chunk->getBiomeArray();
+			for (std::size_t index = 0; index < biomeArray.size() && index < biomesForGeneration.size(); ++index)
+			{
+				if (biomesForGeneration[index] != nullptr)
+					biomeArray[index] = static_cast<byte_t>(biomesForGeneration[index]->biomeID);
+			}
+			task.cursor = 1;
+			break;
+		}
+		const int_t first = (task.cursor - 1) * 2;
+		if (first < Chunk::SECTION_COUNT)
+		{
+			const int_t end = first + 2 < Chunk::SECTION_COUNT ? first + 2 : Chunk::SECTION_COUNT;
+			task.chunk->importGeneratedSections(task.blocks.data(), task.blocks.size(), nullptr,
+				first, end, end >= Chunk::SECTION_COUNT);
+			++task.cursor;
+			break;
+		}
+		dsiBlockLight.apply(task.chunk);
+		task.cursor = 0;
+		task.stage = StageDone;
+		break;
+	}
+#else
 		task.chunk = buildChunkFromBlocks(cx, cz, task.blocks);
 		task.stage = StageDone;
 		break;
+#endif
 
 	default:
 		return false;

@@ -171,10 +171,19 @@ bool MapGenStructure::dsiPlaceStructuresStep(World *world, Random &random, int_t
 	if (p.active && (p.chunkX != chunkX || p.chunkZ != chunkZ))
 	{
 		// Another chunk while one is part-way (a whole populate() from
-		// outside the stepped drain): that one in one go, ours is kept.
-		generated = generateStructuresInChunk(world, random, chunkX, chunkZ);
-		return true;
+		// outside the stepped drain): that one in one go, ours is kept --
+		// unless ours has not been stepped for 64 such calls: its chunk is
+		// gone, and holding structureIterationDepth for it would keep
+		// trimStructureStarts() from ever freeing a start again.
+		if (++p.foreignCalls < 64)
+		{
+			generated = generateStructuresInChunk(world, random, chunkX, chunkZ);
+			return true;
+		}
+		--structureIterationDepth;
+		p.active = false;
 	}
+	p.foreignCalls = 0;
 	if (!p.active)
 	{
 		p.active = true;

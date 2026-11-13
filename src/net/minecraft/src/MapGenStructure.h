@@ -99,6 +99,7 @@ private:
 		std::size_t keyIndex = 0;
 		std::size_t componentIndex = 0;
 		bool generated = false;
+		int_t foreignCalls = 0; // other chunks asked for since this one's last step
 	};
 	DsiPlacement dsiPlacement;
 #endif
