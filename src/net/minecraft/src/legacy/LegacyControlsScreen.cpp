@@ -19,6 +19,10 @@
 #include "wii/input/WiiPadKeyCodes.h"
 #endif
 
+#if PLATFORM_DSI
+#include "dsi/DsiButtonMap.h"
+#endif
+
 namespace
 {
 constexpr int_t BUTTON_ROW_BASE = 7000;
@@ -38,6 +42,27 @@ bool reservedCaptureKey(int_t key)
     return key == lwjgl::Keyboard::KEY_ESCAPE;
 #endif
 }
+
+#if PLATFORM_DSI
+// The console's buttons are the rows here, not the keyboard bindings: there is
+// no key to capture, a press on a row moves that button on to the next action.
+std::vector<LegacyControlsBindingRow> dsiButtonRows()
+{
+    std::vector<LegacyControlsBindingRow> rows;
+    for (int button = 0; button < kDsiMapButtonCount; ++button)
+    {
+        LegacyControlsBindingRow row;
+        row.label = dsiMapButtonName(button);
+        row.bindingIndex = button;
+        rows.push_back(row);
+    }
+    return rows;
+}
+
+// A change not yet written to options.txt: saved once on the way out of the
+// screen, not on every press (each save is a write to the SD card).
+bool g_dsiButtonsChanged = false;
+#endif
 
 const char *capturePrompt()
 {
@@ -60,7 +85,11 @@ void LegacyControlsScreen::initGui()
 {
     captureRow = -1;
     platformSetPadRebindExclusive(false);
+#if PLATFORM_DSI
+    rows = dsiButtonRows();
+#else
     rows = legacyControlsRows(settings);
+#endif
     // Three of the rows are the page/reset/back navigation, so the page keeps what
     // is left of the screen. Eight stays the cap the pager was written against.
     rowsPerPage = std::max<int_t>(3, std::min<int_t>(8,
@@ -110,6 +139,13 @@ void LegacyControlsScreen::refreshRowLabels()
 
         const LegacyControlsBindingRow &row = rows[rowIndex];
         std::string value;
+#if PLATFORM_DSI
+        value = dsiMapActionName(dsiButtonAction(static_cast<int>(row.bindingIndex)));
+        // Two buttons on one action is allowed; a button that does nothing
+        // is shown greyed.
+        if (dsiButtonAction(static_cast<int>(row.bindingIndex)) == kDsiActNone)
+            value = std::string("\xc2\xa7" "7") + value;
+#else
         if (captureRow == rowIndex)
             value = capturePrompt();
         else
@@ -118,6 +154,7 @@ void LegacyControlsScreen::refreshRowLabels()
             if (legacyControlsBindingConflicts(settings, row))
                 value = std::string("\xc2\xa7" "c") + value;
         }
+#endif
 
         std::string label = row.label + "    " + value;
         if (fontRenderer != nullptr)
@@ -146,9 +183,16 @@ void LegacyControlsScreen::beginCapture(int_t visibleRow)
     if (rowIndex < 0 || rowIndex >= static_cast<int_t>(rows.size()))
         return;
 
+#if PLATFORM_DSI
+    const int button = static_cast<int>(rows[rowIndex].bindingIndex);
+    dsiSetButtonAction(button, (dsiButtonAction(button) + 1) % kDsiActionCount);
+    g_dsiButtonsChanged = true;
+    refreshRowLabels();
+#else
     captureRow = rowIndex;
     platformSetPadRebindExclusive(true);
     refreshRowLabels();
+#endif
 }
 
 void LegacyControlsScreen::cancelCapture()
@@ -177,8 +221,13 @@ void LegacyControlsScreen::resetDefaults()
     cancelCapture();
     if (settings == nullptr)
         return;
+#if PLATFORM_DSI
+    dsiResetButtonActions();
+    g_dsiButtonsChanged = true;
+#else
     settings->resetControlBindingsToDefaults();
     rows = legacyControlsRows(settings);
+#endif
     rebuildPage();
 }
 
@@ -273,4 +322,11 @@ void LegacyControlsScreen::onGuiClosed()
 {
     platformSetPadRebindExclusive(false);
     captureRow = -1;
+#if PLATFORM_DSI
+    if (g_dsiButtonsChanged && settings != nullptr)
+    {
+        g_dsiButtonsChanged = false;
+        settings->saveOptions();
+    }
+#endif
 }

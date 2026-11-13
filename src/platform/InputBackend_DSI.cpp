@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <nds.h>
 
+#include "dsi/DsiButtonMap.h"
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/minecraft/DsiBottomHotbar.h"
 #include "lwjgl/Display.h"
@@ -132,6 +133,9 @@ int g_touchLastY = 0;
 // button still being held (a real keyboard/mouse only sends one down event
 // per press, not one every frame it stays held).
 std::uint32_t g_prevActionButtons = 0;
+// DsiButtonMap.h: the action of A, X, Y, L, R, Select.
+int g_dsiButtonActions[kDsiMapButtonCount] = {
+	kDsiActJump, kDsiActInventory, kDsiActSneak, kDsiActPlace, kDsiActBreak, kDsiActDebug};
 
 // D-pad/A/B presses seen by a frame, kept until a game tick has read them.
 // Menus read their navigation in runTick() (20 Hz) but keysDown() only holds
@@ -485,12 +489,21 @@ void dsiPushGameplayKeyEvents(bool inMenu)
 	// keeps L/R meaning exactly one thing at a time -- world block place/
 	// break with nothing open, dedicated inventory actions with a container
 	// screen open -- instead of both at once.
+	// Which button does it is the player's choice (DsiButtonMap.h, the
+	// Controls screen); L = place and R = break are the defaults.
+	static const std::uint32_t kMapBits[kDsiMapButtonCount] = {KEY_A, KEY_X, KEY_Y, KEY_L, KEY_R, KEY_SELECT};
 	if (!inMenu)
 	{
-		if (changed & KEY_L)
-			lwjgl::Mouse::detail::pushButton(1, (held & KEY_L) != 0, 0, 0);
-		if (changed & KEY_R)
-			lwjgl::Mouse::detail::pushButton(0, (held & KEY_R) != 0, 0, 0);
+		for (int button = 0; button < kDsiMapButtonCount; ++button)
+		{
+			if ((changed & kMapBits[button]) == 0)
+				continue;
+			const int action = g_dsiButtonActions[button];
+			if (action == kDsiActPlace)
+				lwjgl::Mouse::detail::pushButton(1, (held & kMapBits[button]) != 0, 0, 0);
+			else if (action == kDsiActBreak)
+				lwjgl::Mouse::detail::pushButton(0, (held & kMapBits[button]) != 0, 0, 0);
+		}
 	}
 
 	// Real-hardware report: typing a player name through the on-screen
@@ -510,16 +523,42 @@ void dsiPushGameplayKeyEvents(bool inMenu)
 	// point should also react to the same physical buttons.
 	if (!platformTextInputExclusive())
 	{
-		// A/X/Y: jump/inventory/chat, keyBindJump/keyBindInventory/keyBindChat's
-		// default keyboard keys (space/E/T).
-		if (changed & KEY_A)
-			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_SPACE, (held & KEY_A) != 0);
-		if (changed & KEY_X)
-			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_E, (held & KEY_X) != 0);
-		// Y: Shift (keyBindSneak's default key) -- sneak on foot, and the way out
-		// of a boat/minecart (mounting treats sneak as "get off").
-		if (changed & KEY_Y)
-			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_LSHIFT, (held & KEY_Y) != 0);
+		// The mapped buttons, as the keyboard keys their actions are bound to
+		// by default (keyBindJump = space, keyBindSneak = left shift,
+		// keyBindInventory = E, keyBindDrop = Q, keyBindChat = T; F3 and F5
+		// are read by Minecraft.cpp directly). Held actions follow the
+		// button; chat is a tap, the screen it opens takes over from there.
+		// Defaults: A jump, X inventory, Y sneak (also the way off a boat or
+		// minecart, and shift-click in inventories), Select the F3 overlay.
+		for (int button = 0; button < kDsiMapButtonCount; ++button)
+		{
+			if ((changed & kMapBits[button]) == 0)
+				continue;
+			const bool down = (held & kMapBits[button]) != 0;
+			// With a screen open L and R are that screen's own actions (place
+			// one / drop in a container, see mapTextButtons()): they only let
+			// go of what they were holding, they press nothing.
+			if (inMenu && down && (button == kDsiMapL || button == kDsiMapR))
+				continue;
+			switch (g_dsiButtonActions[button])
+			{
+			case kDsiActJump:        lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_SPACE, down); break;
+			case kDsiActSneak:       lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_LSHIFT, down); break;
+			case kDsiActInventory:   lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_E, down); break;
+			case kDsiActDrop:        lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_Q, down); break;
+			case kDsiActDebug:       lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_F3, down); break;
+			case kDsiActThirdPerson: lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_F5, down); break;
+			case kDsiActChat:
+				if (down && !inMenu)
+				{
+					lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_T, true);
+					lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_T, false);
+				}
+				break;
+			default:
+				break;
+			}
+		}
 		// START: pause/menu, not quit -- see Display_dsi.cpp's header comment.
 		// Escape is exactly the right synthesized key: Minecraft.cpp already
 		// opens the pause menu on Escape when no screen is up, and every
@@ -527,11 +566,6 @@ void dsiPushGameplayKeyEvents(bool inMenu)
 		// when one is, so this needs no DSi-specific menu handling at all.
 		if (changed & KEY_START)
 			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_ESCAPE, (held & KEY_START) != 0);
-		// SELECT: F3 (toggles Minecraft.cpp's showDebugInfo overlay). It used to
-		// be Y; moved on request so Y is left free for a gameplay action to be
-		// decided later. Chat stays on the B+Up chord below.
-		if (changed & KEY_SELECT)
-			lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_F3, (held & KEY_SELECT) != 0);
 
 		// B + Left/Right: step the hotbar selection, the same mouse-wheel path
 		// a real scroll wheel drives (Minecraft.cpp's
@@ -659,6 +693,39 @@ const PlatformKeyboardHints& platformKeyboardHints()
 const char* platformInputDebugLine()
 {
 	return "";
+}
+
+int dsiButtonAction(int button)
+{
+	return button >= 0 && button < kDsiMapButtonCount ? g_dsiButtonActions[button] : kDsiActNone;
+}
+
+void dsiSetButtonAction(int button, int action)
+{
+	if (button >= 0 && button < kDsiMapButtonCount && action >= 0 && action < kDsiActionCount)
+		g_dsiButtonActions[button] = action;
+}
+
+void dsiResetButtonActions()
+{
+	static const int kDefaults[kDsiMapButtonCount] = {
+		kDsiActJump, kDsiActInventory, kDsiActSneak, kDsiActPlace, kDsiActBreak, kDsiActDebug};
+	for (int button = 0; button < kDsiMapButtonCount; ++button)
+		g_dsiButtonActions[button] = kDefaults[button];
+}
+
+const char *dsiMapButtonName(int button)
+{
+	static const char *const kNames[kDsiMapButtonCount] = {"A Button", "X Button", "Y Button", "L Button", "R Button", "Select"};
+	return button >= 0 && button < kDsiMapButtonCount ? kNames[button] : "?";
+}
+
+const char *dsiMapActionName(int action)
+{
+	static const char *const kNames[kDsiActionCount] = {
+		"Nothing", "Jump", "Sneak", "Inventory", "Break / Attack", "Place / Use", "Drop Item", "Chat",
+		"Debug (F3)", "Third Person"};
+	return action >= 0 && action < kDsiActionCount ? kNames[action] : "?";
 }
 
 #endif // DSI_PLATFORM

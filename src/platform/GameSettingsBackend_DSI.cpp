@@ -7,6 +7,7 @@
 #include <unordered_set>
 #include "net/minecraft/src/GameSettings.h"
 #include "platform/PlatformTuning.h"
+#include "dsi/DsiButtonMap.h"
 #include "dsi/DsiEarlyInit.h"
 
 #ifdef DSI_PLATFORM
@@ -125,6 +126,18 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 		dsiSetShadows(value == "true");
 		return true;
 	}
+	if (key == "dsiButtons")
+	{
+		// One digit or letter per button (A, X, Y, L, R, Select), the action's
+		// number in DsiButtonMap.h; anything else keeps that button's default.
+		for (int button = 0; button < kDsiMapButtonCount && button < (int)value.size(); ++button)
+		{
+			const int action = value[button] - '0';
+			if (action >= 0 && action < kDsiActionCount)
+				dsiSetButtonAction(button, action);
+		}
+		return true;
+	}
 	return false;
 }
 
@@ -143,6 +156,7 @@ void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys)
 	keys.insert("dsiLighting");
 	keys.insert("dsiViewRadius");
 	keys.insert("dsiShadows");
+	keys.insert("dsiButtons");
 }
 void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 {
@@ -150,6 +164,10 @@ void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 	out << "dsiViewRadius:" << dsiViewRadius() << "\n";
 	out << "dsiLighting:" << (dsiGetLighting() ? "true" : "false") << "\n";
 	out << "dsiShadows:" << (dsiGetShadows() ? "true" : "false") << "\n";
+	out << "dsiButtons:";
+	for (int button = 0; button < kDsiMapButtonCount; ++button)
+		out << static_cast<char>('0' + dsiButtonAction(button));
+	out << "\n";
 }
 
 #endif // DSI_PLATFORM
