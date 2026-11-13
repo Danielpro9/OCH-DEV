@@ -1,0 +1,28 @@
+COMPILAR OPTICRAFT PARA NINTENDO DSi (y DS)
+===========================================
+
+Lo que necesitas (una sola vez):
+  1. Windows 10 u 11.
+  2. Docker Desktop: https://www.docker.com/products/docker-desktop/
+     Instalalo, reinicia si te lo pide y abrelo. Espera a que diga "Engine running".
+  3. Este repositorio completo (git clone, o descargar el ZIP y descomprimirlo).
+
+Compilar:
+  - Doble clic en "build dsi.bat".
+  - La primera vez descarga la imagen de compilacion (es grande; tarda varios minutos).
+    Las siguientes veces tarda solo lo que cambio.
+  - Al terminar, la ROM queda en:  bin\dsi\OptiCraftDsi.nds
+
+Otras opciones (desde una ventana de comandos, dentro de la carpeta):
+  build dsi.bat ds       ROM para DS normal (NTR, 4 MB): bin\dsi\OptiCraftDs.nds
+  build dsi.bat clean    borra la compilacion anterior
+
+Si algo falla:
+  - "Docker no esta encendido": abre Docker Desktop y espera a "Engine running".
+  - "Falta la carpeta external\zlib": el repositorio no se descargo completo.
+  - "No se genero OptiCraftDsi.nds": busca las lineas que digan "error:" en la
+    ventana y mandalas a quien te ayude.
+
+Para la tarjeta SD: copia OptiCraftDsi.nds a la tarjeta (o usa tu flashcart).
+Las carpetas de datos del juego van en sd:\OptiCraft\ (texturas de paquetes en
+sd:\OptiCraft\texturepacks\).
