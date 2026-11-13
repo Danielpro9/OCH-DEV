@@ -150,6 +150,13 @@ PLATFORM_FAST_CODE float MathHelper::cos(float f)
 	return SIN_TABLE[JavaArithmetic::floatToInt(f * SIN_TABLE_SCALE + SIN_TABLE_QUARTER) & SIN_TABLE_MASK];
 }
 
+PLATFORM_FAST_CODE void MathHelper::sinCos(float f, float &sine, float &cosine)
+{
+	const float index = f * SIN_TABLE_SCALE;
+	sine = SIN_TABLE[JavaArithmetic::floatToInt(index) & SIN_TABLE_MASK];
+	cosine = SIN_TABLE[JavaArithmetic::floatToInt(index + SIN_TABLE_QUARTER) & SIN_TABLE_MASK];
+}
+
 #if PLATFORM_DSI
 namespace
 {

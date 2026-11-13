@@ -42,6 +42,12 @@ public:
 	float nextFloatProduct();
 	float nextFloatProduct3();
 	float nextFloatDifferenceTimesNextFloat();
+#if defined(DSI_PLATFORM)
+	// nextFloatDifferenceTimesNextFloat() * 2^log2 (the caves' "* 2.0f" and
+	// "* 4.0f"): the same value, with the power of two put in the exponent
+	// instead of a soft-float multiply.
+	float nextFloatDifferenceTimesNextFloatPow2(int log2);
+#endif
 	double nextDoubleDifference();
 
 	// java.util.Random.nextGaussian() — polar Box-Muller, state-bearing.

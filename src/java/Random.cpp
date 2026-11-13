@@ -428,6 +428,18 @@ float Random::nextFloatProduct3()
 #endif
 }
 
+#if defined(DSI_PLATFORM)
+float Random::nextFloatDifferenceTimesNextFloatPow2(int log2)
+{
+	const std::int32_t a = next(24);
+	const std::int32_t b = next(24);
+	const std::uint64_t c = static_cast<std::uint32_t>(next(24));
+	const std::int32_t d = a - b;
+	const std::uint64_t magnitude = static_cast<std::uint32_t>(d < 0 ? -d : d);
+	return bitsToFloat(roundedFloatBits(magnitude * c, -48 + log2, d < 0));
+}
+#endif
+
 float Random::nextFloatDifferenceTimesNextFloat()
 {
 #if defined(DSI_PLATFORM)

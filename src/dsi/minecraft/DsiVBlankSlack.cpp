@@ -69,7 +69,6 @@ int g_dsiPaceCalmFrames = 0;
 // Frames whose slack ran past the vblank and that went straight on instead of
 // waiting for the next one; game ticks run ahead in the slack.
 int g_dsiNoWaitFrames = 0;
-int g_dsiTicksAhead = 0;
 // This frame's tick time (dsiNoteFrameTickUs()) and a decaying maximum of the
 // frame's work without it -- render and the rest -- to the flush.
 long g_dsiFrameTickUs = 0;
@@ -108,14 +107,13 @@ void dsiReportVBlankSlackIfDue()
 {
 	if (++g_dsiSlackFrames < 300)
 		return;
-	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d nowait=%d ticksAhead=%d paced30=%d fps60frames=%d raises=%d drops=%d work<8ms=%d <12=%d <16.7=%d <33=%d more=%d tail=%u/%uus renderEst=%ldus\n",
+	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d nowait=%d paced30=%d fps60frames=%d raises=%d drops=%d work<8ms=%d <12=%d <16.7=%d <33=%d more=%d tail=%u/%uus renderEst=%ldus\n",
 		(long)(g_dsiSlackUsedUs / g_dsiSlackFrames), g_dsiSlackWorkCalls, g_dsiSlackFrames, g_dsiSlackOverruns,
-		g_dsiNoWaitFrames, g_dsiTicksAhead,
+		g_dsiNoWaitFrames,
 		g_dsiPacedFrames, g_dsiFrames60, g_dsiPaceRaises, g_dsiPaceDrops,
 		g_dsiWorkBuckets[0], g_dsiWorkBuckets[1], g_dsiWorkBuckets[2], g_dsiWorkBuckets[3], g_dsiWorkBuckets[4],
 		g_dsiMeshTailUs, g_dsiMeshTailMaxUs, g_dsiRenderWorkEstUs);
 	g_dsiNoWaitFrames = 0;
-	g_dsiTicksAhead = 0;
 	g_dsiMeshTailMaxUs = 0;
 	{
 		unsigned ioN = 0, commitN = 0, ioMax = 0, commitMax = 0;
@@ -225,38 +223,15 @@ void dsiRunVBlankSlackWork()
 	g_dsiSlackSeenUs = startUs;
 	const long slackAtStart = dsiMicrosUntilVBlank();
 
-	// The next game tick, when it falls due before this vblank: the next
-	// frame would start by running it, on top of its render -- 11 ms of
-	// render and a 4-9 ms tick is past the period, and that frame stays up
-	// for two (one in six in an idle world, one in three to two while chunks
-	// loaded: the uneven, heavy-feeling motion of log 2e74e6a8). Run here it
-	// takes the slack instead, and may run past the vblank by what the next
-	// frame's render leaves of its period (that frame starts at once, see
-	// dsiWaitForSwapVBlank()).
-	// The part of the next period the next frame's own work does not need
-	// (its render, measured: a decaying maximum, with a margin). A game tick
-	// run ahead here may run that far past the vblank: the swap happens on
-	// its own, the next frame starts as soon as this returns
-	// (dsiWaitForSwapVBlank()) and has no tick of its own left to run. Only
-	// at 60 FPS: the 30 FPS pacing holds every frame for two periods anyway.
-	long allowance = g_dsiUnlock60 ? kDsiVBlankPeriodUs - g_dsiRenderWorkEstUs - 1500L : 0L;
-	if (allowance < 0)
-		allowance = 0;
-	bool tickTakenAhead = false;
-	{
-		if (mc->dsiTickAhead(slackAtStart + g_dsiRenderWorkEstUs, slackAtStart - DSI_VBLANK_SLACK_GUARD_US + allowance))
-		{
-			++g_dsiTicksAhead;
-			tickTakenAhead = true;
-		}
-		if (mc->theWorld == nullptr || mc->renderGlobal == nullptr || mc->renderViewEntity == nullptr)
-			return;
-	}
-	(void)tickTakenAhead;
+	// The game tick stays where the timer puts it, at the start of a frame:
+	// run ahead here it left the render interpolating back from a partial
+	// tick below zero, and the player's motion, view bob and landings shook
+	// (log 97f835a0).
+	if (mc->theWorld == nullptr || mc->renderGlobal == nullptr || mc->renderViewEntity == nullptr)
+		return;
 	// Generation, meshes and lighting stop at the vblank: they get the slack
 	// and nothing more (user rule: the chunk work is made cheaper, never given
-	// more time). Only the game tick, which runs in any case, may take the
-	// part of the next period above.
+	// more time).
 	const uint64_t slackEndUs = startUs + (uint64_t)(slackAtStart > 0 ? slackAtStart : 0);
 
 	// The lighting queue, before generation and meshes: its result is what

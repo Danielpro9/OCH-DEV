@@ -14,7 +14,11 @@ namespace
 std::uint8_t g_opacity[256];
 // Its own emission.
 std::uint8_t g_emission[256];
+// Four ids of a column that cannot emit: air, and netherrack (most of a
+// Nether chunk), read as one word.
+std::uint32_t g_darkWord = 0u;
 bool g_tablesReady = false;
+typedef std::uint32_t __attribute__((__may_alias__)) IdWord;
 
 void buildTables()
 {
@@ -29,6 +33,7 @@ void buildTables()
 		if (emission > 15) emission = 15;
 		g_emission[id] = static_cast<std::uint8_t>(emission);
 	}
+	g_darkWord = 0x01010101u * static_cast<std::uint32_t>(Block::netherrack->blockID & 0xff);
 	g_tablesReady = true;
 }
 }
@@ -70,15 +75,37 @@ bool DsiChunkBlockLight::step(const byte_t *blocks, int_t cellBudget)
 		const int_t x = scanColumn >> 4;
 		const int_t z = scanColumn & 15;
 		const std::uint8_t *column = ids + (scanColumn << 7);
+		const bool wordAligned = (reinterpret_cast<std::uintptr_t>(column) & 3u) == 0u;
 		for (int_t y = 0; y < 128; ++y)
 		{
+			if (wordAligned && (y & 3) == 0)
+			{
+				const std::uint32_t word = *reinterpret_cast<const IdWord *>(column + y);
+				if (word == 0u || word == g_darkWord)
+				{
+					y += 3;
+					continue;
+				}
+			}
 			const int_t emission = g_emission[column[y]];
 			if (emission == 0)
 				continue;
 			const int_t cell = y << 8 | z << 4 | x;
 			lightAt[cell] = static_cast<std::uint8_t>(emission);
-			level[emission].push_back(static_cast<std::uint16_t>(cell));
 			sectionLit |= 1u << (y >> 4);
+			// Queued only when a neighbour can take light from it (opacity
+			// below its emission): the flood would find nothing to raise
+			// around it. In the Nether that is the lava sea -- thousands of
+			// lava cells a chunk between lava and netherrack, each read with
+			// its six neighbours for nothing (HellLight, 8 ms a chunk in
+			// log 97f835a0).
+			const auto passes = [&](const std::uint8_t *at) __attribute__((always_inline)) {
+				return g_opacity[*at] < emission;
+			};
+			if ((y < 127 && passes(column + y + 1)) || (y > 0 && passes(column + y - 1)) ||
+				(z < 15 && passes(column + 128 + y)) || (z > 0 && passes(column - 128 + y)) ||
+				(x < 15 && passes(column + 2048 + y)) || (x > 0 && passes(column - 2048 + y)))
+				level[emission].push_back(static_cast<std::uint16_t>(cell));
 		}
 		++scanColumn;
 	}

@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "java/Type.h"
+#include "platform/PlatformConfig.h"
 
 class EnumOptions;
 class KeyBinding;
@@ -33,6 +34,11 @@ public:
 	std::string getKeyBinding(const EnumOptions &enumoptions) { return getKeyBinding(&enumoptions); }
 	void loadOptions();
 	void saveOptions();
+#if PLATFORM_DSI
+	// DSi: saveOptions() keeps a changed file in memory; this writes it to
+	// the SD card (Minecraft::displayGuiScreen(), shutdown).
+	static void dsiFlushPendingOptions();
+#endif
 	void setLegacyUiEnabled(bool enabled);
 	void setAllAnimations(bool flag);
 	// Wii only: pushes the per-family (GameCube/Wiimote/Classic) raw button

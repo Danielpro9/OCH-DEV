@@ -323,10 +323,10 @@ void LegacyControlsScreen::onGuiClosed()
     platformSetPadRebindExclusive(false);
     captureRow = -1;
 #if PLATFORM_DSI
-    if (g_dsiButtonsChanged && settings != nullptr)
+    if (g_dsiButtonsChanged)
     {
         g_dsiButtonsChanged = false;
-        settings->saveOptions();
+        dsiSaveControls(); // controls.txt, not options.txt
     }
 #endif
 }

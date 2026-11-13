@@ -71,15 +71,6 @@ public:
     void run();
     void startGame();
     void runTick();
-#if PLATFORM_DSI
-    // Runs the next game tick now, in the vblank slack (DsiVBlankSlack.cpp),
-    // when it falls due within dueWithinUs (when the next frame's own timer
-    // update would count it) and its expected cost fits in budgetUs.
-    bool dsiTickAhead(long dueWithinUs, long budgetUs);
-    // Whether a game tick falls due within dueWithinUs (it would run in the
-    // next frame unless taken ahead).
-    bool dsiTickDueWithin(long dueWithinUs) const;
-#endif
     void flushDeferredWorldDeletes();
     void shutdown();
 

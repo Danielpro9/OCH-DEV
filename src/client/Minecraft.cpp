@@ -186,10 +186,6 @@ namespace
     bool validateProcessHeap(const char *) { return true; }
 #endif
 
-#if PLATFORM_DSI
-    void dsiNoteTickCost(long us); // with Minecraft::dsiTickAhead()
-#endif
-
 #if PLATFORM_DEFER_PORTAL_TRANSITION
     bool pendingPortalTransition = false;
     bool runningPortalTransition = false;
@@ -866,6 +862,9 @@ void Minecraft::setIngameNotInFocus()
 
 void Minecraft::shutdownMinecraftApplet()
 {
+#if PLATFORM_DSI
+    GameSettings::dsiFlushPendingOptions();
+#endif
     try
     {
         statFileWriter->prepareStatsForSync();
@@ -1069,8 +1068,6 @@ void Minecraft::run()
                 long_t l2 = System::nanoTime() - l1;
                 ClientProfiler::ticks(l2, clientTicksThisFrame);
 #if PLATFORM_DSI
-                if (clientTicksThisFrame > 0)
-                    dsiNoteTickCost((long)(l2 / 1000 / clientTicksThisFrame));
                 dsiNoteFrameTickUs((long)(l2 / 1000));
 #endif
                 checkGLError("Pre render");
@@ -1440,6 +1437,11 @@ void Minecraft::displayGuiScreen(GuiScreen *guiscreen)
 #endif
     if (currentScreen != nullptr)
         currentScreen->onGuiClosed();
+#if PLATFORM_DSI
+    // Options changed on the screen just left go to the SD card once, here,
+    // not on each click (GameSettingsPersistence.cpp).
+    GameSettings::dsiFlushPendingOptions();
+#endif
 #if PLATFORM_SYNC_STATS_ON_GUI_CHANGE
     if (dynamic_cast<GuiMainMenu *>(guiscreen) != nullptr)
         statFileWriter->prepareStatsForSync();
@@ -1849,62 +1851,6 @@ void Minecraft::flushDeferredWorldDeletes()
 static void dsiRepairDtcmTables(const char *where);
 #endif
 
-#if PLATFORM_DSI
-namespace
-{
-// A decaying maximum of what a game tick costs (us), for running one ahead.
-long g_dsiTickCostEstUs = 6000;
-
-void dsiNoteTickCost(long us)
-{
-    g_dsiTickCostEstUs = us > g_dsiTickCostEstUs ? us
-        : g_dsiTickCostEstUs - ((g_dsiTickCostEstUs - us) >> 3);
-}
-}
-
-bool Minecraft::dsiTickDueWithin(long dueWithinUs) const
-{
-    return theWorld != nullptr && timer != nullptr && !isGamePaused &&
-        timer->tickDueWithin((double)dueWithinUs / 1000000.0);
-}
-
-bool Minecraft::dsiTickAhead(long dueWithinUs, long budgetUs)
-{
-    if (theWorld == nullptr || thePlayer == nullptr || timer == nullptr || isGamePaused || budgetUs <= 0)
-        return false;
-#if PLATFORM_DEFER_PORTAL_TRANSITION
-    if (pendingPortalTransition || runningPortalTransition)
-        return false;
-#endif
-    // A tick far over the budget (chunk saves, a populate) is left where it
-    // was; the estimate still comes down as cheaper ticks run in the frame.
-    if (g_dsiTickCostEstUs > budgetUs)
-        return false;
-    // Due before the next frame's own updateTimer() -- after this vblank and
-    // that frame's render -- would count it. Taken any earlier it would only
-    // move the frame's interpolation further back.
-    if (!timer->tickDueWithin((double)dueWithinUs / 1000000.0))
-        return false;
-    timer->takeTickAhead();
-    ticksRan++;
-    const long_t startNs = System::nanoTime();
-    try
-    {
-        runTick();
-    }
-    catch (const MinecraftException &)
-    {
-        // As the game loop's own handler.
-        World *leakedWorld = theWorld;
-        theWorld = nullptr;
-        changeWorld1(nullptr);
-        delete leakedWorld;
-        displayGuiScreen(new GuiConflictWarning());
-    }
-    dsiNoteTickCost((long)((System::nanoTime() - startNs) / 1000));
-    return true;
-}
-#endif
 
 void Minecraft::runTick()
 {

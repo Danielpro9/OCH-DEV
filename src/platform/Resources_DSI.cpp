@@ -24,6 +24,14 @@ std::string PlatformResources::assetsDir()
 	return baseDir() + "/data/assets";
 }
 
+namespace
+{
+bool g_dsiNewTextures = false;
+}
+
+bool dsiGetNewTextures() { return g_dsiNewTextures; }
+void dsiSetNewTextures(bool enabled) { g_dsiNewTextures = enabled; }
+
 std::string PlatformResources::audioDir()
 {
 	return baseDir() + "/data/resources";
@@ -52,6 +60,16 @@ std::string PlatformResources::resolveExisting(const std::string& path)
 	// was ever wired up for. A missing assets.pak, or a key it does not hold,
 	// falls through to the loose file exactly as before, so an install with
 	// only the data/ tree keeps working and a pak can be partial.
+	// "Use New Textures": data2/assets on the card, file by file -- what it
+	// does not hold comes from the usual place below, so a partial set works.
+	// Sounds are not under assets/ and keep coming from resources_dsi.
+	if (g_dsiNewTextures && path.rfind("assets/", 0) == 0)
+	{
+		const std::string newPath = baseDir() + "/data2/assets/" + path.substr(7);
+		std::ifstream newFile(newPath, std::ios::binary);
+		if (newFile.good())
+			return newPath;
+	}
 #if defined(DSI_NTR_BUILD)
 	// The ROM's own copy of the data (NitroFS, tools/pack_ds_rom.py) wins over
 	// the card's: it needs no FAT and cannot be half-copied.

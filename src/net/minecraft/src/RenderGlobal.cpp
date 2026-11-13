@@ -238,6 +238,12 @@ unsigned g_dsiUndergroundFrame = 0;
 // the loaded area -- is not waited for (the edge of the view keeps its
 // terrain), and no section waits more than DSI_DECORATION_WAIT_MAX_US.
 #define DSI_DECORATION_WAIT_MAX_US 3000000ULL
+inline bool dsiInNearRing(const WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ)
+{
+	const int_t dx = (renderer->posX >> 4) - playerChunkX;
+	const int_t dz = (renderer->posZ >> 4) - playerChunkZ;
+	return dx >= -1 && dx <= 1 && dz >= -1 && dz <= 1;
+}
 inline bool dsiAwaitsDecoration(World *world, WorldRenderer *renderer)
 {
 	if (world == nullptr || renderer == nullptr)
@@ -2923,7 +2929,12 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		// Not built until its blocks are final (see dsiAwaitsDecoration()).
 		// A build already under way is let finish; a player's edit is never
 		// held back.
+		// The player's own chunk and the ring around it are built at once, as
+		// before: waiting there left the player over the void at radius 1
+		// until four chunks were decorated (log 97f835a0). Only the outer
+		// rings, which are built more than once otherwise, wait.
 		if (!candidate->urgentRebuild && !candidate->isTerrainBuildInProgress() &&
+			!dsiInNearRing(candidate, dsiPlayerChunkX, dsiPlayerChunkZ) &&
 			dsiAwaitsDecoration(worldObj, candidate))
 		{
 			++dsiParkedCount;

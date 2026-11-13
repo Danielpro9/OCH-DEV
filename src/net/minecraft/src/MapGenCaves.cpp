@@ -568,25 +568,28 @@ std::uint32_t MapGenCaves::recordCaveNode(CaveSourceRecord &record, long_t seed,
     long_t rightSeed = 0;
     float leftWidth = 0.0f;
     float rightWidth = 0.0f;
+    // Per step, against generateCaveNode()'s expressions: the radii are only
+    // worked out for a step that records a node (a quarter of the steps of a
+    // small tunnel record none), sin and cos of one angle share their table
+    // multiply, and the "* 2.0f" / "* 4.0f" of the velocity draws go into the
+    // draw's exponent. Same values, fewer soft-float calls.
+    const float pitchDecay = gentlePitch ? 0.92f : 0.7f;
     for (; startStep < endStep; ++startStep)
     {
-        const CaveReal horizontalRadius = caveReal(1.5) + caveReal(
-            MathHelper::sin(static_cast<float>(startStep) * PI_F /
-                            static_cast<float>(endStep)) * width);
-        const CaveReal verticalRadius = horizontalRadius * verticalScale;
-        const float cosPitch = MathHelper::cos(pitch);
-        const float sinPitch = MathHelper::sin(pitch);
-        x += caveReal(MathHelper::cos(yaw) * cosPitch);
+        float sinPitch, cosPitch, sinYaw, cosYaw;
+        MathHelper::sinCos(pitch, sinPitch, cosPitch);
+        MathHelper::sinCos(yaw, sinYaw, cosYaw);
+        x += caveReal(cosYaw * cosPitch);
         y += caveReal(sinPitch);
-        z += caveReal(MathHelper::sin(yaw) * cosPitch);
+        z += caveReal(sinYaw * cosPitch);
 
-        pitch *= gentlePitch ? 0.92f : 0.7f;
+        pitch *= pitchDecay;
         pitch += pitchVelocity * 0.1f;
         yaw += yawVelocity * 0.1f;
         pitchVelocity *= 0.9f;
         yawVelocity *= 0.75f;
-        pitchVelocity += nodeRandom.nextFloatDifferenceTimesNextFloat() * 2.0f;
-        yawVelocity += nodeRandom.nextFloatDifferenceTimesNextFloat() * 4.0f;
+        pitchVelocity += nodeRandom.nextFloatDifferenceTimesNextFloatPow2(1);
+        yawVelocity += nodeRandom.nextFloatDifferenceTimesNextFloatPow2(2);
 
         if (!isLargeNode && startStep == branchStep && width > 1.0f && endStep > 0)
         {
@@ -601,6 +604,10 @@ std::uint32_t MapGenCaves::recordCaveNode(CaveSourceRecord &record, long_t seed,
         if (!isLargeNode && nodeRandom.nextInt(4) == 0)
             continue;
 
+        const CaveReal horizontalRadius = caveReal(1.5) + caveReal(
+            MathHelper::sin(static_cast<float>(startStep) * PI_F /
+                            static_cast<float>(endStep)) * width);
+        const CaveReal verticalRadius = horizontalRadius * verticalScale;
         record.nodes.push_back(CaveNodeRecord{x, y, z, horizontalRadius, verticalRadius,
                                               JavaArithmetic::intSub(endStep, startStep),
                                               JavaArithmetic::floorFloatBits(x),

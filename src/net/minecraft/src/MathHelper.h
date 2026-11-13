@@ -14,6 +14,8 @@ public:
 
 	static float sin(float f);
 	static float cos(float f);
+	// sin(f) and cos(f) with the one table-index multiply they share.
+	static void sinCos(float f, float &sine, float &cosine);
 	static float sqrt_float(float f);
 	// atan2(y, x) in degrees; on the DSi a table lookup with integer work instead
 	// of fdlibm's soft-float kernel (~1000 instructions), good to ~0.004 degrees.

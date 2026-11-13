@@ -389,6 +389,19 @@ float GameSettings::parseFloat(const std::string &s)
 	return result;
 }
 
+#if PLATFORM_DSI
+namespace
+{
+std::string s_dsiOptionsPath;
+std::string s_dsiOptionsText;
+bool s_dsiOptionsCached = false;
+// A changed options.txt not yet written (see dsiFlushPendingOptions()).
+std::string s_dsiPendingPath;
+std::string s_dsiPendingText;
+bool s_dsiOptionsPending = false;
+}
+#endif
+
 void GameSettings::saveOptions()
 {
 	std::unordered_set<std::string> knownKeys = {
@@ -429,9 +442,6 @@ void GameSettings::saveOptions()
 	// card: 200-1000 ms hitches while just moving between screens (log
 	// 2d4032ef). Nothing else writes the file while the game runs, so the
 	// read happens once and an unchanged result writes nothing.
-	static std::string s_dsiOptionsPath;
-	static std::string s_dsiOptionsText;
-	static bool s_dsiOptionsCached = false;
 	bool haveExisting = false;
 	std::string existingText;
 	if (s_dsiOptionsCached && s_dsiOptionsPath == optionsFile)
@@ -575,7 +585,27 @@ void GameSettings::saveOptions()
 	const std::string output = printwriter.str();
 #if PLATFORM_DSI
 	if (s_dsiOptionsCached && s_dsiOptionsPath == optionsFile && output == s_dsiOptionsText)
+	{
+		s_dsiOptionsPending = false; // back to what the card holds
 		return;
+	}
+	// Not written on the click that changed it: a write and rename on the SD
+	// card stalled the game 100-400 ms on every option toggled (log 97f835a0).
+	// It goes out once, on the next screen switch (dsiFlushPendingOptions()).
+	s_dsiPendingPath = optionsFile;
+	s_dsiPendingText = output;
+	s_dsiOptionsPending = true;
+	(void)existingBytes;
+}
+
+void GameSettings::dsiFlushPendingOptions()
+{
+	if (!s_dsiOptionsPending)
+		return;
+	s_dsiOptionsPending = false;
+	const std::string optionsFile = s_dsiPendingPath;
+	std::string output;
+	output.swap(s_dsiPendingText);
 #endif
 	bool saved = false;
 	if (PlatformStorage::supportsAtomicRename())

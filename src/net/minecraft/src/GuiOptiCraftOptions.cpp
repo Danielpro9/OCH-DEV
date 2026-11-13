@@ -12,6 +12,11 @@
 #include "platform/PlatformConfig.h"
 #include "platform/PlatformUserSettings.h"
 #include "net/minecraft/src/legacy/LegacyUiPolicy.h"
+#if PLATFORM_DSI
+#include "RenderEngine.h"
+#include "RenderGlobal.h"
+#include "dsi/DsiEarlyInit.h"
+#endif
 
 GuiOptiCraftOptions::GuiOptiCraftOptions(GuiScreen *parent, GameSettings *options)
 	: parentScreen(parent), settings(options), nameField(nullptr)
@@ -44,6 +49,11 @@ void GuiOptiCraftOptions::initGui()
 	controlList.push_back(new GuiButton(205, width / 2 - 100, buttonY,
 		"Legacy Look: " + std::string(settings->legacyLook ? "ON" : "OFF")));
 	buttonY += 20;
+#if PLATFORM_DSI
+	controlList.push_back(new GuiButton(206, width / 2 - 100, buttonY,
+		"Use New Textures: " + std::string(dsiGetNewTextures() ? "ON" : "OFF")));
+	buttonY += 20;
+#endif
 #ifdef WII_PLATFORM
 	controlList.push_back(new GuiButton(201, width / 2 - 100, buttonY,
 		"Alternative controls: " + std::string(settings->alternativeControllerLayout ? "ON" : "OFF")));
@@ -151,6 +161,21 @@ void GuiOptiCraftOptions::actionPerformed(GuiButton *button)
 		}
 		return;
 	}
+#if PLATFORM_DSI
+	if (button->id == 206)
+	{
+		// As LegacyHeritageOptions.cpp: data2/assets first (Resources_DSI.cpp).
+		dsiSetNewTextures(!dsiGetNewTextures());
+		button->displayString = "Use New Textures: " + std::string(dsiGetNewTextures() ? "ON" : "OFF");
+		settings->saveOptions();
+		if (mc->renderEngine != nullptr)
+			mc->renderEngine->releaseTexturesWithPrefix(std::string(), std::string());
+		mc->refreshResources();
+		if (mc->theWorld != nullptr && mc->renderGlobal != nullptr)
+			mc->renderGlobal->loadRenderers();
+		return;
+	}
+#endif
 #ifdef WII_PLATFORM
 	if (button->id == 201)
 	{

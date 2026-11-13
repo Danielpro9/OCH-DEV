@@ -1,7 +1,7 @@
 #pragma once
 
 // Which game action each of the console's free buttons performs (the Controls
-// screen, saved in options.txt as "dsiButtons"). Start (pause), B (back, and
+// screen, saved in controls.txt next to options.txt). Start (pause), B (back, and
 // the hotbar/chat chords with the D-pad) and the D-pad itself (movement) keep
 // their roles: menus and the on-screen keyboard are built on them.
 
@@ -38,5 +38,7 @@ void dsiSetButtonAction(int button, int action);
 void dsiResetButtonActions();
 const char *dsiMapButtonName(int button);
 const char *dsiMapActionName(int action);
+// Writes controls.txt (GameSettingsBackend_DSI.cpp); the Controls screen only.
+extern "C" void dsiSaveControls(void);
 
 #endif // DSI_PLATFORM

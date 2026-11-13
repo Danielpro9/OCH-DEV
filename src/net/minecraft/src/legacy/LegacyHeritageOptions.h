@@ -31,4 +31,5 @@ private:
     LegacyOptionCheckbox *legacyUiCheckbox;
     LegacyOptionCheckbox *legacyLookCheckbox;
     LegacyOptionCheckbox *alternativeControlsCheckbox;
+    LegacyOptionCheckbox *newTexturesCheckbox; // DSi only
 };

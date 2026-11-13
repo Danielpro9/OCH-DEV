@@ -5,10 +5,13 @@
 #include <ostream>
 #include <string>
 #include <unordered_set>
+#include <vector>
 #include "net/minecraft/src/GameSettings.h"
 #include "platform/PlatformTuning.h"
 #include "dsi/DsiButtonMap.h"
 #include "dsi/DsiEarlyInit.h"
+#include "platform/Storage.h"
+#include "platform/Log.h"
 
 #ifdef DSI_PLATFORM
 
@@ -70,6 +73,8 @@ namespace
 int g_dsiViewRadius = DSI_DEFAULT_VIEW_RADIUS;
 // The world in view is the Nether (Minecraft::changeWorld()).
 bool g_dsiNetherView = false;
+// options.txt still carried the button map (builds before controls.txt).
+bool g_dsiLegacyButtonLine = false;
 int clampViewRadius(int radius)
 {
 	return radius < 1 ? 1 : (radius > DSI_MAX_VIEW_RADIUS ? DSI_MAX_VIEW_RADIUS : radius);
@@ -139,23 +144,119 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 		dsiSetShadows(value == "true");
 		return true;
 	}
+	if (key == "dsiNewTextures")
+	{
+		dsiSetNewTextures(value == "true");
+		return true;
+	}
 	if (key == "dsiButtons")
 	{
-		// One digit or letter per button (A, X, Y, L, R, Select), the action's
-		// number in DsiButtonMap.h; anything else keeps that button's default.
+		// The button map as builds before controls.txt kept it: read once (it
+		// moves to controls.txt, see platformGameSettingsFinalizeLoad()) and
+		// dropped from options.txt on its next save.
 		for (int button = 0; button < kDsiMapButtonCount && button < (int)value.size(); ++button)
 		{
 			const int action = value[button] - '0';
 			if (action >= 0 && action < kDsiActionCount)
 				dsiSetButtonAction(button, action);
 		}
+		g_dsiLegacyButtonLine = true;
 		return true;
 	}
 	return false;
 }
 
+// ─── controls.txt ────────────────────────────────────────────────────────────
+// The button map lives in its own file next to options.txt, written only by
+// the Controls screen: one line per button, "<button>:<action>" with the
+// names the screen shows ("A Button:Jump"), so it can also be edited by hand.
+namespace
+{
+std::string g_dsiControlsFile;
+
+std::string dsiTrimmed(const std::string &text)
+{
+	std::size_t begin = 0, end = text.size();
+	while (begin < end && (text[begin] == ' ' || text[begin] == '\t'))
+		++begin;
+	while (end > begin && (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r'))
+		--end;
+	return text.substr(begin, end - begin);
+}
+
+bool dsiSameName(const std::string &a, const char *b)
+{
+	std::size_t i = 0;
+	for (; i < a.size() && b[i] != '\0'; ++i)
+	{
+		char x = a[i], y = b[i];
+		if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
+		if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
+		if (x != y)
+			return false;
+	}
+	return i == a.size() && b[i] == '\0';
+}
+
+bool dsiLoadControls()
+{
+	std::vector<unsigned char> bytes;
+	if (g_dsiControlsFile.empty() || !PlatformStorage::readFile(g_dsiControlsFile, bytes))
+		return false;
+	const std::string text(bytes.begin(), bytes.end());
+	std::size_t at = 0;
+	while (at < text.size())
+	{
+		std::size_t end = text.find('\n', at);
+		if (end == std::string::npos)
+			end = text.size();
+		const std::string line = text.substr(at, end - at);
+		at = end + 1;
+		const std::size_t colon = line.find(':');
+		if (colon == std::string::npos)
+			continue;
+		const std::string buttonName = dsiTrimmed(line.substr(0, colon));
+		const std::string actionName = dsiTrimmed(line.substr(colon + 1));
+		for (int button = 0; button < kDsiMapButtonCount; ++button)
+		{
+			if (!dsiSameName(buttonName, dsiMapButtonName(button)))
+				continue;
+			for (int action = 0; action < kDsiActionCount; ++action)
+				if (dsiSameName(actionName, dsiMapActionName(action)))
+					dsiSetButtonAction(button, action);
+		}
+	}
+	return true;
+}
+}
+
+extern "C" void dsiSaveControls(void)
+{
+	if (g_dsiControlsFile.empty())
+		return;
+	std::string out;
+	for (int button = 0; button < kDsiMapButtonCount; ++button)
+	{
+		out += dsiMapButtonName(button);
+		out += ':';
+		out += dsiMapActionName(dsiButtonAction(button));
+		out += '\n';
+	}
+	if (!PlatformStorage::writeFile(g_dsiControlsFile, out.data(), out.size()))
+		MC_LOG_WARN("settings", "Failed to save controls: %s\n", g_dsiControlsFile.c_str());
+}
+
 void platformGameSettingsFinalizeLoad(GameSettings& settings)
 {
+	{
+		const std::size_t slash = settings.optionsFile.find_last_of('/');
+		g_dsiControlsFile = (slash == std::string::npos ? std::string() : settings.optionsFile.substr(0, slash + 1)) +
+			"controls.txt";
+		// controls.txt wins over a map left in options.txt by an older build;
+		// with only the latter, it is carried over into controls.txt.
+		if (!dsiLoadControls() && g_dsiLegacyButtonLine)
+			dsiSaveControls();
+	}
 	// options.txt's own ofRenderDistanceFine is clamped to 32+ by the shared
 	// loader; dsiViewRadius is the value that counts here.
 	settings.ofRenderDistanceFine = g_dsiViewRadius * 16;
@@ -169,7 +270,8 @@ void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys)
 	keys.insert("dsiLighting");
 	keys.insert("dsiViewRadius");
 	keys.insert("dsiShadows");
-	keys.insert("dsiButtons");
+	keys.insert("dsiNewTextures");
+	keys.insert("dsiButtons"); // moved to controls.txt: dropped on save
 }
 void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 {
@@ -177,10 +279,7 @@ void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 	out << "dsiViewRadius:" << g_dsiViewRadius << "\n"; // the setting, not the Nether's cap
 	out << "dsiLighting:" << (dsiGetLighting() ? "true" : "false") << "\n";
 	out << "dsiShadows:" << (dsiGetShadows() ? "true" : "false") << "\n";
-	out << "dsiButtons:";
-	for (int button = 0; button < kDsiMapButtonCount; ++button)
-		out << static_cast<char>('0' + dsiButtonAction(button));
-	out << "\n";
+	out << "dsiNewTextures:" << (dsiGetNewTextures() ? "true" : "false") << "\n";
 }
 
 #endif // DSI_PLATFORM
