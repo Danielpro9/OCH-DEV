@@ -399,6 +399,9 @@ public:
 	// in between. Returns the number of cells changed.
 	void dsiBeginBlockLightBatch();
 	int_t dsiEndBlockLightBatch();
+	// updatingLighting() bounded by budgetUs instead of the frame's lighting
+	// budget (the vblank slack's remaining time). True: more is queued.
+	bool dsiUpdatingLightingWithin(long budgetUs);
 	// The fill of a batch, kept between calls: the lighting queue's batches
 	// (updatingLighting()) run under the frame's lighting budget and go on in
 	// the next tick where they stopped.
@@ -415,6 +418,7 @@ private:
 	std::vector<int_t> dsiLightBatchCells; // x, y, z triples
 	int_t dsiLightBatchDepth = 0;
 	DsiLightFill dsiLightFill;
+	long dsiLightingBudgetOverrideUs = 0;
 	std::vector<int_t> dsiLightFillRing;
 	// Starts a fill from the cells noted (settling at once those it does not
 	// take); returns the cells changed so far. Then dsiRunLightFill() until it

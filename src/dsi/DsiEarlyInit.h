@@ -379,6 +379,20 @@ inline bool dsiMeshStepExpired(std::uint64_t stepStartUs, std::uint64_t nowUs, s
 // from swiWaitForVBlank() for it.
 void dsiPaceFrameBeforeFlush();
 void dsiNoteVBlank();
+// After the flush and the slack work: waits for the vblank the swap was queued
+// for, unless it has already begun (the slack ran past it). Waiting then would
+// idle a whole display period for a frame that is already up.
+void dsiWaitForSwapVBlank(std::uint64_t flushUs, long untilVBlankUs);
+// Microseconds until the next vblank starts, from REG_VCOUNT.
+long dsiMicrosUntilVBlankNow();
+// The game loop's own tick time this frame (Minecraft.cpp), so the slack can
+// tell the frame's render work apart from it.
+void dsiNoteFrameTickUs(long tickUs);
+// The slack also settles the lighting queue (World::updatingLighting());
+// the frame's own call stands down while it does, and steps back in when it
+// has waited too long (as the other two entry points above).
+void dsiSlackNoteLighting(bool ran, bool pending);
+bool dsiSlackLightingStarved();
 // Runtime switch (F3 menu, "Unlock 60 FPS"): on skips the 30 FPS hold, so frames
 // go up on every vblank they are ready for (up to 60 FPS). Off by default; not
 // saved, a fresh boot is back at the steady 30.

@@ -30,6 +30,7 @@
 #include <nds.h>
 
 #include "dsi/DsiEarlyInit.h"
+#include "platform/PlatformCompat.h"
 #include "dsi/minecraft/DsiBottomHotbar.h"
 #include "dsi/minecraft/DsiBottomCanvas.h"
 #include "dsi/audio/DsiAudio.h"
@@ -173,10 +174,12 @@ void swapBuffers()
 	// this closes.
 	dsiCommitRenderEngineState();
 	glFlush(0);
+	// The vblank this swap lands on, as seen at the flush.
+	const std::uint64_t dsiFlushUs = PlatformCompat::getMonotonicMicros();
+	const long dsiUntilSwapUs = dsiMicrosUntilVBlankNow();
 	// The frame is fully queued; until the vblank the CPU would only idle.
 	dsiRunVBlankSlackWork();
-	swiWaitForVBlank();
-	dsiNoteVBlank();
+	dsiWaitForSwapVBlank(dsiFlushUs, dsiUntilSwapUs);
 	dsiBottomHotbarAfterSwap();
 	dsiBottomCanvasAfterSwap();
 	// Music refill and background sound conversion -- see dsi/audio/DsiAudio.h.

@@ -198,12 +198,12 @@ int_t dsiChunkMinSolidSurfaceY(Chunk *chunk)
 // keeps the whole radius (user request: builds were what made chunks load
 // slowly at 2 and 3).
 // Blocks of the Nether drawn and meshed around the viewer (see the fog cull
-// in renderSortedRenderers()): 1.5 chunks at radius 2, 2.25 at 3, one chunk
-// at radius 1.
+// in renderSortedRenderers()): 1.5 chunks at radius 2 and 3 (the radius is
+// capped at 2 there, see dsiViewRadius()), one chunk at radius 1.
 inline float dsiNetherViewDistance()
 {
 	const int r = PLATFORM_VISIBLE_CHUNK_RADIUS;
-	return r <= 1 ? 16.0f : static_cast<float>(r * 12);
+	return r <= 1 ? 16.0f : 24.0f;
 }
 
 // A Nether section wholly beyond that distance (horizontally) from the

@@ -57,6 +57,10 @@
 extern "C"
 #endif
 int dsiViewRadius(void);
+#ifdef __cplusplus
+extern "C"
+#endif
+void dsiSetViewInNether(int nether);
 #define DSI_MAX_VIEW_RADIUS                      3
 #define DSI_DEFAULT_VIEW_RADIUS                  1 // first boot; 2-3 by hand (log 55ef4fc6)
 #undef  PLATFORM_VISIBLE_CHUNK_RADIUS

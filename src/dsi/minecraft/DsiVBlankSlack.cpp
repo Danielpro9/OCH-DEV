@@ -66,12 +66,23 @@ bool g_dsiPace60 = false;
 bool g_dsiUnlock60 = false;
 unsigned g_dsiPaceHistory = 0; // bit per frame, newest in bit 0: 1 = bad
 int g_dsiPaceCalmFrames = 0;
+// Frames whose slack ran past the vblank and that went straight on instead of
+// waiting for the next one; game ticks run ahead in the slack.
+int g_dsiNoWaitFrames = 0;
+int g_dsiTicksAhead = 0;
+// This frame's tick time (dsiNoteFrameTickUs()) and a decaying maximum of the
+// frame's work without it -- render and the rest -- to the flush.
+long g_dsiFrameTickUs = 0;
+long g_dsiRenderWorkEstUs = 12000;
 // Frames by CPU work time (to the flush): <8 ms, <12, <16.7 (one period), <33, more.
 int g_dsiWorkBuckets[5] = {};
 
 // When the last swiWaitForVBlank() returned, i.e. (to within interrupt
 // latency) when the vblank the previous frame was presented on started.
 std::uint64_t g_dsiLastVBlankUs = 0;
+// When the CPU started the current frame: that return, or -- when the slack
+// ran past the vblank and the frame went straight on -- the end of the slack.
+std::uint64_t g_dsiFrameStartUs = 0;
 // 263 lines x 63.56us: one display period at 59.83Hz.
 constexpr long kDsiVBlankPeriodUs = 16716;
 
@@ -97,11 +108,14 @@ void dsiReportVBlankSlackIfDue()
 {
 	if (++g_dsiSlackFrames < 300)
 		return;
-	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d paced30=%d fps60frames=%d raises=%d drops=%d work<8ms=%d <12=%d <16.7=%d <33=%d more=%d tail=%u/%uus\n",
+	MC_LOG_INFO("dsi.perf", "vblankslack used=%ldus/frame workCalls=%d frames=%d overruns=%d nowait=%d ticksAhead=%d paced30=%d fps60frames=%d raises=%d drops=%d work<8ms=%d <12=%d <16.7=%d <33=%d more=%d tail=%u/%uus renderEst=%ldus\n",
 		(long)(g_dsiSlackUsedUs / g_dsiSlackFrames), g_dsiSlackWorkCalls, g_dsiSlackFrames, g_dsiSlackOverruns,
+		g_dsiNoWaitFrames, g_dsiTicksAhead,
 		g_dsiPacedFrames, g_dsiFrames60, g_dsiPaceRaises, g_dsiPaceDrops,
 		g_dsiWorkBuckets[0], g_dsiWorkBuckets[1], g_dsiWorkBuckets[2], g_dsiWorkBuckets[3], g_dsiWorkBuckets[4],
-		g_dsiMeshTailUs, g_dsiMeshTailMaxUs);
+		g_dsiMeshTailUs, g_dsiMeshTailMaxUs, g_dsiRenderWorkEstUs);
+	g_dsiNoWaitFrames = 0;
+	g_dsiTicksAhead = 0;
 	g_dsiMeshTailMaxUs = 0;
 	{
 		unsigned ioN = 0, commitN = 0, ioMax = 0, commitMax = 0;
@@ -137,6 +151,7 @@ namespace
 std::uint64_t g_dsiSlackSeenUs = 0;        // last call of the scheduler
 std::uint64_t g_dsiGenWaitingSinceUs = 0;  // generation pending and not run since (0 = not waiting)
 std::uint64_t g_dsiMeshWaitingSinceUs = 0; // same for mesh builds
+std::uint64_t g_dsiLightWaitingSinceUs = 0; // same for the lighting queue
 
 void noteWaiting(std::uint64_t &since, bool ran, bool pending)
 {
@@ -177,6 +192,18 @@ void dsiSlackNoteGeneration(bool ran, bool pending) { noteWaiting(g_dsiGenWaitin
 void dsiSlackNoteMesh(bool ran, bool pending) { noteWaiting(g_dsiMeshWaitingSinceUs, ran, pending); }
 bool dsiSlackGenerationStarved() { return waitedTooLong(g_dsiGenWaitingSinceUs); }
 bool dsiSlackMeshStarved() { return waitedTooLong(g_dsiMeshWaitingSinceUs); }
+void dsiSlackNoteLighting(bool ran, bool pending) { noteWaiting(g_dsiLightWaitingSinceUs, ran, pending); }
+bool dsiSlackLightingStarved() { return waitedTooLong(g_dsiLightWaitingSinceUs); }
+
+void dsiNoteFrameTickUs(long tickUs)
+{
+	g_dsiFrameTickUs = tickUs;
+}
+
+long dsiMicrosUntilVBlankNow()
+{
+	return dsiMicrosUntilVBlank();
+}
 
 void dsiRunVBlankSlackWork()
 {
@@ -197,7 +224,55 @@ void dsiRunVBlankSlackWork()
 	const uint64_t startUs = PlatformCompat::getMonotonicMicros();
 	g_dsiSlackSeenUs = startUs;
 	const long slackAtStart = dsiMicrosUntilVBlank();
-	const long budgetUs = slackAtStart - DSI_VBLANK_SLACK_GUARD_US;
+
+	// The next game tick, when it falls due before this vblank: the next
+	// frame would start by running it, on top of its render -- 11 ms of
+	// render and a 4-9 ms tick is past the period, and that frame stays up
+	// for two (one in six in an idle world, one in three to two while chunks
+	// loaded: the uneven, heavy-feeling motion of log 2e74e6a8). Run here it
+	// takes the slack instead, and may run past the vblank by what the next
+	// frame's render leaves of its period (that frame starts at once, see
+	// dsiWaitForSwapVBlank()).
+	// The part of the next period the next frame's own work does not need
+	// (its render, measured: a decaying maximum, with a margin). Work done
+	// here may run that far past the vblank: the swap happens on its own,
+	// the next frame starts as soon as this returns (dsiWaitForSwapVBlank())
+	// and is still queued before its own vblank. Only at 60 FPS: the 30 FPS
+	// pacing holds every frame for two periods anyway.
+	long allowance = g_dsiUnlock60 ? kDsiVBlankPeriodUs - g_dsiRenderWorkEstUs - 1500L : 0L;
+	if (allowance < 0)
+		allowance = 0;
+	bool tickTakenAhead = false;
+	{
+		if (mc->dsiTickAhead(slackAtStart + g_dsiRenderWorkEstUs, slackAtStart - DSI_VBLANK_SLACK_GUARD_US + allowance))
+		{
+			++g_dsiTicksAhead;
+			tickTakenAhead = true;
+		}
+		if (mc->theWorld == nullptr || mc->renderGlobal == nullptr || mc->renderViewEntity == nullptr)
+			return;
+	}
+	// The rest of the work gets the allowance too, unless the next frame
+	// will run a tick of its own (one that did not fit here): it needs it.
+	const long extendUs = (tickTakenAhead || !mc->dsiTickDueWithin(slackAtStart + g_dsiRenderWorkEstUs)) ? allowance : 0L;
+	const uint64_t slackEndUs = startUs + (uint64_t)(slackAtStart > 0 ? slackAtStart : 0) + (uint64_t)extendUs;
+
+	// The lighting queue, before generation and meshes: its result is what
+	// the meshes are built from, and the frame no longer waits on it.
+	{
+		World *world = mc->theWorld;
+		const bool lightPending = world->getPendingLightingUpdateCount() > 0;
+		bool lightRan = false;
+		const long lightLeftUs = (long)(slackEndUs - PlatformCompat::getMonotonicMicros()) - DSI_VBLANK_SLACK_GUARD_US;
+		if (lightPending && lightLeftUs >= DSI_VBLANK_SLACK_MIN_US)
+		{
+			world->dsiUpdatingLightingWithin(lightLeftUs);
+			lightRan = true;
+		}
+		dsiSlackNoteLighting(lightRan, world->getPendingLightingUpdateCount() > 0);
+	}
+
+	const long budgetUs = (long)(slackEndUs - PlatformCompat::getMonotonicMicros()) - DSI_VBLANK_SLACK_GUARD_US;
 	ChunkProvider *provider = dynamic_cast<ChunkProvider *>(mc->theWorld->getIChunkProvider());
 	if (budgetUs < DSI_VBLANK_SLACK_MIN_US)
 	{
@@ -213,7 +288,7 @@ void dsiRunVBlankSlackWork()
 		return;
 	}
 
-	const uint64_t deadlineUs = startUs + (uint64_t)budgetUs;
+	const uint64_t deadlineUs = PlatformCompat::getMonotonicMicros() + (uint64_t)budgetUs;
 	auto leftUs = [&]() -> long
 	{
 		const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
@@ -348,8 +423,19 @@ void dsiPaceFrameBeforeFlush()
 		// How long this frame's CPU work took, from the vblank it started on to
 		// here (the flush): the share that fits one display period decides
 		// whether a frame can go up on the next vblank.
-		const long long workUs = (long long)(PlatformCompat::getMonotonicMicros() - g_dsiLastVBlankUs);
+		const long long workUs = (long long)(PlatformCompat::getMonotonicMicros() -
+			(g_dsiFrameStartUs != 0 ? g_dsiFrameStartUs : g_dsiLastVBlankUs));
 		++g_dsiWorkBuckets[workUs < 8000 ? 0 : workUs < 12000 ? 1 : workUs < kDsiVBlankPeriodUs ? 2 : workUs < 2 * kDsiVBlankPeriodUs ? 3 : 4];
+		// What a frame costs without its game tick: how much of the next
+		// period a tick run ahead in this slack may take (see the slack).
+		long renderUs = (long)workUs - g_dsiFrameTickUs;
+		if (renderUs < 0)
+			renderUs = 0;
+		if (renderUs > 2 * kDsiVBlankPeriodUs)
+			renderUs = 2 * kDsiVBlankPeriodUs; // a menu or a load, not a game frame
+		g_dsiRenderWorkEstUs = renderUs > g_dsiRenderWorkEstUs ? renderUs
+			: g_dsiRenderWorkEstUs - ((g_dsiRenderWorkEstUs - renderUs) >> 4);
+		g_dsiFrameTickUs = 0;
 	}
 	if (g_dsiUnlock60)
 	{
@@ -396,9 +482,33 @@ void dsiPaceFrameBeforeFlush()
 #endif
 }
 
+void dsiWaitForSwapVBlank(std::uint64_t flushUs, long untilVBlankUs)
+{
+	// The swap was queued for the vblank untilVBlankUs after the flush (the
+	// GPU swaps on its own). If the slack work has run past it, that frame is
+	// up and the next one can start now: swiWaitForVBlank() would wait for
+	// the vblank after, a whole period with nothing to do -- each slack
+	// overrun cost a frame (15-32 in 300 while chunks loaded, log 2e74e6a8).
+	// The margin covers the line granularity of REG_VCOUNT.
+	const std::uint64_t vblankUs = flushUs + (std::uint64_t)(untilVBlankUs > 0 ? untilVBlankUs : 0);
+	const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+	if (untilVBlankUs > 0 && nowUs >= vblankUs + 150u)
+	{
+		++g_dsiNoWaitFrames;
+		g_dsiLastVBlankUs = vblankUs;
+		g_dsiFrameStartUs = nowUs;
+		if (g_dsiSlackArmed)
+			dsiReportVBlankSlackIfDue();
+		return;
+	}
+	swiWaitForVBlank();
+	dsiNoteVBlank();
+}
+
 void dsiNoteVBlank()
 {
 	g_dsiLastVBlankUs = PlatformCompat::getMonotonicMicros();
+	g_dsiFrameStartUs = g_dsiLastVBlankUs;
 	if (g_dsiSlackArmed)
 		dsiReportVBlankSlackIfDue();
 }

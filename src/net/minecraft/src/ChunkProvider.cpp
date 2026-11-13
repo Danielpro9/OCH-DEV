@@ -327,9 +327,13 @@ void ChunkProvider::setChunkLoadRadius(int_t radius)
 	ISaveHandler *saveHandler = worldObj != nullptr ? worldObj->getSaveHandler() : nullptr;
 	const ChunkMemoryPolicy::RetentionPolicy policy =
 		ChunkMemoryPolicy::retentionPolicy(saveHandler != nullptr && saveHandler->isReadOnly());
+	// Called every tick and every frame with the same radii: the lookup caches
+	// checked under the current window (lastChunk, hotCache) stay valid unless
+	// they really changed.
+	if (chunkLoadRadius != policy.loadRadius || chunkUnloadRadius != policy.unloadRadius)
+		++windowEpoch;
 	chunkLoadRadius = policy.loadRadius;
 	chunkUnloadRadius = policy.unloadRadius;
-	++windowEpoch;
 #elif PLATFORM_PC_LEGACY
 	(void)radius;
 	chunkLoadRadius = PLATFORM_CHUNK_CACHE_RADIUS;

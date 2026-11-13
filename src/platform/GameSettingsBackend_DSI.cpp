@@ -68,6 +68,8 @@ int_t platformGameSettingsClampRenderDistance(int_t) { return PLATFORM_DEFAULT_R
 namespace
 {
 int g_dsiViewRadius = DSI_DEFAULT_VIEW_RADIUS;
+// The world in view is the Nether (Minecraft::changeWorld()).
+bool g_dsiNetherView = false;
 int clampViewRadius(int radius)
 {
 	return radius < 1 ? 1 : (radius > DSI_MAX_VIEW_RADIUS ? DSI_MAX_VIEW_RADIUS : radius);
@@ -81,8 +83,19 @@ extern "C" int dsiViewRadius(void)
 #if defined(DSI_NTR_BUILD)
 	return 1; // plain DS: 4 MB
 #else
+	// The Nether at 3 is the Nether at 2 (user request): it is drawn 1.5
+	// chunks out at both (RenderGlobal.cpp, dsiNetherViewDistance()), and its
+	// fog hides the rest -- at 3 the 7x7 chunks around the player were all
+	// generated and populated for a view that never reached them.
+	if (g_dsiNetherView && g_dsiViewRadius > 2)
+		return 2;
 	return g_dsiViewRadius;
 #endif
+}
+
+extern "C" void dsiSetViewInNether(int nether)
+{
+	g_dsiNetherView = nether != 0;
 }
 
 // Fine distance in blocks, one chunk a step: 16 (radius 1) .. 64 (radius 4).
@@ -145,7 +158,7 @@ void platformGameSettingsFinalizeLoad(GameSettings& settings)
 {
 	// options.txt's own ofRenderDistanceFine is clamped to 32+ by the shared
 	// loader; dsiViewRadius is the value that counts here.
-	settings.ofRenderDistanceFine = dsiViewRadius() * 16;
+	settings.ofRenderDistanceFine = g_dsiViewRadius * 16;
 	settings.ofChunkUpdates = std::max(settings.ofChunkUpdates, (int_t)PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME);
 }
 
@@ -161,7 +174,7 @@ void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys)
 void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 {
 	out << "dsiUnlock60:" << (dsiGetFrameUnlock60() ? "true" : "false") << "\n";
-	out << "dsiViewRadius:" << dsiViewRadius() << "\n";
+	out << "dsiViewRadius:" << g_dsiViewRadius << "\n"; // the setting, not the Nether's cap
 	out << "dsiLighting:" << (dsiGetLighting() ? "true" : "false") << "\n";
 	out << "dsiShadows:" << (dsiGetShadows() ? "true" : "false") << "\n";
 	out << "dsiButtons:";

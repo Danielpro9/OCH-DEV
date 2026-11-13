@@ -4725,9 +4725,18 @@ bool World::updatingLighting()
         // Clamped to the shared streaming allowance of this frame; the
         // interactive burst below ignores it the same way it ignores the
         // per-call ceiling.
+#if PLATFORM_DSI
+        // From the vblank slack: as long as it has left (dsiUpdatingLightingWithin()).
+        const uint64_t budgetUs = dsiLightingBudgetOverrideUs > 0
+            ? (uint64_t)dsiLightingBudgetOverrideUs
+            : (PLATFORM_LIGHTING_BUDGET_US > 0
+                ? (uint64_t)PlatformStreamingFrameBudget::clampUs((long_t)PLATFORM_LIGHTING_BUDGET_US)
+                : 0);
+#else
         const uint64_t budgetUs = PLATFORM_LIGHTING_BUDGET_US > 0
             ? (uint64_t)PlatformStreamingFrameBudget::clampUs((long_t)PLATFORM_LIGHTING_BUDGET_US)
             : 0;
+#endif
         PlatformStreamingFrameBudgetScope frameBudgetScope;
 
         // One render mark per touched section, issued when the accumulator
@@ -4955,6 +4964,25 @@ bool World::updatingLighting()
         throw;
     }
 }
+
+#if PLATFORM_DSI
+bool World::dsiUpdatingLightingWithin(long budgetUs)
+{
+    dsiLightingBudgetOverrideUs = budgetUs > 0 ? budgetUs : 1;
+    bool more = false;
+    try
+    {
+        more = updatingLighting();
+    }
+    catch (...)
+    {
+        dsiLightingBudgetOverrideUs = 0;
+        throw;
+    }
+    dsiLightingBudgetOverrideUs = 0;
+    return more;
+}
+#endif
 
 int_t World::getPendingLightingUpdateCount() const
 {
