@@ -73,6 +73,7 @@ void dsiSetShadows(bool enabled) { g_dsiShadows = enabled; }
 
 // See dsi/DsiEarlyInit.h (dsiMeshStepExpired()); set by the slack scheduler.
 std::uint64_t g_dsiMeshStepDeadlineUs = 0;
+std::uint64_t g_dsiMeshStepStartUs = 0;
 
 namespace
 {
@@ -3429,7 +3430,7 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 		init.tileEpoch = dsiTerrainTileEpoch();
 	}
 	DsiGroups& table = mesh.dsiGroups[0];
-	const std::uint64_t stepStartUs = PlatformCompat::getMonotonicMicros();
+	const std::uint64_t stepStartUs = dsiMeshStepStartOr(PlatformCompat::getMonotonicMicros());
 	auto outOfTime = [&](int quadIndex)
 	{
 		if (PLATFORM_CHUNK_BUILD_STEP_US <= 0 || (quadIndex & 3) != 3)
@@ -3608,7 +3609,7 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 		// budget existed here at all (see this function's own banner). A
 		// section with a lot of visible geometry can still have more
 		// vertices than vertexBudget covers in time, not just in count.
-		const std::uint64_t repackStepStartUs = PlatformCompat::getMonotonicMicros();
+		const std::uint64_t repackStepStartUs = dsiMeshStepStartOr(PlatformCompat::getMonotonicMicros());
 		int stoppedAt = endVertex;
 		int checked = 0;
 		for (int i = cursor; i < endVertex; ++i)
@@ -3782,7 +3783,7 @@ bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, i
 	// does more work per vertex (lightmap/color blend plus the FIFO bit-pack),
 	// so it is at least as exposed to the "vertexBudget bounds count, not
 	// time" gap that caused the original unbudgeted-repack spike.
-	const std::uint64_t repackStepStartUs = PlatformCompat::getMonotonicMicros();
+	const std::uint64_t repackStepStartUs = dsiMeshStepStartOr(PlatformCompat::getMonotonicMicros());
 	int stoppedAt = endVertex;
 	int checked = 0;
 	for (int i = cursor; i < endVertex; ++i)

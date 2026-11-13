@@ -1,4 +1,5 @@
 #include "WorldClient.h"
+#include "platform/PlatformConfig.h"
 #include "WorldSettings.h"
 #include "WorldInfo.h"
 #include "java/Arithmetic.h"
@@ -132,7 +133,10 @@ void WorldClient::tick()
 	if (light != skylightSubtracted)
 	{
 		skylightSubtracted = light;
+#if !PLATFORM_DSI
+		// DSi recolours its compiled meshes in place (see World::tick()).
 		for (IWorldAccess *access : worldAccesses) access->updateAllRenderers();
+#endif
 	}
 
 	std::vector<Entity *> spawnCandidates = entitySpawnQueue.valuesInIterationOrder();

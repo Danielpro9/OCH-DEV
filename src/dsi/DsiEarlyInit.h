@@ -354,6 +354,19 @@ bool dsiSlackMeshStarved();
 // no deadline): every mesh-build step also stops there, so a step started
 // near the end of the slack cannot run into the vblank.
 extern std::uint64_t g_dsiMeshStepDeadlineUs;
+// When the chunk-mesh build step in progress started (0 = no step is running):
+// the repack at the end of a step counts its time from here, not from its own
+// start, so "the last blocks of a pass, then the repack" is one step's time and
+// not two (2.4 ms + 3 ms in an emulated run).
+extern std::uint64_t g_dsiMeshStepStartUs;
+inline std::uint64_t dsiMeshStepStartOr(std::uint64_t nowUs)
+{
+	return g_dsiMeshStepStartUs != 0 ? g_dsiMeshStepStartUs : nowUs;
+}
+// Microseconds spent so far in each part of the chunk-mesh build step: setup,
+// prep, greedy, blocks, capture, repack, publish (WorldRendererDsi.cpp).
+#define DSI_MESH_PROFILE_UNITS 7
+void dsiMeshProfileUnits(std::uint32_t out[DSI_MESH_PROFILE_UNITS]);
 inline bool dsiMeshStepExpired(std::uint64_t stepStartUs, std::uint64_t nowUs, std::uint64_t stepLimitUs)
 {
 	if (nowUs > stepStartUs && nowUs - stepStartUs >= stepLimitUs)

@@ -96,6 +96,9 @@ constexpr std::uint8_t kNotResident = 255;
 struct SectionSlab
 {
 	bool valid = false;
+	// Filled ahead of the build's first face by dsi_greedy_prepare_section():
+	// that face's own "a build starts, read the blocks again" is already done.
+	bool prepared = false;
 	int_t ox = 0, oy = 0, oz = 0;
 	unsigned int lastUse = 0;
 	std::uint8_t ids[kSlabSide * kSlabSide * kSlabSide];
@@ -258,8 +261,56 @@ bool sectionBuriedImpl(ChunkCache &cc, int ox, int oy, int oz)
 	return true;
 }
 
-void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
+// The fill's working rows, shared by every slab (one fill runs at a time; a
+// fill spread over two calls is g_fillOwner's, see fillSlabPart()).
+std::uint32_t rowOpaque[kSlabSide][kSlabSide];   // [ly][lz], bit lx
+std::uint16_t rowCube[16][16];                    // [y][z], bit x
+std::uint32_t rowFluid[2][kSlabSide][kSlabSide]; // water, lava: [ly][lz], bit lx
+const std::uint8_t *g_fillIdFlags = nullptr;
+bool g_fillAnyFluid = false;
+SectionSlab *g_fillOwner = nullptr; // the slab a partial fill belongs to
+int_t g_fillNextRow = 0;
+
+// The chunks and storages a slab reads from.
+struct ChunkSlot
 {
+	bool resident;
+	const ExtendedBlockStorage *storage[3]; // below, middle, above
+	const byte_t *plain[3];                 // their plain id bytes, or null
+};
+
+void resolveSlabSlots(ChunkCache &cc, int_t ox, int_t oy, int_t oz, ChunkSlot slots[3][3])
+{
+	// The slab covers the section plus a one-block border, so it reads from
+	// the 3x3 chunks around the section and, in each, from the storage below
+	// the section (the bottom border row), the section's own and the one
+	// above (the top border row). Resolve those once.
+	const int_t layerY[3] = {oy - 1, oy, oy + 16};
+	for (int_t cxi = 0; cxi < 3; ++cxi)
+	{
+		for (int_t czi = 0; czi < 3; ++czi)
+		{
+			const int_t blockX = ox + (cxi - 1) * 16;
+			const int_t blockZ = oz + (czi - 1) * 16;
+			ChunkSlot &slot = slots[cxi][czi];
+			slot.resident = cc.hasResidentChunkAtBlock(blockX, blockZ);
+			for (int_t layer = 0; layer < 3; ++layer)
+			{
+				const int_t y = layerY[layer];
+				slot.storage[layer] = slot.resident && y >= 0 && y < Chunk::WORLD_HEIGHT
+					? cc.getResidentBlockStorageAt(blockX, y, blockZ)
+					: nullptr;
+				slot.plain[layer] = slot.storage[layer] != nullptr ? slot.storage[layer]->plainBlockIds() : nullptr;
+			}
+		}
+	}
+}
+
+// Start of a fill: the slab's identity, its per-id tables.
+void fillSlabBegin(SectionSlab &slab, int_t ox, int_t oy, int_t oz)
+{
+	slab.valid = false;
+	slab.prepared = false;
 	slab.ox = ox;
 	slab.oy = oy;
 	slab.oz = oz;
@@ -338,42 +389,16 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 	std::memcpy(slab.greedy, tables.greedy, sizeof(slab.greedy));
 	std::memcpy(slab.opaque, tables.opaque, sizeof(slab.opaque));
 	std::memcpy(slab.cellFlags, tables.cellFlags, sizeof(slab.cellFlags));
-	const std::uint8_t *const idFlags = tables.idFlags;
-	static std::uint32_t rowOpaque[kSlabSide][kSlabSide]; // [ly][lz], bit lx
-	static std::uint16_t rowCube[16][16];                  // [y][z], bit x
-	static std::uint32_t rowFluid[2][kSlabSide][kSlabSide]; // water, lava: [ly][lz], bit lx
-	bool anyFluid = false;
+	g_fillIdFlags = tables.idFlags;
+	g_fillAnyFluid = false;
+}
 
-	// The slab covers the section plus a one-block border, so it reads from
-	// the 3x3 chunks around the section and, in each, from the storage below
-	// the section (the bottom border row), the section's own and the one
-	// above (the top border row). Resolve those once.
-	struct ChunkSlot
-	{
-		bool resident;
-		const ExtendedBlockStorage *storage[3]; // below, middle, above
-		const byte_t *plain[3];                 // their plain id bytes, or null
-	};
+// Slab rows [lyBegin, lyEnd) of a fill: the ids and their bit rows.
+void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t lyBegin, int_t lyEnd)
+{
+	const int_t ox = slab.ox, oy = slab.oy, oz = slab.oz;
 	ChunkSlot slots[3][3]; // [x][z]: 0 = the chunk before the section, 1 = its own, 2 = after
-	const int_t layerY[3] = {oy - 1, oy, oy + 16};
-	for (int_t cxi = 0; cxi < 3; ++cxi)
-	{
-		for (int_t czi = 0; czi < 3; ++czi)
-		{
-			const int_t blockX = ox + (cxi - 1) * 16;
-			const int_t blockZ = oz + (czi - 1) * 16;
-			ChunkSlot &slot = slots[cxi][czi];
-			slot.resident = cc.hasResidentChunkAtBlock(blockX, blockZ);
-			for (int_t layer = 0; layer < 3; ++layer)
-			{
-				const int_t y = layerY[layer];
-				slot.storage[layer] = slot.resident && y >= 0 && y < Chunk::WORLD_HEIGHT
-					? cc.getResidentBlockStorageAt(blockX, y, blockZ)
-					: nullptr;
-				slot.plain[layer] = slot.storage[layer] != nullptr ? slot.storage[layer]->plainBlockIds() : nullptr;
-			}
-		}
-	}
+	resolveSlabSlots(cc, ox, oy, oz, slots);
 
 	// One cell by the general rules: outside the world air (getBlockId()
 	// answers air there), not resident kNotResident, ids clamped to 254.
@@ -405,7 +430,9 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 	// up the columns, which was ~42 instructions a cell (an ARM-emulated
 	// profile: ~245k of a ~500k-instruction build of an all-stone section).
 	std::uint8_t *const ids = slab.ids;
-	for (int_t ly = 0; ly < kSlabSide; ++ly)
+	const std::uint8_t *const idFlags = g_fillIdFlags;
+	bool anyFluid = g_fillAnyFluid;
+	for (int_t ly = lyBegin; ly < lyEnd; ++ly)
 	{
 		const int_t wy = oy - 1 + ly;
 		const bool inWorld = wy >= 0 && wy < Chunk::WORLD_HEIGHT;
@@ -532,6 +559,14 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 		}
 	}
 
+	g_fillAnyFluid = anyFluid;
+}
+
+// End of a fill, once every row is in: the rows that need their neighbours.
+void fillSlabFinish(SectionSlab &slab, ChunkCache &cc)
+{
+	ChunkSlot slots[3][3];
+	resolveSlabSlots(cc, slab.ox, slab.oy, slab.oz, slots);
 	// Fluid cells with no face to show are taken out of the per-block pass's
 	// rows: the fluid above (so no top), and the same fluid or an opaque block
 	// below and on the four sides -- BlockFluid::shouldSideBeRendered() false
@@ -542,7 +577,7 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 	// section over an ocean (log 13b19d9b). Same mesh: a chunk that is not
 	// loaded counts as opaque in rowOpaque but reads as air to the fluid
 	// renderer, so its cells are left out of the walls here.
-	if (anyFluid)
+	if (g_fillAnyFluid)
 	{
 		std::uint32_t loaded[3]; // per z slot: the slab row's cells in loaded chunks
 		for (int_t czi = 0; czi < 3; ++czi)
@@ -612,6 +647,35 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 	slab.valid = true;
 }
 
+void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
+{
+	g_fillOwner = nullptr; // the working rows are this fill's now
+	fillSlabBegin(slab, ox, oy, oz);
+	fillSlabRows(slab, cc, 0, kSlabSide);
+	fillSlabFinish(slab, cc);
+}
+
+// A fill in two calls, for a build step with a deadline: half the rows each,
+// the second also finishing. True once the slab is ready.
+bool fillSlabPart(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool restart)
+{
+	if (restart || g_fillOwner != &slab || slab.ox != ox || slab.oy != oy || slab.oz != oz)
+	{
+		fillSlabBegin(slab, ox, oy, oz);
+		g_fillOwner = &slab;
+		g_fillNextRow = 0;
+	}
+	const int_t end = g_fillNextRow + kSlabSide / 2 >= kSlabSide ? kSlabSide : g_fillNextRow + kSlabSide / 2;
+	fillSlabRows(slab, cc, g_fillNextRow, end);
+	g_fillNextRow = end;
+	if (end < kSlabSide)
+		return false;
+	fillSlabFinish(slab, cc);
+	g_fillOwner = nullptr;
+	slab.prepared = true;
+	return true;
+}
+
 // The slab for the section at (ox, oy, oz); refilled when this call starts a
 // build (face 0, first slice) or no slab holds the section.
 SectionSlab &acquireSlab(ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool startsBuild)
@@ -622,8 +686,9 @@ SectionSlab &acquireSlab(ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool star
 		if (slab.valid && slab.ox == ox && slab.oy == oy && slab.oz == oz)
 		{
 			slab.lastUse = ++g_slabClock;
-			if (startsBuild)
+			if (startsBuild && !slab.prepared)
 				fillSlab(slab, cc, ox, oy, oz);
+			slab.prepared = false;
 			return slab;
 		}
 		if (!slab.valid || slab.lastUse < victim->lastUse)
@@ -1517,6 +1582,31 @@ bool dsi_is_greedy_cube(Block *block)
 		return block->isOpaqueCube();
 
 	return dsiGetBlockRenderInfo(block->blockID).simpleOpaqueCube;
+}
+
+bool dsi_greedy_prepare_section(ChunkCache &cc, int sectionX, int sectionY, int sectionZ, bool restart)
+{
+	// The slab that holds the section (ready or half filled), else the one
+	// acquireSlab() would give up.
+	SectionSlab *target = nullptr;
+	SectionSlab *victim = &g_slabs[0];
+	for (SectionSlab &slab : g_slabs)
+	{
+		if ((slab.valid || g_fillOwner == &slab) && slab.ox == sectionX && slab.oy == sectionY && slab.oz == sectionZ)
+		{
+			target = &slab;
+			break;
+		}
+		if (!slab.valid || slab.lastUse < victim->lastUse)
+			victim = &slab;
+	}
+	if (target == nullptr)
+	{
+		target = victim;
+		restart = true;
+	}
+	target->lastUse = ++g_slabClock;
+	return fillSlabPart(*target, cc, sectionX, sectionY, sectionZ, restart);
 }
 
 bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedySectionView &out)

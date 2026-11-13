@@ -260,6 +260,51 @@ private:
 	std::uint32_t                         windowEpoch = 1;
 	std::uint32_t                         lastChunkWindowEpoch = 0;
 	std::uint32_t chunkWindowCheckedEpoch() const;
+	// Four more entries of the same kind, one per chunk of any 2x2 block of
+	// chunks: a loop that reads across a chunk border (a fluid flowing over
+	// it, an entity standing on it, lighting) alternates between neighbours,
+	// and every switch paid canChunkExist() and the front lookup again --
+	// ~130 instructions a block read through World::getBlockId(), a third of
+	// a lava spring's generation in an ARM-emulated profile.
+	struct HotEntry
+	{
+		Chunk *chunk = nullptr;
+		int_t x = 0;
+		int_t z = 0;
+		std::uint32_t windowEpoch = 0; // 0 = not checked, never matches
+		std::uint32_t topology = 0;
+	};
+	HotEntry hotCache[4];
+	void hotStore(int_t i, int_t j, Chunk *chunk);
+public:
+	// The chunk at (i, j) when one of the two lookup caches above still holds
+	// it under the current window and set of loaded chunks, else null (ask
+	// provideChunk()). Inline for World's block reads: provideChunk() is a
+	// virtual call into a large function, ~40-70 instructions before its own
+	// first test answers -- a third of what a block read cost.
+	Chunk *cachedChunk(int_t i, int_t j)
+	{
+#if PLATFORM_BOUNDED_WORLD && !PLATFORM_ENTITY_CHUNK_RETENTION
+		if (lastChunk != nullptr && i == lastChunkX && j == lastChunkZ && lastChunkWindowEpoch == windowEpoch)
+			return lastChunk;
+		const HotEntry &hot = hotCache[(i & 1) | ((j & 1) << 1)];
+		if (hot.chunk != nullptr && hot.x == i && hot.z == j && hot.windowEpoch == windowEpoch &&
+			hot.topology == chunkTopologyVersion)
+		{
+			// The next reads are most likely of this same chunk.
+			lastChunk = hot.chunk;
+			lastChunkX = i;
+			lastChunkZ = j;
+			lastChunkWindowEpoch = windowEpoch;
+			return hot.chunk;
+		}
+#else
+		(void)i;
+		(void)j;
+#endif
+		return nullptr;
+	}
+private:
 	// Sixteen-entry direct-mapped front for chunkMap: the one-entry cache above
 	// misses whenever a loop reads across a chunk seam (a mesh build's 3x3
 	// neighbourhood, lighting, an entity near a border), and each miss is a

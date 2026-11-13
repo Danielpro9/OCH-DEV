@@ -102,6 +102,14 @@ enum
 };
 bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedySectionView& out);
 
+// Reads the section's blocks for a build that is about to start, half of the
+// work a call: true once it is done, and the build's first
+// dsi_greedy_mesh_face() call then uses what was read instead of reading it
+// all itself. restart: this is the build's first call (read from the start).
+// For a build step with a deadline -- the read was 3-4 ms that the first face
+// call could not be interrupted in.
+bool dsi_greedy_prepare_section(ChunkCache& cc, int sectionX, int sectionY, int sectionZ, bool restart);
+
 // True when the 16x16x16 section at (ox, oy, oz) can produce no geometry at
 // all: it holds 4096 blocks, every one an opaque simple cube (and not a block
 // with a tile entity), and the cell on the far side of each of its six faces is

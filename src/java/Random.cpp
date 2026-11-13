@@ -195,6 +195,34 @@ int_t Random::nextInt()
 	return next(32);
 }
 
+#if defined(DSI_PLATFORM)
+namespace
+{
+// u % bound for 0 <= u < 2^31 and 0 < bound < 256, without a division: the
+// ARM9 has no divide instruction, and the library routine behind `%` was a
+// fifth of a glowstone cluster's generation (1500 nextInt(8)/nextInt(12)
+// draws each) in an ARM-emulated profile. The quotient from the bound's
+// reciprocal is the true one or one less, so the remainder needs at most one
+// correction; each bound's reciprocal is worked out the first time it is used.
+inline int_t dsiSmallModulo(int_t u, int_t bound)
+{
+	static std::uint32_t reciprocal[256];
+	std::uint32_t inverse = reciprocal[bound];
+	if (inverse == 0u)
+	{
+		inverse = 0xFFFFFFFFu / static_cast<std::uint32_t>(bound);
+		reciprocal[bound] = inverse;
+	}
+	const std::uint32_t quotient = static_cast<std::uint32_t>(
+		(static_cast<std::uint64_t>(static_cast<std::uint32_t>(u)) * inverse) >> 32);
+	int_t remainder = u - static_cast<int_t>(quotient) * bound;
+	if (remainder >= bound)
+		remainder -= bound;
+	return remainder;
+}
+}
+#endif
+
 int_t Random::nextInt(int_t bound)
 {
 	if (bound <= 0)
@@ -214,7 +242,11 @@ int_t Random::nextInt(int_t bound)
 	for (;;)
 	{
 		const int_t u = r;
+#if defined(DSI_PLATFORM)
+		r = bound < 256 ? dsiSmallModulo(u, bound) : u % bound;
+#else
 		r = u % bound;
+#endif
 
 		// Java int arithmetic wraps modulo 2^32.  The source expression
 		// `u - r + m < 0` relies on that overflow for the rejection test; signed

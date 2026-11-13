@@ -67,6 +67,9 @@ public:
 	void func_4143_d();
 	ExtendedBlockStorage **getBlockStorageArray();
 	ExtendedBlockStorage *const *getBlockStorageArray() const;
+	// The storage of section sy (0..SECTION_COUNT-1), null if it has none:
+	// getBlockStorageArray()[sy] without the call, for per-block readers.
+	ExtendedBlockStorage *sectionAt(int_t sy) const { return storageArrays[sy]; }
 	void setStorageArrays(ExtendedBlockStorage *const *storage, int_t count = SECTION_COUNT);
 	ExtendedBlockStorage *getBlockStorage(int_t sectionY);
 	const ExtendedBlockStorage *getBlockStorage(int_t sectionY) const;

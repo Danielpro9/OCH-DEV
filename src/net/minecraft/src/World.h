@@ -34,6 +34,7 @@
 #include "MapDataBase.h"
 
 class WorldProvider;
+class ChunkProvider;
 class WorldInfo;
 class WorldSettings;
 class MapStorage;
@@ -388,6 +389,39 @@ public:
 	// own (DsiChunkBlockLight): where one side is brighter than the other
 	// can explain, the darker cell is flooded. Returns the floods started.
 	int_t dsiStitchBlockLight(Chunk *a, Chunk *b);
+	// Block-light changes made between begin and end are settled together by
+	// end: the cells are only noted as they change, then every one that got
+	// brighter is a source of ONE fill. A lava fall, a glowstone cluster or a
+	// chunk border lit cell after cell flooded the same air again for each
+	// one (a cell 3 away from a 40-block fall was raised a dozen times).
+	// Cells that got darker, or lie outside the fill's window, get the
+	// ordinary single-cell update at the end. Nothing may read block light
+	// in between. Returns the number of cells changed.
+	void dsiBeginBlockLightBatch();
+	int_t dsiEndBlockLightBatch();
+	// The fill of a batch, kept between calls: the lighting queue's batches
+	// (updatingLighting()) run under the frame's lighting budget and go on in
+	// the next tick where they stopped.
+	struct DsiLightFill
+	{
+		bool active = false;
+		bool overflowed = false;
+		int_t baseCX = 0, baseCZ = 0; // the window's corner chunk
+		unsigned head = 0, tail = 0;  // the ring of cells waiting to spread
+		int_t changed = 0;
+		int_t minX = 0, minY = 0, minZ = 0, maxX = 0, maxY = 0, maxZ = 0; // box of the cells changed
+	};
+private:
+	std::vector<int_t> dsiLightBatchCells; // x, y, z triples
+	int_t dsiLightBatchDepth = 0;
+	DsiLightFill dsiLightFill;
+	std::vector<int_t> dsiLightFillRing;
+	// Starts a fill from the cells noted (settling at once those it does not
+	// take); returns the cells changed so far. Then dsiRunLightFill() until it
+	// returns true -- it stops at deadlineUs (monotonic microseconds, 0 = none).
+	int_t dsiStartLightFill();
+	bool dsiRunLightFill(std::uint64_t deadlineUs);
+public:
 #endif
 	void scheduleLightingUpdate(EnumSkyBlock *enumskyblock, int_t i, int_t j, int_t k, int_t l, int_t i1, int_t j1);
 	void scheduleLightingUpdate_do(EnumSkyBlock *enumskyblock, int_t i, int_t j, int_t k, int_t l, int_t i1, int_t j1, bool flag);
@@ -614,6 +648,13 @@ public:
 protected:
 	std::vector<IWorldAccess *> worldAccesses;
 	IChunkProvider *chunkProvider;
+#if PLATFORM_DSI
+	// chunkProvider as the class it is in a local world (null in a client
+	// world), found once per provider: block reads ask its lookup caches
+	// directly (dsiCachedChunk()).
+	ChunkProvider *dsiDirectProvider = nullptr;
+	IChunkProvider *dsiDirectProviderOf = nullptr;
+#endif
 	ISaveHandler *saveHandler;
 	WorldInfo *worldInfo;
 

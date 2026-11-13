@@ -514,6 +514,10 @@ private:
 	// First unprocessed plane (0..15) inside dsiBuildGreedyFace. Greedy merging
 	// never crosses face planes, so this can time-slice a direction exactly.
 	int_t dsiBuildGreedySlice;
+	// The greedy pass's read of the section's blocks, made ahead of its first
+	// face over one or two steps (dsi_greedy_prepare_section()).
+	bool dsiBuildSlabStarted = false;
+	bool dsiBuildSlabReady = false;
 	bool dsiBuildHasPass1;
 	bool dsiBuildChunkLit;
 	bool dsiBuildDirtyDuringBuild;

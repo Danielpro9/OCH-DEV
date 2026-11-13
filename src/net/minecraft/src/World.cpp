@@ -940,8 +940,46 @@ Chunk *World::getPopulationFastChunk(int_t x, int_t y, int_t z) const
     return populationRegionAccessor.getChunk(x, y, z);
 }
 
+#if PLATFORM_DSI
+namespace
+{
+// The chunk of chunk coordinates (cx, cz) straight from the provider's lookup
+// caches, null when they do not hold it or a redirect is in force (a chunk
+// being decorated in its own buffer, the population writer): the caller then
+// takes the general path. With it a block read is ~30 instructions; through
+// getChunkFromChunkCoords() -> provideChunk() -> Chunk::getBlockID() it was
+// ~130, and block reads were half of a lava spring's generation and a large
+// part of every mob's tick (ARM-emulated profiles).
+inline __attribute__((always_inline)) Chunk *dsiCachedChunk(World *world, IChunkProvider *provider,
+    ChunkProvider *&direct, IChunkProvider *&directOf, int_t cx, int_t cz)
+{
+    (void)world;
+    if (directOf != provider)
+    {
+        direct = dynamic_cast<ChunkProvider *>(provider);
+        directOf = provider;
+    }
+    return direct != nullptr ? direct->cachedChunk(cx, cz) : nullptr;
+}
+}
+#endif
+
 int World::getBlockId(int x, int y, int z)
 {
+#if PLATFORM_DSI
+    if (static_cast<unsigned>(y) < static_cast<unsigned>(WorldHeight::HEIGHT) && !chunkLocalDecoration.isActive() &&
+#if PLATFORM_POPULATION_BLOCK_WRITER
+        !populationRegionAccessor.isActive() &&
+#endif
+        !populationFastPathActive)
+    {
+        if (Chunk *chunk = dsiCachedChunk(this, chunkProvider, dsiDirectProvider, dsiDirectProviderOf, x >> 4, z >> 4))
+        {
+            const ExtendedBlockStorage *section = chunk->sectionAt(y >> 4);
+            return section != nullptr ? section->getExtBlockID(x & 0xf, y & 0xf, z & 0xf) : 0;
+        }
+    }
+#endif
     if (x < -30000000 || z < -30000000 || x >= 30000000 || z >= 30000000)
     {
         return 0;
@@ -1594,6 +1632,16 @@ Material* World::getBlockMaterial(int x, int y, int z)
 
 int World::getBlockMetadata(int x, int y, int z)
 {
+#if PLATFORM_DSI
+    if (static_cast<unsigned>(y) < static_cast<unsigned>(WorldHeight::HEIGHT) && !chunkLocalDecoration.isActive())
+    {
+        if (Chunk *chunk = dsiCachedChunk(this, chunkProvider, dsiDirectProvider, dsiDirectProviderOf, x >> 4, z >> 4))
+        {
+            const ExtendedBlockStorage *section = chunk->sectionAt(y >> 4);
+            return section != nullptr ? section->getExtBlockMetadata(x & 0xf, y & 0xf, z & 0xf) : 0;
+        }
+    }
+#endif
     if (x < -30000000 || z < -30000000 || x >= 30000000 || z >= 30000000)
     {
         return 0;
@@ -4709,8 +4757,39 @@ bool World::updatingLighting()
             lightingDirtyFlushCountdown = PLATFORM_LIGHTING_DIRTY_FLUSH_INTERVAL_FRAMES;
         }
 
+#if PLATFORM_DSI
+        // Runs the block-light fill in progress, and (startNoted) the fills of
+        // the cells noted since, until the lighting budget of this call is
+        // spent. True: there is more to do in the next call.
+        const std::uint64_t dsiLightDeadlineUs = PLATFORM_LIGHTING_BUDGET_US > 0 ? budgetStartUs + budgetUs : 0;
+        auto dsiAdvanceBlockLight = [&](bool startNoted) -> bool
+        {
+            for (;;)
+            {
+                if (dsiLightFill.active && !dsiRunLightFill(dsiLightDeadlineUs))
+                    return true;
+                if (!startNoted || dsiLightBatchCells.empty())
+                    return false;
+                dsiStartLightFill();
+            }
+        };
+#endif
         while (lightingToUpdate.size() > 0)
         {
+#if PLATFORM_DSI
+            // A fill left waiting by the last call goes on first.
+            if (dsiLightFill.active && dsiAdvanceBlockLight(false))
+            {
+                lightingUpdatesCounter--;
+                if (--lightingDirtyFlushCountdown <= 0)
+                {
+                    markingFromLighting = true;
+                    lightingDirtyRegions.end(this);
+                    markingFromLighting = false;
+                }
+                return true;
+            }
+#endif
             if (--count <= 0)
             {
                 lightingUpdatesCounter--;
@@ -4742,7 +4821,37 @@ bool World::updatingLighting()
                 const int_t jobMaxY = metadataChunkBlock.maxY >= WorldHeight::HEIGHT ? WorldHeight::HEIGHT - 1 : metadataChunkBlock.maxY;
                 const long_t cells = static_cast<long_t>(metadataChunkBlock.maxX - metadataChunkBlock.minX + 1) *
                     (jobMaxY - jobMinY + 1) * (metadataChunkBlock.maxZ - metadataChunkBlock.minZ + 1);
-                if (cells > 0 && cells <= 4096)
+                if (cells > 0 && cells <= 4096 && metadataChunkBlock.skyBlock == EnumSkyBlock::Block)
+                {
+                    // Block-light cells are only noted here and settled
+                    // together, as the sources of one fill
+                    // (dsiStartLightFill()): the jobs of a lava fall, a
+                    // glowstone cluster or a row of torches are neighbours,
+                    // and one flood each lit the same air again for every one
+                    // of them -- 82M instructions against 37M for the same
+                    // light after 12 lava springs and 5 glowstone clusters in
+                    // an ARM-emulated run.
+                    for (int_t jx = metadataChunkBlock.minX; jx <= metadataChunkBlock.maxX; ++jx)
+                        for (int_t jz = metadataChunkBlock.minZ; jz <= metadataChunkBlock.maxZ; ++jz)
+                            for (int_t jy = jobMinY; jy <= jobMaxY; ++jy)
+                            {
+                                dsiLightBatchCells.push_back(jx);
+                                dsiLightBatchCells.push_back(jy);
+                                dsiLightBatchCells.push_back(jz);
+                            }
+                    if (dsiLightBatchCells.size() >= 3u * 256u && dsiAdvanceBlockLight(true))
+                    {
+                        lightingUpdatesCounter--;
+                        if (--lightingDirtyFlushCountdown <= 0)
+                        {
+                            markingFromLighting = true;
+                            lightingDirtyRegions.end(this);
+                            markingFromLighting = false;
+                        }
+                        return true;
+                    }
+                }
+                else if (cells > 0 && cells <= 4096)
                 {
                     for (int_t jx = metadataChunkBlock.minX; jx <= metadataChunkBlock.maxX; ++jx)
                         for (int_t jz = metadataChunkBlock.minZ; jz <= metadataChunkBlock.maxZ; ++jz)
@@ -4751,6 +4860,9 @@ bool World::updatingLighting()
                 }
                 else if (cells > 0)
                 {
+                    // The general relight reads light: what is noted first.
+                    dsiBeginBlockLightBatch();
+                    dsiEndBlockLightBatch();
                     metadataChunkBlock.updateLight(this);
                 }
             }
@@ -4800,6 +4912,20 @@ bool World::updatingLighting()
             }
         }
 
+#if PLATFORM_DSI
+        // The queue is empty: what its jobs noted, as far as the budget goes.
+        if (dsiAdvanceBlockLight(true))
+        {
+            lightingUpdatesCounter--;
+            if (--lightingDirtyFlushCountdown <= 0)
+            {
+                markingFromLighting = true;
+                lightingDirtyRegions.end(this);
+                markingFromLighting = false;
+            }
+            return true;
+        }
+#endif
         // The flood (or the whole queue) actually emptied -- always flush
         // now regardless of the countdown, instead of leaving a completed
         // drain's marks sitting unflushed until some later, unrelated call.
@@ -4812,6 +4938,10 @@ bool World::updatingLighting()
     catch (...)
     {
         lightingUpdatesCounter--;
+#if PLATFORM_DSI
+        dsiLightBatchCells.clear();
+        dsiLightFill.active = false;
+#endif
         // Never leave the accumulator active across an abnormal exit: a
         // later call re-entering while it thinks a drain is already in
         // progress would silently keep batching marks that this exception
@@ -4828,6 +4958,11 @@ bool World::updatingLighting()
 
 int_t World::getPendingLightingUpdateCount() const
 {
+#if PLATFORM_DSI
+    // A fill in progress or cells noted for one are work still queued.
+    if (dsiLightFill.active || !dsiLightBatchCells.empty())
+        return (int_t)lightingToUpdate.size() + 1;
+#endif
     return (int_t)lightingToUpdate.size();
 }
 
@@ -5027,7 +5162,6 @@ int_t World::dsiStitchBlockLight(Chunk *a, Chunk *b)
     {
         for (int_t y = 0; y < 16; ++y)
         {
-            // Read again each layer: a flood can create a section.
             const ExtendedBlockStorage *sectionA = a->getBlockStorageArray()[s];
             const ExtendedBlockStorage *sectionB = b->getBlockStorageArray()[s];
             if (sectionA == nullptr && sectionB == nullptr)
@@ -5051,15 +5185,20 @@ int_t World::dsiStitchBlockLight(Chunk *a, Chunk *b)
                     opacity = 1;
                 if ((darkerIsB ? lightA : lightB) - opacity <= (darkerIsB ? lightB : lightA))
                     continue; // opaque, or already as bright as this neighbour makes it
-                if (darkerIsB)
-                    dsiFloodLight(EnumSkyBlock::Block, baseBX + bx, s * 16 + y, baseBZ + bz);
-                else
-                    dsiFloodLight(EnumSkyBlock::Block, baseAX + ax, s * 16 + y, baseAZ + az);
+                // Every such cell is a source of one fill at the end (the
+                // batch): flooded one by one, each cell down a lit border
+                // raised the air its neighbours had just raised.
+                dsiLightBatchCells.push_back(darkerIsB ? baseBX + bx : baseAX + ax);
+                dsiLightBatchCells.push_back(s * 16 + y);
+                dsiLightBatchCells.push_back(darkerIsB ? baseBZ + bz : baseAZ + az);
                 ++floods;
-                sectionA = a->getBlockStorageArray()[s];
-                sectionB = b->getBlockStorageArray()[s];
             }
         }
+    }
+    if (floods > 0 && dsiLightBatchDepth == 0)
+    {
+        dsiBeginBlockLightBatch();
+        dsiEndBlockLightBatch();
     }
     return floods;
 }
@@ -5309,6 +5448,269 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
     }
     return changed;
 }
+
+namespace
+{
+// The batch fill's window (see World::dsiEndBlockLightBatch()); its chunk and
+// section pointers are looked up again on every call that uses it, so a fill
+// that waits between two ticks never reads through a stale one.
+DsiFloodWindow s_fillWindow;
+
+void dsiLoadFillWindow(World *world, int_t baseCX, int_t baseCZ)
+{
+    DsiFloodWindow &w = s_fillWindow;
+    w.baseX = baseCX * 16;
+    w.baseZ = baseCZ * 16;
+    w.sky = false;
+    w.defaultLight = EnumSkyBlock::Block->defaultLightValue;
+    for (int_t i = 0; i < 5; ++i)
+        for (int_t j = 0; j < 5; ++j)
+        {
+            Chunk *chunk = world->getChunkIfExists(baseCX + i, baseCZ + j);
+            if (chunk != nullptr && chunk->isEmptyChunk())
+                chunk = nullptr;
+            w.chunks[i * 5 + j] = chunk;
+        }
+    for (int_t c = 0; c < 25; ++c)
+        w.loadColumn(c);
+}
+
+// The fill's two moves over the window and the ring. Ring entries: the cell's
+// place in the window (7 bits x, 7 bits z, 8 bits y), its level in bits 22-25.
+struct DsiLightFillSteps
+{
+    DsiFloodWindow &w;
+    World::DsiLightFill &fill;
+    int_t *const ring;
+    const unsigned ringMask;
+
+    DSI_FLOOD_INLINE void raise(int_t bx, int_t by, int_t bz, int_t level)
+    {
+        if (!w.setLight(EnumSkyBlock::Block, bx, by, bz, level))
+            return;
+        if (fill.changed++ == 0)
+        {
+            fill.minX = fill.maxX = bx;
+            fill.minY = fill.maxY = by;
+            fill.minZ = fill.maxZ = bz;
+        }
+        else
+        {
+            if (bx < fill.minX) fill.minX = bx;
+            if (bx > fill.maxX) fill.maxX = bx;
+            if (by < fill.minY) fill.minY = by;
+            if (by > fill.maxY) fill.maxY = by;
+            if (bz < fill.minZ) fill.minZ = bz;
+            if (bz > fill.maxZ) fill.maxZ = bz;
+        }
+        // What waits at any moment is one front of the fill, far less than the
+        // ring holds; should it be full, the raise is still made and a sweep
+        // at the end spreads the cells again.
+        if (fill.tail - fill.head <= ringMask)
+            ring[fill.tail++ & ringMask] = (bx - w.baseX) | ((bz - w.baseZ) << 7) | (by << 14) | (level << 22);
+        else
+            fill.overflowed = true;
+    }
+    // A lit cell gives each neighbour its level less the neighbour's opacity.
+    DSI_FLOOD_INLINE void spread(int_t px, int_t py, int_t pz, int_t level)
+    {
+        for (int_t side = 0; side < 6; ++side)
+        {
+            int_t nx = px, ny = py, nz = pz;
+            switch (side)
+            {
+                case 0: --nx; break;
+                case 1: ++nx; break;
+                case 2: --ny; break;
+                case 3: ++ny; break;
+                case 4: --nz; break;
+                default: ++nz; break;
+            }
+            if (ny < 0 || ny >= WorldHeight::HEIGHT)
+                continue;
+            const int_t candidate = level - DsiFloodWindow::opacityOf(w.idAt(nx, ny, nz));
+            if (candidate > w.lightAt(nx, ny, nz))
+                raise(nx, ny, nz, candidate);
+        }
+    }
+    // Empties the ring, or stops at the deadline (0 = none). True when empty.
+    bool drain(std::uint64_t deadlineUs)
+    {
+        unsigned sinceClock = 0;
+        while (fill.head != fill.tail)
+        {
+            if (deadlineUs != 0 && ++sinceClock >= 32u)
+            {
+                sinceClock = 0;
+                if (PlatformCompat::getMonotonicMicros() >= deadlineUs)
+                    return false;
+            }
+            const int_t packed = ring[fill.head++ & ringMask];
+            const int_t px = (packed & 127) + w.baseX;
+            const int_t pz = ((packed >> 7) & 127) + w.baseZ;
+            const int_t py = (packed >> 14) & 255;
+            const int_t level = (packed >> 22) & 15;
+            // Raised further since it was listed (that raise listed it again),
+            // or changed by another update while the fill waited.
+            if (level > 1 && w.lightAt(px, py, pz) == level)
+                spread(px, py, pz, level);
+        }
+        return true;
+    }
+};
+}
+
+void World::dsiBeginBlockLightBatch()
+{
+    ++dsiLightBatchDepth;
+}
+
+int_t World::dsiEndBlockLightBatch()
+{
+    if (dsiLightBatchDepth <= 0 || --dsiLightBatchDepth > 0)
+        return 0;
+    // Everything noted, to the end -- and first a fill of the lighting queue
+    // that was waiting for its next tick, if there is one.
+    int_t changed = 0;
+    while (dsiLightFill.active || !dsiLightBatchCells.empty())
+    {
+        if (!dsiLightFill.active)
+            changed += dsiStartLightFill();
+        if (dsiLightFill.active)
+        {
+            dsiRunLightFill(0);
+            changed += dsiLightFill.changed;
+        }
+    }
+    return changed;
+}
+
+int_t World::dsiStartLightFill()
+{
+    const int_t cellCount = static_cast<int_t>(dsiLightBatchCells.size() / 3);
+    int_t *const cells = dsiLightBatchCells.data();
+    int_t changed = 0;
+    if (cellCount < 4)
+    {
+        // Nothing to share between so few.
+        for (int_t i = 0; i < cellCount; ++i)
+            changed += dsiFloodLight(EnumSkyBlock::Block, cells[i * 3], cells[i * 3 + 1], cells[i * 3 + 2]);
+        dsiLightBatchCells.clear();
+        return changed;
+    }
+
+    // The 5x5-chunk window around the middle of the cells. A source must be
+    // 15 clear of its edge for its whole reach to be inside.
+    int_t minX = cells[0], maxX = cells[0], minZ = cells[2], maxZ = cells[2];
+    for (int_t i = 1; i < cellCount; ++i)
+    {
+        const int_t cx = cells[i * 3], cz = cells[i * 3 + 2];
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cz < minZ) minZ = cz;
+        if (cz > maxZ) maxZ = cz;
+    }
+    DsiLightFill &fill = dsiLightFill;
+    fill.baseCX = JavaArithmetic::intShr((minX + maxX) >> 1, 4) - 2;
+    fill.baseCZ = JavaArithmetic::intShr((minZ + maxZ) >> 1, 4) - 2;
+    fill.head = fill.tail = 0;
+    fill.overflowed = false;
+    fill.changed = 0;
+    if (dsiLightFillRing.empty())
+        dsiLightFillRing.assign(4096, 0);
+    dsiLoadFillWindow(this, fill.baseCX, fill.baseCZ);
+    DsiFloodWindow &w = s_fillWindow;
+
+    // Cells the fill does not take get the ordinary update now: those outside
+    // the window's reach and those that got darker (a light source removed, a
+    // solid block placed in lit air). The rest stay at the front of the list.
+    int_t kept = 0;
+    for (int_t i = 0; i < cellCount; ++i)
+    {
+        const int_t cx = cells[i * 3], cy = cells[i * 3 + 1], cz = cells[i * 3 + 2];
+        const unsigned lx = static_cast<unsigned>(cx - w.baseX), lz = static_cast<unsigned>(cz - w.baseZ);
+        if (lx - 15u <= 49u && lz - 15u <= 49u && cy >= 0 && cy < WorldHeight::HEIGHT && w.column(cx, cz) >= 0 &&
+            w.targetAt(cx, cy, cz) >= w.lightAt(cx, cy, cz))
+        {
+            cells[kept * 3] = cx;
+            cells[kept * 3 + 1] = cy;
+            cells[kept * 3 + 2] = cz;
+            ++kept;
+            continue;
+        }
+        changed += dsiFloodLight(EnumSkyBlock::Block, cx, cy, cz);
+        // That update can have created a section.
+        for (int_t c = 0; c < 25; ++c)
+            w.loadColumn(c);
+    }
+    // The brighter ones are the sources of one fill.
+    DsiLightFillSteps steps{w, fill, dsiLightFillRing.data(), static_cast<unsigned>(dsiLightFillRing.size()) - 1u};
+    for (int_t i = 0; i < kept; ++i)
+    {
+        const int_t cx = cells[i * 3], cy = cells[i * 3 + 1], cz = cells[i * 3 + 2];
+        const int_t target = w.targetAt(cx, cy, cz);
+        if (target > w.lightAt(cx, cy, cz))
+            steps.raise(cx, cy, cz, target);
+    }
+    dsiLightBatchCells.clear();
+    fill.active = fill.head != fill.tail;
+    return changed;
+}
+
+bool World::dsiRunLightFill(std::uint64_t deadlineUs)
+{
+    DsiLightFill &fill = dsiLightFill;
+    if (!fill.active)
+        return true;
+    dsiLoadFillWindow(this, fill.baseCX, fill.baseCZ);
+    DsiFloodWindow &w = s_fillWindow;
+    DsiLightFillSteps steps{w, fill, dsiLightFillRing.data(), static_cast<unsigned>(dsiLightFillRing.size()) - 1u};
+    if (!steps.drain(deadlineUs))
+        return false;
+    while (fill.overflowed)
+    {
+        // Every lit cell of the changed box spreads again, the ring drained
+        // as the sweep goes.
+        fill.overflowed = false;
+        const int_t x0 = fill.minX, x1 = fill.maxX, y0 = fill.minY, y1 = fill.maxY, z0 = fill.minZ, z1 = fill.maxZ;
+        for (int_t sx = x0; sx <= x1; ++sx)
+            for (int_t sz = z0; sz <= z1; ++sz)
+            {
+                for (int_t sy = y0; sy <= y1; ++sy)
+                {
+                    const int_t level = w.lightAt(sx, sy, sz);
+                    if (level > 1)
+                        steps.spread(sx, sy, sz, level);
+                }
+                steps.drain(0);
+            }
+    }
+    fill.active = false;
+    if (fill.changed > 0)
+    {
+        // As dsiFloodLight() marks its box: inside a lighting pass to the
+        // pass's own batch, two corners per section the box touches.
+        if (lightingDirtyRegions.isActive() && !markingFromPlayerEdit)
+        {
+            for (int_t sx = JavaArithmetic::intShr(fill.minX, 4); sx <= JavaArithmetic::intShr(fill.maxX, 4); ++sx)
+                for (int_t sy = fill.minY >> 4; sy <= (fill.maxY >> 4); ++sy)
+                    for (int_t sz = JavaArithmetic::intShr(fill.minZ, 4); sz <= JavaArithmetic::intShr(fill.maxZ, 4); ++sz)
+                    {
+                        auto clampTo = [](int_t v, int_t lo) { return v < lo ? lo : (v > lo + 15 ? lo + 15 : v); };
+                        lightingDirtyRegions.add(this, clampTo(fill.minX, sx << 4), clampTo(fill.minY, sy << 4), clampTo(fill.minZ, sz << 4));
+                        lightingDirtyRegions.add(this, clampTo(fill.maxX, sx << 4), clampTo(fill.maxY, sy << 4), clampTo(fill.maxZ, sz << 4));
+                    }
+        }
+        else
+        {
+            const bool wasLighting = markingFromLighting;
+            markingFromLighting = !markingFromPlayerEdit;
+            markBlocksDirty(fill.minX - 1, fill.minY - 1, fill.minZ - 1, fill.maxX + 1, fill.maxY + 1, fill.maxZ + 1);
+            markingFromLighting = wasLighting;
+        }
+    }
+    return true;
+}
 #endif
 
 void World::updateLightByType(EnumSkyBlock *type, int_t x, int_t y, int_t z)
@@ -5317,6 +5719,13 @@ void World::updateLightByType(EnumSkyBlock *type, int_t x, int_t y, int_t z)
         return;
 
 #if PLATFORM_DSI
+    if (dsiLightBatchDepth > 0 && type == EnumSkyBlock::Block)
+    {
+        dsiLightBatchCells.push_back(x);
+        dsiLightBatchCells.push_back(y);
+        dsiLightBatchCells.push_back(z);
+        return;
+    }
     // DSi: the flood fill, through direct section access (dsiFloodLight()).
     dsiFloodLight(type, x, y, z);
     return;
@@ -5655,8 +6064,16 @@ void World::tick()
     if (i != skylightSubtracted)
     {
         skylightSubtracted = i;
+#if !PLATFORM_DSI
+        // DSi: no section is rebuilt for the time of day. A mesh bakes the
+        // (sky, block) light cell of each colour, not the darkened value, and
+        // is recoloured in place when the lightmap table moves
+        // (dsiRelightCompiledMesh()); this used to queue a full rebuild of
+        // every section that had read a light value, at each of the eleven
+        // steps of a dusk or a dawn.
         for (size_t j = 0; j < worldAccesses.size(); j++)
             worldAccesses[j]->updateAllRenderers();
+#endif
     }
 #if PLATFORM_PROFILE_RENDER_PHASES && PLATFORM_DSI
     platformProfileTickPhase("skylight", System::nanoTime() - platformPhaseStartNs);

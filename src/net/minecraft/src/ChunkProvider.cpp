@@ -216,6 +216,16 @@ std::uint32_t ChunkProvider::chunkWindowCheckedEpoch() const
 #endif
 }
 
+void ChunkProvider::hotStore(int_t i, int_t j, Chunk *chunk)
+{
+	HotEntry &entry = hotCache[(i & 1) | ((j & 1) << 1)];
+	entry.chunk = chunk;
+	entry.x = i;
+	entry.z = j;
+	entry.windowEpoch = chunkWindowCheckedEpoch();
+	entry.topology = chunkTopologyVersion;
+}
+
 Chunk *ChunkProvider::frontLookup(int_t i, int_t j)
 {
 	if (frontCacheVersion != chunkTopologyVersion)
@@ -1299,8 +1309,10 @@ Chunk *ChunkProvider::provideChunk(int_t i, int_t j)
 #if PLATFORM_BOUNDED_WORLD && !PLATFORM_ENTITY_CHUNK_RETENTION
 	// Same chunk as last time and nothing canChunkExist() reads has changed since
 	// it passed: skip the check (this runs for every block read an entity makes).
-	if (lastChunk != nullptr && i == lastChunkX && j == lastChunkZ && lastChunkWindowEpoch == windowEpoch)
-		return lastChunk;
+	// The last chunk, or one of its neighbours, checked under this same window
+	// and still loaded (see hotCache).
+	if (Chunk *cached = cachedChunk(i, j))
+		return cached;
 #endif
 #if PLATFORM_BOUNDED_WORLD
 	if (worldObj != nullptr && !worldObj->findingSpawnPoint && !canChunkExist(i, j))
@@ -1324,6 +1336,7 @@ Chunk *ChunkProvider::provideChunk(int_t i, int_t j)
 			lastChunkWindowEpoch = chunkWindowCheckedEpoch();
 			lastChunkX = i;
 			lastChunkZ = j;
+			hotStore(i, j, front);
 		}
 		return front;
 	}
@@ -1443,6 +1456,7 @@ Chunk *ChunkProvider::provideChunk(int_t i, int_t j)
 		lastChunkWindowEpoch = chunkWindowCheckedEpoch();
 		lastChunkX = i;
 		lastChunkZ = j;
+		hotStore(i, j, it->second);
 	}
 	frontStore(i, j, it->second);
 	return it->second;
@@ -1505,6 +1519,9 @@ void ChunkProvider::unloadChunk(std::uint64_t key, Chunk *chunk)
 	// Drop the single-entry cache if it points at the chunk being freed.
 	if (lastChunk == chunk)
 		lastChunk = nullptr;
+	for (HotEntry &entry : hotCache)
+		if (entry.chunk == chunk)
+			entry.chunk = nullptr;
 
 #if PLATFORM_SAVE_RUNTIME_CHUNK_EDITS_ON_UNLOAD
 	// PS2 serializes only gameplay-edited chunks here. Generated/lighting-only

@@ -268,6 +268,8 @@ void dsiRunVBlankSlackWork()
 			}
 			break;
 		}
+		std::uint32_t unitsBefore[DSI_MESH_PROFILE_UNITS];
+		dsiMeshProfileUnits(unitsBefore);
 		g_dsiMeshStepDeadlineUs = deadlineUs;
 		meshIdle = mc->renderGlobal->dsiUpdateRenderersWithin(mc->renderViewEntity, left);
 		g_dsiMeshStepDeadlineUs = 0;
@@ -283,8 +285,14 @@ void dsiRunVBlankSlackWork()
 			if (s_logged < 40)
 			{
 				++s_logged;
-				MC_LOG_INFO("dsi.perf", "mesh call ran %uus past its deadline (%ldus given), last in %s\n",
-					overUs, left, g_dsiMeshStepPhase);
+				// Where the call's time went, by part of the build step.
+				std::uint32_t units[DSI_MESH_PROFILE_UNITS];
+				dsiMeshProfileUnits(units);
+				for (int i = 0; i < DSI_MESH_PROFILE_UNITS; ++i)
+					units[i] -= unitsBefore[i];
+				MC_LOG_INFO("dsi.perf", "mesh call ran %uus past its deadline (%ldus given): setup=%u prep=%u greedy=%u blocks=%u capture=%u repack=%u publish=%u, last in %s\n",
+					overUs, left, (unsigned)units[0], (unsigned)units[1], (unsigned)units[2], (unsigned)units[3],
+					(unsigned)units[4], (unsigned)units[5], (unsigned)units[6], g_dsiMeshStepPhase);
 			}
 		}
 	}

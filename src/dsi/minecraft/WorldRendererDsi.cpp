@@ -369,6 +369,20 @@ struct DsiProfileScope
 };
 }
 
+// Running totals of the build step's parts, for whoever times a call from the
+// outside (the slack scheduler names the part a late call spent its time in).
+void dsiMeshProfileUnits(std::uint32_t out[DSI_MESH_PROFILE_UNITS])
+{
+	const DsiMeshBuildProfile &profile = g_dsiMeshBuildProfile;
+	out[0] = static_cast<std::uint32_t>(profile.setupUs);
+	out[1] = static_cast<std::uint32_t>(profile.prepUs);
+	out[2] = static_cast<std::uint32_t>(profile.greedyUs);
+	out[3] = static_cast<std::uint32_t>(profile.blocksUs);
+	out[4] = static_cast<std::uint32_t>(profile.captureUs);
+	out[5] = static_cast<std::uint32_t>(profile.repackUs);
+	out[6] = static_cast<std::uint32_t>(profile.publishUs);
+}
+
 void WorldRenderer::updateRenderer()
 {
 	if (!needsUpdate)
@@ -479,6 +493,8 @@ void WorldRenderer::dsiResetBuildState()
 	dsiBuildCursor = 0;
 	dsiBuildGreedyFace = 0;
 	dsiBuildGreedySlice = 0;
+	dsiBuildSlabStarted = false;
+	dsiBuildSlabReady = false;
 	dsiBuildHasPass1 = false;
 	dsiBuildChunkLit = false;
 	dsiBuildDirtyDuringBuild = false;
@@ -730,6 +746,12 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 
 	const uint64_t stepStartUs = PlatformCompat::getMonotonicMicros();
 	g_dsiMeshBuildProfile.setupUs += stepStartUs - dsiStepEntryUs;
+	// The repack at the end of this step runs on this step's clock.
+	struct DsiStepClock
+	{
+		explicit DsiStepClock(std::uint64_t startUs) { g_dsiMeshStepStartUs = startUs; }
+		~DsiStepClock() { g_dsiMeshStepStartUs = 0; }
+	} dsiStepClock(stepStartUs);
 	int_t processed = 0;
 
 	while (dsiBuildPass < 2)
@@ -862,7 +884,41 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			// timing measurement is still a judgement call; this errs
 			// conservative over "finish instantly, risk a new stutter".
 			int_t dsiGreedyBatchesThisCall = 0;
-			const int_t dsiGreedyBatchLimit = DSI_GREEDY_BATCHES_PER_CALL < 1 ? 1 : DSI_GREEDY_BATCHES_PER_CALL;
+			int_t dsiGreedyBatchLimit = DSI_GREEDY_BATCHES_PER_CALL < 1 ? 1 : DSI_GREEDY_BATCHES_PER_CALL;
+			// The section's blocks are read before its first face, in two
+			// halves with the deadline looked at after each
+			// (dsi_greedy_prepare_section()). The first face call used to do
+			// the whole read itself and then its own slice before any clock
+			// was read: 4-9 ms in one piece against a 3 ms step in an
+			// emulated run, and "mesh call ran 4-7 ms past its deadline" on
+			// nearly every call of log 9f0daca5.
+			if (PLATFORM_CHUNK_BUILD_STEP_US > 0 && !dsiBuildSlabReady &&
+				dsiBuildGreedyFace == 0 && dsiBuildGreedySlice == 0)
+			{
+				uint64_t dsiSlabStartUs = PlatformCompat::getMonotonicMicros();
+				for (;;)
+				{
+					const bool dsiSlabDone = dsi_greedy_prepare_section(chunkcache, (int)x0, (int)y0, (int)z0,
+						!dsiBuildSlabStarted);
+					dsiBuildSlabStarted = true;
+					++processed;
+					if (dsiSlabDone)
+						dsiBuildSlabReady = true;
+					// As much again (the other half, or the first face) only
+					// where it fits in what is left of the step.
+					const uint64_t dsiSlabNowUs = PlatformCompat::getMonotonicMicros();
+					if (dsiMeshStepExpired(stepStartUs, dsiSlabNowUs + (dsiSlabNowUs - dsiSlabStartUs),
+							(uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
+					{
+						dsiGreedyBatchLimit = 0; // the faces start on the next step
+						break;
+					}
+					if (dsiSlabDone)
+						break;
+					dsiSlabStartUs = dsiSlabNowUs;
+				}
+			}
+			uint64_t dsiBatchStartUs = PLATFORM_CHUNK_BUILD_STEP_US > 0 ? PlatformCompat::getMonotonicMicros() : 0;
 			while (dsiBuildGreedyFace < RENDER_TERRAIN_GREEDY_FACE_COUNT &&
 				dsiGreedyBatchesThisCall < dsiGreedyBatchLimit)
 			{
@@ -915,6 +971,13 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				{
 					const uint64_t nowUs = PlatformCompat::getMonotonicMicros();
 					if (dsiMeshStepExpired(stepStartUs, nowUs, (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
+						break;
+					// A batch is a whole slice (0.1-2.3 ms): one more the size
+					// of this one is not started where it would end past the
+					// step or the frame's deadline.
+					const uint64_t dsiBatchUs = nowUs - dsiBatchStartUs;
+					dsiBatchStartUs = nowUs;
+					if (dsiMeshStepExpired(stepStartUs, nowUs + dsiBatchUs, (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
 						break;
 				}
 			}
@@ -1169,8 +1232,16 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						const int dsiSlot = dsiType >= 0 && dsiType <= 6 ? (int)dsiType : 7;
 						const std::uint64_t dsiTypeStartUs = PlatformCompat::getMonotonicMicros();
 						stepDrew |= renderblocks.renderBlockByRenderType(block, x, y, z);
-						g_dsiMeshBuildProfile.typeUs[dsiSlot] += PlatformCompat::getMonotonicMicros() - dsiTypeStartUs;
+						const std::uint64_t dsiTypeEndUs = PlatformCompat::getMonotonicMicros();
+						g_dsiMeshBuildProfile.typeUs[dsiSlot] += dsiTypeEndUs - dsiTypeStartUs;
 						++g_dsiMeshBuildProfile.typeCount[dsiSlot];
+						// The deadline after every block that was drawn (with
+						// the time just read), not only every 16 cells: a
+						// smooth-lit cube or a fluid block is 0.3-0.9 ms, and
+						// a row of them ran 4-15 ms past a 3 ms step.
+						if (PLATFORM_CHUNK_BUILD_STEP_US > 0 &&
+							dsiMeshStepExpired(stepStartUs, dsiTypeEndUs, (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
+							break;
 					}
 				}
 
@@ -1422,6 +1493,13 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// path (RenderCapturedMesh::positionIsV16/texCoordIsT16 default false),
 	// for a few more frames while this finishes, exactly like the per-block
 	// loop above already lets the rest of a build take several frames.
+	// A step that has just used its time on the last blocks of a pass does not
+	// start the repack as well (the repack times itself from its own start:
+	// blocks 2.4 ms + repack 3 ms was one 5.4 ms step in an emulated run).
+	if (dsiStepDidWork && PLATFORM_CHUNK_BUILD_STEP_US > 0 &&
+		(dsiRepackStage[0] < 2 || dsiRepackStage[1] < 2 || dsiRepackStageFast[0] < 2 || dsiRepackStageFast[1] < 2) &&
+		dsiMeshStepExpired(stepStartUs, PlatformCompat::getMonotonicMicros(), (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
+		return false;
 	for (int p = 0; p < 2; ++p)
 	{
 		if (dsiRepackStage[p] >= 2)
