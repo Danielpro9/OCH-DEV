@@ -152,6 +152,11 @@ public:
 	// frame after frame, and every one of those marks used to cost a whole
 	// ~37 ms rebuild.
 	uint64_t dsiFirstSoftMarkUs = 0;
+	// Since when the section has waited for its chunk's decoration to settle
+	// (RenderGlobal.cpp, dsiAwaitsDecoration()); 0 = not waiting.
+	uint64_t dsiDecorationWaitSinceUs = 0;
+	unsigned dsiDecorationCheckFrame = 0;
+	bool dsiDecorationSettled = false;
 	uint64_t dsiLastSoftMarkUs = 0;
 #endif
 #if PLATFORM_PS2 && MC_LOG_LEVEL >= 2

@@ -24,10 +24,27 @@ ExtendedBlockStorage::ExtendedBlockStorage(int_t yBaseIn)
 	, tickRefCount(0)
 	, blockLSBArray((size_t)BLOCK_COUNT, 0)
 	, blockMSBArray(nullptr)
+#if defined(DSI_PLATFORM)
+	// All zero, and holding no bytes until something else is written (see
+	// NibbleArray::isUniform()): 6 KB a new section did not allocate.
+	, blockMetadataArray(NibbleArray::uniform(BLOCK_COUNT, NIBBLE_DEPTH_BITS, 0))
+	, blocklightArray(NibbleArray::uniform(BLOCK_COUNT, NIBBLE_DEPTH_BITS, 0))
+	, skylightArray(NibbleArray::uniform(BLOCK_COUNT, NIBBLE_DEPTH_BITS, 0))
+#else
 	, blockMetadataArray(BLOCK_COUNT, NIBBLE_DEPTH_BITS)
 	, blocklightArray(BLOCK_COUNT, NIBBLE_DEPTH_BITS)
 	, skylightArray(BLOCK_COUNT, NIBBLE_DEPTH_BITS)
+#endif
 {
+}
+
+int_t ExtendedBlockStorage::compactNibbleArrays()
+{
+	int_t uniform = 0;
+	uniform += blockMetadataArray.compact() ? 1 : 0;
+	uniform += blocklightArray.compact() ? 1 : 0;
+	uniform += skylightArray.compact() ? 1 : 0;
+	return uniform;
 }
 
 ExtendedBlockStorage::ExtendedBlockStorage(int_t yBaseIn, std::vector<byte_t> blockLSB,
@@ -240,6 +257,8 @@ const NibbleArray *ExtendedBlockStorage::getBlockMSBArray() const
 
 NibbleArray &ExtendedBlockStorage::func_48697_j()
 {
+	// The caller may work on the bytes themselves.
+	blockMetadataArray.materialize();
 	return blockMetadataArray;
 }
 
@@ -250,6 +269,8 @@ const NibbleArray &ExtendedBlockStorage::func_48697_j() const
 
 NibbleArray &ExtendedBlockStorage::getBlocklightArray()
 {
+	// The caller may work on the bytes themselves.
+	blocklightArray.materialize();
 	return blocklightArray;
 }
 
@@ -260,6 +281,8 @@ const NibbleArray &ExtendedBlockStorage::getBlocklightArray() const
 
 NibbleArray &ExtendedBlockStorage::getSkylightArray()
 {
+	// The caller may work on the bytes themselves.
+	skylightArray.materialize();
 	return skylightArray;
 }
 
@@ -325,6 +348,6 @@ void ExtendedBlockStorage::validateBlockArraySize(const std::vector<byte_t> &byt
 
 void ExtendedBlockStorage::validateNibbleArraySize(const NibbleArray &array)
 {
-	if (array.data.size() != (size_t)(BLOCK_COUNT >> 1))
+	if (array.data.size() != (size_t)(BLOCK_COUNT >> 1) && !array.isUniform())
 		throw std::invalid_argument("ExtendedBlockStorage nibble array must contain 2048 bytes");
 }

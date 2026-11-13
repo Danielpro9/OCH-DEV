@@ -320,6 +320,10 @@ void WorldRenderer::setPosition(int_t x, int_t y, int_t z)
 	posX = x;
 	posY = y;
 	posZ = z;
+#ifdef DSI_PLATFORM
+	dsiDecorationSettled = false;
+	dsiDecorationWaitSinceUs = 0;
+#endif
 	posXPlus = x + sizeWidth  / 2;
 	posYPlus = y + sizeHeight / 2;
 	posZPlus = z + sizeDepth  / 2;

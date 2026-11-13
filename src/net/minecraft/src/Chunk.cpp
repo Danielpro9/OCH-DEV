@@ -482,6 +482,21 @@ void Chunk::func_4143_d()
     // Intentionally empty in Minecraft 1.2.5.
 }
 
+int_t Chunk::compactSectionNibbles()
+{
+	int_t freed = 0;
+	for (int_t s = 0; s < SECTION_COUNT; ++s)
+	{
+		ExtendedBlockStorage *section = storageArrays[s];
+		if (section == nullptr)
+			continue;
+		const int_t before = (section->metadataNibbles().isUniform() ? 1 : 0) +
+			(section->blocklightNibbles().isUniform() ? 1 : 0) + (section->skylightNibbles().isUniform() ? 1 : 0);
+		freed += (section->compactNibbleArrays() - before) * (ExtendedBlockStorage::BLOCK_COUNT >> 1);
+	}
+	return freed;
+}
+
 ExtendedBlockStorage **Chunk::getBlockStorageArray()
 {
 	return storageArrays;

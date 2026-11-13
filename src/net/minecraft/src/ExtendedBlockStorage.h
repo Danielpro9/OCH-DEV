@@ -89,6 +89,16 @@ public:
 	NibbleArray &getSkylightArray();
 	const NibbleArray &getSkylightArray() const;
 
+	// Metadata, block light and sky light arrays whose every nibble is the
+	// same give up their bytes (NibbleArray::compact()). Returns how many of
+	// the three are uniform now. The non-const array accessors below give
+	// them their bytes back.
+	int_t compactNibbleArrays();
+	// The arrays without giving them bytes (for reading and saving).
+	const NibbleArray &metadataNibbles() const { return blockMetadataArray; }
+	const NibbleArray &blocklightNibbles() const { return blocklightArray; }
+	const NibbleArray &skylightNibbles() const { return skylightArray; }
+
 	void setBlockLSBArray(std::vector<byte_t> bytes);
 	void setBlockMSBArray(std::unique_ptr<NibbleArray> array);
 	void setBlockMetadataArray(NibbleArray array);

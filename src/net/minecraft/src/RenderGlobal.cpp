@@ -223,6 +223,64 @@ inline bool dsiNetherBeyondView(World *world, WorldRenderer *renderer, double ey
 }
 
 unsigned g_dsiUndergroundFrame = 0;
+
+// A section is built once, when what it shows is final -- not as each step of
+// its chunk's arrival reaches it. Decoration (populate) of a chunk writes into
+// the chunk itself and the ones east and south of it, so the blocks of chunk
+// (x, z) are final once the chunks (x, z), (x-1, z), (x, z-1) and (x-1, z-1)
+// are populated -- and those four populated means all eight neighbours exist
+// too (each populate needs its east, south and south-east neighbours). Built
+// before that, a section was built again after its own decoration, after
+// each neighbour's trees reached in, and after the light those changed: 4.7
+// builds per new chunk while exploring, against two sections per column
+// (log 2e74e6a8: 729 section builds for 155 chunks, 23-33 ms each).
+// A decoration that cannot happen yet -- its east/south neighbours are past
+// the loaded area -- is not waited for (the edge of the view keeps its
+// terrain), and no section waits more than DSI_DECORATION_WAIT_MAX_US.
+#define DSI_DECORATION_WAIT_MAX_US 3000000ULL
+inline bool dsiAwaitsDecoration(World *world, WorldRenderer *renderer)
+{
+	if (world == nullptr || renderer == nullptr)
+		return false;
+	// Settled stays settled until the section is laid out again elsewhere
+	// (loadRenderers()/moving the grid resets it with the build state); a
+	// waiting one is looked at again every 4th frame, not on every pass.
+	if (renderer->dsiDecorationSettled)
+		return false;
+	if (renderer->dsiDecorationWaitSinceUs != 0 && g_dsiUndergroundFrame - renderer->dsiDecorationCheckFrame < 4u)
+		return PlatformCompat::getMonotonicMicros() - renderer->dsiDecorationWaitSinceUs < DSI_DECORATION_WAIT_MAX_US;
+	renderer->dsiDecorationCheckFrame = g_dsiUndergroundFrame;
+	const int_t chunkX = renderer->posX >> 4;
+	const int_t chunkZ = renderer->posZ >> 4;
+	bool waiting = false;
+	bool atEdge = false;
+	for (int_t source = 0; source < 4 && !waiting; ++source)
+	{
+		const int_t sx = chunkX - (source & 1);
+		const int_t sz = chunkZ - (source >> 1);
+		if (!world->isChunkInLoadRadius(sx, sz) || !world->isChunkInLoadRadius(sx + 1, sz) ||
+			!world->isChunkInLoadRadius(sx, sz + 1) || !world->isChunkInLoadRadius(sx + 1, sz + 1))
+		{
+			atEdge = true; // cannot be decorated while the player stays here
+			continue;
+		}
+		Chunk *chunk = world->getChunkIfExists(sx, sz);
+		waiting = chunk == nullptr || chunk->isEmptyChunk() || !chunk->isTerrainPopulated;
+	}
+	if (!waiting)
+	{
+		renderer->dsiDecorationWaitSinceUs = 0;
+		// At the edge it is looked at again: once the player comes nearer the
+		// decoration it did not wait for can happen, and is then waited for.
+		renderer->dsiDecorationSettled = !atEdge;
+		return false;
+	}
+	const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+	if (renderer->dsiDecorationWaitSinceUs == 0)
+		renderer->dsiDecorationWaitSinceUs = nowUs;
+	return nowUs - renderer->dsiDecorationWaitSinceUs < DSI_DECORATION_WAIT_MAX_US;
+}
+
 inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ,
 	float eyeY)
 {
@@ -2858,6 +2916,15 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		// they kept generation on its share of the slack while the mesher had
 		// nothing it could do.
 		if (!candidate->urgentRebuild && candidate->dsiWaitsForChunks(dsiTopology))
+		{
+			++dsiParkedCount;
+			continue;
+		}
+		// Not built until its blocks are final (see dsiAwaitsDecoration()).
+		// A build already under way is let finish; a player's edit is never
+		// held back.
+		if (!candidate->urgentRebuild && !candidate->isTerrainBuildInProgress() &&
+			dsiAwaitsDecoration(worldObj, candidate))
 		{
 			++dsiParkedCount;
 			continue;

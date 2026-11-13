@@ -70,6 +70,9 @@ public:
 	// The storage of section sy (0..SECTION_COUNT-1), null if it has none:
 	// getBlockStorageArray()[sy] without the call, for per-block readers.
 	ExtendedBlockStorage *sectionAt(int_t sy) const { return storageArrays[sy]; }
+	// Every section's uniform light/metadata arrays give up their bytes
+	// (ExtendedBlockStorage::compactNibbleArrays()). Returns the bytes freed.
+	int_t compactSectionNibbles();
 	void setStorageArrays(ExtendedBlockStorage *const *storage, int_t count = SECTION_COUNT);
 	ExtendedBlockStorage *getBlockStorage(int_t sectionY);
 	const ExtendedBlockStorage *getBlockStorage(int_t sectionY) const;

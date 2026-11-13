@@ -217,9 +217,11 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out)
         w.tagBytes("Blocks", section->func_48692_g());
         if (const NibbleArray *add = section->getBlockMSBArray())
             w.tagBytes("Add", add->data);
-        w.tagBytes("Data", section->func_48697_j().data);
-        w.tagBytes("SkyLight", section->getSkylightArray().data);
-        w.tagBytes("BlockLight", section->getBlocklightArray().data);
+        // Written whole, without giving uniform arrays their bytes back.
+        static std::vector<byte_t> s_nibbleScratch;
+        w.tagBytes("Data", section->metadataNibbles().bytes(s_nibbleScratch));
+        w.tagBytes("SkyLight", section->skylightNibbles().bytes(s_nibbleScratch));
+        w.tagBytes("BlockLight", section->blocklightNibbles().bytes(s_nibbleScratch));
         w.end();
     }
     w.tagBytes("Biomes", chunk->getBiomeArray());
@@ -789,9 +791,10 @@ void AnvilChunkLoader::writeChunkToLevel(Chunk *chunk, World *world, NBTTagCompo
         tag->setByteArray("Blocks", section->func_48692_g());
         if (const NibbleArray *add = section->getBlockMSBArray())
             tag->setByteArray("Add", add->data);
-        tag->setByteArray("Data", section->func_48697_j().data);
-        tag->setByteArray("SkyLight", section->getSkylightArray().data);
-        tag->setByteArray("BlockLight", section->getBlocklightArray().data);
+        std::vector<byte_t> nibbleScratch;
+        tag->setByteArray("Data", section->metadataNibbles().bytes(nibbleScratch));
+        tag->setByteArray("SkyLight", section->skylightNibbles().bytes(nibbleScratch));
+        tag->setByteArray("BlockLight", section->blocklightNibbles().bytes(nibbleScratch));
         sections->appendTag(tag);
     }
     level->setTag("Sections", sections);

@@ -234,11 +234,11 @@ void dsiRunVBlankSlackWork()
 	// frame's render leaves of its period (that frame starts at once, see
 	// dsiWaitForSwapVBlank()).
 	// The part of the next period the next frame's own work does not need
-	// (its render, measured: a decaying maximum, with a margin). Work done
-	// here may run that far past the vblank: the swap happens on its own,
-	// the next frame starts as soon as this returns (dsiWaitForSwapVBlank())
-	// and is still queued before its own vblank. Only at 60 FPS: the 30 FPS
-	// pacing holds every frame for two periods anyway.
+	// (its render, measured: a decaying maximum, with a margin). A game tick
+	// run ahead here may run that far past the vblank: the swap happens on
+	// its own, the next frame starts as soon as this returns
+	// (dsiWaitForSwapVBlank()) and has no tick of its own left to run. Only
+	// at 60 FPS: the 30 FPS pacing holds every frame for two periods anyway.
 	long allowance = g_dsiUnlock60 ? kDsiVBlankPeriodUs - g_dsiRenderWorkEstUs - 1500L : 0L;
 	if (allowance < 0)
 		allowance = 0;
@@ -252,10 +252,12 @@ void dsiRunVBlankSlackWork()
 		if (mc->theWorld == nullptr || mc->renderGlobal == nullptr || mc->renderViewEntity == nullptr)
 			return;
 	}
-	// The rest of the work gets the allowance too, unless the next frame
-	// will run a tick of its own (one that did not fit here): it needs it.
-	const long extendUs = (tickTakenAhead || !mc->dsiTickDueWithin(slackAtStart + g_dsiRenderWorkEstUs)) ? allowance : 0L;
-	const uint64_t slackEndUs = startUs + (uint64_t)(slackAtStart > 0 ? slackAtStart : 0) + (uint64_t)extendUs;
+	(void)tickTakenAhead;
+	// Generation, meshes and lighting stop at the vblank: they get the slack
+	// and nothing more (user rule: the chunk work is made cheaper, never given
+	// more time). Only the game tick, which runs in any case, may take the
+	// part of the next period above.
+	const uint64_t slackEndUs = startUs + (uint64_t)(slackAtStart > 0 ? slackAtStart : 0);
 
 	// The lighting queue, before generation and meshes: its result is what
 	// the meshes are built from, and the frame no longer waits on it.

@@ -298,6 +298,11 @@ void ChunkProvider::notifyChunkPublished(Chunk *chunk)
 {
 	if (worldObj == nullptr || chunk == nullptr || chunk == blankChunk)
 		return;
+#if PLATFORM_DSI
+	// Generated or loaded, its light is settled: uniform arrays let go of
+	// their bytes (more than half of a chunk's RAM, NibbleArray::isUniform()).
+	chunk->compactSectionNibbles();
+#endif
 
 	// A console renderer at the edge of the sliding world cache is allowed to
 	// build against EmptyChunk for source chunks outside the current load radius.
@@ -2059,6 +2064,13 @@ bool ChunkProvider::populateDeferredBatch(int_t i, int_t j, int_t maxSteps, long
 	{
 		chunk->isTerrainPopulated = true;
 		chunk->setChunkModified();
+#if PLATFORM_DSI
+		// Decoration wrote into this chunk and the three east/south of it:
+		// what it gave bytes to and left uniform lets them go again.
+		for (Chunk *footprintChunk : populationChunks)
+			if (footprintChunk != nullptr && footprintChunk != blankChunk)
+				footprintChunk->compactSectionNibbles();
+#endif
 	}
 	return complete;
 }
