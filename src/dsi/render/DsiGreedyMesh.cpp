@@ -768,7 +768,10 @@ static int_t biomeTint(const SectionSlab &slab, const int_t *grid, int_t x, int_
 // dsi_greedy_mesh_face()).
 bool g_dsiGreedySmooth = false;
 
-PLATFORM_FAST_CODE static FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
+// Always inlined into its one caller: out of line it is 2.2 KB that either
+// takes ITCM from the mob tick or adds a call per cell from main RAM; an
+// I-cache model of the mesh phase put inlined vs ITCM within 3% either way.
+__attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
 {
 	FaceKey key = { 0, 0, 0, 0, 0, false };
 	const int_t id = slab.at(x, y, z);
