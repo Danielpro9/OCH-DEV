@@ -120,6 +120,9 @@ private:
 	int_t timeSinceLastRead;
 #ifdef DSI_PLATFORM
 	bool dsiAnyPacketRead = false;
+	bool dsiLoggedFirstBytes = false;
+	int dsiPacketsLogged = 0;
+	int dsiPacketsSentLogged = 0;
 #endif
 	int_t sendQueueByteLength;
 	std::size_t readQueueByteLength;

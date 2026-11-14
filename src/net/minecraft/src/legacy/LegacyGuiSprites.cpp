@@ -3,6 +3,8 @@
 #include "net/minecraft/src/Tessellator.h"
 #ifdef DSI_PLATFORM
 #include "dsi/minecraft/DsiBottomCanvas.h"
+#include "client/Minecraft.h"
+#include "net/minecraft/src/RenderEngine.h"
 #endif
 
 namespace
@@ -24,7 +26,14 @@ void legacyDrawGuiAtlasRect(int_t x, int_t y, int_t width, int_t height, int_t t
     // canvas had left bound (the font sheet's glyphs over the title).
     if (dsiBottomCanvasActive())
     {
-        dsiBottomCanvasTexScaledBound(x, y, width, height, texX, texY, sourceWidth, sourceHeight);
+        // The widget sheet by name: the canvas's "bound" texture is whatever
+        // sheet the text before it used (the font's), not the GL binding the
+        // caller made.
+        static CachedTextureId cachedGui;
+        Minecraft *mc = Minecraft::getMinecraft();
+        const int_t gui = mc != nullptr ? cachedGui.get(mc->renderEngine, "/gui/gui.png") : 0;
+        if (gui > 0)
+            dsiBottomCanvasTexScaled(static_cast<int>(gui), x, y, width, height, texX, texY, sourceWidth, sourceHeight, false);
         return;
     }
 #endif

@@ -2,6 +2,7 @@
 #include "NetworkManager.h"
 
 #include <chrono>
+#include <cstdio>
 #include <iostream>
 #include <stdexcept>
 
@@ -167,6 +168,13 @@ bool NetworkManager::sendPacket()
 				throw std::runtime_error("Failed to write network packet");
 			field_28144_e[packet->getPacketId()] += packet->getPacketSize() + 1;
 			flag = true;
+#ifdef DSI_PLATFORM
+			if (dsiPacketsSentLogged < 8)
+			{
+				++dsiPacketsSentLogged;
+				MC_LOG_INFO("network", "DSi: packet 0x%02x sent\n", static_cast<unsigned>(packet->getPacketId()));
+			}
+#endif
 		}
 
 		std::unique_ptr<Packet> packet1;
@@ -356,7 +364,13 @@ void NetworkManager::processReadPackets()
 		}
 #endif
 		if (timeSinceLastRead++ == 1200)
+		{
+#ifdef DSI_PLATFORM
+			MC_LOG_WARN("network", "DSi: nothing from the server for 60 s: %u bytes sent, %u received\n",
+				DsiNetworkSocket::bytesSent(), DsiNetworkSocket::bytesReceived());
+#endif
 			networkShutdown("disconnect.timeout", std::vector<std::string>());
+		}
 	}
 	else
 	{
@@ -499,10 +513,26 @@ void NetworkManager::dsiPumpNetwork()
 	if (!dsiSocket.isOpen())
 		return;
 
+	const std::size_t dsiBufferedBefore = dsiRecvBuffer.size();
 	if (!dsiSocket.recvAvailable(dsiRecvBuffer))
 	{
+		MC_LOG_WARN("network", "DSi: the server closed the connection (%u bytes sent, %u received)\n",
+			DsiNetworkSocket::bytesSent(), DsiNetworkSocket::bytesReceived());
 		networkShutdown("disconnect.closed", std::vector<std::string>());
 		return;
+	}
+	// The first bytes the server ever sends, in hex: what a join that stalls
+	// actually got back (a 1.2.5 server answers the handshake with 0x02 and its
+	// server key).
+	if (!dsiLoggedFirstBytes && dsiRecvBuffer.size() > dsiBufferedBefore)
+	{
+		dsiLoggedFirstBytes = true;
+		char hex[3 * 48 + 1];
+		const std::size_t n = dsiRecvBuffer.size() < 48 ? dsiRecvBuffer.size() : 48;
+		for (std::size_t i = 0; i < n; ++i)
+			std::snprintf(hex + i * 3, 4, "%02x ", static_cast<unsigned>(static_cast<unsigned char>(dsiRecvBuffer[i])));
+		hex[n * 3] = '\0';
+		MC_LOG_INFO("network", "DSi: first bytes from the server (%u): %s\n", static_cast<unsigned>(dsiRecvBuffer.size()), hex);
 	}
 
 	// Same cap family as MAX_READ_QUEUE_BYTES in readPacket() above, for the
@@ -550,6 +580,13 @@ void NetworkManager::dsiPumpNetwork()
 				socketInputStream->clear();
 			if (!(readPacket() && socketInputStream != nullptr))
 				break;
+			if (dsiPacketsLogged < 24)
+			{
+				++dsiPacketsLogged;
+				std::lock_guard<std::mutex> guard(readQueueLock);
+				if (!readPackets.empty() && readPackets.back() != nullptr)
+					MC_LOG_INFO("network", "DSi: packet 0x%02x received\n", static_cast<unsigned>(readPackets.back()->getPacketId()));
+			}
 			const std::streamoff consumed = socketInputStream->tellg();
 			if (consumed > 0 && static_cast<std::size_t>(consumed) <= dsiRecvBuffer.size())
 				dsiRecvBuffer.erase(dsiRecvBuffer.begin(), dsiRecvBuffer.begin() + consumed);
