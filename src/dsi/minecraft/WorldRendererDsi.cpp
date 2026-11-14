@@ -948,8 +948,16 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 					greedyX1 = x0 + sliceEnd;
 				}
 
+				g_dsiGreedyBuildSerial = dsiBuildSerial;
 				stepDrew |= renderTerrainGreedyMeshFace(chunkcache, (int)dsiBuildGreedyFace,
 					(int)greedyX0, (int)greedyY0, (int)greedyZ0, (int)greedyX1, (int)greedyY1, (int)greedyZ1);
+				// Out of time part-way through the slice: the same slice goes on
+				// from where it stopped on the next step (DsiGreedyMesh.cpp).
+				if (g_dsiGreedyPaused)
+				{
+					g_dsiGreedyPaused = false;
+					break;
+				}
 
 				dsiBuildGreedySlice = sliceEnd;
 				if (dsiBuildGreedySlice >= 16)

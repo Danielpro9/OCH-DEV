@@ -1626,6 +1626,24 @@ bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedy
 	return false;
 }
 
+// A slice whose preparation stopped part-way (dsi_greedy_mesh_face()).
+struct DsiGreedyResume
+{
+	bool active = false;
+	std::uint32_t serial = 0;
+	int face = 0, x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
+	int stage = 0;  // 0 keys, 1 smooth corners, 2 done
+	int nextV = 0;
+	std::uint16_t rows[16];
+	std::uint32_t validRows[16];
+	std::uint32_t faceRows[16];
+	std::uint32_t smoothRows[16]; // faces written on their own (gradient)
+};
+static DsiGreedyResume g_greedyResume;
+static SmoothCorners g_greedySmoothCorners[16 * 16];
+std::uint32_t g_dsiGreedyBuildSerial = 0;
+bool g_dsiGreedyPaused = false;
+
 bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	                      int x0, int y0, int z0,
 	                      int x1, int y1, int z1)
@@ -1680,29 +1698,82 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	const int_t vBase = face <= 1 ? z0 - sectionZ : y0 - sectionY;
 	const std::uint32_t uWindow = (uCount >= 16 ? 0xFFFFu : ((1u << uCount) - 1u)) << uBase;
 
+	// A slice that runs out of the step's time while its keys and smooth
+	// corners are worked out (the costly part: a full 16x16 plane of
+	// smooth-lit faces is 4-5 ms) stops after the row it is on and goes on from
+	// the next row on the next call of the same build -- nothing is emitted
+	// before that part is complete, so a slice that cannot be resumed (another
+	// section's build ran in between) is simply started again. The mesh is the
+	// same: the smooth faces left out of the merge are emitted, in the order
+	// they were found, right before the merged runs, as they were.
+	// One-slice calls only (DSI_GREEDY_SLICES_PER_STEP 1, see WorldRendererDsi).
+	g_dsiGreedyPaused = false;
+	const bool resumable = sliceCount == 1;
 	for (int_t slice = 0; slice < sliceCount; ++slice)
 	{
 		const int_t localSlice = sliceBase + slice;
-		std::uint16_t rows[16];
-		std::uint32_t anyRow = 0;
-		for (int_t v = 0; v < vCount; ++v)
+		DsiGreedyResume &st = g_greedyResume;
+		const bool resuming = resumable && st.active && st.serial == g_dsiGreedyBuildSerial &&
+			st.face == face && st.x0 == x0 && st.y0 == y0 && st.z0 == z0 &&
+			st.x1 == x1 && st.y1 == y1 && st.z1 == z1;
+		if (!resuming)
 		{
-			const int_t localV = vBase + v;
-			std::uint32_t bits;
-			if (face <= 1)
-				bits = slab.exposed[face][localSlice][localV];
-			else if (face <= 3)
-				bits = slab.exposed[face][localV][localSlice];
-			else
-				bits = slab.exposed[face][localSlice][localV];
-			bits &= uWindow;
-			rows[v] = static_cast<std::uint16_t>(bits >> uBase);
-			anyRow |= bits;
+			st.active = false;
+			std::uint32_t anyRow = 0;
+			for (int_t v = 0; v < vCount; ++v)
+			{
+				const int_t localV = vBase + v;
+				std::uint32_t bits;
+				if (face <= 1)
+					bits = slab.exposed[face][localSlice][localV];
+				else if (face <= 3)
+					bits = slab.exposed[face][localV][localSlice];
+				else
+					bits = slab.exposed[face][localSlice][localV];
+				bits &= uWindow;
+				st.rows[v] = static_cast<std::uint16_t>(bits >> uBase);
+				anyRow |= bits;
+			}
+			if (anyRow == 0)
+			{
+				continue; // nothing in this slice can make a face
+			}
+			for (int_t v = 0; v < 16; ++v)
+			{
+				st.validRows[v] = 0;
+				st.smoothRows[v] = 0;
+			}
+			st.stage = 0;
+			st.nextV = 0;
 		}
-		if (anyRow == 0)
+		std::uint16_t *const rows = st.rows;
+		std::uint32_t *const validRows = st.validRows;
+		std::uint32_t *const faceRows = st.faceRows;
+		// Whether this call is out of time, checked after each row while there
+		// is more of the slice's preparation left: the state is kept for the
+		// next call of the same build.
+		auto pauseHere = [&](int_t stage, int_t nextV) -> bool
 		{
-			continue; // nothing in this slice can make a face
-		}
+			if (!resumable)
+				return false;
+			const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+#ifdef DSI_BENCH_GREEDY_PAUSE_TEST
+			static unsigned s_pauseTick = 0; // emulator bench only: pause on every other row
+			if ((++s_pauseTick & 1u) != 0u)
+#else
+			if (!dsiMeshStepExpired(dsiMeshStepStartOr(nowUs), nowUs, (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
+#endif
+				return false;
+			st.active = true;
+			st.serial = g_dsiGreedyBuildSerial;
+			st.face = face;
+			st.x0 = x0; st.y0 = y0; st.z0 = z0;
+			st.x1 = x1; st.y1 = y1; st.z1 = z1;
+			st.stage = stage;
+			st.nextV = nextV;
+			g_dsiGreedyPaused = true;
+			return true;
+		};
 
 		// Which cells of this slice hold a face (validRows: makeFaceKey() gave
 		// a valid key) and which an emitted quad already covers (usedRows), as
@@ -1711,34 +1782,38 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 		// the bit, so mask[] needs no clearing: this used to clear and scan
 		// all 256 cells of every non-empty slice -- the hottest lines of
 		// this function in an ARM-emulated profile.
-		std::uint32_t validRows[16];
 		std::uint32_t usedRows[16];
 		for (int_t v = 0; v < 16; ++v)
-		{
-			validRows[v] = 0;
 			usedRows[v] = 0;
-		}
-		for (int_t v = 0; v < vCount; ++v)
+		if (st.stage == 0)
 		{
-			std::uint32_t bits = rows[v];
-			while (bits != 0)
+			for (int_t v = st.nextV; v < vCount; ++v)
 			{
-				const int_t u = __builtin_ctz(bits);
-				bits &= bits - 1u;
-				int_t x, y, z;
-				faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
-				mask[v * 16 + u] = makeFaceKey(cc, slab, face, x, y, z);
-				if (mask[v * 16 + u].valid)
-					validRows[v] |= 1u << u;
+				std::uint32_t bits = rows[v];
+				while (bits != 0)
+				{
+					const int_t u = __builtin_ctz(bits);
+					bits &= bits - 1u;
+					int_t x, y, z;
+					faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
+					mask[v * 16 + u] = makeFaceKey(cc, slab, face, x, y, z);
+					if (mask[v * 16 + u].valid)
+						validRows[v] |= 1u << u;
+				}
+				if (v + 1 < vCount && pauseHere(0, v + 1))
+					return emittedAny;
 			}
+			// Every visible face of the slice, before the smooth pass below takes
+			// its own out of validRows: the seam overlap looks at these, so a
+			// merged run still overlaps towards a neighbour written on its own
+			// and the other way round (the gaps were back wherever the two met).
+			for (int_t v = 0; v < 16; ++v)
+				faceRows[v] = v < vCount ? validRows[v] : 0u;
+			st.stage = 1;
+			st.nextV = 0;
+			if (g_dsiGreedySmooth && pauseHere(1, 0))
+				return emittedAny;
 		}
-		// Every visible face of the slice, before the smooth pass below takes
-		// its own out of validRows: the seam overlap looks at these, so a
-		// merged run still overlaps towards a neighbour written on its own
-		// and the other way round (the gaps were back wherever the two met).
-		std::uint32_t faceRows[16];
-		for (int_t v = 0; v < 16; ++v)
-			faceRows[v] = v < vCount ? validRows[v] : 0u;
 		// Is cell (uu, vv) a visible top face of the given seam group?
 		auto seamNeighbourAt = [&](int_t seamGroup, int_t uu, int_t vv) -> bool
 		{
@@ -1755,12 +1830,13 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 			return seamGroupOfBlock(id, face) == seamGroup &&
 				!isOpaque(cc, nx, face == 1 ? ny + 1 : ny - 1, nz);
 		};
-		if (g_dsiGreedySmooth)
+		if (g_dsiGreedySmooth && st.stage == 1)
 		{
 			// Smooth Lighting on: every face gets its corners. A flat one takes
 			// their common light and shade and stays in the merge; one with a
-			// gradient leaves it (validRows) and is written here, on its own.
-			for (int_t v = 0; v < vCount; ++v)
+			// gradient leaves it (validRows) and is written on its own, before
+			// the merged runs.
+			for (int_t v = st.nextV; v < vCount; ++v)
 			{
 				for (std::uint32_t bits = validRows[v]; bits != 0;)
 				{
@@ -1791,17 +1867,39 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					else
 					{
 						validRows[v] &= ~(1u << u);
-						int_t overlap[4] = {0, 0, 0, 0};
-						const int_t seamGroup = face <= 1 ? seamGroupOfTile(key.texture, face) : 0;
-						if (seamGroup != 0)
-						{
-							// +u/+v edges only: see the merged-run case below.
-							overlap[1] = seamNeighbourAt(seamGroup, u + 1, v) ? 1 : 0;
-							overlap[3] = seamNeighbourAt(seamGroup, u, v + 1) ? 1 : 0;
-						}
-						emitSmoothQuad(face, key, sc, x, y, z, seamGroup != 0 ? overlap : nullptr);
-						emittedAny = true;
+						st.smoothRows[v] |= 1u << u;
+						g_greedySmoothCorners[v * 16 + u] = sc;
 					}
+				}
+				if (v + 1 < vCount && pauseHere(1, v + 1))
+					return emittedAny;
+			}
+		}
+		// The slice's preparation is complete: what follows runs in one go.
+		st.active = false;
+		st.stage = 2;
+		if (g_dsiGreedySmooth)
+		{
+			for (int_t v = 0; v < vCount; ++v)
+			{
+				for (std::uint32_t bits = st.smoothRows[v]; bits != 0;)
+				{
+					const int_t u = __builtin_ctz(bits);
+					bits &= bits - 1u;
+					int_t x, y, z;
+					faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
+					const FaceKey &key = mask[v * 16 + u];
+					int_t overlap[4] = {0, 0, 0, 0};
+					const int_t seamGroup = face <= 1 ? seamGroupOfTile(key.texture, face) : 0;
+					if (seamGroup != 0)
+					{
+						// +u/+v edges only: see the merged-run case below.
+						overlap[1] = seamNeighbourAt(seamGroup, u + 1, v) ? 1 : 0;
+						overlap[3] = seamNeighbourAt(seamGroup, u, v + 1) ? 1 : 0;
+					}
+					emitSmoothQuad(face, key, g_greedySmoothCorners[v * 16 + u], x, y, z,
+						seamGroup != 0 ? overlap : nullptr);
+					emittedAny = true;
 				}
 			}
 		}

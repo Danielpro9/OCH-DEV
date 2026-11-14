@@ -109,6 +109,11 @@ bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedy
 // For a build step with a deadline -- the read was 3-4 ms that the first face
 // call could not be interrupted in.
 bool dsi_greedy_prepare_section(ChunkCache& cc, int sectionX, int sectionY, int sectionZ, bool restart);
+// The build a dsi_greedy_mesh_face() call belongs to (WorldRenderer's
+// dsiBuildSerial), and whether the last call stopped part-way through its
+// slice for want of time: the same slice is then to be called again.
+extern std::uint32_t g_dsiGreedyBuildSerial;
+extern bool g_dsiGreedyPaused;
 
 // True when the 16x16x16 section at (ox, oy, oz) can produce no geometry at
 // all: it holds 4096 blocks, every one an opaque simple cube (and not a block
