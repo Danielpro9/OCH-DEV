@@ -55,6 +55,8 @@ void dsiBottomCanvasTexRect(int x, int y, int u, int v, int w, int h);
 // the sheet (any texture size), nearest neighbour, transparent texels skipped,
 // optionally mirrored left to right.
 void dsiBottomCanvasTexScaled(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH, bool mirror);
+// The same with whatever texture is bound (a GUI sheet drawn as a stretched quad).
+void dsiBottomCanvasTexScaledBound(int x, int y, int w, int h, int u, int v, int srcW, int srcH);
 // One 8x8 cell of the font sheet `textureId` at (x, y), tinted.
 void dsiBottomCanvasGlyph(int textureId, int glyph, int x, int y, unsigned int argb);
 void dsiBottomCanvasItem(ItemStack *stack, int x, int y);
@@ -72,6 +74,7 @@ inline void dsiBottomCanvasFill(int, int, int, int, unsigned int) {}
 inline void dsiBottomCanvasGradient(int, int, int, int, unsigned int, unsigned int) {}
 inline void dsiBottomCanvasTexRect(int, int, int, int, int, int) {}
 inline void dsiBottomCanvasTexScaled(int, int, int, int, int, int, int, int, int, bool) {}
+inline void dsiBottomCanvasTexScaledBound(int, int, int, int, int, int, int, int) {}
 inline void dsiBottomCanvasGlyph(int, int, int, int, unsigned int) {}
 inline void dsiBottomCanvasItem(ItemStack *, int, int) {}
 

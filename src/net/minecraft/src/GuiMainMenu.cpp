@@ -227,6 +227,14 @@ void GuiMainMenu::updateScreen()
     syncLegacySelection();
 #if PLATFORM_PS2 || PLATFORM_WII || PLATFORM_DSI
     const PlatformTextInputSnapshot pad = platformTextInputSnapshot(platformMenuPad());
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+    if (!dsiMenuRevealed)
+    {
+        if (pad.pressed != 0)
+            dsiRevealMenu();
+        return;
+    }
+#endif
     if ((pad.pressed & PLATFORM_TEXT_UP) != 0)
         moveLegacySelection(-1);
     else if ((pad.pressed & PLATFORM_TEXT_DOWN) != 0)
@@ -259,6 +267,13 @@ bool GuiMainMenu::usesSpecializedMenuNavigation() const
 
 void GuiMainMenu::keyTyped(char_t, int_t key)
 {
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+    if (!dsiMenuRevealed)
+    {
+        dsiRevealMenu();
+        return;
+    }
+#endif
     if (mc == nullptr || mc->gameSettings == nullptr || !mc->gameSettings->legacyUI)
         return;
 #if !PLATFORM_PS2 && !PLATFORM_WII
@@ -388,7 +403,7 @@ void GuiMainMenu::initGui()
     if (mc->gameSettings != nullptr && mc->gameSettings->legacyUI)
     {
         legacyCreateMainMenuButtons(controlList, multiplayerButton, width, height, mc->hideQuitButton);
-#if PLATFORM_DSI
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
         dsiLayoutBottomPanel();
 #endif
         selectedControlIndex = -1;
@@ -445,54 +460,63 @@ void GuiMainMenu::initGui()
     }
 
     controlList.push_back(new GuiButtonLanguage(5, width / 2 - 124, row5Y));
-#if PLATFORM_DSI
-    dsiLayoutBottomPanel();
-#endif
 #if !PLATFORM_PS2 && !PLATFORM_DSI
     if (mc->session == nullptr)
         multiplayerButton->enabled = false;
 #endif
 }
 
-#if PLATFORM_DSI
-// The buttons stand in a column on the right of the bottom screen (touched there,
-// drawn there by dsiDrawBottomPanel()); the player's skin takes the left. The
-// logo and the panorama keep the top screen to themselves.
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+// The 3DS port's column: the shared Legacy layout's buttons grown ~30% and
+// re-laid on the right of the bottom screen, centred vertically; the player
+// card takes the strip that leaves on the left. Hit tests and hover read the
+// buttons' own rects, so touch follows.
 void GuiMainMenu::dsiLayoutBottomPanel()
 {
-    const int_t left = width * 38 / 100;
-    const int_t columnWidth = width - left - 8;
-    std::vector<GuiButton *> rows;
-    GuiButton *language = nullptr;
-    for (GuiButton *button : controlList)
+    const int_t count = legacyMainMenuButtonCount(mc->hideQuitButton);
+    const LegacyMainMenuLayout layout = legacyMainMenuLayout(width, height, count);
+    const int_t columnW = std::min<int_t>(layout.buttonWidth * 13 / 10, width * 62 / 100);
+    int_t columnH = layout.buttonHeight * 13 / 10;
+    int_t spacing = std::max<int_t>(2, columnH / 5);
+    // A short screen: shrink the rows until the column fits.
+    while (columnH > 12 && count * columnH + (count - 1) * spacing > height - 8)
     {
-        if (button == nullptr)
-            continue;
-        if (dynamic_cast<GuiButtonLanguage *>(button) != nullptr)
-            language = button;
-        else
-            rows.push_back(button);
+        --columnH;
+        spacing = std::max<int_t>(2, columnH / 5);
     }
-    if (rows.empty())
-        return;
-    const int_t rowHeight = 20;
-    const int_t count = static_cast<int_t>(rows.size());
-    int_t gap = count > 1 ? (height - 24 - count * rowHeight) / (count - 1) : 0;
-    gap = std::max<int_t>(2, std::min<int_t>(gap, 8));
-    const int_t total = count * rowHeight + (count - 1) * gap;
-    const int_t top = std::max<int_t>(4, (height - total) / 2);
-    for (int_t i = 0; i < count; ++i)
-        rows[static_cast<std::size_t>(i)]->setRect(left, top + i * (rowHeight + gap), columnWidth, rowHeight);
-    if (language != nullptr)
-        language->setRect(6, height - 26, 20, 20);
+    const int_t columnHeight = count * columnH + (count - 1) * spacing;
+    const int_t top = (height - columnHeight) / 2;
+    dsiColumnX = width - columnW - 5;
+    for (std::size_t i = 0; i < controlList.size(); ++i)
+        if (controlList[i] != nullptr)
+            controlList[i]->setRect(dsiColumnX, top + static_cast<int_t>(i) * (columnH + spacing), columnW, columnH);
 }
 
-// The player's skin from the front, 2D: head and hat, body, arms, legs, each cut
-// from the skin's own texture (a built-in skin has a 16x32 front picture of its
-// own) and scaled up with whole-number steps.
-void GuiMainMenu::dsiDrawSkinFront(int_t zoneRight)
+void GuiMainMenu::dsiRevealMenu()
 {
-    if (mc == nullptr || mc->renderEngine == nullptr)
+    dsiMenuRevealed = true;
+    if (mc != nullptr && mc->sndManager != nullptr)
+        mc->sndManager->playSoundFX("random.click", 1.0f, 1.0f);
+}
+
+void GuiMainMenu::mouseClicked(int_t x, int_t y, int_t button)
+{
+    // A tap anywhere on the gated panel wakes the menu; once it is up, the
+    // buttons take the click as usual.
+    if (!dsiMenuRevealed)
+    {
+        dsiRevealMenu();
+        return;
+    }
+    GuiScreen::mouseClicked(x, y, button);
+}
+
+// The player card: the skin from the front, 2D, in (x, y, w, h) -- a built-in
+// skin's own 16x32 front picture, or head and hat, body, arms and legs cut from
+// the skin texture.
+void GuiMainMenu::dsiDrawSkinCard(int_t x, int_t y, int_t w, int_t h)
+{
+    if (mc == nullptr || mc->renderEngine == nullptr || w <= 0 || h <= 0)
         return;
     const SkinEntry *skin = SkinManager::getSkinById(SkinManager::getSelectedSkinId());
     std::string path;
@@ -504,7 +528,6 @@ void GuiMainMenu::dsiDrawSkinFront(int_t zoneRight)
     }
     else
         path = SkinManager::getActiveSkinTexture();
-
     static std::string s_path;
     static int_t s_id = 0;
     static unsigned s_epoch = ~0u;
@@ -518,69 +541,108 @@ void GuiMainMenu::dsiDrawSkinFront(int_t zoneRight)
     const int_t texId = s_id;
     if (texId <= 0)
         return;
-
-    const int_t scale = std::max<int_t>(1, std::min<int_t>((zoneRight - 12) / 16, (height - 64) / 32));
-    const int_t figureW = 16 * scale, figureH = 32 * scale;
-    const int_t x0 = (zoneRight - figureW) / 2;
-    const int_t y0 = std::max<int_t>(6, (height - figureH - 28) / 2);
-
-    // A soft panel behind the figure and a floor line under it.
-    drawRect(4, y0 - 6, zoneRight - 2, y0 + figureH + 24, 0xff2a2d33);
-    drawRect(4, y0 - 6, zoneRight - 2, y0 - 5, 0xff4a4e57);
-    drawRect(4, y0 + figureH + 23, zoneRight - 2, y0 + figureH + 24, 0xff4a4e57);
-    drawRect(x0 - 2, y0 + figureH, x0 + figureW + 2, y0 + figureH + 2, 0xff15171b);
-
     if (frontPicture)
     {
-        dsiBottomCanvasTexScaled(static_cast<int>(texId), x0, y0, figureW, figureH, 0, 0, 256, 256, false);
+        dsiBottomCanvasTexScaled(static_cast<int>(texId), x, y, w, h, 0, 0, 256, 256, false);
+        return;
     }
+    int_t tw = 64, th = 32;
+    mc->renderEngine->getTextureDimensions(texId, &tw, &th);
+    if (tw <= 0) tw = 64;
+    if (th <= 0) th = 32;
+    const bool tall = th >= 64;
+    // (dx, dy, dw, dh) in the 16x32 front picture's units.
+    auto part = [&](int_t dx, int_t dy, int_t dw, int_t dh, int_t tx, int_t ty, int_t tpw, int_t tph, bool mirror)
+    {
+        const int_t x0 = x + dx * w / 16, x1 = x + (dx + dw) * w / 16;
+        const int_t y0 = y + dy * h / 32, y1 = y + (dy + dh) * h / 32;
+        dsiBottomCanvasTexScaled(static_cast<int>(texId), x0, y0, x1 - x0, y1 - y0,
+            static_cast<int>(tx * 256 / tw), static_cast<int>(ty * 256 / th),
+            static_cast<int>(tpw * 256 / tw), static_cast<int>(tph * 256 / th), mirror);
+    };
+    part(4, 8, 8, 12, 20, 20, 8, 12, false);   // body
+    part(0, 8, 4, 12, 44, 20, 4, 12, false);   // right arm (the viewer's left)
+    if (tall)
+        part(12, 8, 4, 12, 36, 52, 4, 12, false);
     else
-    {
-        int_t tw = 64, th = 32;
-        mc->renderEngine->getTextureDimensions(texId, &tw, &th);
-        if (tw <= 0) tw = 64;
-        if (th <= 0) th = 32;
-        const bool tall = th >= 64;
-        auto part = [&](int_t dx, int_t dy, int_t dw, int_t dh, int_t tx, int_t ty, int_t tpw, int_t tph, bool mirror)
-        {
-            dsiBottomCanvasTexScaled(static_cast<int>(texId), x0 + dx * scale, y0 + dy * scale, dw * scale, dh * scale,
-                static_cast<int>(tx * 256 / tw), static_cast<int>(ty * 256 / th),
-                static_cast<int>(tpw * 256 / tw), static_cast<int>(tph * 256 / th), mirror);
-        };
-        part(4, 8, 8, 12, 20, 20, 8, 12, false);   // body
-        part(0, 8, 4, 12, 44, 20, 4, 12, false);   // right arm (the viewer's left)
-        if (tall)
-            part(12, 8, 4, 12, 36, 52, 4, 12, false);
-        else
-            part(12, 8, 4, 12, 44, 20, 4, 12, true);
-        part(4, 20, 4, 12, 4, 20, 4, 12, false);   // right leg
-        if (tall)
-            part(8, 20, 4, 12, 20, 52, 4, 12, false);
-        else
-            part(8, 20, 4, 12, 4, 20, 4, 12, true);
-        part(4, 0, 8, 8, 8, 8, 8, 8, false);       // head
-        part(4, 0, 8, 8, 40, 8, 8, 8, false);      // hat layer
-    }
-
-    std::string name = mc->gameSettings != nullptr && !mc->gameSettings->playerName.empty()
-        ? mc->gameSettings->playerName : std::string("Player");
-    if (fontRenderer != nullptr)
-    {
-        const int_t nameWidth = fontRenderer->getStringWidth(name);
-        drawString(fontRenderer, name, (zoneRight - nameWidth) / 2, y0 + figureH + 8, 0xffffff);
-    }
+        part(12, 8, 4, 12, 44, 20, 4, 12, true);
+    part(4, 20, 4, 12, 4, 20, 4, 12, false);   // right leg
+    if (tall)
+        part(8, 20, 4, 12, 20, 52, 4, 12, false);
+    else
+        part(8, 20, 4, 12, 4, 20, 4, 12, true);
+    part(4, 0, 8, 8, 8, 8, 8, 8, false);       // head
+    part(4, 0, 8, 8, 40, 8, 8, 8, false);      // hat layer
 }
 
-// The whole screen's buttons and the skin, recorded for the bottom screen
-// instead of drawn on the top one. False if the canvas cannot be used (the
-// buttons are then drawn on the top screen, where they have been moved to...
-// still touchable, still working, just not on the bottom).
+// The 3DS port's drawTitleBottomHalf(), recorded for the bottom screen: the
+// panorama behind everything, then the gate or the player card and the
+// buttons. False if the canvas cannot be used (the menu then stays on the top
+// screen).
 bool GuiMainMenu::dsiDrawBottomPanel(int_t mouseX, int_t mouseY, float_t partialTick)
 {
     if (!dsiBottomCanvasBegin(mc, width, height))
         return false;
-    drawRect(0, 0, width, height, 0xff1d1f24);
-    dsiDrawSkinFront(width * 38 / 100 - 2);
+    const bool legacyUi = mc->gameSettings != nullptr && mc->gameSettings->legacyUI;
+
+    // The panorama, as the top screen scrolls it -- one step per texel of the
+    // source, so the bitmap is redrawn twice a second rather than every frame.
+    bool panoramaDrawn = false;
+    if (legacyPanoramaAvailable && mc->renderEngine != nullptr)
+    {
+        static CachedTextureId cachedPanorama;
+        const int_t texture = cachedPanorama.get(mc->renderEngine, legacyPanoramaResourcePath());
+        int_t tw = 0, th = 0;
+        if (texture > 0 && mc->renderEngine->getTextureDimensions(texture, &tw, &th) && tw > 0 && th > 0)
+        {
+            const float_t ticks = static_cast<float_t>(legacyScenePanoramaTimer()) + partialTick;
+            const LegacyPanoramaUv uv = legacyPanoramaUv(width, height, tw, th, legacyPanoramaLoopOffset(ticks));
+            const int_t texelU = static_cast<int_t>(uv.u0 * static_cast<float_t>(tw));
+            const int_t u = texelU * 256 / tw;
+            const int_t v = static_cast<int_t>(uv.v0 * 256.0f);
+            const int_t uw = std::max<int_t>(1, static_cast<int_t>((uv.u1 - uv.u0) * 256.0f));
+            const int_t vh = std::max<int_t>(1, static_cast<int_t>((uv.v1 - uv.v0) * 256.0f));
+            dsiBottomCanvasTexScaled(static_cast<int>(texture), 0, 0, width, height,
+                static_cast<int>(u), static_cast<int>(v), static_cast<int>(uw), static_cast<int>(vh), false);
+            panoramaDrawn = true;
+        }
+    }
+    if (!panoramaDrawn)
+        drawRect(0, 0, width, height, static_cast<int_t>(0xff2b2f38u));
+
+    if (!dsiMenuRevealed)
+    {
+        // "Press START Button": everything else stays hidden until START, A or
+        // a touch wakes it.
+        const std::string gate = "Press START Button";
+        const int_t gateWidth = fontRenderer->getStringWidth(gate);
+        drawRect(0, height / 2 - 9, width, height / 2 + 9, static_cast<int_t>(0x88000000u));
+        drawString(fontRenderer, gate, (width - gateWidth) / 2, height / 2 - 4, 0xffffff);
+        dsiBottomCanvasEnd();
+        return true;
+    }
+
+    if (legacyUi)
+    {
+        // The card: the strip left of the column, 87% of it wide, twice as
+        // tall as wide (smaller if the screen is short), the name above it.
+        const int_t stripWidth = dsiColumnX - 8;
+        int_t cardWidth = std::max<int_t>(12, stripWidth * 87 / 100);
+        int_t cardHeight = cardWidth * 2;
+        if (cardHeight > height - 24)
+        {
+            cardHeight = height - 24;
+            cardWidth = cardHeight / 2;
+        }
+        const int_t cardX = (stripWidth - cardWidth) / 2 + 2;
+        const int_t nameY = (height - cardHeight - 12) / 2;
+        dsiDrawSkinCard(cardX, nameY + 12, cardWidth, cardHeight);
+        const std::string name = mc->gameSettings != nullptr && !mc->gameSettings->playerName.empty()
+            ? mc->gameSettings->playerName : std::string("Player");
+        const int_t nameWidth = fontRenderer->getStringWidth(name);
+        drawString(fontRenderer, name, std::max<int_t>(2, cardX + cardWidth / 2 - nameWidth / 2), nameY, 0xffffff);
+        syncLegacySelection();
+    }
     GuiScreen::drawScreen(mouseX, mouseY, partialTick);
     dsiBottomCanvasEnd();
     return true;
@@ -589,6 +651,13 @@ bool GuiMainMenu::dsiDrawBottomPanel(int_t mouseX, int_t mouseY, float_t partial
 
 void GuiMainMenu::actionPerformed(GuiButton *button)
 {
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+    if (!dsiMenuRevealed)
+    {
+        dsiRevealMenu();
+        return;
+    }
+#endif
     if (button->id == 0)
     {
         if (mc->gameSettings != nullptr && mc->gameSettings->legacyUI)
@@ -827,6 +896,13 @@ void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
         titleLayout.titleY = scene.titleY;
         titleLayout.titleMaxWidth = scene.titleMaxWidth;
         titleLayout.titleMaxHeight = scene.titleMaxHeight;
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+        // As on the 3DS: the top screen carries only banner + splash + prompt,
+        // so the banner sits lower and runs a tenth larger.
+        titleLayout.titleY += height / 10;
+        titleLayout.titleMaxWidth = titleLayout.titleMaxWidth * 11 / 10;
+        titleLayout.titleMaxHeight = titleLayout.titleMaxHeight * 11 / 10;
+#endif
         legacyTitleDrawn = legacyDrawTitleTexture(mc, titleLayout, width, zLevel, &legacyTitleRect);
     }
 
@@ -917,13 +993,27 @@ void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
         splashScale *= titleFactor;
     }
 
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+    // The 3DS split: the splash is a straight centred line at a fixed size,
+    // in the band between the banner and the prompt row.
+    splashScale = 1.5f * splashScaleRaw / 1.8f;
+#endif
     const float_t splashWidth = static_cast<float_t>(cachedSplashWidth) * splashScale;
     float_t splashCenterX = legacyTitleDrawn
         ? static_cast<float_t>(legacyTitleRect.x + legacyTitleRect.width) - SPLASH_ANCHOR_INSET * titleFactor
         : static_cast<float_t>(width / 2 + 90);
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+    splashCenterX = static_cast<float_t>(width / 2);
+    const float_t splashBandTop = legacyTitleDrawn
+        ? static_cast<float_t>(legacyTitleRect.y + legacyTitleRect.height) : 74.0f;
+    const float_t splashBandBottom = static_cast<float_t>(legacyHintRowY(height));
+    const float_t splashCenterY = (splashBandTop + splashBandBottom) * 0.5f +
+        (splashBandBottom - splashBandTop) * 0.10f + 4.0f * splashScale;
+#else
     const float_t splashCenterY = legacyTitleDrawn
         ? static_cast<float_t>(legacyTitleRect.y + legacyTitleRect.height - 2)
         : 70.0f;
+#endif
     // A narrow window would otherwise push the splash past the edge of the screen.
     if (splashCenterX + splashWidth * 0.5f > static_cast<float_t>(width - 4))
         splashCenterX = static_cast<float_t>(width - 4) - splashWidth * 0.5f;
@@ -932,7 +1022,9 @@ void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 
     renderPushMatrix();
     renderTranslate(splashCenterX, splashCenterY, 0.0f);
+#if !(PLATFORM_DSI && DSI_BOTTOM_MENU)
     renderRotate(-20.0f, 0.0f, 0.0f, 1.0f);
+#endif
     renderScale(splashScale, splashScale, splashScale);
     fontRenderer->drawStringWithShadow(splashText, -cachedSplashWidth / 2, -8, 0xffff00);
     renderPopMatrix();
@@ -945,6 +1037,45 @@ void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
     }
 #endif
 
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+    // The 3DS select prompt along the bottom of the top screen, on a
+    // translucent strip, once the gate is lifted: "(A) Select", the A in a
+    // ring drawn as quads.
+    if (dsiMenuRevealed)
+    {
+        const std::string action = "Select";
+        constexpr float_t GLYPH_RADIUS_OUT = 7.0f;
+        constexpr float_t GLYPH_RADIUS_IN = 5.6f;
+        constexpr int_t GLYPH_TEXT_GAP = 3;
+        const int_t glyphSize = static_cast<int_t>(GLYPH_RADIUS_OUT * 2.0f);
+        const int_t textWidth = fontRenderer->getStringWidth(action);
+        const int_t rowY = legacyHintRowY(height);
+        const int_t left = (width - (glyphSize + GLYPH_TEXT_GAP + textWidth)) / 2;
+        const float_t glyphCenterX = static_cast<float_t>(left) + GLYPH_RADIUS_OUT;
+        const float_t glyphCenterY = static_cast<float_t>(rowY) + 4.0f;
+        drawRect(0, rowY - 3, width, height, static_cast<int_t>(0x88000000u));
+        renderDisable(RenderCapability::Texture2D);
+        tess->setColorOpaque_I(0xf0f0f0);
+        tess->startDrawingQuads();
+        constexpr int GLYPH_SEGMENTS = 12;
+        for (int i = 0; i < GLYPH_SEGMENTS; ++i)
+        {
+            const float a0 = (static_cast<float>(i) * 6.2831853f) / GLYPH_SEGMENTS;
+            const float a1 = (static_cast<float>(i + 1) * 6.2831853f) / GLYPH_SEGMENTS;
+            const float c0 = MathHelper::cos(a0), s0v = MathHelper::sin(a0);
+            const float c1 = MathHelper::cos(a1), s1v = MathHelper::sin(a1);
+            tess->addVertex(glyphCenterX + c0 * GLYPH_RADIUS_OUT, glyphCenterY + s0v * GLYPH_RADIUS_OUT, zLevel);
+            tess->addVertex(glyphCenterX + c1 * GLYPH_RADIUS_OUT, glyphCenterY + s1v * GLYPH_RADIUS_OUT, zLevel);
+            tess->addVertex(glyphCenterX + c1 * GLYPH_RADIUS_IN, glyphCenterY + s1v * GLYPH_RADIUS_IN, zLevel);
+            tess->addVertex(glyphCenterX + c0 * GLYPH_RADIUS_IN, glyphCenterY + s0v * GLYPH_RADIUS_IN, zLevel);
+        }
+        tess->draw();
+        renderEnable(RenderCapability::Texture2D);
+        fontRenderer->drawStringWithShadow("A", static_cast<int_t>(glyphCenterX) - fontRenderer->getStringWidth("A") / 2,
+            rowY, 0xf0f0f0);
+        fontRenderer->drawStringWithShadow(action, left + glyphSize + GLYPH_TEXT_GAP, rowY, 0xf0f0f0);
+    }
+#else
     if (!legacyUi)
     {
         drawString(fontRenderer, "Minecraft 1.2.5", 2, height - 10, 0xffffff);
@@ -956,6 +1087,7 @@ void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
         syncLegacySelection();
         drawLegacyMenuHints(fontRenderer, width, height, false);
     }
+#endif
 
 #if PLATFORM_DSI
     {
@@ -965,7 +1097,7 @@ void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
     }
 #endif
 
-#if PLATFORM_DSI
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
     if (!dsiDrawBottomPanel(mouseX, mouseY, partialTick))
 #endif
     GuiScreen::drawScreen(mouseX, mouseY, partialTick);

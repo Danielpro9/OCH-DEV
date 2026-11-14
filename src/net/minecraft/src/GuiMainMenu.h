@@ -36,10 +36,21 @@ private:
     void moveLegacySelection(int_t direction);
     void activateLegacySelection();
 #ifdef DSI_PLATFORM
-    // The menu on the bottom screen (dsiLayoutBottomPanel(), dsiDrawBottomPanel()).
+#ifndef DSI_BOTTOM_MENU
+#define DSI_BOTTOM_MENU 1
+#endif
+#if DSI_BOTTOM_MENU
+    // The 3DS port's dual-screen title, on the DSi: logo, splash and the select
+    // prompt on the top screen; the panorama, the player card and the button
+    // column on the bottom one (DsiBottomCanvas), behind a "Press START" gate.
     void dsiLayoutBottomPanel();
     bool dsiDrawBottomPanel(int_t mouseX, int_t mouseY, float_t partialTick);
-    void dsiDrawSkinFront(int_t zoneRight);
+    void dsiDrawSkinCard(int_t x, int_t y, int_t w, int_t h);
+    void dsiRevealMenu();
+    void mouseClicked(int_t x, int_t y, int_t button) override;
+    bool dsiMenuRevealed = false;
+    int_t dsiColumnX = 0;
+#endif
 #endif
 
     float_t updateCounter;

@@ -1,6 +1,9 @@
 #include "LegacyGuiSprites.h"
 
 #include "net/minecraft/src/Tessellator.h"
+#ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#endif
 
 namespace
 {
@@ -15,6 +18,16 @@ constexpr int_t SLIDER_KNOB_SOURCE_WIDTH = 4;
 void legacyDrawGuiAtlasRect(int_t x, int_t y, int_t width, int_t height, int_t texX, int_t texY,
     int_t sourceWidth, int_t sourceHeight, float_t zLevel)
 {
+#ifdef DSI_PLATFORM
+    // On the bottom screen (DsiBottomCanvas.h) the quad is recorded instead of
+    // drawn: drawn, it landed on the top screen with whatever texture the
+    // canvas had left bound (the font sheet's glyphs over the title).
+    if (dsiBottomCanvasActive())
+    {
+        dsiBottomCanvasTexScaledBound(x, y, width, height, texX, texY, sourceWidth, sourceHeight);
+        return;
+    }
+#endif
     constexpr float_t INV_ATLAS = 1.0f / 256.0f;
     const float_t u0 = static_cast<float_t>(texX) * INV_ATLAS;
     const float_t u1 = static_cast<float_t>(texX + sourceWidth) * INV_ATLAS;

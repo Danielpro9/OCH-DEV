@@ -1060,6 +1060,20 @@ void dsiBottomCanvasTexScaled(int texId, int x, int y, int w, int h, int u, int 
 	record(cmd);
 }
 
+void dsiBottomCanvasTexScaledBound(int x, int y, int w, int h, int u, int v, int srcW, int srcH)
+{
+	Canvas *c = g_c;
+	if (c == nullptr || !c->active)
+		return;
+#ifdef DSI_CANVAS_TEST
+	const int tex = dsi_canvas_test::bound;
+#else
+	const int sheet = RenderEngine::dsiCanvasBoundSheet();
+	const int tex = sheet > 0 ? sheet : dsiGetBoundTexture();
+#endif
+	dsiBottomCanvasTexScaled(tex, x, y, w, h, u, v, srcW, srcH, false);
+}
+
 void dsiBottomCanvasGlyph(int textureId, int glyph, int x, int y, unsigned int argb)
 {
 	Canvas *c = g_c;

@@ -346,7 +346,7 @@ void NetworkManager::processReadPackets()
 		// of a sleeping one -- waits for a handshake this client never sends
 		// and the join sat on "Logging in" for a minute. 15 s with no packet
 		// ever read says so instead.
-		if (!dsiAnyPacketRead && timeSinceLastRead == 300)
+		if (!dsiAnyPacketRead && timeSinceLastRead == 300 && running)
 		{
 			MC_LOG_WARN("network", "DSi: login got no answer in 15 s: %u bytes sent, %u bytes received\n",
 				DsiNetworkSocket::bytesSent(), DsiNetworkSocket::bytesReceived());
