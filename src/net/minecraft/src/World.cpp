@@ -3546,6 +3546,7 @@ namespace
 int g_dsiNearMobsCur = 0;
 int g_dsiNearMobsPrev = 0;
 int g_dsiNearMobGroups = 1;
+int g_dsiNearMobsAhead = 0;
 
 bool dsiMobNeedsEveryTick(Entity *entity)
 {
@@ -3569,10 +3570,13 @@ void World::updateEntities()
     // with the crowd: at 25-56 entities the tick took 20-60 ms and the frame
     // 60-186 ms.
     g_dsiNearMobsPrev = g_dsiNearMobsCur;
-    g_dsiNearMobsCur = 0;
+    // Near mobs counted by the pass ahead of this tick belong to it.
+    g_dsiNearMobsCur = g_dsiNearMobsAhead;
+    g_dsiNearMobsAhead = 0;
     g_dsiNearMobGroups = g_dsiNearMobsPrev > DSI_MOB_NEAR_UPDATES_PER_TICK
         ? (g_dsiNearMobsPrev + DSI_MOB_NEAR_UPDATES_PER_TICK - 1) / DSI_MOB_NEAR_UPDATES_PER_TICK
         : 1;
+    ++dsiEntityTickSerial;
 #endif
 #if PLATFORM_BOUNDED_PATHFIND
     s_pathfindBudgetThisTick = PLATFORM_PATHFIND_BUDGET_PER_TICK;
@@ -3685,7 +3689,11 @@ void World::updateEntities()
             entity->ridingEntity = nullptr;
         }
         
-        if (!entity->isDead)
+        if (!entity->isDead
+#if PLATFORM_DSI
+            && entity->dsiTickedAheadFor != dsiEntityTickSerial
+#endif
+            )
         {
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
             const std::uint32_t entityTickStart = platformProfileRenderPhaseBegin();
@@ -3859,6 +3867,52 @@ void World::prefetchEntityChunkRetention(Entity *entity)
     (void)entity;
 #endif
 }
+
+#if PLATFORM_DSI
+// The game tick (20 a second) lands on one display frame in three at 60 FPS,
+// on top of that frame's render: 10-12 ms of render and a 5-6 ms tick, most of
+// it the mobs, is past the 16.7 ms period, and that frame stays up for two
+// (log b0a6610f: a third of the frames, 40-45 FPS at radius 2). The mobs' part
+// of that tick runs here instead, in the idle end of the frame before, when
+// the tick is certain to run at the very start of the next frame: no frame is
+// drawn in between, so nothing is seen early or twice, and the frame that
+// runs the tick runs the rest of it. The player is never updated here.
+bool World::dsiTickEntitiesAhead(std::uint64_t deadlineUs)
+{
+    const std::uint32_t target = dsiEntityTickSerial + 1;
+    if (dsiAheadSerial != target)
+    {
+        dsiAheadSerial = target;
+        dsiAheadCursor = 0;
+    }
+    // The grouping the next updateEntities() will use, from this tick's count.
+    const int savedGroups = g_dsiNearMobGroups;
+    const int savedCount = g_dsiNearMobsCur;
+    g_dsiNearMobGroups = g_dsiNearMobsCur > DSI_MOB_NEAR_UPDATES_PER_TICK
+        ? (g_dsiNearMobsCur + DSI_MOB_NEAR_UPDATES_PER_TICK - 1) / DSI_MOB_NEAR_UPDATES_PER_TICK
+        : 1;
+    g_dsiNearMobsCur = 0;
+    bool done = true;
+    while (dsiAheadCursor < loadedEntityList.size())
+    {
+        if (PlatformCompat::getMonotonicMicros() >= deadlineUs)
+        {
+            done = false;
+            break;
+        }
+        Entity *entity = loadedEntityList[dsiAheadCursor++];
+        if (entity == nullptr || entity->isDead || entity->isPlayer() || entity->ridingEntity != nullptr ||
+            entity->riddenByEntity != nullptr || entity->dsiTickedAheadFor == target)
+            continue;
+        updateEntity(entity);
+        entity->dsiTickedAheadFor = target;
+    }
+    g_dsiNearMobsAhead += g_dsiNearMobsCur;
+    g_dsiNearMobsCur = savedCount;
+    g_dsiNearMobGroups = savedGroups;
+    return done;
+}
+#endif
 
 void World::updateEntity(Entity* entity)
 {

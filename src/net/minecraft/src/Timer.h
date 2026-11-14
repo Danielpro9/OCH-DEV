@@ -9,6 +9,11 @@ public:
 	Timer(float f);
 
 	void updateTimer();
+#if defined(DSI_PLATFORM)
+	// Whether updateTimer() called secondsFromNow from now would count a game
+	// tick (nothing is changed; DsiVBlankSlack.cpp).
+	bool tickDueWithin(double secondsFromNow) const;
+#endif
 
 	float ticksPerSecond;
 	int_t elapsedTicks;

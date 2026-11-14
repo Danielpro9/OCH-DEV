@@ -484,11 +484,11 @@ void GameSettings::setOptionFloatValue(const EnumOptions *enumoptions, float f)
 	if (enumoptions == EnumOptions::RENDER_DISTANCE_FINE)
 	{
 #if PLATFORM_DSI
-		// DSi: 1-4 chunks (dsiViewRadius()), not the shared 32-block floor.
-		const int_t maxRenderDistance = DSI_MAX_VIEW_RADIUS * 16;
-		int_t newDistance = 16 + (int_t)(f * (float)(maxRenderDistance - 16) + 8.0f);
-		newDistance = (newDistance >> 4) << 4;
-		newDistance = Config::limit(newDistance, 16, maxRenderDistance);
+		// DSi: the stops 1, 1.5, 2 and 3 chunks (kDsiViewStops), evenly spaced
+		// on the slider.
+		int_t stop = (int_t)(f * (float)(DSI_VIEW_STOP_COUNT - 1) + 0.5f);
+		stop = Config::limit(stop, 0, DSI_VIEW_STOP_COUNT - 1);
+		const int_t newDistance = kDsiViewStops[stop];
 #else
 		const int_t maxRenderDistance = Config::getMaxRenderDistanceFine();
 		int_t newDistance = 32 + (int_t)(f * (float)(maxRenderDistance - 32));
@@ -883,7 +883,13 @@ float GameSettings::getOptionFloatValue(const EnumOptions *enumoptions)
 		return ofAoLevel;
 	if (enumoptions == EnumOptions::RENDER_DISTANCE_FINE)
 #if PLATFORM_DSI
-		return (float)(ofRenderDistanceFine - 16) / (float)(DSI_MAX_VIEW_RADIUS * 16 - 16);
+	{
+		int_t stop = 0;
+		for (int_t i = 0; i < DSI_VIEW_STOP_COUNT; ++i)
+			if (ofRenderDistanceFine >= kDsiViewStops[i])
+				stop = i;
+		return (float)stop / (float)(DSI_VIEW_STOP_COUNT - 1);
+	}
 #else
 		return (float)(ofRenderDistanceFine - 32) /
 		       (float)(Config::getMaxRenderDistanceFine() - 32);

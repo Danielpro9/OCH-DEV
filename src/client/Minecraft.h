@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <atomic>
 #include <vector>
@@ -71,6 +72,12 @@ public:
     void run();
     void startGame();
     void runTick();
+#if PLATFORM_DSI
+    // The mobs' part of the next game tick, run in the vblank slack when that
+    // tick is certain to run at the start of the next frame (World::
+    // dsiTickEntitiesAhead()). The player is not touched.
+    void dsiTickMobsAhead(long untilVBlankUs, std::uint64_t deadlineUs);
+#endif
     void flushDeferredWorldDeletes();
     void shutdown();
 

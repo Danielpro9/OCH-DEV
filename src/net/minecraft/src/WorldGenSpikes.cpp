@@ -4,6 +4,7 @@
 #include "EntityEnderCrystal.h"
 #include "World.h"
 #include "java/Arithmetic.h"
+#include "platform/PlatformConfig.h"
 
 WorldGenSpikes::WorldGenSpikes(int_t replaceId)
     : replaceID(replaceId)
@@ -39,6 +40,29 @@ bool WorldGenSpikes::generate(World *world, Random &random, int_t x, int_t y, in
         }
     }
 
+#if PLATFORM_DSI
+    // The same pillar, laid from the top down: laid upwards, every layer raised
+    // its columns' height by one and each raise relit the whole column below
+    // it (~40 sky-light relights a column), a 100-165 ms populate step in the
+    // End (log b0a6610f). Top first, the column is relit once and the blocks
+    // under it change nothing. Obsidian next to air and end stone has no
+    // neighbour to notify; the populate pass marks the sections it changed.
+    const int_t pillarTop = topY < 128 ? topY : 128;
+    for (int_t blockY = JavaArithmetic::intSub(pillarTop, 1); blockY >= y; blockY = JavaArithmetic::intSub(blockY, 1))
+    {
+        for (int_t blockX = minX; blockX <= maxX; blockX = JavaArithmetic::intAdd(blockX, 1))
+        {
+            for (int_t blockZ = minZ; blockZ <= maxZ; blockZ = JavaArithmetic::intAdd(blockZ, 1))
+            {
+                const int_t dx = JavaArithmetic::intSub(blockX, x);
+                const int_t dz = JavaArithmetic::intSub(blockZ, z);
+                const int_t distanceSq = JavaArithmetic::intAdd(JavaArithmetic::intMul(dx, dx), JavaArithmetic::intMul(dz, dz));
+                if (distanceSq <= maxRadiusSq)
+                    world->setBlock(blockX, blockY, blockZ, Block::obsidian->blockID);
+            }
+        }
+    }
+#else
     for (int_t blockY = y; blockY < topY && blockY < 128; blockY = JavaArithmetic::intAdd(blockY, 1))
     {
         for (int_t blockX = minX; blockX <= maxX; blockX = JavaArithmetic::intAdd(blockX, 1))
@@ -53,6 +77,7 @@ bool WorldGenSpikes::generate(World *world, Random &random, int_t x, int_t y, in
             }
         }
     }
+#endif
 
     EntityEnderCrystal *crystal = new EntityEnderCrystal(world);
     crystal->setLocationAndAngles(static_cast<double>(static_cast<float>(x) + 0.5f),

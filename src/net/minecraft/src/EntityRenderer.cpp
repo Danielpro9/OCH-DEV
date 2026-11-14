@@ -2979,7 +2979,11 @@ void EntityRenderer::setupFogImpl(int fogMode, float partialTicks)
         // matching every other fog-range branch in this function.
         if (fogMode >= 0 && !Config::isFogOff() && !mc->theWorld->worldProvider->isNether && !mc->theWorld->worldProvider->func_48218_b((int_t)entityliving->posX, (int_t)entityliving->posZ))
         {
+#if PLATFORM_DSI
+            const float loadedEdge = (float)dsiViewEdgeBlocks(); // 24 at "1.5"
+#else
             const float loadedEdge = (float)(PLATFORM_VISIBLE_CHUNK_RADIUS * 16);
+#endif
             const float chunkFogEnd = loadedEdge > 8.0f ? loadedEdge - 8.0f : loadedEdge;
             const float effectiveFogEnd = effectiveFar < chunkFogEnd ? effectiveFar : chunkFogEnd;
             fogEnd = effectiveFogEnd;

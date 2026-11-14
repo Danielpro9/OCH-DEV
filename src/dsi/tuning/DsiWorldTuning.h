@@ -61,8 +61,18 @@ int dsiViewRadius(void);
 extern "C"
 #endif
 void dsiSetViewInNether(int nether);
+// How far around the viewer terrain is drawn and meshed, in blocks: the
+// radius's own edge, or 24 at "1.5" (radius 2 loaded, drawn 1.5 chunks out)
+// and in the Nether at radius 2-3. GameSettingsBackend_DSI.cpp.
+#ifdef __cplusplus
+extern "C"
+#endif
+int dsiViewEdgeBlocks(void);
 #define DSI_MAX_VIEW_RADIUS                      3
 #define DSI_DEFAULT_VIEW_RADIUS                  1 // first boot; 2-3 by hand (log 55ef4fc6)
+// The render distance slider's stops, in blocks: 1, 1.5, 2 and 3 chunks.
+#define DSI_VIEW_STOP_COUNT                      4
+static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48};
 #undef  PLATFORM_VISIBLE_CHUNK_RADIUS
 #define PLATFORM_VISIBLE_CHUNK_RADIUS            (dsiViewRadius())
 #undef  PLATFORM_VERTICAL_CHUNK_COUNT

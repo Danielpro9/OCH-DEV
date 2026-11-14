@@ -97,3 +97,17 @@ void Timer::updateTimer()
 	renderPartialTicks = elapsedPartialTicks;
 }
 
+#if defined(DSI_PLATFORM)
+bool Timer::tickDueWithin(double secondsFromNow) const
+{
+	// updateTimer()'s own sums for a call secondsFromNow from now (the clock
+	// sync it may also apply is a fraction of a percent).
+	const double d = (double)(System::nanoTime() / 0xf4240LL) / 1000.0 + secondsFromNow;
+	double d1 = (d - lastHRTime) * timeSyncAdjustment;
+	if (d1 < 0.0)
+		d1 = 0.0;
+	if (d1 > 1.0)
+		d1 = 1.0;
+	return (double)elapsedPartialTicks + d1 * (double)timerSpeed * (double)ticksPerSecond >= 1.0;
+}
+#endif

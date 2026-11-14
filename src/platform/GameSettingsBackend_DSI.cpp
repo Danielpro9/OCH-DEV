@@ -73,6 +73,8 @@ namespace
 int g_dsiViewRadius = DSI_DEFAULT_VIEW_RADIUS;
 // The world in view is the Nether (Minecraft::changeWorld()).
 bool g_dsiNetherView = false;
+// "1.5": radius 2 loaded, drawn to 24 blocks (dsiViewEdgeBlocks()).
+bool g_dsiViewHalf = false;
 // options.txt still carried the button map (builds before controls.txt).
 bool g_dsiLegacyButtonLine = false;
 int clampViewRadius(int radius)
@@ -103,16 +105,34 @@ extern "C" void dsiSetViewInNether(int nether)
 	g_dsiNetherView = nether != 0;
 }
 
-// Fine distance in blocks, one chunk a step: 16 (radius 1) .. 64 (radius 4).
+extern "C" int dsiViewEdgeBlocks(void)
+{
+	const int radius = dsiViewRadius();
+	if (g_dsiNetherView)
+		return radius <= 1 ? 16 : 24;
+	if (g_dsiViewHalf && radius == 2)
+		return 24;
+	return radius * 16;
+}
+
+// Fine distance in blocks: 16 (1 chunk), 24 (1.5), 32 (2), 48 (3).
 int_t platformGameSettingsClampFineRenderDistance(int_t value)
 {
+	if (value >= 20 && value < 28)
+		return 24;
 	const int radius = clampViewRadius((int)((value + 8) / 16));
 	return radius * 16;
 }
 
 void platformGameSettingsUpdateRenderDistanceFromFine(int_t fine, int_t&)
 {
-	g_dsiViewRadius = clampViewRadius((int)(fine / 16));
+	g_dsiViewHalf = fine >= 20 && fine < 28;
+	g_dsiViewRadius = g_dsiViewHalf ? 2 : clampViewRadius((int)(fine / 16));
+}
+
+static int_t dsiViewFineBlocks()
+{
+	return g_dsiViewHalf && g_dsiViewRadius == 2 ? 24 : g_dsiViewRadius * 16;
 }
 
 // Anaglyph (red/cyan) 3D needs a double render pass with per-channel colour
@@ -132,6 +152,11 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 	if (key == "dsiViewRadius")
 	{
 		g_dsiViewRadius = clampViewRadius(std::atoi(value.c_str()));
+		return true;
+	}
+	if (key == "dsiViewHalf")
+	{
+		g_dsiViewHalf = value == "true";
 		return true;
 	}
 	if (key == "dsiLighting")
@@ -259,7 +284,7 @@ void platformGameSettingsFinalizeLoad(GameSettings& settings)
 	}
 	// options.txt's own ofRenderDistanceFine is clamped to 32+ by the shared
 	// loader; dsiViewRadius is the value that counts here.
-	settings.ofRenderDistanceFine = g_dsiViewRadius * 16;
+	settings.ofRenderDistanceFine = dsiViewFineBlocks();
 	settings.ofChunkUpdates = std::max(settings.ofChunkUpdates, (int_t)PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME);
 }
 
@@ -269,6 +294,7 @@ void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys)
 	keys.insert("dsiUnlock60");
 	keys.insert("dsiLighting");
 	keys.insert("dsiViewRadius");
+	keys.insert("dsiViewHalf");
 	keys.insert("dsiShadows");
 	keys.insert("dsiNewTextures");
 	keys.insert("dsiButtons"); // moved to controls.txt: dropped on save
@@ -277,6 +303,7 @@ void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 {
 	out << "dsiUnlock60:" << (dsiGetFrameUnlock60() ? "true" : "false") << "\n";
 	out << "dsiViewRadius:" << g_dsiViewRadius << "\n"; // the setting, not the Nether's cap
+	out << "dsiViewHalf:" << (g_dsiViewHalf && g_dsiViewRadius == 2 ? "true" : "false") << "\n";
 	out << "dsiLighting:" << (dsiGetLighting() ? "true" : "false") << "\n";
 	out << "dsiShadows:" << (dsiGetShadows() ? "true" : "false") << "\n";
 	out << "dsiNewTextures:" << (dsiGetNewTextures() ? "true" : "false") << "\n";

@@ -1852,6 +1852,24 @@ static void dsiRepairDtcmTables(const char *where);
 #endif
 
 
+#if PLATFORM_DSI
+void Minecraft::dsiTickMobsAhead(long untilVBlankUs, std::uint64_t deadlineUs)
+{
+    if (theWorld == nullptr || thePlayer == nullptr || timer == nullptr || isGamePaused ||
+        theWorld->multiplayerWorld || untilVBlankUs <= 0)
+        return;
+#if PLATFORM_DEFER_PORTAL_TRANSITION
+    if (pendingPortalTransition || runningPortalTransition)
+        return;
+#endif
+    // Counted by the next frame's updateTimer(), which runs right after this
+    // vblank: due before the vblank, with a margin for the clock.
+    if (!timer->tickDueWithin((double)(untilVBlankUs - 500) / 1000000.0))
+        return;
+    theWorld->dsiTickEntitiesAhead(deadlineUs);
+}
+#endif
+
 void Minecraft::runTick()
 {
     MC_ACTIVITY("game: tick");
@@ -3099,7 +3117,22 @@ void Minecraft::changeWorld(World *world, const std::string &s, EntityPlayerSP *
 void Minecraft::respawn(bool flag, int_t i, bool copyPlayerState)
 {
     if (!theWorld->multiplayerWorld && !theWorld->worldProvider->canRespawnHere())
+    {
+#if PLATFORM_DEFER_PORTAL_TRANSITION
+        // Now, as vanilla does, not deferred to the next tick: deferred, the
+        // new player was made and spawned in the End first, and the pending
+        // transition then moved that live player as if it had walked through a
+        // portal from the overworld -- a crash on dying in the End's void.
+        // The death screen's button is not inside the entity update the
+        // deferral protects.
+        pendingPortalTransition = false;
+        runningPortalTransition = true;
         usePortal(0);
+        runningPortalTransition = false;
+#else
+        usePortal(0);
+#endif
+    }
 
     ChunkCoordinates *chunkcoordinates  = nullptr; // borrowed from the old player
     ChunkCoordinates *chunkcoordinates1 = nullptr;

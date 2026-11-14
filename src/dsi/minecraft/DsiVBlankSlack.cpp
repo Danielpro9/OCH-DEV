@@ -223,12 +223,18 @@ void dsiRunVBlankSlackWork()
 	g_dsiSlackSeenUs = startUs;
 	const long slackAtStart = dsiMicrosUntilVBlank();
 
-	// The game tick stays where the timer puts it, at the start of a frame:
-	// run ahead here it left the render interpolating back from a partial
-	// tick below zero, and the player's motion, view bob and landings shook
-	// (log 97f835a0).
 	if (mc->theWorld == nullptr || mc->renderGlobal == nullptr || mc->renderViewEntity == nullptr)
 		return;
+	// The mobs' part of the next game tick, when that tick runs at the start of
+	// the next frame (Minecraft::dsiTickMobsAhead()). The game tick itself
+	// stays where the timer puts it: taken ahead whole it left the render
+	// interpolating back from a partial tick below zero, and the player's
+	// motion, view bob and landings shook (log 97f835a0). Not chunk work: it
+	// is taken off the next frame's tick, where it pushed one frame in three
+	// past the period.
+	if (slackAtStart > DSI_VBLANK_SLACK_GUARD_US + 1500L)
+		mc->dsiTickMobsAhead(slackAtStart,
+			startUs + (std::uint64_t)(slackAtStart - DSI_VBLANK_SLACK_GUARD_US - 1000L));
 	// Generation, meshes and lighting stop at the vblank: they get the slack
 	// and nothing more (user rule: the chunk work is made cheaper, never given
 	// more time).

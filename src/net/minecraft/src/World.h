@@ -402,6 +402,13 @@ public:
 	// updatingLighting() bounded by budgetUs instead of the frame's lighting
 	// budget (the vblank slack's remaining time). True: more is queued.
 	bool dsiUpdatingLightingWithin(long budgetUs);
+	// The entity updates of the next updateEntities(), done now (the vblank
+	// slack before the frame that runs that tick), until deadlineUs: every
+	// loaded entity but players and what rides or is ridden. Those entities
+	// are then skipped by that updateEntities(). Only to be called when the
+	// next tick is certain to run before anything is drawn again (see
+	// DsiVBlankSlack.cpp). True when none is left.
+	bool dsiTickEntitiesAhead(std::uint64_t deadlineUs);
 	// The fill of a batch, kept between calls: the lighting queue's batches
 	// (updatingLighting()) run under the frame's lighting budget and go on in
 	// the next tick where they stopped.
@@ -581,6 +588,11 @@ private:
 	mutable std::vector<const Entity *> loadedEntitySorted;
 	mutable std::uint32_t loadedEntitySortedEpoch = 0xffffffffu;
 	std::uint32_t loadedEntityEpoch = 0;
+	// Number of the updateEntities() under way or last run (see
+	// dsiTickEntitiesAhead()), and where the pass ahead of the next one is.
+	std::uint32_t dsiEntityTickSerial = 1;
+	std::size_t dsiAheadCursor = 0;
+	std::uint32_t dsiAheadSerial = 0;
 #endif
 	std::vector<Entity *> unloadedEntityList;
 	std::set<NextTickListEntry *, NextTickListEntryComparator> scheduledTickTreeSet;
