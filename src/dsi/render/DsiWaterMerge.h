@@ -50,8 +50,12 @@ class ChunkCache;
 // safety gate ps2MergeWaterTops uses (geometry+UV pattern alone is not
 // proof two adjacent quads are really still water at the same level; only
 // the block/metadata check is).
+// fluidId: the still fluid whose tops merge (water in the translucent pass,
+// lava -- the Nether's seas of it -- in the opaque one); startWord: where in
+// raw this step's quads begin (the opaque pass appends to its build buffer).
 unsigned dsi_merge_water_top_pairs(std::vector<std::int32_t> &raw, int_t tile,
                                     ChunkCache &cc,
-                                    int_t originX, int_t originY, int_t originZ);
+                                    int_t originX, int_t originY, int_t originZ,
+                                    int_t fluidId, std::size_t startWord = 0);
 
 #endif // DSI_PLATFORM

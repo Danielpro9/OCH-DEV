@@ -49,6 +49,12 @@ public:
 	// has holes, because being wrong the other way would draw transparent texels
 	// as solid.
 	bool usedAlphaTestedTexture;
+#ifdef DSI_PLATFORM
+	// A flat still-fluid top was drawn (renderBlockFluidFlatTop()): the only
+	// quads the section builder's top merge can take, so it skips its scan
+	// of a step's quads without one. Bit 0 water, bit 1 lava.
+	unsigned char dsiFlatFluidTops = 0;
+#endif
 
 	// Renombrado de func_31078_d: renderiza base de pistón con todas las caras
 	void renderPistonBaseAllFaces(Block *block, int_t i, int_t j, int_t k);

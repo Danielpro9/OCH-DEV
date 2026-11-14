@@ -1372,8 +1372,25 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			// (two). The translucent pass keeps stepMesh: its water merge
 			// works on one step's quads at a time.
 			stepMesh.raw.swap(dsiBuildRawBuffer[0]);
+			const std::size_t dsiStepStartWord = stepMesh.raw.size();
 			if (tessellator->capture(stepMesh, true))
 			{
+#if PLATFORM_ENABLE_GREEDY_MESH
+				// Still-lava tops, merged like the water ones below: a lava
+				// sea's surface was one quad per block (the Nether's at y 31
+				// alone filled the GPU's vertices at two chunks of view).
+				if ((renderblocks.dsiFlatFluidTops & 2u) != 0 && Block::lavaStill != nullptr &&
+					stepMesh.primitive == RenderPrimitive::Quads &&
+					stepMesh.hasTexture && stepMesh.hasColor && stepMesh.hasBrightness &&
+					stepMesh.raw.size() > dsiStepStartWord)
+				{
+					const unsigned mergedQuads = dsi_merge_water_top_pairs(stepMesh.raw,
+						Block::lavaStill->getBlockTextureFromSideAndMetadata(1, 0), chunkcache, x0, y0, z0,
+						Block::lavaStill->blockID, dsiStepStartWord);
+					if (mergedQuads != 0)
+						stepMesh.vertexCount -= (int_t)(mergedQuads * 4u);
+				}
+#endif
 				dsiBuildVertexCount[0] += stepMesh.vertexCount;
 				dsiBuildHasTexture[0] |= stepMesh.hasTexture;
 				dsiBuildHasColor[0] |= stepMesh.hasColor;
@@ -1394,13 +1411,13 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			// appended to the persistent build buffer). See DsiWaterMerge.h's
 			// header comment for the full design (must run before
 			// dsiRepackCapturedMeshStep() converts this data to fixed-point).
-			if (dsiBuildPass == 1 && Block::waterStill != nullptr &&
+			if (dsiBuildPass == 1 && (renderblocks.dsiFlatFluidTops & 1u) != 0 && Block::waterStill != nullptr &&
 				stepMesh.primitive == RenderPrimitive::Quads &&
 				stepMesh.hasTexture && stepMesh.hasColor && stepMesh.hasBrightness)
 			{
 				const int_t waterTile = Block::waterStill->getBlockTextureFromSideAndMetadata(1, 0);
 				const unsigned mergedQuads = dsi_merge_water_top_pairs(stepMesh.raw, waterTile,
-					chunkcache, x0, y0, z0);
+					chunkcache, x0, y0, z0, Block::waterStill->blockID);
 				if (mergedQuads != 0)
 					stepMesh.vertexCount -= (int_t)(mergedQuads * 4u);
 			}

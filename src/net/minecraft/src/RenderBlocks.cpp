@@ -2416,6 +2416,7 @@ bool RenderBlocks::renderBlockFluidFlatTop(Block *block, int_t i, int_t j, int_t
 	const float h9 = s_cornerHeight[fluidCell[2][2] + fluidCell[2][1] + fluidCell[1][2] + fluidCell[1][1]];
 	const float h10 = s_cornerHeight[fluidCell[1][2] + fluidCell[1][1] + fluidCell[0][2] + fluidCell[0][1]];
 
+	dsiFlatFluidTops |= fluidPair == 4 ? 1u : 2u;
 	Tessellator *tessellator = &Tessellator::instance;
 	const int_t l = CustomColorizer::getFluidColor(block, blockAccess, i, j, k);
 	const float f = (float)(l >> 16 & 0xff) * (1.0f / 255.0f);
