@@ -786,7 +786,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		tessellator->dsiFastCompileExpected = dsiLiveMeshFast[dsiBuildPass].captured.vertexCount;
 		tessellator->dsiFastCompileCullable = DSI_TERRAIN_FACE_CULL && dsiBuildPass == 0;
 #endif
-		auto dsiDrainFastStream = [&]() { tessellator->drainFastToTarget(); };
+		auto dsiDrainFastStream = [&]() { tessellator->drainFastToTarget(Tessellator::kDsiFastCompileBatchVertices); };
 
 		bool stepDrew = false;
 		const std::uint64_t dsiPhaseStartUs = PlatformCompat::getMonotonicMicros();
@@ -1375,7 +1375,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		tessellator->appendFastPreconverted(dsiBuildRawBufferFast[dsiBuildPass],
 			dsiBuildVertexCountFast[dsiBuildPass]);
 #else
-		dsiDrainFastStream(); // anything emitted outside the two loops
+		tessellator->drainFastToTarget(); // the rest of this step's quads
 		tessellator->dsiFastCompileTarget = nullptr;
 		tessellator->dsiFastCompileCount = nullptr;
 #endif

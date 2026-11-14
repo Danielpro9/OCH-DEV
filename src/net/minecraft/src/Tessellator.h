@@ -95,12 +95,19 @@ public:
 	int_t *dsiFastCompileCount = nullptr;
 	int_t dsiFastCompileExpected = 0;
 	bool dsiFastCompileCullable = false;
-	void drainFastToTarget()
+	// Only once at least minVertices are waiting: the compile and the
+	// emitters each fill most of the 8 KB instruction cache, so compiling a
+	// quad at a time between emitted quads reloaded both over and over (a
+	// cache model of the ARM9: +17% cycles against compiling afterwards).
+	// A batch of 128 quads keeps each loop warm while bounding the work done
+	// past a deadline check.
+	void drainFastToTarget(int_t minVertices = 0)
 	{
-		if (dsiFastCompileTarget != nullptr && fastPreconvertedVertexCount > 0)
+		if (dsiFastCompileTarget != nullptr && fastPreconvertedVertexCount > minVertices)
 			compileFastPreconverted(*dsiFastCompileTarget, dsiFastCompileCullable,
 				dsiFastCompileExpected, *dsiFastCompileCount);
 	}
+	static constexpr int_t kDsiFastCompileBatchVertices = 512;
 	// Tiled greedy merge (DsiGreedyMesh.cpp): the same face layout as
 	// addAxisAlignedFaceWithUVFast(), written straight into the pre-converted
 	// stream, but textured from atlas tile `tile`'s own repeating texture --

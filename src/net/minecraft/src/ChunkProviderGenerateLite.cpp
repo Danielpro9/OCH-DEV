@@ -286,6 +286,42 @@ void ChunkProviderGenerate::heightmapPrepareBiomes(int_t i, int_t j)
 
 	constexpr biome_noise_real_t inverseBiomeFixedPoint =
 		static_cast<biome_noise_real_t>(1.0f / 65536.0f);
+	// Both the temperature and the blend sample are functions of the biome
+	// alone (its fixed fields), and a chunk's halo holds a few biomes at
+	// most: each is worked out once per call instead of once per column or
+	// halo cell (256 + 484 times, each with soft-float arithmetic).
+	struct BiomeMemo
+	{
+		BiomeGenBase *biome;
+		biome_noise_real_t temperature;
+		LiteTerrain::BiomeBlendSample sample;
+	};
+	BiomeMemo memo[6];
+	int_t memoCount = 0;
+	auto memoFor = [&memo, &memoCount, inverseBiomeFixedPoint](BiomeGenBase *biome) -> const BiomeMemo &
+	{
+		for (int_t m = 0; m < memoCount; ++m)
+		{
+			if (memo[m].biome == biome)
+				return memo[m];
+		}
+		BiomeMemo fresh;
+		fresh.biome = biome;
+		biome_noise_real_t temperature =
+			static_cast<biome_noise_real_t>(biome->getIntTemperature()) * inverseBiomeFixedPoint;
+		if (temperature > static_cast<biome_noise_real_t>(1.0f))
+			temperature = static_cast<biome_noise_real_t>(1.0f);
+		fresh.temperature = temperature;
+		const LiteTerrain::BiomeShape shape{biome->minHeight, biome->maxHeight};
+		fresh.sample = LiteTerrain::makeBiomeBlendSample(shape);
+		if (memoCount < 6)
+		{
+			memo[memoCount] = fresh;
+			return memo[memoCount++];
+		}
+		memo[5] = fresh;
+		return memo[5];
+	};
 	for (int_t localX = 0; localX < 16; ++localX)
 	{
 		for (int_t localZ = 0; localZ < 16; ++localZ)
@@ -297,12 +333,7 @@ void ChunkProviderGenerate::heightmapPrepareBiomes(int_t i, int_t j)
 				(localZ + biomeMargin) * biomeStride + localX + biomeMargin);
 			BiomeGenBase *biome = liteBiomeHalo[haloIndex];
 			biomesForGeneration[chunkIndex] = biome;
-
-			biome_noise_real_t temperature =
-				static_cast<biome_noise_real_t>(biome->getIntTemperature()) * inverseBiomeFixedPoint;
-			if (temperature > static_cast<biome_noise_real_t>(1.0f))
-				temperature = static_cast<biome_noise_real_t>(1.0f);
-			generatedTemperatures[chunkIndex] = temperature;
+			generatedTemperatures[chunkIndex] = memoFor(biome).temperature;
 		}
 	}
 
@@ -310,11 +341,7 @@ void ChunkProviderGenerate::heightmapPrepareBiomes(int_t i, int_t j)
 	if (liteBiomeSamples.size() < biomeSampleCount)
 		liteBiomeSamples.resize(biomeSampleCount);
 	for (std::size_t index = 0; index < biomeSampleCount; ++index)
-	{
-		BiomeGenBase *sample = liteBiomeHalo[index];
-		const LiteTerrain::BiomeShape shape{sample->minHeight, sample->maxHeight};
-		liteBiomeSamples[index] = LiteTerrain::makeBiomeBlendSample(shape);
-	}
+		liteBiomeSamples[index] = memoFor(liteBiomeHalo[index]).sample;
 }
 
 void ChunkProviderGenerate::heightmapPrepareBlend(int_t i, int_t j)

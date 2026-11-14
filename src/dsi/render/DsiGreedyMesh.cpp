@@ -1775,9 +1775,9 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 			if (!resumable || cellsSinceClock < 32)
 				return false;
 			cellsSinceClock = 0;
-			// The quads emitted so far go to their GX records now, so the
+			// A batch of emitted quads goes to its GX records now, so the
 			// deadline below counts that work too.
-			Tessellator::instance.drainFastToTarget();
+			Tessellator::instance.drainFastToTarget(Tessellator::kDsiFastCompileBatchVertices);
 			const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
 #ifdef DSI_BENCH_GREEDY_PAUSE_TEST
 			static unsigned s_pauseTick = 0; // emulator bench only: pause on every other row
