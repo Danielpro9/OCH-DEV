@@ -401,10 +401,48 @@ DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/Block.cpp \
 		   ../net/minecraft/src/BlockFluid.cpp \
 		   ../net/minecraft/src/BlockFlowing.cpp \
-		   ../net/minecraft/src/BlockStationary.cpp
+		   ../net/minecraft/src/BlockStationary.cpp \
+		   ../net/minecraft/src/NoiseGeneratorPerlin.cpp \
+		   ../net/minecraft/src/NoiseGeneratorOctaves.cpp \
+		   ../net/minecraft/src/ChunkProviderGenerate.cpp \
+		   ../net/minecraft/src/ChunkProviderGenerateDecorateLocal.cpp \
+		   ../net/minecraft/src/ChunkProviderGeneratePopulateIncremental.cpp \
+		   ../net/minecraft/src/ChunkProviderHell.cpp \
+		   ../net/minecraft/src/MapGenCavesHell.cpp \
+		   ../net/minecraft/src/BiomeDecorator.cpp \
+		   ../net/minecraft/src/WorldGenTrees.cpp \
+		   ../net/minecraft/src/WorldGenBigTree.cpp \
+		   ../net/minecraft/src/WorldGenReed.cpp \
+		   ../net/minecraft/src/WorldGenTallGrass.cpp \
+		   ../net/minecraft/src/WorldGenFlowers.cpp \
+		   ../net/minecraft/src/WorldGenLakes.cpp \
+		   ../net/minecraft/src/WorldGenLiquids.cpp \
+		   ../net/minecraft/src/WorldGenGlowStone1.cpp \
+		   ../net/minecraft/src/WorldGenGlowStone2.cpp \
+		   ../net/minecraft/src/WorldGenFire.cpp \
+		   ../net/minecraft/src/WorldChunkManagerFast.cpp \
+		   ../net/minecraft/src/WorldChunkManager.cpp \
+		   ../net/minecraft/src/BiomeGenBase.cpp \
+		   ../net/minecraft/src/ExtendedBlockStorage.cpp \
+		   ../platform/world/ChunkLocalDecorationTarget.cpp \
+		   ../platform/world/LightingDirtyRegions.cpp \
+		   ../platform/world/LightingQueueCellSet.cpp \
+		   render/DsiSectionVisibility.cpp \
+		   render/DsiSectionOcclusion.cpp \
+		   render/DsiBlockRenderInfo.cpp \
+		   render/DsiWaterMerge.cpp \
+		   ../net/minecraft/src/MapGenStructure.cpp \
+		   ../net/minecraft/src/RenderGlobal.cpp \
+		   minecraft/RenderGlobalDsi.cpp \
+		   ../net/minecraft/src/Frustrum.cpp \
+		   ../net/minecraft/src/ClippingHelper.cpp \
+		   ../net/minecraft/src/ClippingHelperImpl.cpp
 # World and the fluid blocks: block reads and fluid flow (lava springs of the
 # Nether, water in the overworld) -- an ARM-emulated lava spring cost 34%
-# fewer instructions than in Thumb.
+# fewer instructions than in Thumb. Then terrain and Nether generation (noise,
+# decoration, structures, lighting queues), the section visibility and
+# occlusion, and the per-frame scheduler/frustum: 1-5% fewer instructions
+# each (Nether generation -5.4%), same output.
 # ARM code is ~30% larger than Thumb: the NTR build (4 MB for everything) keeps
 # these in Thumb with the rest.
 ifneq ($(NTR_COMPAT),1)
