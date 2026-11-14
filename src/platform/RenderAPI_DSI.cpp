@@ -3030,6 +3030,34 @@ struct DsiQuadInfo
 // (Tessellator::addAxisAlignedFaceTiledDsi() via dsiPackTiledTerrainVertex()).
 constexpr int kDsiTileTagOffset = 24;
 
+// Field layout of a captured quad, as compile-time constants for the fast
+// terrain stream (Tessellator::writeFastTerrainVertex(): 8 words a vertex --
+// x y z as v16, u v as t16, colour, tile tag, brightness; dsiFastCompileBegin()
+// sets exactly these) and read from the mesh otherwise. The quad compilers
+// below are instantiated for both: the fast one folds every offset and flag
+// and skips the alignment checks (its buffer is an int32 array).
+template <bool kFast> inline std::size_t dsiStride(const RenderCapturedMesh& m) { return kFast ? 32u : static_cast<std::size_t>(m.stride); }
+template <bool kFast> inline int dsiTexOff(const RenderCapturedMesh& m) { return kFast ? 12 : m.texCoordOffset; }
+template <bool kFast> inline int dsiColorOff(const RenderCapturedMesh& m) { return kFast ? 20 : m.colorOffset; }
+template <bool kFast> inline int dsiBrightOff(const RenderCapturedMesh& m) { return kFast ? 28 : m.brightnessOffset; }
+template <bool kFast> inline bool dsiHasColor(const RenderCapturedMesh& m) { return kFast ? true : m.hasColor; }
+template <bool kFast> inline bool dsiHasBright(const RenderCapturedMesh& m) { return kFast ? true : m.hasBrightness; }
+template <bool kFast> inline bool dsiTileTagged(const RenderCapturedMesh& m) { return kFast ? true : m.tileTagged; }
+template <bool kFast> inline void dsiLoadWords(std::int32_t* out, const std::uint8_t* field, int count)
+{
+	if (kFast)
+	{
+		const std::int32_t* words = static_cast<const std::int32_t*>(__builtin_assume_aligned(field, 4));
+		for (int i = 0; i < count; ++i)
+			out[i] = words[i];
+	}
+	else
+	{
+		dsiLoadVertexWords(out, field, count);
+	}
+}
+
+template <bool kFast>
 void dsiInspectQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, bool cullable, std::uint16_t tileEpoch,
 	DsiQuadInfo& info)
 {
@@ -3041,7 +3069,7 @@ void dsiInspectQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, bo
 	info.drop = false;
 	std::int32_t p[4][3];
 	for (int corner = 0; corner < 4; ++corner)
-		dsiLoadVertexWords(p[corner], quad + (std::size_t)corner * mesh.stride, 3);
+		dsiLoadWords<kFast>(p[corner], quad + (std::size_t)corner * dsiStride<kFast>(mesh), 3);
 	for (int axis = 0; axis < 3; ++axis)
 	{
 		info.lo[axis] = std::min(std::min(p[0][axis], p[1][axis]), std::min(p[2][axis], p[3][axis]));
@@ -3057,10 +3085,10 @@ void dsiInspectQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, bo
 	}
 	info.cell = info.face * DsiGroups::kClusterCount + info.cluster;
 
-	if (mesh.tileTagged)
+	if (dsiTileTagged<kFast>(mesh))
 	{
 		std::int32_t tagWord = 0;
-		dsiLoadVertexWords(&tagWord, quad + kDsiTileTagOffset, 1);
+		dsiLoadWords<kFast>(&tagWord, quad + kDsiTileTagOffset, 1);
 		const std::uint32_t tag = static_cast<std::uint32_t>(tagWord);
 		if (tag != 0)
 		{
@@ -3102,14 +3130,15 @@ constexpr std::uint32_t kDsiMaxQuadRecordWords = 24;
 //   COLOR TEX_COORD VTX_16 TEX_COORD | VTX TEX_COORD VTX TEX_COORD | VTX
 // in three header words, 13 words in all. False for anything else (the
 // general encoder then writes it, to the same words).
+template <bool kFast>
 bool dsiEmitFlatQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, std::uint32_t* out)
 {
-	if (((reinterpret_cast<std::uintptr_t>(quad) | static_cast<std::uintptr_t>(mesh.stride) |
-		static_cast<std::uintptr_t>(mesh.texCoordOffset) | static_cast<std::uintptr_t>(mesh.brightnessOffset) |
-		static_cast<std::uintptr_t>(mesh.colorOffset)) & 3u) != 0u)
+	if (!kFast && ((reinterpret_cast<std::uintptr_t>(quad) | static_cast<std::uintptr_t>(dsiStride<kFast>(mesh)) |
+		static_cast<std::uintptr_t>(dsiTexOff<kFast>(mesh)) | static_cast<std::uintptr_t>(dsiBrightOff<kFast>(mesh)) |
+		static_cast<std::uintptr_t>(dsiColorOff<kFast>(mesh))) & 3u) != 0u)
 		return false;
 
-	const std::size_t strideWords = static_cast<std::size_t>(mesh.stride) >> 2;
+	const std::size_t strideWords = static_cast<std::size_t>(dsiStride<kFast>(mesh)) >> 2;
 	const std::int32_t* corner[4];
 	corner[0] = reinterpret_cast<const std::int32_t*>(quad);
 	for (int k = 1; k < 4; ++k)
@@ -3117,13 +3146,13 @@ bool dsiEmitFlatQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, s
 
 	// One colour for the quad: the same raw brightness and colour words on
 	// every corner (their compiled colours are then equal too).
-	const std::size_t brightnessWord = static_cast<std::size_t>(mesh.brightnessOffset) >> 2;
-	const std::size_t colorWord = static_cast<std::size_t>(mesh.colorOffset) >> 2;
+	const std::size_t brightnessWord = static_cast<std::size_t>(dsiBrightOff<kFast>(mesh)) >> 2;
+	const std::size_t colorWord = static_cast<std::size_t>(dsiColorOff<kFast>(mesh)) >> 2;
 	(void)brightnessWord;
 	for (int k = 1; k < 4; ++k)
 	{
-		if ((g_lightmapSide != 0 && mesh.hasBrightness && corner[k][brightnessWord] != corner[0][brightnessWord]) ||
-			(mesh.hasColor && corner[k][colorWord] != corner[0][colorWord]))
+		if ((g_lightmapSide != 0 && dsiHasBright<kFast>(mesh) && corner[k][brightnessWord] != corner[0][brightnessWord]) ||
+			(dsiHasColor<kFast>(mesh) && corner[k][colorWord] != corner[0][colorWord]))
 			return false;
 	}
 
@@ -3157,7 +3186,7 @@ bool dsiEmitFlatQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, s
 		}
 	}
 
-	const std::size_t texWord = static_cast<std::size_t>(mesh.texCoordOffset) >> 2;
+	const std::size_t texWord = static_cast<std::size_t>(dsiTexOff<kFast>(mesh)) >> 2;
 	std::uint32_t uv[4];
 	for (int k = 0; k < 4; ++k)
 		uv[k] = static_cast<std::uint32_t>(TEXTURE_PACK(static_cast<t16>(corner[k][texWord]), static_cast<t16>(corner[k][texWord + 1])));
@@ -3187,14 +3216,15 @@ bool dsiEmitFlatQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, s
 // bookkeeping, was ~3x the cost of the flat path per quad, and with smooth
 // lighting on most quads went through it (an ARM-emulated section build:
 // 700k of its 2.3M instructions). Returns the words written, 0 = not taken.
+template <bool kFast>
 std::uint32_t dsiEmitAlignedQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, std::uint32_t texFormat,
 	std::uint32_t* out)
 {
-	if (((reinterpret_cast<std::uintptr_t>(quad) | static_cast<std::uintptr_t>(mesh.stride) |
-		static_cast<std::uintptr_t>(mesh.texCoordOffset) | static_cast<std::uintptr_t>(mesh.colorOffset)) & 3u) != 0u)
+	if (!kFast && ((reinterpret_cast<std::uintptr_t>(quad) | static_cast<std::uintptr_t>(dsiStride<kFast>(mesh)) |
+		static_cast<std::uintptr_t>(dsiTexOff<kFast>(mesh)) | static_cast<std::uintptr_t>(dsiColorOff<kFast>(mesh))) & 3u) != 0u)
 		return 0;
-	const std::size_t strideWords = static_cast<std::size_t>(mesh.stride) >> 2;
-	const std::size_t texWord = static_cast<std::size_t>(mesh.texCoordOffset) >> 2;
+	const std::size_t strideWords = static_cast<std::size_t>(dsiStride<kFast>(mesh)) >> 2;
+	const std::size_t texWord = static_cast<std::size_t>(dsiTexOff<kFast>(mesh)) >> 2;
 	// Written in one pass: a header word is opened every fourth command and
 	// each command's parameters follow it directly. The open header is built
 	// in a register and stored when the next one opens (and at the end):
@@ -3270,14 +3300,15 @@ std::uint32_t dsiEmitAlignedQuad(const RenderCapturedMesh& mesh, const std::uint
 	return words;
 }
 
+template <bool kFast>
 std::uint32_t dsiEmitCompactQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, std::uint32_t texFormat,
 	std::uint32_t* out)
 {
-	if (texFormat == 0 && out != nullptr && dsiEmitFlatQuad(mesh, quad, out))
+	if (texFormat == 0 && out != nullptr && dsiEmitFlatQuad<kFast>(mesh, quad, out))
 		return 13;
 	if (out != nullptr)
 	{
-		const std::uint32_t words = dsiEmitAlignedQuad(mesh, quad, texFormat, out);
+		const std::uint32_t words = dsiEmitAlignedQuad<kFast>(mesh, quad, texFormat, out);
 		if (words != 0)
 			return words;
 	}
@@ -3311,13 +3342,13 @@ std::uint32_t dsiEmitCompactQuad(const RenderCapturedMesh& mesh, const std::uint
 	std::uint32_t prevColor = 0;
 	for (int corner = 0; corner < 4; ++corner)
 	{
-		const std::uint8_t* vertex = quad + (std::size_t)corner * mesh.stride;
+		const std::uint8_t* vertex = quad + (std::size_t)corner * dsiStride<kFast>(mesh);
 		const std::uint32_t color = dsiCompiledVertexColor(mesh, vertex);
 		if (corner == 0 || color != prevColor)
 			push(FIFO_COLOR, 1, color, 0);
 
 		std::int32_t uvT16[2];
-		dsiLoadVertexWords(uvT16, vertex + mesh.texCoordOffset, 2);
+		dsiLoadVertexWords(uvT16, vertex + dsiTexOff<kFast>(mesh), 2);
 		push(FIFO_TEX_COORD, 1, static_cast<std::uint32_t>(TEXTURE_PACK(static_cast<t16>(uvT16[0]), static_cast<t16>(uvT16[1]))), 0);
 
 		std::int32_t pos[3];
@@ -3395,16 +3426,17 @@ constexpr std::uint16_t kDsiQuadDropped = 0xFFFFu;
 // compileRecords (or marked dropped) and its group sized. Shared by the
 // compile's own first sweep and dsiFastCompileQuad(), which runs it as each
 // quad is emitted.
+template <bool kFast>
 inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, DsiGroups& table, const std::uint8_t* quad)
 {
 	DsiQuadInfo info;
-	dsiInspectQuad(mesh, quad, table.cullable, table.tileEpoch, info);
+	dsiInspectQuad<kFast>(mesh, quad, table.cullable, table.tileEpoch, info);
 	table.droppedTiles |= info.drop;
 	if (!info.drop)
 	{
 		if (mesh.compileRecords.size() < (std::size_t)mesh.compileRecordEnd + kDsiMaxQuadRecordWords)
 			mesh.compileRecords.resize(mesh.compileRecords.size() * 2u + kDsiMaxQuadRecordWords);
-		const std::uint32_t words = dsiEmitCompactQuad(mesh, quad, dsiTileSwitch(table, info),
+		const std::uint32_t words = dsiEmitCompactQuad<kFast>(mesh, quad, dsiTileSwitch(table, info),
 			mesh.compileRecords.data() + mesh.compileRecordEnd);
 		mesh.compileRecordEnd += words;
 		mesh.compileQuadMeta.push_back(static_cast<std::uint16_t>((info.group << 8) | words));
@@ -3514,7 +3546,7 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 		int stoppedAt = end;
 		for (int v = cursor; v < end; v += 4)
 		{
-			dsiCompileOneQuad(mesh, table, raw + (std::size_t)v * mesh.stride);
+			dsiCompileOneQuad<false>(mesh, table, raw + (std::size_t)v * mesh.stride);
 			if (outOfTime(v >> 2))
 			{
 				stoppedAt = v + 4;
@@ -3607,7 +3639,7 @@ void dsiFastCompileQuad(RenderCapturedMesh& acc, const std::int32_t* quadWords)
 	if (acc.vertexCount == 0)
 		acc.dsiPreAlphaFirst = quad[acc.colorOffset + 3];
 	acc.dsiPreAlphaLast = quad[3 * 32 + acc.colorOffset + 3];
-	dsiCompileOneQuad(acc, acc.dsiGroups[0], quad);
+	dsiCompileOneQuad<true>(acc, acc.dsiGroups[0], quad);
 	acc.vertexCount += 4;
 }
 

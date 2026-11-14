@@ -2976,9 +2976,9 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	// goes first -- a build-order tie, not a correctness question.
 	//
 	// Key, most significant first: settling (see below), not urgent, not
-	// mid-build, not in frustum, already showing a mesh, ring (4 bits), not
-	// ahead of the movement, squared distance (23 bits); then chunkIndex as
-	// the final tie-break.
+	// mid-build, not in frustum, hidden (see below), already showing a mesh,
+	// ring (4 bits), not ahead of the movement, squared distance (22 bits);
+	// then chunkIndex as the final tie-break.
 	//
 	// Already showing a mesh: a section with nothing on screen yet (terrain
 	// streaming in) goes before one that only needs a refresh (light spread,
@@ -3040,14 +3040,23 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 				static_cast<std::uint32_t>(std::max(adx, adz)) >> 4, 15u);
 			const bool ahead = moving && dx * moveX + dz * moveZ > 0;
 			const std::uint32_t distanceSq = std::min<std::uint32_t>(
-				static_cast<std::uint32_t>(dx * dx + dy * dy + dz * dz), 0x7FFFFFu);
+				static_cast<std::uint32_t>(dx * dx + dy * dy + dz * dz), 0x3FFFFFu);
+			// Hidden: the last frame's section BFS from the camera
+			// (updateDsiSectionVisibility()) did not reach it -- a cave or a
+			// lava lake under terrain that is already built and closed. Those
+			// are the dearest sections to mesh and cannot be seen from here, so
+			// every reachable one goes first (an unbuilt section is open on all
+			// sides for that BFS, so nothing is hidden before what covers it
+			// has been built).
+			const bool hidden = DSI_CPU_SECTION_OCCLUSION && !renderer->dsiCpuVisible;
 			const std::uint32_t high =
 				(renderer->urgentRebuild ? 0u : 1u) << 31 |
 				(active ? 0u : 1u) << 30 |
 				(renderer->isInFrustum ? 0u : 1u) << 29 |
-				(showsMesh ? 1u : 0u) << 28 |
-				ring << 24 |
-				(ahead ? 0u : 1u) << 23 |
+				(hidden ? 1u : 0u) << 28 |
+				(showsMesh ? 1u : 0u) << 27 |
+				ring << 23 |
+				(ahead ? 0u : 1u) << 22 |
 				distanceSq;
 			keyed.push_back({ (settling ? (1ull << 63) : 0ull) |
 				static_cast<std::uint64_t>(high) << 31 |

@@ -396,7 +396,15 @@ DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/Tessellator.cpp \
 		   ../platform/RenderAPI_DSI.cpp \
 		   minecraft/WorldRendererDsi.cpp \
-		   render/DsiGreedyMesh.cpp
+		   render/DsiGreedyMesh.cpp \
+		   ../net/minecraft/src/World.cpp \
+		   ../net/minecraft/src/Block.cpp \
+		   ../net/minecraft/src/BlockFluid.cpp \
+		   ../net/minecraft/src/BlockFlowing.cpp \
+		   ../net/minecraft/src/BlockStationary.cpp
+# World and the fluid blocks: block reads and fluid flow (lava springs of the
+# Nether, water in the overworld) -- an ARM-emulated lava spring cost 34%
+# fewer instructions than in Thumb.
 # ARM code is ~30% larger than Thumb: the NTR build (4 MB for everything) keeps
 # these in Thumb with the rest.
 ifneq ($(NTR_COMPAT),1)
