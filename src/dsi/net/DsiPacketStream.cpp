@@ -1,3 +1,5 @@
+#include <cstdio>
+#include "platform/Log.h"
 #include "DsiPacketStream.h"
 #include "DsiLocalLink.h"
 #include "DsiNetworkSocket.h"
@@ -45,6 +47,23 @@ bool DsiSendStreamBuf::sendPending(int fd)
     const int sent = send(fd, pending.data(), pending.size(), 0);
     if (sent > 0)
     {
+        {
+            // The first bytes ever sent on a connection, in hex, so what the DS puts
+            // on the wire can be read against the protocol.
+            static unsigned s_loggedBytes = 0;
+            if (DsiNetworkSocket::bytesSent() == 0)
+                s_loggedBytes = 0;
+            if (s_loggedBytes < 96)
+            {
+                char hex[3 * 48 + 1];
+                const int n = sent < 48 ? sent : 48;
+                for (int i = 0; i < n; ++i)
+                    std::snprintf(hex + i * 3, 4, "%02x ", static_cast<unsigned>(pending[static_cast<std::size_t>(i)]));
+                hex[n * 3] = '\0';
+                MC_LOG_INFO("network", "DSi: sent %d bytes: %s\n", sent, hex);
+                s_loggedBytes += static_cast<unsigned>(sent);
+            }
+        }
         DsiNetworkSocket::noteSent(static_cast<unsigned>(sent));
         pending.erase(pending.begin(), pending.begin() + sent);
         return true;

@@ -14,6 +14,7 @@
 #include <nds.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 
 namespace
@@ -318,6 +319,12 @@ bool DsiNetworkSocket::connect(const std::string &host, int port)
         return false;
     }
 
+    // No Nagle: the login is a small packet written right after the handshake's
+    // reply, and the stack must not hold it back waiting for an ACK.
+    {
+        int noDelay = 1;
+        (void)setsockopt(socketFd, IPPROTO_TCP, TCP_NODELAY, &noDelay, sizeof(noDelay));
+    }
     int nonBlocking = 1;
     if (ioctl(socketFd, FIONBIO, &nonBlocking) < 0)
     {

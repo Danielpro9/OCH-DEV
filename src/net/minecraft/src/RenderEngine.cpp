@@ -2831,7 +2831,10 @@ std::unique_ptr<BufferedImage> RenderEngine::dsiDecodeTextureById(int_t texture)
 		// clamped or blurred variants) are not GUI sheets.
 		if (entry.first.empty() || entry.first[0] != '/')
 			return nullptr;
-		return readTextureImage(getResourceAsStream(entry.first));
+		// Named, so a menu photo (the panorama) is decoded straight to the size
+		// it was uploaded at, not its full one -- that came out over the canvas's
+		// 512 pixel sheet limit and the sheet failed ("texture 3 could not be read").
+		return readTextureImage(getResourceAsStream(entry.first), &entry.first);
 	}
 	return nullptr;
 }
