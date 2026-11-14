@@ -9,6 +9,9 @@
 #include "CompressedStreamTools.h"
 #include "FontRenderer.h"
 #include "GuiButton.h"
+#if PLATFORM_DSI && !defined(NO_NETWORK)
+#include "dsi/net/DsiNetworkSocket.h"
+#endif
 #ifndef NO_NETWORK
 #include "GuiConnecting.h"
 #endif
@@ -125,6 +128,12 @@ void GuiMultiplayer::initGui()
     controlList.push_back(new GuiButton(0, width / 2 - 100, height / 2 + 36,
                                         translate->translateKey("gui.cancel")));
 #else
+#if PLATFORM_DSI
+    // Online multiplayer: the Wi-Fi goes on as the server list opens, so the
+    // status line (drawScreen()) says whether the DSi reached a network
+    // before a server is chosen.
+    DsiNetworkSocket::startWifi();
+#endif
     loadServerList();
     lwjgl::Keyboard::enableRepeatEvents(true);
     controlList.clear();
@@ -425,6 +434,14 @@ void GuiMultiplayer::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
     if (serverSlotContainer != nullptr)
         serverSlotContainer->drawScreen(mouseX, mouseY, partialTick);
     drawCenteredString(fontRenderer, translate->translateKey("multiplayer.title"), width / 2, 20, 0xffffff);
+#if PLATFORM_DSI
+    {
+        const DsiNetworkSocket::WifiState state = DsiNetworkSocket::wifiState();
+        const int color = state == DsiNetworkSocket::WifiState::Connected ? 0x55FF55
+            : state == DsiNetworkSocket::WifiState::Failed ? 0xFF5555 : 0xFFFF55;
+        drawString(fontRenderer, DsiNetworkSocket::wifiStatusText(), 4, 4, color);
+    }
+#endif
 #endif
     GuiScreen::drawScreen(mouseX, mouseY, partialTick);
     if (!lagTooltip.empty())

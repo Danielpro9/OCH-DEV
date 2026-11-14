@@ -3025,12 +3025,34 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			{
 				const uint64_t sinceLast = nowUs > renderer->dsiLastSoftMarkUs ? nowUs - renderer->dsiLastSoftMarkUs : 0;
 				const uint64_t sinceFirst = nowUs > renderer->dsiFirstSoftMarkUs ? nowUs - renderer->dsiFirstSoftMarkUs : 0;
-				settling = sinceLast < (uint64_t)DSI_SOFT_REBUILD_SETTLE_US &&
-				           sinceFirst < (uint64_t)DSI_SOFT_REBUILD_MAX_WAIT_US;
+				// Longer the further out: world ticks (flowing water, grass,
+				// leaves) and light were the most rebuilds of shown meshes in
+				// log 1d930eb3, each one a whole section build. The chunk the
+				// player is in keeps the short wait; the ring around it waits
+				// three times as long, the rest five (a waterfall two chunks
+				// away refreshes every few seconds instead of every second).
+				const int_t ringX = (renderer->posXPlus - eyeX) >> 4, ringZ = (renderer->posZPlus - eyeZ) >> 4;
+				const int_t softRing = std::max(ringX < 0 ? -ringX : ringX, ringZ < 0 ? -ringZ : ringZ);
+				const uint64_t scale = softRing <= 0 ? 1u : (softRing == 1 ? 3u : 5u);
+				settling = sinceLast < (uint64_t)DSI_SOFT_REBUILD_SETTLE_US * scale &&
+				           sinceFirst < (uint64_t)DSI_SOFT_REBUILD_MAX_WAIT_US * scale;
 			}
 			if (!settling && showsMesh && !active && !renderer->urgentRebuild &&
 				dsiRebuildAwaitsDecoration(worldObj, renderer, nowUs))
 				settling = true;
+			// A first build two or more chunks out waits for its chunk's
+			// decoration the same way (structures, springs: up to
+			// DSI_REBUILD_DECORATION_WAIT_US), so it is built once, finished,
+			// instead of once bare and again when its decoration lands. The
+			// chunk the player is in and the ring around it never wait.
+			if (!settling && !showsMesh && !active && !renderer->urgentRebuild)
+			{
+				const int_t firstRingX = (renderer->posXPlus - eyeX) >> 4, firstRingZ = (renderer->posZPlus - eyeZ) >> 4;
+				const int_t firstRing = std::max(firstRingX < 0 ? -firstRingX : firstRingX,
+					firstRingZ < 0 ? -firstRingZ : firstRingZ);
+				if (firstRing >= 2 && dsiRebuildAwaitsDecoration(worldObj, renderer, nowUs))
+					settling = true;
+			}
 			// A rebuild of a section the camera's section walk cannot reach
 			// (a cave under built, closed terrain -- the walk follows open
 			// faces in every direction, not the view) waits until it can be

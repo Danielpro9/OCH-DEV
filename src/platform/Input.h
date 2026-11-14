@@ -45,6 +45,11 @@ struct PlatformTextInputSnapshot
     int pointerHeight = 0;
     // DSi: the touch panel went down this frame (pointerValid is "is down").
     bool pointerPressed = false;
+    // DSi: the stylus came up since the last snapshot, at releaseX/Y (a
+    // steady sample from just before it lifted).
+    bool pointerReleased = false;
+    int releaseX = 0;
+    int releaseY = 0;
 };
 
 struct PlatformGamepadSnapshot

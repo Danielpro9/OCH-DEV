@@ -145,6 +145,19 @@ int g_dsiButtonActions[kDsiMapButtonCount] = {
 // dsiClearMenuEdges() once at the end of every tick.
 std::uint32_t g_latchedDown = 0;
 bool g_latchInMenu = false; // outside a menu (startup screens, loading) the plain per-frame edge is used
+// The touch panel, sampled every frame while a menu is open: the screens read
+// input once a game tick, and a tap that went down and up between two ticks
+// was lost (the on-screen keyboard needed several taps). The position used
+// for a release is the sample before the last one: the panel's first and
+// last readings of a touch are its least steady.
+struct DsiTouchLatch
+{
+	int prevX = 0, prevY = 0, curX = 0, curY = 0;
+	int samples = 0;
+	bool released = false;
+	int releaseX = 0, releaseY = 0;
+};
+DsiTouchLatch g_touchLatch;
 
 // Menu-pointer ownership state -- see dsiUpdateMenuPointer()'s own comment
 // and DsiEarlyInit.h's declaration for the full picture. Separate from the
@@ -264,7 +277,13 @@ PlatformTextInputSnapshot platformTextInputSnapshot(int)
 		out.pointerY = touch.py;
 		out.pointerWidth = 256;
 		out.pointerHeight = 192;
-		out.pointerPressed = (keysDown() & KEY_TOUCH) != 0;
+	}
+	out.pointerPressed = ((g_latchInMenu ? g_latchedDown : keysDown()) & KEY_TOUCH) != 0;
+	if (g_touchLatch.released)
+	{
+		out.pointerReleased = true;
+		out.releaseX = g_touchLatch.releaseX;
+		out.releaseY = g_touchLatch.releaseY;
 	}
 	return out;
 }
@@ -457,14 +476,35 @@ void dsiLatchMenuEdges(bool inMenu)
 	if (!inMenu)
 	{
 		g_latchedDown = 0;
+		g_touchLatch = DsiTouchLatch{};
 		return;
 	}
 	g_latchedDown |= keysDown();
+	if (keysHeld() & KEY_TOUCH)
+	{
+		touchPosition touch;
+		touchRead(&touch);
+		if (keysDown() & KEY_TOUCH)
+			g_touchLatch.samples = 0;
+		g_touchLatch.prevX = g_touchLatch.samples > 0 ? g_touchLatch.curX : touch.px;
+		g_touchLatch.prevY = g_touchLatch.samples > 0 ? g_touchLatch.curY : touch.py;
+		g_touchLatch.curX = touch.px;
+		g_touchLatch.curY = touch.py;
+		++g_touchLatch.samples;
+	}
+	else if ((keysUp() & KEY_TOUCH) && g_touchLatch.samples > 0)
+	{
+		g_touchLatch.released = true;
+		g_touchLatch.releaseX = g_touchLatch.samples > 1 ? g_touchLatch.prevX : g_touchLatch.curX;
+		g_touchLatch.releaseY = g_touchLatch.samples > 1 ? g_touchLatch.prevY : g_touchLatch.curY;
+		g_touchLatch.samples = 0;
+	}
 }
 
 void dsiClearMenuEdges()
 {
 	g_latchedDown = 0;
+	g_touchLatch.released = false;
 }
 
 void dsiPushGameplayKeyEvents(bool inMenu)

@@ -2,6 +2,7 @@
 
 #include "DsiLanSync.h"
 #include "DsiLocalLink.h"
+#include "DsiNetworkSocket.h"
 
 #include "net/minecraft/src/FontRenderer.h"
 #include "net/minecraft/src/GuiButton.h"
@@ -21,6 +22,9 @@ GuiDsiMultiplayerChoice::GuiDsiMultiplayerChoice(GuiScreen *parentScreen)
 
 void GuiDsiMultiplayerChoice::initGui()
 {
+    // Back from the online list: the Wi-Fi it switched on goes off again
+    // (and is free for the local mode).
+    DsiNetworkSocket::releaseWifi();
     controlList.clear();
     controlList.push_back(new GuiButton(1, width / 2 - 110, 54, 220, 20, "Local multiplayer (experimental)"));
     controlList.push_back(new GuiButton(2, width / 2 - 110, 98, 220, 20, "Online multiplayer (experimental)"));
@@ -54,7 +58,7 @@ void GuiDsiMultiplayerChoice::drawScreen(int_t mouseX, int_t mouseY, float_t par
     drawDefaultBackground();
     drawCenteredString(fontRenderer, "Multiplayer", width / 2, 12, 0xFFFFFF);
     drawCenteredString(fontRenderer, "Nearby DS consoles, no router needed", width / 2, 78, 0xAAAAAA);
-    drawCenteredString(fontRenderer, "Servers over the Wi-Fi saved in this DSi", width / 2, 122, 0xAAAAAA);
+    drawCenteredString(fontRenderer, "1.2.5 servers, over this DSi's Internet settings", width / 2, 122, 0xAAAAAA);
     drawCenteredString(fontRenderer, "Both are experimental and may be unstable", width / 2, 142, 0xFFAA55);
     GuiScreen::drawScreen(mouseX, mouseY, partialTick);
 }

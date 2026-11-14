@@ -46,8 +46,14 @@ NetworkManager::NetworkManager(const std::string &host, int_t port, const std::s
 	// processReadPackets() below) rather than the blocking-on-a-background-
 	// thread shape every other platform's socket uses. See this class's own
 	// DSI_PLATFORM members for why.
+	// The real reason (Wi-Fi not connected, unknown host, refused at which
+	// address): "Connection refused" was shown whatever had gone wrong.
 	if (!dsiSocket.connect(host, port))
-		throw std::runtime_error("Connection refused: " + host + ":" + std::to_string(port));
+	{
+		const std::string why = DsiNetworkSocket::lastError();
+		throw std::runtime_error((why.empty() ? std::string("Connection refused") : why) +
+			" (" + host + ":" + std::to_string(port) + ")");
+	}
 
 	remoteSocketAddress = dsiSocket.remoteAddress();
 	socketInputStream = std::make_unique<std::istream>(&dsiRecvStreamBuf);

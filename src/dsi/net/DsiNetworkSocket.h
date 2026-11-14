@@ -36,6 +36,17 @@ public:
     // never brought up (ensureWifiReady() never ran) or already released.
     static void releaseWifi();
 
+    // Non-blocking side of ensureWifiReady(), for the online server list:
+    // switches the chip on and starts connecting to the saved settings
+    // (no-op when already on), and says where that stands, for the status
+    // line drawn on that screen.
+    static void startWifi();
+    enum class WifiState { Off, Connecting, Connected, Failed };
+    static WifiState wifiState();
+    static std::string wifiStatusText();
+    // The last connect() failure, for the "failed to connect" screen.
+    static std::string lastError();
+
     // A pseudo file descriptor: "connecting" to the host name "lan" means
     // using the direct DS-to-DS link (DsiLocalLink's byte stream) instead of
     // a TCP socket. rawFd()/isOpen()/recvAvailable()/close() and

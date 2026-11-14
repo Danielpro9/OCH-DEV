@@ -50,6 +50,7 @@ private:
 	int_t          lastScreenHeight = 0;
 	int            touchHit = -1;
 	int            touchNextRepeatMs = 0;
+	bool           touchRepeated = false; // Del/Space already repeated while held: no type on release
 };
 
 #endif // PS2_PLATFORM || WII_PLATFORM

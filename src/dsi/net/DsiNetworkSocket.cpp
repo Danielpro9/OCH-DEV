@@ -30,15 +30,116 @@ namespace
 // next vblank interrupt instead of busy-spinning the CPU" job without it.
 bool g_wifiReady = false;
 bool g_wifiAttempted = false;
+bool g_wifiInitialized = false; // Wifi_InitDefault() done once; later starts only re-enable
+bool g_wifiFailed = false;
+std::string g_lastError;
 
 } // namespace
+
+void DsiNetworkSocket::startWifi()
+{
+    if (g_wifiAttempted)
+        return;
+    g_wifiAttempted = true;
+    g_wifiFailed = false;
+    // See ensureWifiReady() below for the ARM7 gate.
+    fifoSendValue32(DSI_ARM7_WIFI_REQUESTED_CHANNEL, 1);
+    if (!g_wifiInitialized)
+    {
+        // DSi mode: the DSi's own Internet settings, connections 1-3 (open
+        // and WEP, the DS ones) and 4-6 (the "advanced" ones, WPA/WPA2).
+        if (!Wifi_InitDefault(INIT_ONLY | WIFI_ATTEMPT_DSI_MODE))
+        {
+            MC_LOG_ERROR("network", "DSi: Wifi_InitDefault failed\n");
+            g_wifiFailed = true;
+            return;
+        }
+        g_wifiInitialized = true;
+    }
+    else
+    {
+        Wifi_EnableWifi();
+    }
+    Wifi_AutoConnect();
+}
+
+DsiNetworkSocket::WifiState DsiNetworkSocket::wifiState()
+{
+    if (g_wifiReady)
+        return WifiState::Connected;
+    if (!g_wifiAttempted)
+        return WifiState::Off;
+    if (g_wifiFailed)
+        return WifiState::Failed;
+    const int status = Wifi_AssocStatus();
+    if (status == ASSOCSTATUS_ASSOCIATED)
+    {
+        g_wifiReady = true;
+        MC_LOG_INFO("network", "DSi: WiFi associated\n");
+        return WifiState::Connected;
+    }
+    if (status == ASSOCSTATUS_CANNOTCONNECT)
+    {
+        g_wifiFailed = true;
+        MC_LOG_ERROR("network", "DSi: WiFi cannot connect (no saved settings reach a network?)\n");
+        return WifiState::Failed;
+    }
+    return WifiState::Connecting;
+}
+
+std::string DsiNetworkSocket::wifiStatusText()
+{
+    switch (wifiState())
+    {
+    case WifiState::Connected:
+    {
+        const u32 ip = Wifi_GetIP();
+        char text[48];
+        std::snprintf(text, sizeof(text), "Wi-Fi: connected (%u.%u.%u.%u)",
+            (unsigned)(ip & 0xff), (unsigned)((ip >> 8) & 0xff), (unsigned)((ip >> 16) & 0xff),
+            (unsigned)((ip >> 24) & 0xff));
+        return text;
+    }
+    case WifiState::Connecting:
+    {
+        const int status = Wifi_AssocStatus();
+        return status == ASSOCSTATUS_ACQUIRINGDHCP ? "Wi-Fi: getting an address..." : "Wi-Fi: connecting...";
+    }
+    case WifiState::Failed:
+        return "Wi-Fi: no network (DSi Internet settings)";
+    default:
+        return "Wi-Fi: off";
+    }
+}
+
+std::string DsiNetworkSocket::lastError()
+{
+    return g_lastError;
+}
 
 bool DsiNetworkSocket::ensureWifiReady()
 {
     if (g_wifiReady)
         return true;
     if (g_wifiAttempted)
-        return false; // already tried once this run and failed; do not retry forever
+    {
+        // Started by the server list (startWifi()): wait for it below.
+        if (g_wifiFailed)
+            return false;
+        constexpr int kMaxVblanks = 60 * 10;
+        for (int i = 0; i < kMaxVblanks; i++)
+        {
+            const WifiState state = wifiState();
+            if (state == WifiState::Connected)
+                return true;
+            if (state == WifiState::Failed)
+                return false;
+            swiWaitForVBlank();
+        }
+        MC_LOG_ERROR("network", "DSi: WiFi association timed out\n");
+        g_lastError = "Wi-Fi did not connect in 10 s";
+        return false;
+    }
 
     g_wifiAttempted = true;
 
@@ -51,10 +152,20 @@ bool DsiNetworkSocket::ensureWifiReady()
     // ARM7 that is still ignoring Wifi_Update() calls.
     fifoSendValue32(DSI_ARM7_WIFI_REQUESTED_CHANNEL, 1);
 
-    if (!Wifi_InitDefault(INIT_ONLY | WIFI_ATTEMPT_DSI_MODE))
+    if (!g_wifiInitialized)
     {
-        MC_LOG_ERROR("network", "DSi: Wifi_InitDefault failed\n");
-        return false;
+        if (!Wifi_InitDefault(INIT_ONLY | WIFI_ATTEMPT_DSI_MODE))
+        {
+            MC_LOG_ERROR("network", "DSi: Wifi_InitDefault failed\n");
+            g_wifiFailed = true;
+            g_lastError = "Wi-Fi could not start";
+            return false;
+        }
+        g_wifiInitialized = true;
+    }
+    else
+    {
+        Wifi_EnableWifi();
     }
 
     Wifi_AutoConnect();
@@ -76,6 +187,8 @@ bool DsiNetworkSocket::ensureWifiReady()
         if (status == ASSOCSTATUS_CANNOTCONNECT)
         {
             MC_LOG_ERROR("network", "DSi: WiFi cannot connect (no saved WFC settings?)\n");
+            g_wifiFailed = true;
+            g_lastError = "No saved Wi-Fi network in range";
             return false;
         }
         swiWaitForVBlank();
@@ -104,6 +217,7 @@ void DsiNetworkSocket::releaseWifi()
 
     g_wifiReady = false;
     g_wifiAttempted = false;
+    g_wifiFailed = false;
 
     MC_LOG_INFO("network", "DSi: WiFi released\n");
 }
@@ -122,8 +236,13 @@ bool DsiNetworkSocket::connect(const std::string &host, int port)
         return true;
     }
 
+    g_lastError.clear();
     if (!ensureWifiReady())
+    {
+        if (g_lastError.empty())
+            g_lastError = "Wi-Fi is not connected";
         return false;
+    }
 
     // Real-hardware report: a server confirmed reachable from another
     // device (same hostname, same port) always got an active TCP refusal
@@ -148,6 +267,7 @@ bool DsiNetworkSocket::connect(const std::string &host, int port)
     if (resolved == nullptr || resolved->h_addr_list == nullptr || resolved->h_addr_list[0] == nullptr)
     {
         MC_LOG_ERROR("network", "DSi: gethostbyname(%s) failed\n", connectHost.c_str());
+        g_lastError = "Unknown host " + connectHost;
         return false;
     }
 
@@ -192,6 +312,7 @@ bool DsiNetworkSocket::connect(const std::string &host, int port)
     {
         MC_LOG_ERROR("network", "DSi: connect(%s [%s]:%d) failed: %s\n",
             connectHost.c_str(), resolvedIp, connectPort, strerror(errno));
+        g_lastError = std::string(strerror(errno)) + " at " + resolvedIp + ":" + std::to_string(connectPort);
         ::closesocket(socketFd);
         return false;
     }

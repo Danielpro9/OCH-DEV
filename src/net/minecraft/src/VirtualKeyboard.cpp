@@ -105,52 +105,59 @@ void VirtualKeyboard::tick()
 	lastHeld = held;
 
 #ifdef DSI_PLATFORM
-	// Touch panel = the keys of the bottom-screen keyboard. A tap types; Del and
-	// Space repeat while held.
-	if (pad.pointerValid && pad.pointerWidth == 256 && pad.pointerHeight == 192)
+	// Touch panel = the keys of the bottom-screen keyboard. A key types when
+	// the stylus lifts off it (the key under it then, from a steady sample:
+	// typing on the first sample of a touch missed or hit the wrong key, and a
+	// tap between two game ticks was lost). The key under the stylus is lit
+	// while it is down; Del and Space repeat while held.
 	{
-		int hit = -1;
-		const int tx = pad.pointerX, ty = pad.pointerY;
-		if (tx >= DSI_GRID_X && ty >= DSI_GRID_Y &&
-			tx < DSI_GRID_X + KB_COLS * DSI_KEY_W && ty < DSI_GRID_Y + KB_ROWCOUNT * DSI_KEY_H)
+		const auto hitAt = [](int tx, int ty) -> int
 		{
-			hit = ((ty - DSI_GRID_Y) / DSI_KEY_H) * KB_COLS + (tx - DSI_GRID_X) / DSI_KEY_W;
-		}
-		else if (ty >= DSI_SPECIAL_Y && ty < DSI_SPECIAL_Y + DSI_SPECIAL_H)
-		{
-			for (const DsiSpecialKey& key : DSI_SPECIAL)
-			{
-				if (tx >= key.x && tx < key.x + key.w)
-				{
-					hit = key.code;
-					break;
-				}
-			}
-		}
+			if (tx >= DSI_GRID_X && ty >= DSI_GRID_Y &&
+				tx < DSI_GRID_X + KB_COLS * DSI_KEY_W && ty < DSI_GRID_Y + KB_ROWCOUNT * DSI_KEY_H)
+				return ((ty - DSI_GRID_Y) / DSI_KEY_H) * KB_COLS + (tx - DSI_GRID_X) / DSI_KEY_W;
+			if (ty >= DSI_SPECIAL_Y && ty < DSI_SPECIAL_Y + DSI_SPECIAL_H)
+				for (const DsiSpecialKey& key : DSI_SPECIAL)
+					if (tx >= key.x && tx < key.x + key.w)
+						return key.code;
+			return -1;
+		};
 		const int nowTouchMs = nowMs();
 		if (pad.pointerPressed)
 		{
-			touchHit = hit;
+			touchRepeated = false;
 			touchNextRepeatMs = nowTouchMs + 400;
-			touchKey(hit);
 		}
-		else if (hit >= 0 && hit == touchHit && (hit == DSI_HIT_DELETE || hit == DSI_HIT_SPACE) &&
-			nowTouchMs >= touchNextRepeatMs)
+		const bool held = pad.pointerValid && pad.pointerWidth == 256 && pad.pointerHeight == 192;
+		if (held)
 		{
-			touchNextRepeatMs = nowTouchMs + 80;
-			touchKey(hit);
+			const int hit = hitAt(pad.pointerX, pad.pointerY);
+			if (hit != touchHit)
+				touchNextRepeatMs = nowTouchMs + 400;
+			touchHit = hit;
+			if ((hit == DSI_HIT_DELETE || hit == DSI_HIT_SPACE) && nowTouchMs >= touchNextRepeatMs)
+			{
+				touchNextRepeatMs = nowTouchMs + 80;
+				touchRepeated = true;
+				touchKey(hit);
+			}
 		}
-		if (hit >= 0 && hit < KB_COLS * KB_ROWCOUNT)
+		if (pad.pointerReleased)
 		{
-			selX = hit % KB_COLS;
-			selY = hit / KB_COLS;
+			const int hit = hitAt(pad.releaseX, pad.releaseY);
+			if (!touchRepeated)
+				touchKey(hit);
+			if (hit >= 0 && hit < KB_COLS * KB_ROWCOUNT)
+			{
+				selX = hit % KB_COLS;
+				selY = hit / KB_COLS;
+			}
+			touchRepeated = false;
 		}
+		if (!held)
+			touchHit = -1;
 		if (!isActive())
 			return;
-	}
-	else
-	{
-		touchHit = -1;
 	}
 #else
 	// Pointer coordinates use the physical framebuffer while this overlay uses
@@ -326,7 +333,8 @@ bool VirtualKeyboard::renderBottom(FontRenderer* font, Minecraft* mc)
 		{
 			const int x0 = DSI_GRID_X + col * DSI_KEY_W;
 			const int y0 = DSI_GRID_Y + row * DSI_KEY_H;
-			const bool sel = (touchHit == row * KB_COLS + col);
+			// The key under the stylus, else the D-pad's cursor.
+			const bool sel = touchHit >= 0 ? touchHit == row * KB_COLS + col : (selX == col && selY == row);
 			drawRect(x0, y0, x0 + DSI_KEY_W - 2, y0 + DSI_KEY_H - 2, sel ? 0xffffffff : 0xff707070);
 			drawRect(x0 + 1, y0 + 1, x0 + DSI_KEY_W - 3, y0 + DSI_KEY_H - 3, sel ? 0xff606060 : 0xff101010);
 			char ch = KB_ROWS[row][col];
@@ -346,7 +354,7 @@ bool VirtualKeyboard::renderBottom(FontRenderer* font, Minecraft* mc)
 			key.code == DSI_HIT_OK ? 0x80ff80 : 0xffffff);
 	}
 
-	drawString(font, "Tap the keys to type", 14, 152, 0xaaaaaa);
+	drawString(font, "Tap a key, or D-pad + A", 14, 152, 0xaaaaaa);
 	drawString(font, "Ent = next line / confirm, OK = close", 14, 164, 0xaaaaaa);
 	dsiBottomCanvasEnd();
 	return true;
