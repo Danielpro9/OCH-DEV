@@ -651,11 +651,77 @@ void Chunk::generateSkylightMap(const std::uint32_t *columnMask)
 		// reached 0. Y-major has to track that across columns to keep the same
 		// early exit, otherwise it would keep sweeping layers that write nothing.
 		int_t liveColumns = 0;
+#if PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
+		// Below scanTop and at or above every selected column's height, each
+		// selected column is in phase 2 (open sky): the same light written on
+		// every layer. Such a layer is one masked 128-byte nibble write
+		// instead of 256 per-column passes -- the bulk of the air above the
+		// terrain in a generated chunk.
+		int_t openSkyFrom = 0;
+		for (int_t columnIndex = 0; columnIndex < 256; ++columnIndex)
+		{
+			if (skylightColumnSelected(columnMask, columnIndex) && heightMap[columnIndex] > openSkyFrom)
+				openSkyFrom = heightMap[columnIndex];
+		}
+		typedef std::uint32_t __attribute__((may_alias)) SkyWord;
+		SkyWord openValue[32];
+		SkyWord openMask[32];
+		bool openLayerReady = false;
+		bool openLayerAny = false;
+#endif
 
 		for (int_t y = scanTop; y > 0; --y)
 		{
 			ExtendedBlockStorage *section = storageArrays[y >> 4];
 			bool wroteLayer = false;
+#if PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
+			if (y < scanTop && y >= openSkyFrom)
+			{
+				if (!openLayerReady)
+				{
+					std::uint8_t value[128] = {};
+					std::uint8_t mask[128] = {};
+					for (int_t columnIndex = 0; columnIndex < 256; ++columnIndex)
+					{
+						const int_t light = columnLight[columnIndex];
+						if (light <= 0 || !skylightColumnSelected(columnMask, columnIndex))
+							continue;
+						// columnIndex = z << 4 | x; the layer's nibble index is the same.
+						const int_t shift = (columnIndex & 1) << 2;
+						value[columnIndex >> 1] |= static_cast<std::uint8_t>(light << shift);
+						mask[columnIndex >> 1] |= static_cast<std::uint8_t>(0xF << shift);
+						openLayerAny = true;
+					}
+					std::memcpy(openValue, value, sizeof(value));
+					std::memcpy(openMask, mask, sizeof(mask));
+					openLayerReady = true;
+				}
+				if (openLayerAny && section != nullptr)
+				{
+					// A uniform array (no bytes yet) takes the per-nibble path,
+					// which materialises it only if a value actually differs.
+					const NibbleArray &skyView = section->skylightNibbles();
+					if (!skyView.data.empty() && skyView.data.size() == 2048u)
+					{
+						NibbleArray &sky = section->getSkylightArray();
+						SkyWord *layer = reinterpret_cast<SkyWord *>(sky.data.data() + ((y & 15) << 7));
+						for (int_t w = 0; w < 32; ++w)
+							layer[w] = (layer[w] & ~openMask[w]) | openValue[w];
+					}
+					else
+					{
+						for (int_t columnIndex = 0; columnIndex < 256; ++columnIndex)
+						{
+							const int_t light = columnLight[columnIndex];
+							if (light > 0 && skylightColumnSelected(columnMask, columnIndex))
+								section->setExtSkylightValue(columnIndex & 15, y & 15, columnIndex >> 4, light);
+						}
+					}
+					initialSkylightDirty[y >> 4] = true;
+				}
+				continue;
+			}
+#endif
 
 			for (int_t z = 0; z < 16; ++z)
 			{

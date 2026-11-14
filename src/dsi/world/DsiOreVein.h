@@ -102,7 +102,7 @@ inline int32_t squareQ16(int32_t a, int32_t centre, int32_t inverseRadius)
 // Replaces `from` with `ore` where the buffer holds `from`; metadata cleared.
 template <class Rng, class SineFn>
 bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uint8_t from, uint8_t ore,
-           float d, float d1, float d2, float d3, int d4, int d5, SineFn sineOf)
+           float d, float d1, float d2, float d3, int d4, int d5, SineFn sineOf, int yLimit = 127)
 {
     const SizeTables *tables = tablesFor(numberOfBlocks, sineOf);
     if (tables == nullptr)
@@ -135,31 +135,38 @@ bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uin
         if (l1 - i1 >= 16 || i2 - j1 >= 16 || j2 - k1 >= 16)
             continue; // not reachable for veins up to kMaxBlocks; stay safe
 
-        int32_t squareX[16], squareY[16], squareZ[16];
-        for (int a = i1; a <= l1; ++a)
-            squareX[a - i1] = squareQ16(a, c6, inverse);
-        for (int a = j1; a <= i2; ++a)
-            squareY[a - j1] = squareQ16(a, c7, inverse);
-        for (int a = k1; a <= j2; ++a)
-            squareZ[a - k1] = squareQ16(a, c8, inverse);
-
         const int xFrom = i1 > 0 ? i1 : 0, xTo = l1 < 15 ? l1 : 15;
         const int zFrom = k1 > 0 ? k1 : 0, zTo = j2 < 15 ? j2 : 15;
-        const int yFrom = j1 > 0 ? j1 : 0, yTo = i2 < 127 ? i2 : 127;
+        const int yFrom = j1 > 0 ? j1 : 0, yTo = i2 < yLimit ? i2 : yLimit;
+        // A step whose box lies outside the buffer (veins straddle chunk
+        // edges) or wholly above the highest block writes nothing: its draws
+        // are already taken.
+        if (xFrom > xTo || zFrom > zTo || yFrom > yTo)
+            continue;
+
+        // Only the cells inside the buffer are ever looked up.
+        int32_t squareX[16], squareY[16], squareZ[16];
+        for (int a = xFrom; a <= xTo; ++a)
+            squareX[a - xFrom] = squareQ16(a, c6, inverse);
+        for (int a = yFrom; a <= yTo; ++a)
+            squareY[a - yFrom] = squareQ16(a, c7, inverse);
+        for (int a = zFrom; a <= zTo; ++a)
+            squareZ[a - zFrom] = squareQ16(a, c8, inverse);
+
         for (int x = xFrom; x <= xTo; ++x)
         {
-            const int32_t sx = squareX[x - i1];
+            const int32_t sx = squareX[x - xFrom];
             if (sx >= 65536)
                 continue;
             for (int y = yFrom; y <= yTo; ++y)
             {
-                const int32_t sxy = sx + squareY[y - j1];
+                const int32_t sxy = sx + squareY[y - yFrom];
                 if (sxy >= 65536)
                     continue;
                 std::size_t at = static_cast<std::size_t>((x << 11) | (zFrom << 7) | y);
                 for (int z = zFrom; z <= zTo; ++z, at += 128)
                 {
-                    if (sxy + squareZ[z - k1] < 65536 && blocks[at] == from)
+                    if (sxy + squareZ[z - zFrom] < 65536 && blocks[at] == from)
                     {
                         blocks[at] = ore;
                         metadata[at] = 0;

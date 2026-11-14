@@ -113,7 +113,9 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 				if (DsiOreVein::carve(draws, reinterpret_cast<uint8_t *>(window.blocks),
 						reinterpret_cast<uint8_t *>(window.metadata), numberOfBlocks,
 						static_cast<uint8_t>(stoneId), static_cast<uint8_t>(minableBlockId),
-						x0, x1, z0, z1, d4Int, d5Int, [](float v) { return MathHelper::sin(v); }))
+						x0, x1, z0, z1, d4Int, d5Int, [](float v) { return MathHelper::sin(v); },
+						// Nothing above the highest block can be stone.
+						target->highestNonAirY() < 127 ? target->highestNonAirY() : 127))
 					return true;
 			}
 		}
