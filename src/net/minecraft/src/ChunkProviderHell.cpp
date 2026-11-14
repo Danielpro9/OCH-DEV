@@ -38,6 +38,10 @@ ChunkProviderHell::ChunkProviderHell(World *world, long_t l)
 	, caveGenerator(nullptr)
 	, netherBridgeGenerator(nullptr)
 {
+#if PLATFORM_DSI
+	// Columns of another world's (another seed's) noise must not be reused.
+	DsiDensityField::clearColumnCache();
+#endif
 	field_4162_p.resize(256);
 	field_4161_q.resize(256);
 	field_4160_r.resize(256);
@@ -557,6 +561,7 @@ TerrainNoiseBuffer &ChunkProviderHell::generateNoiseField(TerrainNoiseBuffer &ad
 		// stepped chunk may be part-way through dsiDensity.
 		DsiDensityField whole;
 		whole.begin(5, 17, 5, static_cast<std::uint64_t>(1) << 16);
+		whole.useColumnCache(&field_4167_k, i, k);
 		int_t densityCursor = 0;
 		while (!dsiDensityStep(whole, i, k, densityCursor))
 		{
@@ -1024,7 +1029,10 @@ bool ChunkProviderHell::advanceGenerationTask()
 		// The selector, then the two fields where it reads them, two octaves
 		// over the whole 5x17x5 lattice a step (dsi/world/DsiDensityField.h).
 		if (task.cursor == 0)
+		{
 			dsiDensity.begin(5, 17, 5, static_cast<std::uint64_t>(1) << 16);
+			dsiDensity.useColumnCache(&field_4167_k, cx * 4, cz * 4);
+		}
 		if (dsiDensityStep(dsiDensity, cx * 4, cz * 4, task.cursor))
 		{
 			dsiDensity.finish(field_4175_c, field_4174_d, field_4173_e);

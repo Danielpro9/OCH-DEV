@@ -59,7 +59,44 @@ public:
 		const std::uint64_t all = (sizeY >= 64 ? ~static_cast<std::uint64_t>(0)
 		                                       : ((static_cast<std::uint64_t>(1) << sizeY) - 1u)) & ~skipY;
 		mask.assign(static_cast<std::size_t>(columns) * 3u, all);
+		cacheTag = nullptr;
+		cachedColumns = 0;
 	}
+
+	// Lattice columns are shared by neighbouring chunks (a Nether chunk's
+	// x = 4 column is the next one's x = 0), and a column's sums depend only
+	// on where it is (dsiAddDensityOctave() works each sample out from its
+	// absolute lattice position; which samples it skips depends on that
+	// column's own selector): a column a neighbour already has is copied
+	// instead of computed. Call right after begin() with the lattice origin and
+	// a tag for the generator set (the cache is cleared with a new world).
+	void useColumnCache(const void *tag, int_t x0, int_t z0)
+	{
+		cacheTag = tag;
+		originX = x0;
+		originZ = z0;
+		if (tag == nullptr || sizeY > kCacheMaxY)
+			return;
+		ColumnCache &cache = columnCache();
+		for (int_t ix = 0; ix < sizeX; ++ix)
+			for (int_t iz = 0; iz < sizeZ; ++iz)
+			{
+				const CachedColumn *hit = cache.find(tag, x0 + ix, z0 + iz, sizeY);
+				if (hit == nullptr)
+					continue;
+				const int_t c = ix * sizeZ + iz;
+				for (int f = 0; f < 3; ++f)
+					for (int_t y = 0; y < sizeY; ++y)
+						acc[static_cast<std::size_t>(points * f + c * sizeY + y)] = hit->sums[f * kCacheMaxY + y];
+				// Nothing left to add here: the selector's mask off, so the
+				// field masks built from it are off too.
+				mask[static_cast<std::size_t>(c)] = 0;
+				++cachedColumns;
+			}
+	}
+	int_t cachedColumnCount() const { return cachedColumns; }
+	// A new world (new seeds): nothing kept may be reused.
+	static void clearColumnCache() { columnCache().clear(); }
 
 	// Steps: the selector two octaves at a time, then each field two octaves at
 	// a time. Returns true once the three sums are complete.
@@ -105,6 +142,19 @@ public:
 			for (int_t n = 0; n < points; ++n)
 				out[n] = static_cast<terrain_noise_real_t>(static_cast<float>(src[n]) * (1.0f / 256.0f));
 		}
+		if (cacheTag != nullptr && sizeY <= kCacheMaxY)
+		{
+			ColumnCache &cache = columnCache();
+			for (int_t ix = 0; ix < sizeX; ++ix)
+				for (int_t iz = 0; iz < sizeZ; ++iz)
+				{
+					CachedColumn &slot = cache.slotFor(cacheTag, originX + ix, originZ + iz, sizeY);
+					const int_t c = ix * sizeZ + iz;
+					for (int f = 0; f < 3; ++f)
+						for (int_t y = 0; y < sizeY; ++y)
+							slot.sums[f * kCacheMaxY + y] = acc[static_cast<std::size_t>(points * f + c * sizeY + y)];
+				}
+		}
 	}
 
 private:
@@ -137,6 +187,59 @@ private:
 	int_t sizeX = 0, sizeY = 0, sizeZ = 0, columns = 0, points = 0;
 	std::vector<std::int32_t> acc;    // selector, low, high
 	std::vector<std::uint64_t> mask;  // per column: selector, low, high
+	const void *cacheTag = nullptr;
+	int_t originX = 0, originZ = 0, cachedColumns = 0;
+
+	enum { kCacheMaxY = 17, kCacheSlots = 48 };
+	struct CachedColumn
+	{
+		const void *tag;
+		int_t x, z, sizeY;
+		std::int32_t sums[3 * kCacheMaxY];
+	};
+	// The most recent kCacheSlots columns finished, replaced in turn: a
+	// chunk's neighbours are generated close in time, which is all it needs.
+	struct ColumnCache
+	{
+		std::vector<CachedColumn> slots;
+		std::size_t next = 0;
+		void clear() { slots.clear(); next = 0; }
+		const CachedColumn *find(const void *tag, int_t x, int_t z, int_t sizeY) const
+		{
+			for (const CachedColumn &c : slots)
+				if (c.x == x && c.z == z && c.tag == tag && c.sizeY == sizeY)
+					return &c;
+			return nullptr;
+		}
+		CachedColumn &slotFor(const void *tag, int_t x, int_t z, int_t sizeY)
+		{
+			for (CachedColumn &c : slots)
+				if (c.x == x && c.z == z && c.tag == tag && c.sizeY == sizeY)
+					return c;
+			CachedColumn *slot;
+			if (slots.size() < kCacheSlots)
+			{
+				slots.push_back(CachedColumn{});
+				slot = &slots.back();
+			}
+			else
+			{
+				slot = &slots[next];
+				next = (next + 1) % kCacheSlots;
+			}
+			CachedColumn &c = *slot;
+			c.tag = tag;
+			c.x = x;
+			c.z = z;
+			c.sizeY = sizeY;
+			return c;
+		}
+	};
+	static ColumnCache &columnCache()
+	{
+		static ColumnCache cache;
+		return cache;
+	}
 };
 
 #endif // DSI_PLATFORM
