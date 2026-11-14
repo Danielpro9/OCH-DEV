@@ -2333,21 +2333,22 @@ void RenderBlocks::renderCropsCrossed(Block *block, int_t i, tess_coord_t d, tes
 }
 
 #ifdef DSI_PLATFORM
-// The top of a still fluid surface that is level all round: a source block
-// whose eight horizontal neighbours are source blocks of the same fluid, with
-// none of the nine blocks above it the same fluid. That is nearly every block
-// of an ocean, lake or lava sea. Every corner is then the same height, there
-// is no flow (the plain top texture, no rotation), the four sides and the
-// bottom are hidden, so the quad comes out exactly as the general path writes
-// it, from 27 block reads instead of ~60 and without the flow/height maths.
-// Returns false (nothing written) for anything else.
 bool RenderBlocks::renderBlockFluidFlatTop(Block *block, int_t i, int_t j, int_t k)
 {
+	// A still source block with no fluid over its 3x3 and only same-level
+	// sources or solid blocks around it -- open water and its shores: the
+	// general path below would draw just the top face, with zero flow
+	// (solid neighbours are skipped by the flow vector) and corner heights
+	// that depend only on how many of each corner's four cells hold fluid
+	// (solid cells add nothing to computeFluidHeight()). Same face, same
+	// values, without the four corner scans, the flow vector and the
+	// per-side checks.
 	const int_t fluidPair = block->blockID >> 1;
 	if (fluidPair < 4 || fluidPair > 5 || renderAllFaces || dsiSkipFaces != 0)
 		return false;
 	if (accessGetBlockMetadata(i, j, k) != 0)
 		return false;
+	bool fluidCell[3][3]; // [dz + 1][dx + 1]
 	for (int_t dz = -1; dz <= 1; ++dz)
 		for (int_t dx = -1; dx <= 1; ++dx)
 		{
@@ -2357,36 +2358,61 @@ bool RenderBlocks::renderBlockFluidFlatTop(Block *block, int_t i, int_t j, int_t
 			if ((above >> 1) == fluidPair)
 				return false;
 			if (dx == 0 && dz == 0)
+			{
+				fluidCell[1][1] = true;
 				continue;
+			}
 			const int_t beside = accessGetBlockId(x, j, z);
-			if ((beside >> 1) != fluidPair || accessGetBlockMetadata(x, j, z) != 0)
+			if ((beside >> 1) == fluidPair)
+			{
+				if (accessGetBlockMetadata(x, j, z) != 0)
+					return false;
+				fluidCell[dz + 1][dx + 1] = true;
+				continue;
+			}
+			Material *material = accessGetBlockMaterial(x, j, z);
+			if (!material->isSolid() || !material->getIsSolid())
 				return false;
+			if ((dx == 0 || dz == 0) &&
+				shouldRenderFace(block, x, j, z, dz < 0 ? 2 : (dz > 0 ? 3 : (dx < 0 ? 4 : 5))))
+				return false;
+			fluidCell[dz + 1][dx + 1] = false;
 		}
 	if (shouldRenderFace(block, i, j - 1, k, 0))
 		return false;
 
-	// The corner height and the (zero-flow) texture rotation, computed once
-	// with the same expressions the general path evaluates.
-	static float s_flatHeight = 0.0f;
+	// computeFluidHeight() for a corner with n fluid cells (the rest solid):
+	// the same terms added in the same order, so the same float. And the
+	// (zero-flow) texture rotation, with the expressions the general path uses.
+	static float s_cornerHeight[5] = {};
 	static float s_rotU = 0.0f;
 	static float s_rotV = 0.0f;
 	static bool s_init = false;
 	if (!s_init)
 	{
-		int_t cnt = 0;
-		float sum = 0.0f;
-		for (int_t c = 0; c < 4; ++c)
+		for (int_t n = 1; n <= 4; ++n)
 		{
-			sum += BlockFluid::getPercentAir(0) * 10.0f;
-			cnt += 10;
-			sum += BlockFluid::getPercentAir(0);
-			cnt++;
+			int_t cnt = 0;
+			float sum = 0.0f;
+			for (int_t c = 0; c < n; ++c)
+			{
+				sum += BlockFluid::getPercentAir(0) * 10.0f;
+				cnt += 10;
+				sum += BlockFluid::getPercentAir(0);
+				cnt++;
+			}
+			s_cornerHeight[n] = 1.0f - sum / (float)cnt;
 		}
-		s_flatHeight = 1.0f - sum / (float)cnt;
 		s_rotV = (MathHelper::sin(0.0f) * 8.0f) / 256.0f;
 		s_rotU = (MathHelper::cos(0.0f) * 8.0f) / 256.0f;
 		s_init = true;
 	}
+	// Corners in renderBlockFluids()' order: (i,k) (i,k+1) (i+1,k+1) (i+1,k),
+	// each over the cells x-{0,1}, z-{0,1} of computeFluidHeight().
+	const float h7 = s_cornerHeight[fluidCell[1][1] + fluidCell[1][0] + fluidCell[0][1] + fluidCell[0][0]];
+	const float h8 = s_cornerHeight[fluidCell[2][1] + fluidCell[2][0] + fluidCell[1][1] + fluidCell[1][0]];
+	const float h9 = s_cornerHeight[fluidCell[2][2] + fluidCell[2][1] + fluidCell[1][2] + fluidCell[1][1]];
+	const float h10 = s_cornerHeight[fluidCell[1][2] + fluidCell[1][1] + fluidCell[0][2] + fluidCell[0][1]];
 
 	Tessellator *tessellator = &Tessellator::instance;
 	const int_t l = CustomColorizer::getFluidColor(block, blockAccess, i, j, k);
@@ -2402,11 +2428,10 @@ bool RenderBlocks::renderBlockFluidFlatTop(Block *block, int_t i, int_t j, int_t
 	tessellator->setColorOpaque_F(1.0f * f, 1.0f * f1, 1.0f * f2);
 	const tess_coord_t rotU = (tess_coord_t)s_rotU;
 	const tess_coord_t rotV = (tess_coord_t)s_rotV;
-	const float top = (float)j + s_flatHeight;
-	tessellator->addVertexWithUV(i + 0, top, k + 0, d2 - rotU - rotV, (d3 - rotU) + rotV);
-	tessellator->addVertexWithUV(i + 0, top, k + 1, (d2 - rotU) + rotV, d3 + rotU + rotV);
-	tessellator->addVertexWithUV(i + 1, top, k + 1, d2 + rotU + rotV, (d3 + rotU) - rotV);
-	tessellator->addVertexWithUV(i + 1, top, k + 0, (d2 + rotU) - rotV, d3 - rotU - rotV);
+	tessellator->addVertexWithUV(i + 0, (float)j + h7, k + 0, d2 - rotU - rotV, (d3 - rotU) + rotV);
+	tessellator->addVertexWithUV(i + 0, (float)j + h8, k + 1, (d2 - rotU) + rotV, d3 + rotU + rotV);
+	tessellator->addVertexWithUV(i + 1, (float)j + h9, k + 1, d2 + rotU + rotV, (d3 + rotU) - rotV);
+	tessellator->addVertexWithUV(i + 1, (float)j + h10, k + 0, (d2 + rotU) - rotV, d3 - rotU - rotV);
 	block->minY = 0.0;
 	block->maxY = 1.0;
 	return true;
@@ -2416,14 +2441,31 @@ bool RenderBlocks::renderBlockFluidFlatTop(Block *block, int_t i, int_t j, int_t
 bool RenderBlocks::renderBlockFluids(Block *block, int_t i, int_t j, int_t k)
 {
 #ifdef DSI_PLATFORM
+	// Under the surface of a body of fluid no face shows: the same fluid
+	// above, and on the other five sides the same fluid, ice or an opaque
+	// cube -- BlockFluid::shouldSideBeRendered() (full bounds) is false for
+	// exactly those. Most blocks of a sea or lake; a few id reads instead of
+	// the flat-top scan and six side checks.
+	if (!renderAllFaces)
+	{
+		const int_t pair = block->blockID >> 1;
+		if ((pair == 4 || pair == 5) && (accessGetBlockId(i, j + 1, k) >> 1) == pair)
+		{
+			const int_t iceId = Block::ice->blockID;
+			auto hidden = [&](int_t x, int_t y, int_t z) -> bool
+			{
+				const int_t id = accessGetBlockId(x, y, z);
+				return (id >> 1) == pair || id == iceId || blockAccess->isBlockOpaqueCube(x, y, z);
+			};
+			if (hidden(i, j - 1, k) && hidden(i, j, k - 1) && hidden(i, j, k + 1) &&
+				hidden(i - 1, j, k) && hidden(i + 1, j, k))
+				return false;
+		}
+	}
 	if (renderBlockFluidFlatTop(block, i, j, k))
 		return true;
 #endif
 	Tessellator *tessellator = &Tessellator::instance;
-	int_t l = CustomColorizer::getFluidColor(block, blockAccess, i, j, k);
-	float f = (float)(l >> 16 & 0xff) * (1.0f / 255.0f);
-	float f1 = (float)(l >> 8 & 0xff) * (1.0f / 255.0f);
-	float f2 = (float)(l & 0xff) * (1.0f / 255.0f);
 	bool flag = shouldRenderFace(block, i, j + 1, k, 1);
 	bool flag1 = shouldRenderFace(block, i, j - 1, k, 0);
 	bool aflag[4];
@@ -2435,6 +2477,12 @@ bool RenderBlocks::renderBlockFluids(Block *block, int_t i, int_t j, int_t k)
 	{
 		return false;
 	}
+	// The colour only once there is a face to give it to (most fluid blocks
+	// of a sea or lake are under the surface and have none).
+	int_t l = CustomColorizer::getFluidColor(block, blockAccess, i, j, k);
+	float f = (float)(l >> 16 & 0xff) * (1.0f / 255.0f);
+	float f1 = (float)(l >> 8 & 0xff) * (1.0f / 255.0f);
+	float f2 = (float)(l & 0xff) * (1.0f / 255.0f);
 	bool flag2 = false;
 	float f3 = 0.5f;
 	float f4 = 1.0f;
