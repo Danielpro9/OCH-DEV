@@ -43,6 +43,17 @@ public:
 	void getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
 	                int_t i, int_t j, int_t k,
 	                perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, perlin_real_t d6);
+	// getCanSpawnHereFixed() with each sample's Q16 noise times 2^shift added
+	// to acc[] in integers (NoiseGeneratorOctaves::generateNoiseOctavesFloat()).
+	void dsiAddFixedOctaveQ(std::int32_t *acc, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
+	                int_t i, int_t j, int_t k,
+	                perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, int_t shift) const;
+private:
+	template <class Sink>
+	void fixedOctaveLoop(perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
+	                int_t i, int_t j, int_t k,
+	                perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, Sink sink) const;
+public:
 #endif
 	void getCanSpawnHere(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
 	                int_t i, int_t j, int_t k,

@@ -1357,6 +1357,20 @@ bool computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t face, i
 	const bool sMM = opaque[centre[-stepV - stepU]], sM0 = opaque[centre[-stepV]], sMP = opaque[centre[-stepV + stepU]];
 	const bool s0M = opaque[centre[-stepU]], s0P = opaque[centre[stepU]];
 	const bool sPM = opaque[centre[stepV - stepU]], sP0 = opaque[centre[stepV]], sPP = opaque[centre[stepV + stepU]];
+	// Open all round with one light (most faces in the open: the same sky
+	// light everywhere): every corner is the centre's light, unshaded -- the
+	// sums and shades below give exactly that.
+	if (!(sMM | sM0 | sMP | s0M | s0P | sPM | sP0 | sPP) &&
+		packedLight(0, -1) == centreLight && packedLight(-1, 0) == centreLight &&
+		packedLight(1, 0) == centreLight && packedLight(0, 1) == centreLight &&
+		packedLight(-1, -1) == centreLight && packedLight(1, -1) == centreLight &&
+		packedLight(-1, 1) == centreLight && packedLight(1, 1) == centreLight)
+	{
+		const int_t light = static_cast<int_t>(((centreLight >> 8) << 20) | ((centreLight & 0xFFu) << 4));
+		out.light[0] = out.light[1] = out.light[2] = out.light[3] = light;
+		out.shade[0] = out.shade[1] = out.shade[2] = out.shade[3] = 256;
+		return true;
+	}
 	const unsigned lM0 = sM0 ? centreLight : packedLight(0, -1);
 	const unsigned l0M = s0M ? centreLight : packedLight(-1, 0);
 	const unsigned l0P = s0P ? centreLight : packedLight(1, 0);
@@ -1752,10 +1766,15 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 		// Whether this call is out of time, checked after each row while there
 		// is more of the slice's preparation left: the state is kept for the
 		// next call of the same build.
+		// Faces worked on since the clock was last read: it is read once
+		// some 32 have been (~0.1 ms with Smooth Lighting), not after every
+		// row -- reading it was 8% of this function.
+		int_t cellsSinceClock = 0;
 		auto pauseHere = [&](int_t stage, int_t nextV) -> bool
 		{
-			if (!resumable)
+			if (!resumable || cellsSinceClock < 32)
 				return false;
+			cellsSinceClock = 0;
 			const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
 #ifdef DSI_BENCH_GREEDY_PAUSE_TEST
 			static unsigned s_pauseTick = 0; // emulator bench only: pause on every other row
@@ -1799,6 +1818,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					mask[v * 16 + u] = makeFaceKey(cc, slab, face, x, y, z);
 					if (mask[v * 16 + u].valid)
 						validRows[v] |= 1u << u;
+					++cellsSinceClock;
 				}
 				if (v + 1 < vCount && pauseHere(0, v + 1))
 					return emittedAny;
@@ -1811,7 +1831,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				faceRows[v] = v < vCount ? validRows[v] : 0u;
 			st.stage = 1;
 			st.nextV = 0;
-			if (g_dsiGreedySmooth && pauseHere(1, 0))
+			if (g_dsiGreedySmooth && cellsSinceClock > 0 && pauseHere(1, 0))
 				return emittedAny;
 		}
 		// Is cell (uu, vv) a visible top face of the given seam group?
@@ -1845,6 +1865,7 @@ bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					int_t x, y, z;
 					faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
 					FaceKey &key = mask[v * 16 + u];
+					cellsSinceClock += 3; // corners cost ~3 keys
 					SmoothCorners sc;
 					if (computeSmoothCorners(cc, slab, face, x, y, z, sc))
 					{

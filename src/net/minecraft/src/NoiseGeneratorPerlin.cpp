@@ -273,10 +273,12 @@ perlin_real_t NoiseGeneratorPerlin::generateNoise(perlin_real_t d, perlin_real_t
 #if defined(DSI_PLATFORM) && PLATFORM_FLOAT_TERRAIN_NOISE && !defined(DSI_FLOAT_PERLIN)
 // Out of line on purpose: the ITCM has no room for it inside the hot
 // getCanSpawnHere() (link error "region itcm overflowed by 1968 bytes").
-__attribute__((target("arm")))
-void NoiseGeneratorPerlin::getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
+// The fixed-point lattice loop of one octave; sink(index, n) takes each
+// sample's Q16 noise (getCanSpawnHereFixed() and dsiAddFixedOctaveQ()).
+template <class Sink>
+__attribute__((always_inline)) inline void NoiseGeneratorPerlin::fixedOctaveLoop(perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
                                       int_t i, int_t j, int_t k,
-                                      perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, perlin_real_t d6)
+                                      perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, Sink sink) const
 {
     {
         const std::int64_t qx0 = floatToQ16Floor((float)d + (float)xCoord);
@@ -285,9 +287,7 @@ void NoiseGeneratorPerlin::getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_r
         const std::int64_t sx = floatToQ16Floor((float)d3);
         const std::int64_t sy = floatToQ16Floor((float)d4);
         const std::int64_t sz = floatToQ16Floor((float)d5);
-        const float ampQ = ((float)1.0f / (float)d6) * (1.0f / 65536.0f);
         const perm_t *perm = permutations.data();
-        terrain_noise_real_t *out = ad.data();
         if (j == 1)
         {
             int_t idx = 0;
@@ -312,7 +312,7 @@ void NoiseGeneratorPerlin::getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_r
                     const std::int32_t a = lerpQ16(ux, grad2Q16(perm[j1], fx, fz), gradQ16(perm[l1], fx - 65536, 0, fz));
                     const std::int32_t b = lerpQ16(ux, gradQ16(perm[j1 + 1], fx, 0, fz - 65536),
                         gradQ16(perm[l1 + 1], fx - 65536, 0, fz - 65536));
-                    out[idx++] += (terrain_noise_real_t)((float)lerpQ16(uz, a, b) * ampQ);
+                    sink(idx++, lerpQ16(uz, a, b));
                 }
             }
             return;
@@ -355,7 +355,7 @@ void NoiseGeneratorPerlin::getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_r
                     }
                     const std::int32_t e13 = c13, e15 = c15, e16 = c16, e18 = c18;
                     const std::int32_t n = lerpQ16(uz, lerpQ16(uy, e13, e15), lerpQ16(uy, e16, e18));
-                    out[idx++] += (terrain_noise_real_t)((float)n * ampQ);
+                    sink(idx++, n);
                 }
             }
         }
@@ -363,6 +363,31 @@ void NoiseGeneratorPerlin::getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_r
     }
 }
 #endif
+
+__attribute__((target("arm")))
+void NoiseGeneratorPerlin::getCanSpawnHereFixed(TerrainNoiseBuffer &ad, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
+                                      int_t i, int_t j, int_t k,
+                                      perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, perlin_real_t d6)
+{
+    const float ampQ = ((float)1.0f / (float)d6) * (1.0f / 65536.0f);
+    terrain_noise_real_t *out = ad.data();
+    fixedOctaveLoop(d, d1, d2, i, j, k, d3, d4, d5, [out, ampQ](int_t index, std::int32_t n) {
+        out[index] += (terrain_noise_real_t)((float)n * ampQ);
+    });
+}
+
+// The same octave added in integers: n * 2^shift into acc (Q16). See
+// NoiseGeneratorOctaves::generateNoiseOctavesFloat() for why the sum, turned
+// into a float once, is the float path's value exactly.
+__attribute__((target("arm")))
+void NoiseGeneratorPerlin::dsiAddFixedOctaveQ(std::int32_t *acc, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
+                                      int_t i, int_t j, int_t k,
+                                      perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, int_t shift) const
+{
+    fixedOctaveLoop(d, d1, d2, i, j, k, d3, d4, d5, [acc, shift](int_t index, std::int32_t n) {
+        acc[index] += static_cast<std::int32_t>(static_cast<std::uint32_t>(n) << shift);
+    });
+}
 
 #if defined(DSI_PLATFORM) && PLATFORM_FLOAT_TERRAIN_NOISE && !defined(DSI_FLOAT_PERLIN)
 // The Nether/End density octave. Against getCanSpawnHereFixed() above, which
