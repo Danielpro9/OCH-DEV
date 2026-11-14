@@ -173,7 +173,7 @@ extern "C" void dsiSampleIrq(const std::uint32_t *interruptedLr)
 			}
 		}
 	}
-#if DSI_PERF_LOG
+#if DSI_PERF_LOG && DSI_SAMPLE_PROFILE_LOG
 	++g_samples;
 	if (!insert(g_pc.key, g_pc.count, kPcBuckets, (pc >> kBucketShift) + 1u))
 		++g_dropped;
@@ -231,7 +231,7 @@ void dsiSampleProfilerTick()
 		return;
 	}
 
-#if !DSI_PERF_LOG
+#if !(DSI_PERF_LOG && DSI_SAMPLE_PROFILE_LOG)
 	// Only the hang watchdog runs; the 4096-bucket snapshot and the sort below
 	// were a ~10 ms stall every report for lines nobody reads.
 	return;

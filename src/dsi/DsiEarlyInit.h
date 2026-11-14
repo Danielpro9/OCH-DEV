@@ -252,14 +252,6 @@ void dsiRenderTranslateInt(int x, int y, int z);
 // Display_dsi.cpp's swapBuffers() right before glFlush(), the last moment
 // they still describe the frame being presented (the swap resets them).
 void dsiSampleGpuRamUsage();
-// Geometry kept back for what is drawn after the terrain (entities, hand,
-// HUD, an open screen): set once per frame by the game, read by
-// dsiTerrainGeometryFull() before each far terrain section.
-void dsiSetGeometryReserve(int polys, int verts);
-bool dsiTerrainGeometryFull();
-// Would `verts` more vertices (and verts/4 quads) run into that reserve?
-bool dsiTerrainGeometryWouldOverflow(int verts);
-extern int g_dsiTerrainSectionsShed;
 // Set by RenderGlobal around a markDirty() that comes from a world tick, not
 // the player: a build under way then finishes before building again.
 extern bool g_dsiDirtyFromWorldTick;

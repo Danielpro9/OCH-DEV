@@ -220,6 +220,14 @@ public:
 	// falling gravel, the neighbour's populate -- is streaming work however
 	// close to the viewer it lands.
 	bool isMarkingFromPlayerEdit() const { return markingFromPlayerEdit; }
+#if PLATFORM_DSI
+	// Why sections are being marked dirty, for the "rebuild causes" perf line
+	// (WorldRendererDsi.cpp): set around the populate and chunk-publish marks;
+	// lighting and player edits have their own flags, anything else is a
+	// world tick (fluids, scheduled and random ticks).
+	enum : std::uint8_t { DsiMarkLight = 1, DsiMarkEdit = 2, DsiMarkPopulate = 4, DsiMarkPublish = 8, DsiMarkTick = 16 };
+	std::uint8_t dsiMarkReason = 0;
+#endif
 	class PlayerEditMarkScope
 	{
 	public:
@@ -550,6 +558,22 @@ public:
 	void getTrapdoorFacing(EntityPlayer *entityplayer, int_t i, int_t j, int_t k, int_t l, int_t i1);
 
 	bool scheduledUpdatesAreImmediate;
+#if PLATFORM_DSI
+	// Immediate block updates (scheduledUpdatesAreImmediate: a generator's
+	// spring flowing out at once) are run from a queue, breadth first, by the
+	// outermost scheduleBlockUpdate() call. With a deadline set, the queue
+	// stops there and keeps the rest for dsiDrainImmediateUpdates(): a Nether
+	// lava spring's flow was one 70-196 ms populate step (log 2985a28e).
+	struct DsiImmediateUpdate { int_t x, y, z, id; };
+	std::vector<DsiImmediateUpdate> dsiImmediatePending;
+	std::size_t dsiImmediateHead = 0;
+	bool dsiImmediateDraining = false;
+	std::uint64_t dsiImmediateDeadlineUs = 0; // 0: run the queue to its end
+	bool dsiHasPendingImmediateUpdates() const { return dsiImmediateHead < dsiImmediatePending.size(); }
+	// Runs queued immediate updates until the deadline; true when none is left.
+	bool dsiDrainImmediateUpdates(std::uint64_t deadlineUs);
+	void dsiRunImmediateQueue();
+#endif
 
 private:
 	std::vector<MetadataChunkBlock> lightingToUpdate;

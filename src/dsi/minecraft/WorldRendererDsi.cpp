@@ -359,6 +359,8 @@ struct DsiMeshBuildProfile
 	// rebuilds.
 	std::uint32_t rebuiltDrawn = 0;
 	std::uint64_t rebuildUs = 0;
+	// Per World::DsiMark* bit: rebuilds of a mesh with geometry it caused.
+	std::uint32_t reasonCount[5] = {};
 };
 DsiMeshBuildProfile g_dsiMeshBuildProfile;
 
@@ -414,10 +416,17 @@ void WorldRenderer::updateRenderer()
 	{
 		++profile.rebuilt;
 		if (hadGeometry)
+		{
 			++profile.rebuiltDrawn;
+			for (int bit = 0; bit < 5; ++bit)
+				if ((dsiBuildReasons >> bit) & 1u)
+					++profile.reasonCount[bit];
+		}
 		if (wasUrgent)
 			++profile.urgent;
 	}
+	if (published)
+		dsiBuildReasons = 0;
 	if (published && ++profile.published >= 128)
 	{
 		const std::uint64_t otherUs = profile.totalUs > profile.greedyUs + profile.blocksUs
@@ -435,6 +444,9 @@ void WorldRenderer::updateRenderer()
 			(unsigned)profile.rebuilt, (unsigned)profile.rebuiltDrawn, (unsigned)profile.urgent,
 			(unsigned long long)(profile.totalUs > 0 ? profile.rebuildUs * 100u / profile.totalUs : 0u),
 			(int)Minecraft::isAmbientOcclusionEnabled());
+		MC_LOG_INFO("dsi.perf", "section rebuild causes (128): light=%u edit=%u populate=%u publish=%u tick=%u\n",
+			(unsigned)profile.reasonCount[0], (unsigned)profile.reasonCount[1], (unsigned)profile.reasonCount[2],
+			(unsigned)profile.reasonCount[3], (unsigned)profile.reasonCount[4]);
 		MC_LOG_INFO("dsi.perf", "section blocks by type (128): cube=%u/%lluus cross=%u/%lluus torch=%u/%lluus fluid=%u/%lluus crops=%u/%lluus other=%u/%lluus (count/us per section)\n",
 			(unsigned)(profile.typeCount[0] / 128u), (unsigned long long)(profile.typeUs[0] / 128u),
 			(unsigned)(profile.typeCount[1] / 128u), (unsigned long long)(profile.typeUs[1] / 128u),
@@ -571,6 +583,8 @@ void WorldRenderer::dsiBeginBuildState()
 	// to the next rebuild (markDirtyFromLighting()).
 	dsiFirstSoftMarkUs = 0;
 	dsiLastSoftMarkUs = 0;
+	dsiBuildReasons |= dsiDirtyReasons;
+	dsiDirtyReasons = 0;
 }
 
 bool WorldRenderer::isTerrainBuildInProgress() const
@@ -1759,36 +1773,6 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 		return false;
 	if (!isInFrustum || !isInitialized || _skipRenderPass[pass])
 		return false;
-	// Geometry nearly used up: sections beyond the ring around the viewer
-	// wait for a frame with room (the list is drawn nearest first), so what
-	// comes after the terrain -- entities, hand, HUD, menus -- always fits.
-	if (g_dsiTerrainViewerValid)
-	{
-		const double cx = posX + 8.0 - g_dsiTerrainViewerX;
-		const double cz = posZ + 8.0 - g_dsiTerrainViewerZ;
-		const double distSq = cx * cx + cz * cz;
-		if (distSq > 24.0 * 24.0 && dsiTerrainGeometryFull())
-		{
-			++g_dsiTerrainSectionsShed;
-			return false;
-		}
-		// Nearer, a section is still left out when its own vertices would
-		// not fit before the reserve: at two chunks of view most of the
-		// terrain is within 24 blocks, and one large section there filled
-		// the buffers past the HUD's share (log 7f46048f). Only the chunk
-		// around the viewer always draws. Its whole mesh is counted, faces
-		// the cull skips included: an overestimate, never an overflow.
-		if (distSq > 12.0 * 12.0)
-		{
-			const int sectionVerts = (int)(dsiLiveMesh[pass].captured.vertexCount +
-				dsiLiveMeshFast[pass].captured.vertexCount);
-			if (sectionVerts > 0 && dsiTerrainGeometryWouldOverflow(sectionVerts))
-			{
-				++g_dsiTerrainSectionsShed;
-				return false;
-			}
-		}
-	}
 	if (dsiCropLod && !dsiBuildActive && g_dsiTerrainViewerValid && worldObj != nullptr)
 	{
 		// Its crops were built in their far form: rebuild once the viewer is

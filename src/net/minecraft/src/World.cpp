@@ -3268,38 +3268,19 @@ void World::scheduleBlockUpdate(int x, int y, int z, int blockId, int delay)
                 // tables left the loading screen hanging. A nested request is queued
                 // and the outermost call drains the queue in a loop: the same updates
                 // run (breadth first instead of depth first) at constant stack depth.
-                struct ImmediateUpdate { int_t x, y, z, id; };
-                static std::vector<ImmediateUpdate> pending;
-                static bool draining = false;
-                if (draining)
+                if (dsiImmediateDraining)
                 {
-                    pending.push_back({x, y, z, currentBlockId});
+                    dsiImmediatePending.push_back({x, y, z, currentBlockId});
                     return;
                 }
                 struct DrainGuard
                 {
-                    ~DrainGuard()
-                    {
-                        draining = false;
-                        pending.clear();
-                    }
-                } guard;
-                draining = true;
+                    World *world;
+                    ~DrainGuard() { world->dsiImmediateDraining = false; }
+                } guard{this};
+                dsiImmediateDraining = true;
                 Block::blocksList[currentBlockId]->updateTick(this, x, y, z, rand);
-                // A flow always ends (levels decay), the cap only guards a bug.
-                std::size_t head = 0;
-                for (int guardCount = 0; head < pending.size() && guardCount < 20000; ++guardCount)
-                {
-                    const ImmediateUpdate next = pending[head++];
-                    if (head >= 256 && head * 2 >= pending.size())
-                    {
-                        pending.erase(pending.begin(), pending.begin() + (std::ptrdiff_t)head);
-                        head = 0;
-                    }
-                    const int_t id = getBlockId(next.x, next.y, next.z);
-                    if (id == next.id && id > 0)
-                        Block::blocksList[id]->updateTick(this, next.x, next.y, next.z, rand);
-                }
+                dsiRunImmediateQueue();
 #else
                 Block::blocksList[currentBlockId]->updateTick(this, x, y, z, rand);
 #endif
@@ -3339,6 +3320,47 @@ void World::scheduleBlockUpdate(int x, int y, int z, int blockId, int delay)
     }
 #endif
 }
+
+#if PLATFORM_DSI
+void World::dsiRunImmediateQueue()
+{
+    // A flow always ends (levels decay); the cap only guards a bug.
+    for (int guardCount = 0; dsiImmediateHead < dsiImmediatePending.size() && guardCount < 20000; ++guardCount)
+    {
+        if (dsiImmediateDeadlineUs != 0 && (guardCount & 7) == 0 &&
+            PlatformCompat::getMonotonicMicros() >= dsiImmediateDeadlineUs)
+            return; // the rest waits for dsiDrainImmediateUpdates()
+        const DsiImmediateUpdate next = dsiImmediatePending[dsiImmediateHead++];
+        if (dsiImmediateHead >= 256 && dsiImmediateHead * 2 >= dsiImmediatePending.size())
+        {
+            dsiImmediatePending.erase(dsiImmediatePending.begin(),
+                dsiImmediatePending.begin() + (std::ptrdiff_t)dsiImmediateHead);
+            dsiImmediateHead = 0;
+        }
+        const int_t id = getBlockId(next.x, next.y, next.z);
+        if (id == next.id && id > 0)
+            Block::blocksList[id]->updateTick(this, next.x, next.y, next.z, rand);
+    }
+    dsiImmediatePending.clear();
+    dsiImmediateHead = 0;
+}
+
+bool World::dsiDrainImmediateUpdates(std::uint64_t deadlineUs)
+{
+    if (!dsiHasPendingImmediateUpdates() || dsiImmediateDraining)
+        return !dsiHasPendingImmediateUpdates();
+    const bool wasImmediate = scheduledUpdatesAreImmediate;
+    const std::uint64_t previousDeadline = dsiImmediateDeadlineUs;
+    scheduledUpdatesAreImmediate = true;
+    dsiImmediateDeadlineUs = deadlineUs;
+    dsiImmediateDraining = true;
+    dsiRunImmediateQueue();
+    dsiImmediateDraining = false;
+    dsiImmediateDeadlineUs = previousDeadline;
+    scheduledUpdatesAreImmediate = wasImmediate;
+    return !dsiHasPendingImmediateUpdates();
+}
+#endif
 
 void World::scheduleBlockUpdateFromLoad(int_t x, int_t y, int_t z, int_t blockId, int_t delay)
 {

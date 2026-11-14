@@ -10,6 +10,7 @@
 #include "StructureStart.h"
 #include "World.h"
 #include "platform/world/StructureReservation.h"
+#include "platform/PlatformCompat.h"
 #include "java/Arithmetic.h"
 
 namespace
@@ -203,6 +204,14 @@ bool MapGenStructure::dsiPlaceStructuresStep(World *world, Random &random, int_t
 	const int_t maxX = JavaArithmetic::intAdd(minX, 15);
 	const int_t maxZ = JavaArithmetic::intAdd(minZ, 15);
 	const StructureBoundingBox chunkBounds(minX, minZ, maxX, maxZ);
+	// Pieces go on in one step while this step has spent under
+	// kStepBudgetUs: a village's roads and small houses are a fraction of a
+	// millisecond each, and one piece a step left its houses appearing one by
+	// one, each step re-marking the sections for another rebuild (log
+	// 2985a28e: 43 structure steps of 8-44 ms). A single dear piece still
+	// takes its step alone.
+	constexpr std::uint64_t kStepBudgetUs = 5000;
+	const std::uint64_t stepStartUs = PlatformCompat::getMonotonicMicros();
 
 	while (p.keyIndex < p.keys.size())
 	{
@@ -233,7 +242,8 @@ bool MapGenStructure::dsiPlaceStructuresStep(World *world, Random &random, int_t
 				{
 					++p.componentIndex;
 				}
-				return false;
+				if (PlatformCompat::getMonotonicMicros() - stepStartUs >= kStepBudgetUs)
+					return false;
 			}
 		}
 		++p.keyIndex;

@@ -19,6 +19,13 @@
 #define DSI_SAMPLE_PROFILER 1
 #endif
 
+// The "sp"/"sc" lines themselves: off -- the per-millisecond bucket inserts
+// and the report's sort for lines no log reading uses any more (the timer
+// stays on for the hang watchdog). 1 brings them back.
+#ifndef DSI_SAMPLE_PROFILE_LOG
+#define DSI_SAMPLE_PROFILE_LOG 0
+#endif
+
 #if DSI_SAMPLE_PROFILER
 void dsiSampleProfilerTick();
 // Hang watchdog (see DsiSampleProfiler.cpp): the frame loop bumps the counter,

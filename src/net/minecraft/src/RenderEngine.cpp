@@ -1207,25 +1207,6 @@ int_t RenderEngine::getTexture(const std::string &s)
 	int_t texture = single[0];
 
 #ifdef DSI_PLATFORM
-	// RenderAPI_DSI.cpp's palette-VRAM warnings (tryUploadPaletted() and
-	// friends) only ever see the raw GL texture id, never the resource path
-	// this class already has right here -- real-hardware evidence (a
-	// mid-gameplay palette-quantization stall costing an 862ms frame) had no
-	// way to say WHICH texture triggered it. This one-line correlation log,
-	// paired with adding the same id to those warnings, lets the next
-	// real-hardware log answer that with a simple id match instead of
-	// another guess.
-	//
-	// sp= is this call's own stack address: the PNG decode right below needs
-	// several more KB under it (stb_image's inflate tables), so a texture
-	// whose sp sits close to memtrend's sinTable= was decoded from a dangerously
-	// deep call chain -- see ConnectedTextures::peekTerrainTextureId().
-	{
-		volatile unsigned char dsiSpProbe = 0;
-		MC_LOG_INFO("dsi.perf", "texture id %d = '%s' sp=0x%08lx\n", (int)texture, s.c_str(),
-			static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(&dsiSpProbe)));
-	}
-
 	// See g_dsiLastColdTextureLoadUs/g_dsiColdTextureLoadBurst's own comment
 	// above (white-flash investigation): count how many of these full cold
 	// loads land within one ordinary frame's worth of wall-clock time of

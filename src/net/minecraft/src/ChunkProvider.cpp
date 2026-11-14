@@ -314,8 +314,14 @@ void ChunkProvider::notifyChunkPublished(Chunk *chunk)
 	// builds detect source availability changes themselves in WorldRenderer.
 	const int_t minX = JavaArithmetic::intMul(chunk->xPosition, 16);
 	const int_t minZ = JavaArithmetic::intMul(chunk->zPosition, 16);
+#if PLATFORM_DSI
+	worldObj->dsiMarkReason = World::DsiMarkPublish;
+#endif
 	worldObj->markBlocksDirty(minX + 1, 1, minZ + 1,
 	                          minX + 14, 126, minZ + 14);
+#if PLATFORM_DSI
+	worldObj->dsiMarkReason = 0;
+#endif
 #if PLATFORM_PS2
 	worldObj->notifyChunkPublishedForRender(chunk->xPosition, chunk->zPosition);
 #endif
@@ -2036,6 +2042,9 @@ bool ChunkProvider::populateDeferredBatch(int_t i, int_t j, int_t maxSteps, long
 
 	if (worldObj != nullptr)
 	{
+#if PLATFORM_DSI
+		worldObj->dsiMarkReason = World::DsiMarkPopulate;
+#endif
 		for (int_t footprintIndex = 0;
 			 footprintIndex < POPULATION_FOOTPRINT_AXIS * POPULATION_FOOTPRINT_AXIS;
 			 ++footprintIndex)
@@ -2058,6 +2067,9 @@ bool ChunkProvider::populateDeferredBatch(int_t i, int_t j, int_t maxSteps, long
 				                          JavaArithmetic::intAdd(minZ, 15));
 			}
 		}
+#if PLATFORM_DSI
+		worldObj->dsiMarkReason = 0;
+#endif
 	}
 
 	if (complete)

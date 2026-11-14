@@ -169,20 +169,6 @@ ChunkPosition SpawnerAnimals::getRandomSpawningPointInChunk(World *world, int_t 
     return ChunkPosition(k, l, i1);
 }
 
-#if PLATFORM_DSI
-namespace
-{
-// Counters for the "spawnstats" log line (every 60 spawner passes): what
-// natural spawning and chunk generation actually did, so a world that stays
-// empty says why.
-struct DsiSpawnStats
-{
-    int_t naturalPasses = 0, peacefulPasses = 0, naturalSpawned = 0;
-    int_t wgCalls = 0, wgGroups = 0, wgSpawned = 0, wgNoSpot = 0, wgJoinFail = 0;
-};
-DsiSpawnStats g_dsiSpawnStats;
-}
-#endif
 
 int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spawnPeaceful)
 {
@@ -235,20 +221,6 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
         world->countEntities(EnumCreatureTypeTag::creature_tag) +
         world->countEntities(EnumCreatureTypeTag::waterCreature_tag) >= PLATFORM_MAX_LIVE_MOBS)
         return 0;
-    ++g_dsiSpawnStats.naturalPasses;
-    if (spawnPeaceful)
-        ++g_dsiSpawnStats.peacefulPasses;
-    if (g_dsiSpawnStats.naturalPasses >= 60)
-    {
-        MC_LOG_INFO("dsi.perf", "spawnstats natural: passes=%d peaceful=%d spawned=%d | worldgen: chunks=%d groups=%d spawned=%d noSpot=%d joinFail=%d | live: animals=%d monsters=%d water=%d\n",
-            (int)g_dsiSpawnStats.naturalPasses, (int)g_dsiSpawnStats.peacefulPasses, (int)g_dsiSpawnStats.naturalSpawned,
-            (int)g_dsiSpawnStats.wgCalls, (int)g_dsiSpawnStats.wgGroups, (int)g_dsiSpawnStats.wgSpawned,
-            (int)g_dsiSpawnStats.wgNoSpot, (int)g_dsiSpawnStats.wgJoinFail,
-            (int)world->countEntities(EnumCreatureTypeTag::creature_tag),
-            (int)world->countEntities(EnumCreatureTypeTag::monster_tag),
-            (int)world->countEntities(EnumCreatureTypeTag::waterCreature_tag));
-        g_dsiSpawnStats = DsiSpawnStats{};
-    }
 #elif PLATFORM_MOB_SPAWN_INTERVAL_TICKS > 1 || PLATFORM_MAX_LIVE_MOBS < 0x7fffffff
     int_t liveMobs = world->countEntities(EnumCreatureTypeTag::monster_tag)
                    + world->countEntities(EnumCreatureTypeTag::creature_tag)
@@ -549,7 +521,6 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                             {
                                 ++spawnedInGroup;
 #if PLATFORM_DSI
-                                ++g_dsiSpawnStats.naturalSpawned;
                                 ++dsiTypeLive;
                                 ++dsiPassSpawned;
 #endif
@@ -619,7 +590,6 @@ void SpawnerAnimals::performWorldGenSpawning(World *world, BiomeGenBase *biome,
     // More animal groups per generated chunk (DSI_WORLDGEN_ANIMAL_CHANCE): the
     // world is explored a few chunks at a time here, and at vanilla's 10% a
     // walk could pass a dozen chunks without a single herd.
-    ++g_dsiSpawnStats.wgCalls;
     while (random.nextFloat() < DSI_WORLDGEN_ANIMAL_CHANCE)
 #else
     while (random.nextFloat() < biome->getSpawningChance())
@@ -651,9 +621,6 @@ void SpawnerAnimals::performWorldGenSpawning(World *world, BiomeGenBase *biome,
             random.nextInt(1 + selected->maxGroupCount - selected->minGroupCount);
         if (PLATFORM_WORLDGEN_ANIMAL_GROUP_MAX > 0 && groupCount > PLATFORM_WORLDGEN_ANIMAL_GROUP_MAX)
             groupCount = PLATFORM_WORLDGEN_ANIMAL_GROUP_MAX;
-#if PLATFORM_DSI
-        ++g_dsiSpawnStats.wgGroups;
-#endif
         int_t spawnX = x + random.nextInt(width);
         int_t spawnZ = z + random.nextInt(depth);
         const int_t originX = spawnX;
@@ -665,10 +632,6 @@ void SpawnerAnimals::performWorldGenSpawning(World *world, BiomeGenBase *biome,
             for (int_t attempt = 0; !spawned && attempt < 4; ++attempt)
             {
                 const int_t spawnY = world->getTopSolidOrLiquidBlock(spawnX, spawnZ);
-#if PLATFORM_DSI
-                if (!canCreatureTypeSpawnAtLocation(EnumCreatureType::creature, world, spawnX, spawnY, spawnZ))
-                    ++g_dsiSpawnStats.wgNoSpot;
-#endif
                 if (canCreatureTypeSpawnAtLocation(EnumCreatureType::creature, world, spawnX, spawnY, spawnZ))
                 {
                     const float fx = static_cast<float>(spawnX) + 0.5f;
@@ -686,15 +649,9 @@ void SpawnerAnimals::performWorldGenSpawning(World *world, BiomeGenBase *biome,
                             {
                                 creatureSpecificInit(entity, world, fx, fy, fz);
                                 spawned = true;
-#if PLATFORM_DSI
-                                ++g_dsiSpawnStats.wgSpawned;
-#endif
                             }
                             else
                             {
-#if PLATFORM_DSI
-                                ++g_dsiSpawnStats.wgJoinFail;
-#endif
                                 delete entity;
                             }
                         }

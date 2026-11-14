@@ -517,10 +517,6 @@ RenderGlobal::~RenderGlobal()
 #endif
 }
 
-#if PLATFORM_DSI
-// Entities drawn the previous frame; EntityRenderer sizes the geometry reserve from it.
-int g_dsiEntitiesDrawnLastFrame = 0;
-#endif
 
 void RenderGlobal::renderStars()
 {
@@ -1004,7 +1000,6 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 	// Which entities are drawn is decided above in the old order; only the
 	// order they are drawn in changes (insertion sort, stable, a few dozen
 	// at most).
-	g_dsiEntitiesDrawnLastFrame = static_cast<int>(dsiDrawList.size());
 	for (std::size_t a = 1; a < dsiDrawList.size(); ++a)
 	{
 		Entity *e = dsiDrawList[a];
@@ -3031,6 +3026,16 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			if (!settling && showsMesh && !active && !renderer->urgentRebuild &&
 				dsiRebuildAwaitsDecoration(worldObj, renderer, nowUs))
 				settling = true;
+			// A rebuild of a section the camera's section walk cannot reach
+			// (a cave under built, closed terrain -- the walk follows open
+			// faces in every direction, not the view) waits until it can be
+			// reached: no frame could show the difference. The walk enters a
+			// section through its open neighbour, so the moment an opening
+			// reaches it, it is visible and rebuilt. Rebuilds of shown meshes
+			// were 50-79% of the meshing time (log 2985a28e).
+			if (!settling && DSI_CPU_SECTION_OCCLUSION && showsMesh && !active && !renderer->urgentRebuild &&
+				!renderer->dsiCpuVisible)
+				settling = true;
 			if (settling)
 				++settlingCount;
 			const int_t dx = renderer->posXPlus - eyeX;
@@ -3722,6 +3727,12 @@ void RenderGlobal::markRenderersInRange(int_t i, int_t j, int_t k, int_t l, int_
 				// coalescing branch to every non-player-edit mark; player
 				// edits keep the immediate restart + urgent lane below.
 				const bool playerEdit = worldObj != nullptr && worldObj->isMarkingFromPlayerEdit();
+#if PLATFORM_DSI
+				if (worldObj != nullptr)
+					worldrenderer->dsiDirtyReasons |= worldObj->isMarkingFromLighting() ? World::DsiMarkLight
+						: playerEdit ? World::DsiMarkEdit
+						: worldObj->dsiMarkReason != 0 ? worldObj->dsiMarkReason : World::DsiMarkTick;
+#endif
 				if (worldObj != nullptr && (worldObj->isMarkingFromLighting() || !playerEdit))
 				{
 					worldrenderer->markDirtyFromLighting();

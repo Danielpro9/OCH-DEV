@@ -810,14 +810,25 @@ bool ChunkProviderHell::populateStep(IChunkProvider *ichunkprovider, int_t i, in
 	}
 	case 1:
 	{
-		// The eight lava springs one a step: a spring that opens runs its
-		// whole fall at once (the generator makes block updates immediate).
+		// The eight lava springs one a step. A spring that opens flows out
+		// through immediate block updates; those run until kSpringStepUs has
+		// gone by and the rest goes on in the following steps, before the
+		// next spring -- one spring's whole flow was a single 70-196 ms step
+		// (log 2985a28e), the Nether's hitches while walking.
+		constexpr std::uint64_t kSpringStepUs = 6000;
+		if (worldObj->dsiHasPendingImmediateUpdates())
+		{
+			worldObj->dsiDrainImmediateUpdates(dsiStepStartUs + kSpringStepUs);
+			break;
+		}
 		if (popTask.index < 8)
 		{
 			int_t k1 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, hellRNG.nextInt(16)), 8);
 			int_t i3 = hellRNG.nextInt(120) + 4;
 			int_t k4 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(l, hellRNG.nextInt(16)), 8);
+			worldObj->dsiImmediateDeadlineUs = dsiStepStartUs + kSpringStepUs;
 			WorldGenHellLava(Block::lavaMoving->blockID).generate(worldObj, hellRNG, k1, i3, k4);
+			worldObj->dsiImmediateDeadlineUs = 0;
 			++popTask.index;
 			break;
 		}

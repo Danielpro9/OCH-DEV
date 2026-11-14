@@ -131,6 +131,12 @@ public:
 	// runs these ahead of streaming work and to completion.
 	bool urgentRebuild = false;
 #ifdef DSI_PLATFORM
+	// World::DsiMark* bits: why this section was marked since its last build
+	// started, and what the build under way answers (rebuild causes line).
+	std::uint8_t dsiDirtyReasons = 0;
+	std::uint8_t dsiBuildReasons = 0;
+#endif
+#ifdef DSI_PLATFORM
 	// RenderGlobal's "underground beyond the near ring" test (radius 2-3):
 	// the lowest surface of this column's chunk and its four neighbours,
 	// refreshed when chunks load/unload or every few seconds. -1 = unknown.

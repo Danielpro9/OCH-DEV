@@ -2301,39 +2301,6 @@ void Minecraft::runTick()
                     dsiGetTotalRendererRebuilds(),
                     dsiGetTotalBuildRestarts(),
                     dsiGetStackLowWater(), dsiGetStackLowSite());
-                if (theWorld->loadedEntityList.size() >= 20)
-                {
-                    // Which classes make up a crowd (log 649d7539: entity counts
-                    // climbed from 4 to 150 while only ~8 animals were live).
-                    struct Mix { const char *name; unsigned count; };
-                    Mix mix[8] = {};
-                    unsigned kinds = 0, other = 0;
-                    for (Entity *e : theWorld->loadedEntityList)
-                    {
-                        if (e == nullptr)
-                            continue;
-                        const char *name = typeid(*e).name();
-                        unsigned i = 0;
-                        for (; i < kinds; ++i)
-                            if (std::strcmp(mix[i].name, name) == 0)
-                                break;
-                        if (i < kinds)
-                            ++mix[i].count;
-                        else if (kinds < 8)
-                        {
-                            mix[kinds].name = name;
-                            mix[kinds++].count = 1;
-                        }
-                        else
-                            ++other;
-                    }
-                    char text[200];
-                    int len = 0;
-                    text[0] = '\0';
-                    for (unsigned i = 0; i < kinds && len < 150; ++i)
-                        len += std::snprintf(text + len, sizeof(text) - static_cast<std::size_t>(len), " %s=%u", mix[i].name, mix[i].count);
-                    MC_LOG_INFO("dsi.perf", "entmix:%s other=%u\n", text, other);
-                }
                 if (s_dsiMemtrendCount % 10 == 1)
                 {
                     // Container sizes that could grow without bound, so a log
