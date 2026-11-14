@@ -36,7 +36,6 @@ constexpr int_t BUTTON_ALTERNATIVE_CONTROLS = 601;
 constexpr int_t BUTTON_DEADZONE = 602;
 constexpr int_t BUTTON_CHANGE_SKIN = 606;
 constexpr int_t BUTTON_CONVERT_SOUNDS = 607;
-constexpr int_t BUTTON_NEW_TEXTURES = 608;
 constexpr int_t BUTTON_DONE = 600;
 
 }
@@ -44,7 +43,7 @@ constexpr int_t BUTTON_DONE = 600;
 LegacyHeritageOptions::LegacyHeritageOptions(GuiScreen *parent, GameSettings *settingsValue,
     LegacyOptionsBackgroundMode backgroundModeValue)
     : LegacyOptionsScreen(parent, settingsValue, backgroundModeValue), nameField(nullptr), legacyUiCheckbox(nullptr),
-      legacyLookCheckbox(nullptr), alternativeControlsCheckbox(nullptr), newTexturesCheckbox(nullptr)
+      legacyLookCheckbox(nullptr), alternativeControlsCheckbox(nullptr)
 {
 }
 
@@ -69,7 +68,6 @@ void LegacyHeritageOptions::initGui()
 #if PLATFORM_DSI
     ++rowCount; // Change Skin -- see GuiSkinSelector.h
     ++rowCount; // Convert Sounds -- see GuiDsiConvertSounds.h
-    ++rowCount; // Use New Textures -- data2/assets (Resources_DSI.cpp)
 #endif
 
     configureLegacyLayout(rowCount, true, LegacyOptionsLayoutPreset::Compact);
@@ -116,9 +114,6 @@ void LegacyHeritageOptions::initGui()
         "Change Skin"));
     controlList.push_back(new LegacyGuiButton(BUTTON_CONVERT_SOUNDS, x, legacyLayout.rowY(row++), w, h,
         "Convert Sounds"));
-    newTexturesCheckbox = new LegacyOptionCheckbox(BUTTON_NEW_TEXTURES, x, legacyLayout.rowY(row++), w, h,
-        "Use New Textures", dsiGetNewTextures());
-    controlList.push_back(newTexturesCheckbox);
 #endif
 
     controlList.push_back(new LegacyGuiButton(BUTTON_DONE, x, legacyLayout.rowY(row), w, h, "Done"));
@@ -248,24 +243,6 @@ void LegacyHeritageOptions::actionPerformed(GuiButton *button)
         saveIdentity();
         settings->saveOptions();
         mc->displayGuiScreen(new GuiDsiConvertSounds(this));
-        return;
-    }
-    if (button->id == BUTTON_NEW_TEXTURES)
-    {
-        dsiSetNewTextures(!dsiGetNewTextures());
-        if (newTexturesCheckbox != nullptr)
-            newTexturesCheckbox->setChecked(dsiGetNewTextures());
-        settings->saveOptions();
-        MC_LOG_INFO("game", "new textures (data2/assets): %s\n", dsiGetNewTextures() ? "on" : "off");
-        // As a texture pack change (LegacyTexturePackOptions.cpp): every
-        // texture comes back from its new place the next time it is bound,
-        // and the sections are rebuilt against the new atlas.
-        if (mc != nullptr && mc->renderEngine != nullptr)
-            mc->renderEngine->releaseTexturesWithPrefix(std::string(), std::string());
-        if (mc != nullptr)
-            mc->refreshResources();
-        if (mc != nullptr && mc->theWorld != nullptr && mc->renderGlobal != nullptr)
-            mc->renderGlobal->loadRenderers();
         return;
     }
 #endif

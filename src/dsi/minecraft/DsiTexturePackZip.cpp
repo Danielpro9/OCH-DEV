@@ -9,6 +9,7 @@
 
 #include "java/File.h"
 #include "platform/Log.h"
+#include "platform/storage/PakArchive.h"
 
 namespace
 {
@@ -282,6 +283,68 @@ void DsiTexturePackZip::getTexturePackFolder(Minecraft *minecraft)
 }
 
 std::istream *DsiTexturePackZip::getResourceAsStream(const std::string &path)
+{
+	const std::string name = !path.empty() && path[0] == '/' ? path.substr(1) : path;
+	if (std::istream *found = openEntry(name))
+	{
+		dsiNotePackStream(found, path);
+		return found;
+	}
+	return TexturePackBase::getResourceAsStream(path);
+}
+
+DsiTexturePackPak::DsiTexturePackPak(const std::string &pakPathValue, const std::string &fileName)
+	: pakPath(pakPathValue), archive(new PakArchive())
+{
+	texturePackFileName = fileName;
+	if (!archive->open(pakPath))
+		MC_LOG_WARN("dsi", "texture pack '%s': not a readable pak\n", fileName.c_str());
+}
+
+DsiTexturePackPak::~DsiTexturePackPak() = default;
+
+bool DsiTexturePackPak::valid() const
+{
+	return archive != nullptr && archive->isOpen() && archive->entryCount() > 0;
+}
+
+void DsiTexturePackPak::closeTexturePackFile()
+{
+	// The table stays in memory; PakArchive keeps one handle for reads.
+}
+
+std::istream *DsiTexturePackPak::openEntry(const std::string &name)
+{
+	if (!valid())
+		return nullptr;
+	const PakArchive::Entry *entry = archive->find(name);
+	if (entry == nullptr)
+		entry = archive->find("assets/" + name);
+	if (entry == nullptr || entry->size == 0 || entry->size > kMaxEntryBytes)
+		return nullptr;
+	std::string data(entry->size, '\0');
+	if (!archive->read(*entry, 0, &data[0], entry->size))
+		return nullptr;
+	return new std::istringstream(std::move(data), std::ios::in | std::ios::binary);
+}
+
+void DsiTexturePackPak::getTexturePackFolder(Minecraft *minecraft)
+{
+	(void)minecraft;
+	firstDescriptionLine.clear();
+	secondDescriptionLine.clear();
+	std::unique_ptr<std::istream> description(openEntry("pack.txt"));
+	if (description != nullptr)
+	{
+		std::string line;
+		if (std::getline(*description, line))
+			firstDescriptionLine = line.substr(0, 34);
+		if (std::getline(*description, line))
+			secondDescriptionLine = line.substr(0, 34);
+	}
+}
+
+std::istream *DsiTexturePackPak::getResourceAsStream(const std::string &path)
 {
 	const std::string name = !path.empty() && path[0] == '/' ? path.substr(1) : path;
 	if (std::istream *found = openEntry(name))

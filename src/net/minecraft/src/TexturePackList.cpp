@@ -13,6 +13,7 @@
 #if defined(DSI_PLATFORM)
 #include "TexturePackFolder.h"
 #include "dsi/minecraft/DsiTexturePackZip.h"
+#include <cstring>
 #include "java/File.h"
 #endif
 #include "Minecraft.h"
@@ -125,7 +126,8 @@ void TexturePackList::updateAvailableTexturePacks()
 #endif
 
 #if defined(DSI_PLATFORM)
-	// Every folder and every .zip in texturepacks is a pack (1.2.5 layout:
+	// Every folder, .zip and .pak/.pack (assets.pak's format) in texturepacks
+	// is a pack (1.2.5 layout:
 	// terrain.png, gui/items.png, mob/... at its root). Textures go through
 	// the same size and colour reduction as the default ones when they are
 	// loaded (RenderEngine), whatever the pack ships.
@@ -144,9 +146,14 @@ void TexturePackList::updateAvailableTexturePacks()
 					continue;
 				const bool isDirectory = entry->isDirectory();
 				const jstring lowerName = String::toLowerCaseJava(jstring(name));
-				const bool isZip = !isDirectory && lowerName.size() > 4 &&
-					lowerName.compare(lowerName.size() - 4, 4, ".zip") == 0;
-				if (!isDirectory && !isZip)
+				auto endsWith = [&lowerName](const char *suffix)
+				{
+					const std::size_t n = std::strlen(suffix);
+					return lowerName.size() > n && lowerName.compare(lowerName.size() - n, n, suffix) == 0;
+				};
+				const bool isZip = !isDirectory && endsWith(".zip");
+				const bool isPak = !isDirectory && (endsWith(".pak") || endsWith(".pack"));
+				if (!isDirectory && !isZip && !isPak)
 					continue;
 				const std::string key = name + (isDirectory ? std::string("/") : ":" + std::to_string((long long)entry->length()));
 				auto known = soundPool.find(key);
@@ -157,6 +164,16 @@ void TexturePackList::updateAvailableTexturePacks()
 					if (isDirectory)
 					{
 						pack = new TexturePackFolder(path);
+					}
+					else if (isPak)
+					{
+						DsiTexturePackPak *pak = new DsiTexturePackPak(path, name);
+						if (!pak->valid())
+						{
+							delete pak;
+							continue;
+						}
+						pack = pak;
 					}
 					else
 					{

@@ -170,10 +170,7 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 		return true;
 	}
 	if (key == "dsiNewTextures")
-	{
-		dsiSetNewTextures(value == "true");
-		return true;
-	}
+		return true; // the removed "Use New Textures" option: read and dropped
 	if (key == "dsiButtons")
 	{
 		// The button map as builds before controls.txt kept it: read once (it
@@ -296,7 +293,6 @@ void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys)
 	keys.insert("dsiViewRadius");
 	keys.insert("dsiViewHalf");
 	keys.insert("dsiShadows");
-	keys.insert("dsiNewTextures");
 	keys.insert("dsiButtons"); // moved to controls.txt: dropped on save
 }
 void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
@@ -306,7 +302,6 @@ void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 	out << "dsiViewHalf:" << (g_dsiViewHalf && g_dsiViewRadius == 2 ? "true" : "false") << "\n";
 	out << "dsiLighting:" << (dsiGetLighting() ? "true" : "false") << "\n";
 	out << "dsiShadows:" << (dsiGetShadows() ? "true" : "false") << "\n";
-	out << "dsiNewTextures:" << (dsiGetNewTextures() ? "true" : "false") << "\n";
 }
 
 #endif // DSI_PLATFORM

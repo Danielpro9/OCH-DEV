@@ -52,6 +52,29 @@ private:
 	std::unique_ptr<std::istream> stream; // kept open while the pack is in use
 };
 
+// A texture pack shipped as a .pak/.pack -- the same archive format as the
+// game's own assets.pak (tools/make_asset_pak.py), read through PakArchive:
+// its table is in memory, an entry is one read. Keys either at the pack's
+// root ("terrain.png", "gui/items.png") or under "assets/" as in assets.pak.
+class DsiTexturePackPak : public TexturePackBase
+{
+public:
+	DsiTexturePackPak(const std::string &pakPath, const std::string &fileName);
+	~DsiTexturePackPak() override;
+
+	bool valid() const;
+
+	void getTexturePackFolder(Minecraft *minecraft) override; // reads pack.txt
+	void closeTexturePackFile() override;
+	std::istream *getResourceAsStream(const std::string &path) override;
+
+private:
+	std::istream *openEntry(const std::string &name);
+
+	std::string pakPath;
+	std::unique_ptr<class PakArchive> archive;
+};
+
 // The pack classes tell the texture reader which resource a stream they hand
 // out is, so RenderEngine::readTextureImage() can hold a pack's texture to
 // the size of the default one (see dsiPackTextureTargetSize() there).

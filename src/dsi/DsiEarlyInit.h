@@ -331,11 +331,6 @@ void dsiSetLighting(bool enabled);
 // "Entity Shadows" (video options; saved as dsiShadows).
 bool dsiGetShadows();
 void dsiSetShadows(bool enabled);
-// "Use New Textures" (OptiCraft options; saved as dsiNewTextures): textures
-// and the rest of assets/ are read from data2/assets first, falling back to
-// data/assets (Resources_DSI.cpp). A selected texture pack still wins.
-bool dsiGetNewTextures();
-void dsiSetNewTextures(bool enabled);
 void dsiSetEdgeFill(bool enabled);
 void dsiArmVBlankSlackWork(bool armed);
 void dsiRunVBlankSlackWork();
