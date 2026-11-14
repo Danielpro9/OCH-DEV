@@ -1871,6 +1871,13 @@ bool dsiTerrainGeometryFull()
 	return polys >= 2048 - g_dsiGeomReservePolys || verts >= 6144 - g_dsiGeomReserveVerts;
 }
 
+bool dsiTerrainGeometryWouldOverflow(int verts)
+{
+	const int polys = GFX_POLYGON_RAM_USAGE & 0x0FFF;
+	const int used = GFX_VERTEX_RAM_USAGE & 0x1FFF;
+	return used + verts >= 6144 - g_dsiGeomReserveVerts || polys + (verts >> 2) >= 2048 - g_dsiGeomReservePolys;
+}
+
 void dsiSampleGpuRamUsage()
 {
 	const int polys = GFX_POLYGON_RAM_USAGE & 0x0FFF;

@@ -125,6 +125,16 @@ extern bool g_dsiGreedyPaused;
 class ChunkCache;
 bool dsi_section_buried(ChunkCache& cc, int ox, int oy, int oz);
 
+// Ice, the translucent pass's only full cube, merged the way the opaque pass
+// merges terrain: every visible face of the section's ice blocks as tiled runs
+// of up to 16x16 instead of one quad per block face. A frozen sea is a plane
+// of ice tops and bottoms: unmerged it filled the GPU's 6144 vertices with two
+// chunks of view and the HUD dropped out (log 7f46048f). Flat lighting (the
+// neighbour's light, the directional shade), as the per-block path draws it
+// with Smooth Lighting off. view: the section's ids when the greedy pass
+// still holds them (else nullptr: read from the cache). True if it drew.
+bool dsi_greedy_mesh_ice(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedySectionView* view);
+
 // Number of face directions dsi_greedy_mesh_face accepts.
 enum { DSI_GREEDY_FACE_COUNT = 6 };
 

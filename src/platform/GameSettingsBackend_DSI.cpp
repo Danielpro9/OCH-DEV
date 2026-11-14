@@ -73,6 +73,8 @@ namespace
 int g_dsiViewRadius = DSI_DEFAULT_VIEW_RADIUS;
 // The world in view is the Nether (Minecraft::changeWorld()).
 bool g_dsiNetherView = false;
+// Fog off in the options (EntityRenderer::setupFog(), once a frame).
+bool g_dsiFogOff = false;
 // "1.5": radius 2 loaded, drawn to 24 blocks (dsiViewEdgeBlocks()).
 bool g_dsiViewHalf = false;
 // options.txt still carried the button map (builds before controls.txt).
@@ -105,10 +107,15 @@ extern "C" void dsiSetViewInNether(int nether)
 	g_dsiNetherView = nether != 0;
 }
 
+extern "C" void dsiSetFogOff(int off)
+{
+	g_dsiFogOff = off != 0;
+}
+
 extern "C" int dsiViewEdgeBlocks(void)
 {
 	const int radius = dsiViewRadius();
-	if (g_dsiNetherView)
+	if (g_dsiNetherView && !g_dsiFogOff)
 		return radius <= 1 ? 16 : 24;
 	if (g_dsiViewHalf && radius == 2)
 		return 24;

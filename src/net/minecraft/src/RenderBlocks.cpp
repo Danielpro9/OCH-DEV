@@ -2359,6 +2359,8 @@ bool RenderBlocks::renderBlockFluidFlatTop(Block *block, int_t i, int_t j, int_t
 				return false;
 			if (dx == 0 && dz == 0)
 			{
+				if (above == Block::ice->blockID)
+					return false; // no top face under ice (renderBlockFluids())
 				fluidCell[1][1] = true;
 				continue;
 			}
@@ -2467,6 +2469,15 @@ bool RenderBlocks::renderBlockFluids(Block *block, int_t i, int_t j, int_t k)
 #endif
 	Tessellator *tessellator = &Tessellator::instance;
 	bool flag = shouldRenderFace(block, i, j + 1, k, 1);
+#ifdef DSI_PLATFORM
+	// Water under ice: its top face lies against the ice's bottom face, which
+	// is drawn (BlockBreakable keeps faces towards other blocks), and shows
+	// nothing that one does not. A frozen sea drew both, a third of its quads
+	// (log 7f46048f: out of GPU vertices over a frozen ocean). The flat-top
+	// path above leaves such a block to this one.
+	if (flag && !renderAllFaces && accessGetBlockId(i, j + 1, k) == Block::ice->blockID)
+		flag = false;
+#endif
 	bool flag1 = shouldRenderFace(block, i, j - 1, k, 0);
 	bool aflag[4];
 	aflag[0] = shouldRenderFace(block, i, j, k - 1, 2);

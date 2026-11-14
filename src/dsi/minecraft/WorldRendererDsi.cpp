@@ -354,6 +354,11 @@ struct DsiMeshBuildProfile
 	// rebuild), and of those the ones a player edit asked for.
 	std::uint32_t rebuilt = 0;
 	std::uint32_t urgent = 0;
+	// Of the rebuilds, those of a mesh that had geometry (not an empty
+	// section built before its chunk existed), and the step time of all
+	// rebuilds.
+	std::uint32_t rebuiltDrawn = 0;
+	std::uint64_t rebuildUs = 0;
 };
 DsiMeshBuildProfile g_dsiMeshBuildProfile;
 
@@ -394,14 +399,22 @@ void WorldRenderer::updateRenderer()
 
 	const std::uint64_t startUs = PlatformCompat::getMonotonicMicros();
 	const bool hadMesh = isInitialized;
+	const bool hadGeometry = hadMesh &&
+		(dsiLiveMesh[0].captured.vertexCount + dsiLiveMesh[1].captured.vertexCount +
+		 dsiLiveMeshFast[0].captured.vertexCount + dsiLiveMeshFast[1].captured.vertexCount) > 0;
 	const bool wasUrgent = urgentRebuild;
 	const bool published = dsiBuildRendererStep(PLATFORM_CHUNK_BUILD_BLOCKS_PER_STEP);
 	DsiMeshBuildProfile &profile = g_dsiMeshBuildProfile;
-	profile.totalUs += PlatformCompat::getMonotonicMicros() - startUs;
+	const std::uint64_t stepUs = PlatformCompat::getMonotonicMicros() - startUs;
+	profile.totalUs += stepUs;
 	++profile.steps;
+	if (hadMesh)
+		profile.rebuildUs += stepUs;
 	if (published && hadMesh)
 	{
 		++profile.rebuilt;
+		if (hadGeometry)
+			++profile.rebuiltDrawn;
 		if (wasUrgent)
 			++profile.urgent;
 	}
@@ -418,8 +431,10 @@ void WorldRenderer::updateRenderer()
 			(unsigned long long)(profile.setupUs / 128u),
 			(unsigned long long)(profile.prepUs / 128u),
 			(unsigned)profile.steps);
-		MC_LOG_INFO("dsi.perf", "section builds (128): %u rebuilds of a shown mesh (%u player edits), smooth=%d\n",
-			(unsigned)profile.rebuilt, (unsigned)profile.urgent, (int)Minecraft::isAmbientOcclusionEnabled());
+		MC_LOG_INFO("dsi.perf", "section builds (128): %u rebuilds (%u of a mesh with geometry, %u player edits) took %llu%% of the time, smooth=%d\n",
+			(unsigned)profile.rebuilt, (unsigned)profile.rebuiltDrawn, (unsigned)profile.urgent,
+			(unsigned long long)(profile.totalUs > 0 ? profile.rebuildUs * 100u / profile.totalUs : 0u),
+			(int)Minecraft::isAmbientOcclusionEnabled());
 		MC_LOG_INFO("dsi.perf", "section blocks by type (128): cube=%u/%lluus cross=%u/%lluus torch=%u/%lluus fluid=%u/%lluus crops=%u/%lluus other=%u/%lluus (count/us per section)\n",
 			(unsigned)(profile.typeCount[0] / 128u), (unsigned long long)(profile.typeUs[0] / 128u),
 			(unsigned)(profile.typeCount[1] / 128u), (unsigned long long)(profile.typeUs[1] / 128u),
@@ -510,6 +525,7 @@ void WorldRenderer::dsiResetBuildState()
 	dsiBuildSlabStarted = false;
 	dsiBuildSlabReady = false;
 	dsiBuildHasPass1 = false;
+	dsiBuildHasIce = false;
 	dsiBuildChunkLit = false;
 	dsiBuildDirtyDuringBuild = false;
 	dsiStepDidWork = false;
@@ -1229,9 +1245,18 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 
 					const int_t blockPass = block->getRenderBlockPass();
 					if (dsiBuildPass == 0 && blockPass != 0)
+					{
 						dsiBuildHasPass1 = true;
+						if (block == Block::ice)
+							dsiBuildHasIce = true;
+					}
 					if (blockPass != dsiBuildPass)
 						continue;
+#if PLATFORM_ENABLE_GREEDY_MESH
+					// Merged at the end of this pass instead (below).
+					if (dsiBuildPass == 1 && dsiAllowGreedyMesh && block == Block::ice)
+						continue;
+#endif
 
 #if PLATFORM_SKIP_ENCLOSED_OPAQUE_CUBES
 					// Reaches here whenever the greedy pass didn't already claim this
@@ -1288,6 +1313,16 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						break;
 				}
 			}
+#if PLATFORM_ENABLE_GREEDY_MESH
+			// The ice the loop above left out, merged in one go once the pass
+			// has walked every cell (dsi_greedy_mesh_ice()).
+			if (dsiBuildPass == 1 && dsiBuildHasIce && dsiAllowGreedyMesh && dsiBuildCursor >= totalBlocks)
+			{
+				stepDrew |= dsi_greedy_mesh_ice(chunkcache, (int)x0, (int)y0, (int)z0,
+					dsiHaveSectionView ? &dsiSectionView : nullptr);
+				dsiDrainFastStream();
+			}
+#endif
 			}
 		}
 
@@ -1714,10 +1749,27 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	{
 		const double cx = posX + 8.0 - g_dsiTerrainViewerX;
 		const double cz = posZ + 8.0 - g_dsiTerrainViewerZ;
-		if (cx * cx + cz * cz > 24.0 * 24.0 && dsiTerrainGeometryFull())
+		const double distSq = cx * cx + cz * cz;
+		if (distSq > 24.0 * 24.0 && dsiTerrainGeometryFull())
 		{
 			++g_dsiTerrainSectionsShed;
 			return false;
+		}
+		// Nearer, a section is still left out when its own vertices would
+		// not fit before the reserve: at two chunks of view most of the
+		// terrain is within 24 blocks, and one large section there filled
+		// the buffers past the HUD's share (log 7f46048f). Only the chunk
+		// around the viewer always draws. Its whole mesh is counted, faces
+		// the cull skips included: an overestimate, never an overflow.
+		if (distSq > 12.0 * 12.0)
+		{
+			const int sectionVerts = (int)(dsiLiveMesh[pass].captured.vertexCount +
+				dsiLiveMeshFast[pass].captured.vertexCount);
+			if (sectionVerts > 0 && dsiTerrainGeometryWouldOverflow(sectionVerts))
+			{
+				++g_dsiTerrainSectionsShed;
+				return false;
+			}
 		}
 	}
 	if (dsiCropLod && !dsiBuildActive && g_dsiTerrainViewerValid && worldObj != nullptr)

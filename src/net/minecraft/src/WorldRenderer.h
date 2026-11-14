@@ -529,6 +529,8 @@ private:
 	bool dsiBuildSlabStarted = false;
 	bool dsiBuildSlabReady = false;
 	bool dsiBuildHasPass1;
+	// Pass 0 met ice: pass 1 meshes it whole at its end (dsi_greedy_mesh_ice()).
+	bool dsiBuildHasIce = false;
 	bool dsiBuildChunkLit;
 	bool dsiBuildDirtyDuringBuild;
 	// See lastTerrainBuildStepDidWork().

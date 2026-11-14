@@ -2963,7 +2963,15 @@ void EntityRenderer::setupFogImpl(int fogMode, float partialTicks)
             fogEnd = std::min(effectiveFar, 192.0f) * 0.5f;
         }
 
+#if PLATFORM_DSI
+        // Fog off is fog off in the Nether too (user request: the Nether's
+        // built-in haze hid what a player who turned fog off wanted to see);
+        // its terrain is then also drawn to the whole radius.
+        dsiSetFogOff(Config::isFogOff() ? 1 : 0);
+        if (Config::isFogOff() && fogMode >= 0)
+#else
         if (Config::isFogOff() && fogMode >= 0 && !mc->theWorld->worldProvider->isNether)
+#endif
         {
             fogStart = effectiveFar * 4.0f;
             fogEnd = effectiveFar * 8.0f;

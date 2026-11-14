@@ -1550,6 +1550,123 @@ bool dsi_section_buried(ChunkCache &cc, int ox, int oy, int oz)
 	return sectionBuriedImpl(cc, ox, oy, oz);
 }
 
+bool dsi_greedy_mesh_ice(ChunkCache &cc, int x0, int y0, int z0, const DsiGreedySectionView *view)
+{
+	if (Block::ice == nullptr)
+		return false;
+	Block *ice = Block::ice;
+	const int_t iceId = ice->blockID;
+	auto idAt = [&](int_t x, int_t y, int_t z) -> int_t
+	{
+		if (y < 0 || y >= Chunk::WORLD_HEIGHT)
+			return 0;
+		const int_t lx = x - x0, ly = y - y0, lz = z - z0;
+		if (view != nullptr && lx >= -1 && lx <= 16 && ly >= -1 && ly <= 16 && lz >= -1 && lz <= 16)
+			return view->ids[((ly + 1) * 18 + (lz + 1)) * 18 + (lx + 1)];
+		if (!cc.hasResidentChunkAtBlock(x, z))
+			return kNotResident;
+		return cc.getBlockId(x, y, z);
+	};
+	// The ice cells, per row [y][z], bit x.
+	std::uint16_t iceRows[16][16];
+	bool anyIce = false;
+	for (int_t ly = 0; ly < 16; ++ly)
+		for (int_t lz = 0; lz < 16; ++lz)
+		{
+			std::uint16_t row = 0;
+			for (int_t lx = 0; lx < 16; ++lx)
+				if (idAt(x0 + lx, y0 + ly, z0 + lz) == iceId)
+					row = static_cast<std::uint16_t>(row | (1u << lx));
+			iceRows[ly][lz] = row;
+			anyIce |= row != 0;
+		}
+	if (!anyIce)
+		return false;
+
+	const int atlas = ConnectedTextures::peekTerrainTextureId();
+	const int_t texture = ice->getBlockTextureFromSideAndMetadata(1, 0);
+	const bool tiled = DSI_GREEDY_TILED_TEXTURES && atlas > 0 && dsiEnsureTerrainTile(atlas, (int)texture);
+	const int_t maxMerge = tiled ? 16 : 1;
+	const bool lighting = dsiGetLighting();
+	// The per-block path's directional shade (makeFaceKey()'s kShade ratios).
+	static const unsigned char kShade[6] = {127, 255, 204, 204, 153, 153};
+	bool drew = false;
+	for (int_t face = 0; face < 6; ++face)
+	{
+		const int_t dx = face == 4 ? -1 : (face == 5 ? 1 : 0);
+		const int_t dy = face == 0 ? -1 : (face == 1 ? 1 : 0);
+		const int_t dz = face == 2 ? -1 : (face == 3 ? 1 : 0);
+		for (int_t slice = 0; slice < 16; ++slice)
+		{
+			// Per cell (u, v) of the slice: the face's brightness, or -1.
+			int_t mask[256];
+			std::uint32_t validRows[16];
+			bool anyFace = false;
+			for (int_t v = 0; v < 16; ++v)
+			{
+				std::uint32_t valid = 0;
+				for (int_t u = 0; u < 16; ++u)
+				{
+					int_t x, y, z;
+					faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
+					mask[v * 16 + u] = -1;
+					if ((iceRows[y - y0][z - z0] >> (x - x0) & 1u) == 0)
+						continue;
+					const int_t nx = x + dx, ny = y + dy, nz = z + dz;
+					const int_t neighbour = idAt(nx, ny, nz);
+					// BlockBreakable: no face towards more ice; Block: none
+					// towards an opaque cube. Outside the resident chunks
+					// counts as opaque (the boundary-face cull).
+					if (neighbour == iceId || neighbour == kNotResident || isOpaqueBlockId(neighbour))
+						continue;
+					mask[v * 16 + u] = lighting ? ice->getMixedBrightnessForBlock(&cc, nx, ny, nz) & 0x00FFFFFF
+					                            : 0x00F000F0;
+					valid |= 1u << u;
+				}
+				validRows[v] = valid;
+				anyFace |= valid != 0;
+			}
+			if (!anyFace)
+				continue;
+			std::uint32_t usedRows[16] = {};
+			for (int_t v = 0; v < 16; ++v)
+			{
+				for (std::uint32_t open = validRows[v] & ~usedRows[v]; open != 0;)
+				{
+					const int_t u = __builtin_ctz(open);
+					const int_t key = mask[v * 16 + u];
+					int_t width = 1;
+					while (width < maxMerge && u + width < 16 &&
+						((validRows[v] & ~usedRows[v]) >> (u + width) & 1u) != 0 && mask[v * 16 + u + width] == key)
+						++width;
+					int_t height = 1;
+					while (height < maxMerge && v + height < 16)
+					{
+						bool rowMatches = true;
+						for (int_t du = 0; du < width && rowMatches; ++du)
+							rowMatches = ((validRows[v + height] & ~usedRows[v + height]) >> (u + du) & 1u) != 0 &&
+								mask[(v + height) * 16 + u + du] == key;
+						if (!rowMatches)
+							break;
+						++height;
+					}
+					const std::uint32_t runBits = ((1u << width) - 1u) << u;
+					for (int_t dv = 0; dv < height; ++dv)
+						usedRows[v + dv] |= runBits;
+					open = validRows[v] & ~usedRows[v] & ~((2u << u) - 1u);
+
+					FaceKey faceKey = { texture, key, kShade[face], kShade[face], kShade[face], true };
+					int_t x, y, z;
+					faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
+					emitQuad(face, faceKey, x, y, z, width, height, tiled);
+					drew = true;
+				}
+			}
+		}
+	}
+	return drew;
+}
+
 void dsi_set_greedy_max_merge_override(int maxMergeOrNonPositiveForDefault)
 {
 	g_dsiGreedyMaxMergeOverride = maxMergeOrNonPositiveForDefault;

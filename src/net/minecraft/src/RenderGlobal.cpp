@@ -1827,7 +1827,9 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 		// plane) hides all of it past ~radius*8 blocks -- the DS ran out of
 		// polygons there first (log 55ef4fc6). Culled at radius*12 now (1.5
 		// chunks at radius 2), still past the fog's end.
-		if (mc->theWorld->worldProvider->isNether || dsiViewEdgeBlocks() < PLATFORM_VISIBLE_CHUNK_RADIUS * 16)
+		// With fog off the Nether is drawn like the overworld (fog off).
+		if ((mc->theWorld->worldProvider->isNether && !Config::isFogOff()) ||
+			dsiViewEdgeBlocks() < PLATFORM_VISIBLE_CHUNK_RADIUS * 16)
 			dsiTerrainCullDistance = dsiNetherViewDistance();
 		dsiFogEyeX = static_cast<float>(dsiFogViewEntity->lastTickPosX +
 			(dsiFogViewEntity->posX - dsiFogViewEntity->lastTickPosX) * d);

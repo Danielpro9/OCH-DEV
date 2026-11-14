@@ -257,6 +257,8 @@ void dsiSampleGpuRamUsage();
 // dsiTerrainGeometryFull() before each far terrain section.
 void dsiSetGeometryReserve(int polys, int verts);
 bool dsiTerrainGeometryFull();
+// Would `verts` more vertices (and verts/4 quads) run into that reserve?
+bool dsiTerrainGeometryWouldOverflow(int verts);
 extern int g_dsiTerrainSectionsShed;
 // Set by RenderGlobal around a markDirty() that comes from a world tick, not
 // the player: a build under way then finishes before building again.

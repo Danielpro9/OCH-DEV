@@ -61,6 +61,12 @@ int dsiViewRadius(void);
 extern "C"
 #endif
 void dsiSetViewInNether(int nether);
+// Fog switched off in the options: the Nether is then drawn to its whole
+// radius instead of the 24 blocks its own fog would have hidden the rest of.
+#ifdef __cplusplus
+extern "C"
+#endif
+void dsiSetFogOff(int off);
 // How far around the viewer terrain is drawn and meshed, in blocks: the
 // radius's own edge, or 24 at "1.5" (radius 2 loaded, drawn 1.5 chunks out)
 // and in the Nether at radius 2-3. GameSettingsBackend_DSI.cpp.
