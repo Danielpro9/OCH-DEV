@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <cstring>
+
 namespace LiteTerrain
 {
 struct BiomeShape
@@ -40,7 +43,52 @@ BiomeShape blendBiomeShape(int centerX, int centerZ, Getter getBiomeSample)
 		1.0f, 2.0f, 3.0f, 2.0f, 1.0f
 	};
 
-	const BiomeShape center = getBiomeSample(centerX, centerZ).shape;
+	const BiomeBlendSample &centerSample = getBiomeSample(centerX, centerZ);
+	const BiomeShape center = centerSample.shape;
+
+	// Inside a biome every one of the 25 samples is the centre's, bit for bit,
+	// and the weighted sum below then depends on that sample alone: the
+	// result is kept per sample (a few biomes meet in one chunk at most) and
+	// reused instead of 150 float operations per lattice point.
+	auto sampleBits = [](const BiomeBlendSample &sample, std::uint32_t (&bits)[3])
+	{
+		std::memcpy(&bits[0], &sample.shape.baseHeight, 4);
+		std::memcpy(&bits[1], &sample.shape.heightVariation, 4);
+		std::memcpy(&bits[2], &sample.inverseWeightDenominator, 4);
+	};
+	std::uint32_t key[3];
+	sampleBits(centerSample, key);
+	bool uniform = true;
+	for (int offsetZ = -2; offsetZ <= 2 && uniform; ++offsetZ)
+	{
+		for (int offsetX = -2; offsetX <= 2; ++offsetX)
+		{
+			std::uint32_t bits[3];
+			sampleBits(getBiomeSample(centerX + offsetX, centerZ + offsetZ), bits);
+			if (bits[0] != key[0] || bits[1] != key[1] || bits[2] != key[2])
+			{
+				uniform = false;
+				break;
+			}
+		}
+	}
+	struct UniformResult
+	{
+		std::uint32_t key[3];
+		BiomeShape shape;
+		bool valid;
+	};
+	static UniformResult uniformCache[4] = {};
+	static unsigned uniformNext = 0;
+	if (uniform)
+	{
+		for (const UniformResult &entry : uniformCache)
+		{
+			if (entry.valid && entry.key[0] == key[0] && entry.key[1] == key[1] && entry.key[2] == key[2])
+				return entry.shape;
+		}
+	}
+
 	float baseHeight = 0.0f;
 	float heightVariation = 0.0f;
 	float totalWeight = 0.0f;
@@ -61,9 +109,18 @@ BiomeShape blendBiomeShape(int centerX, int centerZ, Getter getBiomeSample)
 		}
 	}
 
-	if (totalWeight <= 0.0f)
-		return center;
-	return BiomeShape{baseHeight / totalWeight, heightVariation / totalWeight};
+	const BiomeShape result = totalWeight <= 0.0f ? center
+		: BiomeShape{baseHeight / totalWeight, heightVariation / totalWeight};
+	if (uniform)
+	{
+		UniformResult &entry = uniformCache[uniformNext++ & 3u];
+		entry.key[0] = key[0];
+		entry.key[1] = key[1];
+		entry.key[2] = key[2];
+		entry.shape = result;
+		entry.valid = true;
+	}
+	return result;
 }
 
 // Interpolates four lattice-point blends for a column inside the cell they
