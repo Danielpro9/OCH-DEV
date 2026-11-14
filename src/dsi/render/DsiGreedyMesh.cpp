@@ -23,6 +23,8 @@
 #include "net/minecraft/src/Tessellator.h"
 #include "dsi/render/DsiBlockRenderInfo.h"
 #include "dsi/DsiEarlyInit.h"
+#include "net/minecraft/src/BlockFluid.h"
+#include "net/minecraft/src/CustomColorizer.h"
 
 namespace
 {
@@ -1548,6 +1550,181 @@ static void faceCellCoordinates(int_t face, int_t slice, int_t u, int_t v,
 bool dsi_section_buried(ChunkCache &cc, int ox, int oy, int oz)
 {
 	return sectionBuriedImpl(cc, ox, oy, oz);
+}
+
+namespace
+{
+// A cell's id through the section view when it covers it, else the cache
+// (kNotResident outside the resident chunks).
+inline int_t greedyIdAt(ChunkCache &cc, const DsiGreedySectionView *view, int_t x0, int_t y0, int_t z0,
+	int_t x, int_t y, int_t z)
+{
+	if (y < 0 || y >= Chunk::WORLD_HEIGHT)
+		return 0;
+	const int_t lx = x - x0, ly = y - y0, lz = z - z0;
+	if (view != nullptr && lx >= -1 && lx <= 16 && ly >= -1 && ly <= 16 && lz >= -1 && lz <= 16)
+		return view->ids[((ly + 1) * 18 + (lz + 1)) * 18 + (lx + 1)];
+	if (!cc.hasResidentChunkAtBlock(x, z))
+		return kNotResident;
+	return cc.getBlockId(x, y, z);
+}
+}
+
+bool dsi_water_top_mergeable(ChunkCache &cc, int x, int y, int z, const DsiGreedySectionView *view,
+	int x0, int y0, int z0)
+{
+	const auto idAt = [&](int_t ax, int_t ay, int_t az) { return greedyIdAt(cc, view, x0, y0, z0, ax, ay, az); };
+	const auto isWater = [](int_t id) { return id == 8 || id == 9; };
+	if (!isWater(idAt(x, y, z)) || cc.getBlockMetadata(x, y, z) != 0)
+		return false;
+	for (int_t dz = -1; dz <= 1; ++dz)
+		for (int_t dx = -1; dx <= 1; ++dx)
+		{
+			if (isWater(idAt(x + dx, y + 1, z + dz)))
+				return false;
+			if ((dx != 0 || dz != 0) &&
+				(!isWater(idAt(x + dx, y, z + dz)) || cc.getBlockMetadata(x + dx, y, z + dz) != 0))
+				return false;
+		}
+	// No top face under ice (RenderBlocks::renderBlockFluids()).
+	if (Block::ice != nullptr && idAt(x, y + 1, z) == Block::ice->blockID)
+		return false;
+	// Its bottom face shows nothing: water, ice or an opaque cube under it.
+	const int_t below = idAt(x, y - 1, z);
+	if (!(isWater(below) || (Block::ice != nullptr && below == Block::ice->blockID) ||
+		  (below != kNotResident && isOpaqueBlockId(below)) || below == kNotResident))
+		return false;
+	return true;
+}
+
+bool dsi_greedy_mesh_water(ChunkCache &cc, int x0, int y0, int z0, const DsiGreedySectionView *view)
+{
+	if (Block::waterStill == nullptr)
+		return false;
+	Block *water = Block::waterStill;
+	// Merge key per cell of each layer: brightness and fluid colour; -1 none.
+	struct Cell { int_t brightness; int_t color; };
+	const int atlas = ConnectedTextures::peekTerrainTextureId();
+	const int_t texture = water->getBlockTextureFromSideAndMetadata(1, 0);
+	const bool tiled = DSI_GREEDY_TILED_TEXTURES && atlas > 0 && dsiEnsureTerrainTile(atlas, (int)texture);
+	const int_t maxMerge = tiled ? 16 : 1;
+	// The flat top's height, as renderBlockFluidFlatTop() works it out for a
+	// corner with four fluid cells, in sixteenths as the vertex format keeps
+	// it (truncated, as the float path's conversion does).
+	int_t top16;
+	{
+		const float percentAir = BlockFluid::getPercentAir(0);
+		float sum = 0.0f;
+		int_t cnt = 0;
+		for (int_t c = 0; c < 4; ++c)
+		{
+			sum += percentAir * 10.0f;
+			cnt += 10;
+			sum += percentAir;
+			cnt++;
+		}
+		top16 = (int_t)((1.0f - sum / (float)cnt) * 16.0f);
+	}
+	bool drew = false;
+	for (int_t ly = 0; ly < 16; ++ly)
+	{
+		Cell cells[256];
+		std::uint32_t validRows[16];
+		bool any = false;
+		for (int_t lz = 0; lz < 16; ++lz)
+		{
+			std::uint32_t valid = 0;
+			for (int_t lx = 0; lx < 16; ++lx)
+			{
+				const int_t x = x0 + lx, y = y0 + ly, z = z0 + lz;
+				if (!dsi_water_top_mergeable(cc, x, y, z, view, x0, y0, z0))
+					continue;
+				Block *block = Block::blocksList[cc.getBlockId(x, y, z)];
+				cells[lz * 16 + lx].brightness = block->getMixedBrightnessForBlock(&cc, x, y, z) & 0x00FFFFFF;
+				cells[lz * 16 + lx].color = CustomColorizer::getFluidColor(block, &cc, x, y, z) & 0xFFFFFF;
+				valid |= 1u << lx;
+			}
+			validRows[lz] = valid;
+			any |= valid != 0;
+		}
+		if (!any)
+			continue;
+		const auto same = [&](int_t a, int_t b)
+		{
+			return cells[a].brightness == cells[b].brightness && cells[a].color == cells[b].color;
+		};
+		std::uint32_t usedRows[16] = {};
+		for (int_t v = 0; v < 16; ++v)
+		{
+			for (std::uint32_t open = validRows[v] & ~usedRows[v]; open != 0;)
+			{
+				const int_t u = __builtin_ctz(open);
+				const int_t first = v * 16 + u;
+				int_t width = 1;
+				while (width < maxMerge && u + width < 16 &&
+					((validRows[v] & ~usedRows[v]) >> (u + width) & 1u) != 0 && same(first, first + width))
+					++width;
+				int_t height = 1;
+				while (height < maxMerge && v + height < 16)
+				{
+					bool rowMatches = true;
+					for (int_t du = 0; du < width && rowMatches; ++du)
+						rowMatches = ((validRows[v + height] & ~usedRows[v + height]) >> (u + du) & 1u) != 0 &&
+							same(first, (v + height) * 16 + u + du);
+					if (!rowMatches)
+						break;
+					++height;
+				}
+				const std::uint32_t runBits = ((1u << width) - 1u) << u;
+				for (int_t dv = 0; dv < height; ++dv)
+					usedRows[v + dv] |= runBits;
+				open = validRows[v] & ~usedRows[v] & ~((2u << u) - 1u);
+
+				Tessellator &t = Tessellator::instance;
+				const int_t color = cells[first].color;
+				t.setBrightness(cells[first].brightness);
+				t.setColorOpaque((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
+				const int_t x = x0 + u, y = y0 + ly, z = z0 + v;
+				// Top face (side 1): its plane is y + 16 in the emitter's
+				// terms, so the run starts top16 - 16 sixteenths above y.
+				bool ok = false;
+				if (tiled && (width > 1 || height > 1))
+					ok = t.addAxisAlignedFaceTiledSixteenthsDsi(1, x * 16, y * 16 + top16 - 16, z * 16,
+						width * 16, height * 16, texture);
+				if (!ok)
+				{
+					TileUvT16 tileUv;
+					if (tileUvT16(atlas, texture, tileUv))
+					{
+						ok = true;
+						for (int_t dv = 0; dv < height && ok; ++dv)
+							for (int_t du = 0; du < width && ok; ++du)
+								ok = t.addAxisAlignedFaceSixteenthsDsi(1, (x + du) * 16, y * 16 + top16 - 16,
+									(z + dv) * 16, 16, 16, tileUv.u0, tileUv.u1, tileUv.v0, tileUv.v1, 0, nullptr);
+					}
+				}
+				if (!ok)
+				{
+					// The float path, which always takes it (the per-block
+					// pass left these tops to this function).
+					const float u0 = (float)((texture & 0xf) << 4) / 256.0f, v0 = (float)(texture & 0xf0) / 256.0f;
+					const float u1 = u0 + 16.0f / 256.0f, v1 = v0 + 16.0f / 256.0f;
+					const float fy = (float)y + (float)top16 / 16.0f;
+					for (int_t dv = 0; dv < height; ++dv)
+						for (int_t du = 0; du < width; ++du)
+						{
+							const float fx = (float)(x + du), fz = (float)(z + dv);
+							t.addVertexWithUV(fx, fy, fz, u0, v0);
+							t.addVertexWithUV(fx, fy, fz + 1.0f, u0, v1);
+							t.addVertexWithUV(fx + 1.0f, fy, fz + 1.0f, u1, v1);
+							t.addVertexWithUV(fx + 1.0f, fy, fz, u1, v0);
+						}
+				}
+				drew = true;
+			}
+		}
+	}
+	return drew;
 }
 
 bool dsi_greedy_mesh_ice(ChunkCache &cc, int x0, int y0, int z0, const DsiGreedySectionView *view)

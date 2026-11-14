@@ -1261,14 +1261,17 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 					if (dsiBuildPass == 0 && blockPass != 0)
 					{
 						dsiBuildHasPass1 = true;
-						if (block == Block::ice)
-							dsiBuildHasIce = true;
+						if (block == Block::ice || id == 8 || id == 9)
+							dsiBuildHasIce = true; // ice or water: pass 1 merges at its end
 					}
 					if (blockPass != dsiBuildPass)
 						continue;
 #if PLATFORM_ENABLE_GREEDY_MESH
 					// Merged at the end of this pass instead (below).
-					if (dsiBuildPass == 1 && dsiAllowGreedyMesh && block == Block::ice)
+					if (dsiBuildPass == 1 && dsiAllowGreedyMesh &&
+						(block == Block::ice || ((id == 8 || id == 9) &&
+							dsi_water_top_mergeable(chunkcache, (int)x, (int)y, (int)z,
+								dsiHaveSectionView ? &dsiSectionView : nullptr, (int)x0, (int)y0, (int)z0))))
 						continue;
 #endif
 
@@ -1333,6 +1336,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			if (dsiBuildPass == 1 && dsiBuildHasIce && dsiAllowGreedyMesh && dsiBuildCursor >= totalBlocks)
 			{
 				stepDrew |= dsi_greedy_mesh_ice(chunkcache, (int)x0, (int)y0, (int)z0,
+					dsiHaveSectionView ? &dsiSectionView : nullptr);
+				stepDrew |= dsi_greedy_mesh_water(chunkcache, (int)x0, (int)y0, (int)z0,
 					dsiHaveSectionView ? &dsiSectionView : nullptr);
 				dsiDrainFastStream();
 			}
@@ -1773,6 +1778,20 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 		return false;
 	if (!isInFrustum || !isInitialized || _skipRenderPass[pass])
 		return false;
+	// Geometry nearly used up: sections beyond the ring around the viewer
+	// wait for a frame with room (the list is drawn nearest first), so what
+	// comes after the terrain -- entities, hand, HUD, menus -- always fits.
+	if (g_dsiTerrainViewerValid)
+	{
+		const double cx = posX + 8.0 - g_dsiTerrainViewerX;
+		const double cz = posZ + 8.0 - g_dsiTerrainViewerZ;
+		const double distSq = cx * cx + cz * cz;
+		if (distSq > 24.0 * 24.0 && dsiTerrainGeometryFull())
+		{
+			++g_dsiTerrainSectionsShed;
+			return false;
+		}
+	}
 	if (dsiCropLod && !dsiBuildActive && g_dsiTerrainViewerValid && worldObj != nullptr)
 	{
 		// Its crops were built in their far form: rebuild once the viewer is

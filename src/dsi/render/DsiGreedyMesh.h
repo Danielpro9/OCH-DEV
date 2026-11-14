@@ -135,6 +135,16 @@ bool dsi_section_buried(ChunkCache& cc, int ox, int oy, int oz);
 // still holds them (else nullptr: read from the cache). True if it drew.
 bool dsi_greedy_mesh_ice(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedySectionView* view);
 
+// Still water whose top face is flat and alone: a source block with source
+// water on all eight sides, no water over its 3x3, and nothing under it its
+// bottom face would show against. Its top is then the same plane at the same
+// height as every such neighbour's, and dsi_greedy_mesh_water() draws it in
+// merged, tiled runs; the per-block pass leaves exactly these cells out. Open
+// water was one quad per block (two chunks of sea filled the GPU's vertices).
+bool dsi_water_top_mergeable(ChunkCache& cc, int x, int y, int z, const DsiGreedySectionView* view,
+	int x0, int y0, int z0);
+bool dsi_greedy_mesh_water(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedySectionView* view);
+
 // Number of face directions dsi_greedy_mesh_face accepts.
 enum { DSI_GREEDY_FACE_COUNT = 6 };
 

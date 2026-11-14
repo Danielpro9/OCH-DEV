@@ -208,11 +208,12 @@ void dsiReportCapturedMeshReplayIfDue()
 		g_dsiFastMeshReplays, g_dsiFastMeshVertices,
 		g_dsiSlowMeshReplays, g_dsiSlowMeshVertices, g_dsiMeshReplayFrames);
 	const int gpuSamples = g_dsiGpuSamples > 0 ? g_dsiGpuSamples : 1;
-	MC_LOG_INFO("dsi.perf", "gpu polys=%ld/%d verts=%ld/%d (avg/max of 2048/6144) cull drawn=%lld face=%lld frustum=%lld quads tiles=%d/%uB\n",
+	MC_LOG_INFO("dsi.perf", "gpu polys=%ld/%d verts=%ld/%d (avg/max of 2048/6144) cull drawn=%lld face=%lld frustum=%lld quads tiles=%d/%uB shed=%d\n",
 		(long)(g_dsiGpuPolysSum / gpuSamples), g_dsiGpuPolysMax,
 		(long)(g_dsiGpuVertsSum / gpuSamples), g_dsiGpuVertsMax,
 		g_dsiCullQuadsDrawn, g_dsiCullQuadsSkippedFace, g_dsiCullQuadsSkippedFrustum,
-		dsiTileReadyCount(), (unsigned)dsiTileVramBytes());
+		dsiTileReadyCount(), (unsigned)dsiTileVramBytes(), ::g_dsiTerrainSectionsShed);
+	::g_dsiTerrainSectionsShed = 0;
 	g_dsiFastMeshReplays = 0;
 	g_dsiSlowMeshReplays = 0;
 	g_dsiFastMeshVertices = 0;
@@ -1844,6 +1845,32 @@ void dsiSetSectionCull(const DsiSectionCull* cull)
 // engine is still chewing on the tail of the frame this reads a little low,
 // which is fine for a diagnostic -- waiting here would push the swap past a
 // vblank exactly on the GE-bound frames this is meant to observe.
+// What the frame keeps back for everything drawn after the terrain. The DS
+// drops whatever is submitted past 2048 polygons / 6144 vertices, and the
+// HUD, the hand and an open menu come last -- they were what vanished when
+// the terrain filled the buffers (log 55ef4fc6). The counters lag the DMA a
+// little (geometry still in the FIFO is not counted yet), which the reserve
+// absorbs.
+namespace
+{
+int g_dsiGeomReservePolys = 400;
+int g_dsiGeomReserveVerts = 1400;
+}
+int g_dsiTerrainSectionsShed = 0;
+
+void dsiSetGeometryReserve(int polys, int verts)
+{
+	g_dsiGeomReservePolys = polys;
+	g_dsiGeomReserveVerts = verts;
+}
+
+bool dsiTerrainGeometryFull()
+{
+	const int polys = GFX_POLYGON_RAM_USAGE & 0x0FFF;
+	const int verts = GFX_VERTEX_RAM_USAGE & 0x1FFF;
+	return polys >= 2048 - g_dsiGeomReservePolys || verts >= 6144 - g_dsiGeomReserveVerts;
+}
+
 void dsiSampleGpuRamUsage()
 {
 	const int polys = GFX_POLYGON_RAM_USAGE & 0x0FFF;

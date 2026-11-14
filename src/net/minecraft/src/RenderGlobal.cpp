@@ -517,6 +517,10 @@ RenderGlobal::~RenderGlobal()
 #endif
 }
 
+#if PLATFORM_DSI
+// Entities drawn the previous frame; EntityRenderer sizes the geometry reserve from it.
+int g_dsiEntitiesDrawnLastFrame = 0;
+#endif
 
 void RenderGlobal::renderStars()
 {
@@ -1000,6 +1004,7 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 	// Which entities are drawn is decided above in the old order; only the
 	// order they are drawn in changes (insertion sort, stable, a few dozen
 	// at most).
+	g_dsiEntitiesDrawnLastFrame = static_cast<int>(dsiDrawList.size());
 	for (std::size_t a = 1; a < dsiDrawList.size(); ++a)
 	{
 		Entity *e = dsiDrawList[a];
