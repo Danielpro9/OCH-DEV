@@ -46,6 +46,11 @@ public:
     static std::string wifiStatusText();
     // The last connect() failure, for the "failed to connect" screen.
     static std::string lastError();
+    // Bytes handed to / read from the TCP socket since the last connect()
+    // (for the log line when a login gets no answer).
+    static unsigned bytesSent();
+    static unsigned bytesReceived();
+    static void noteSent(unsigned n);
 
     // The server list's status ping: connects, sends 0xFE 0x01 and reads the
     // kick packet (0xFF) the server answers with, decoded to UTF-8 -- either

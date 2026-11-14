@@ -30,6 +30,7 @@ enum LegacyVideoButtonId
     BUTTON_DEFLICKER = 307,
     BUTTON_LIGHTING = 308,
     BUTTON_SHADOWS = 309,
+    BUTTON_MINIMAP = 310,
     BUTTON_DONE = 399
 };
 
@@ -39,7 +40,7 @@ LegacyVideoOptions::LegacyVideoOptions(GuiScreen *parent, GameSettings *settings
     LegacyOptionsBackgroundMode backgroundModeValue)
     : LegacyOptionsScreen(parent, settingsValue, backgroundModeValue), graphicsCheckbox(nullptr), smoothLightingCheckbox(nullptr),
       viewBobbingCheckbox(nullptr), cloudsCheckbox(nullptr), fogCheckbox(nullptr), deflickerCheckbox(nullptr),
-      lightingCheckbox(nullptr), shadowsCheckbox(nullptr)
+      lightingCheckbox(nullptr), shadowsCheckbox(nullptr), minimapCheckbox(nullptr)
 {
 }
 
@@ -79,9 +80,13 @@ void LegacyVideoOptions::initGui()
     controlList.push_back(lightingCheckbox);
     controlList.push_back(shadowsCheckbox);
     cloudsCheckbox = nullptr;
-    fogCheckbox = new LegacyOptionCheckbox(BUTTON_FOG, x, legacyLayout.rowY(row++), w, h,
+    // Fog and the bottom-screen minimap share a row, like Lighting/Shadows.
+    fogCheckbox = new LegacyOptionCheckbox(BUTTON_FOG, x, legacyLayout.rowY(row), w / 2 - 2, h,
         "Fog", legacyFogChecked(settings->ofFogOff));
+    minimapCheckbox = new LegacyOptionCheckbox(BUTTON_MINIMAP, x + w / 2 + 2, legacyLayout.rowY(row++), w - (w / 2 + 2), h,
+        "Minimap", dsiGetMinimap());
     controlList.push_back(fogCheckbox);
+    controlList.push_back(minimapCheckbox);
 #elif !(PLATFORM_PS2 || PLATFORM_WII)
     cloudsCheckbox = new LegacyOptionCheckbox(BUTTON_CLOUDS, x, legacyLayout.rowY(row++), w, h,
         "Render Clouds", legacyCloudsChecked(settings->ofClouds));
@@ -127,6 +132,8 @@ void LegacyVideoOptions::syncCheckboxes()
         lightingCheckbox->setChecked(dsiGetLighting());
     if (shadowsCheckbox != nullptr)
         shadowsCheckbox->setChecked(dsiGetShadows());
+    if (minimapCheckbox != nullptr)
+        minimapCheckbox->setChecked(dsiGetMinimap());
 #endif
 }
 
@@ -177,6 +184,11 @@ void LegacyVideoOptions::actionPerformed(GuiButton *button)
         return;
     case BUTTON_SHADOWS:
         dsiSetShadows(!dsiGetShadows());
+        settings->saveOptions();
+        syncCheckboxes();
+        return;
+    case BUTTON_MINIMAP:
+        dsiSetMinimap(!dsiGetMinimap());
         settings->saveOptions();
         syncCheckboxes();
         return;

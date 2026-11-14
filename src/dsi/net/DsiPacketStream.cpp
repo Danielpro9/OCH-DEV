@@ -45,6 +45,7 @@ bool DsiSendStreamBuf::sendPending(int fd)
     const int sent = send(fd, pending.data(), pending.size(), 0);
     if (sent > 0)
     {
+        DsiNetworkSocket::noteSent(static_cast<unsigned>(sent));
         pending.erase(pending.begin(), pending.begin() + sent);
         return true;
     }

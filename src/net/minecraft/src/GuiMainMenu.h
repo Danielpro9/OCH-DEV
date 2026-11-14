@@ -35,6 +35,12 @@ private:
     void syncLegacySelection();
     void moveLegacySelection(int_t direction);
     void activateLegacySelection();
+#ifdef DSI_PLATFORM
+    // The menu on the bottom screen (dsiLayoutBottomPanel(), dsiDrawBottomPanel()).
+    void dsiLayoutBottomPanel();
+    bool dsiDrawBottomPanel(int_t mouseX, int_t mouseY, float_t partialTick);
+    void dsiDrawSkinFront(int_t zoneRight);
+#endif
 
     float_t updateCounter;
     std::string splashText;

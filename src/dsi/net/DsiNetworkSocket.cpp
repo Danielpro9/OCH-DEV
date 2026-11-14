@@ -33,6 +33,7 @@ bool g_wifiAttempted = false;
 bool g_wifiInitialized = false; // Wifi_InitDefault() done once; later starts only re-enable
 bool g_wifiFailed = false;
 std::string g_lastError;
+unsigned g_bytesSent = 0, g_bytesReceived = 0;
 
 } // namespace
 
@@ -325,6 +326,8 @@ bool DsiNetworkSocket::connect(const std::string &host, int port)
     }
 
     fd = socketFd;
+    g_bytesSent = 0;
+    g_bytesReceived = 0;
     remoteAddr = host + ":" + std::to_string(port);
     return true;
 }
@@ -370,6 +373,7 @@ bool DsiNetworkSocket::recvAvailable(std::vector<byte_t> &out)
     const int count = recv(fd, chunk, sizeof(chunk), 0);
     if (count > 0)
     {
+        g_bytesReceived += static_cast<unsigned>(count);
         out.insert(out.end(), chunk, chunk + count);
         return true;
     }
@@ -454,3 +458,7 @@ bool DsiNetworkSocket::legacyPing(const std::string &host, int port, std::string
         host.c_str(), port, static_cast<unsigned>(in.size()));
     return false;
 }
+
+unsigned DsiNetworkSocket::bytesSent() { return g_bytesSent; }
+unsigned DsiNetworkSocket::bytesReceived() { return g_bytesReceived; }
+void DsiNetworkSocket::noteSent(unsigned n) { g_bytesSent += n; }

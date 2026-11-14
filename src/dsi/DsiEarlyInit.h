@@ -331,6 +331,10 @@ void dsiSetLighting(bool enabled);
 // "Entity Shadows" (video options; saved as dsiShadows).
 bool dsiGetShadows();
 void dsiSetShadows(bool enabled);
+// The bottom-screen minimap (DsiBottomHotbar.cpp): off, it reads no chunks, draws
+// nothing and keeps no memory of the map.
+bool dsiGetMinimap();
+void dsiSetMinimap(bool enabled);
 void dsiSetEdgeFill(bool enabled);
 void dsiArmVBlankSlackWork(bool armed);
 void dsiRunVBlankSlackWork();

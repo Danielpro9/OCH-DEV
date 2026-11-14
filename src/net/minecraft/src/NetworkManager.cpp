@@ -348,6 +348,8 @@ void NetworkManager::processReadPackets()
 		// ever read says so instead.
 		if (!dsiAnyPacketRead && timeSinceLastRead == 300)
 		{
+			MC_LOG_WARN("network", "DSi: login got no answer in 15 s: %u bytes sent, %u bytes received\n",
+				DsiNetworkSocket::bytesSent(), DsiNetworkSocket::bytesReceived());
 			networkShutdown("disconnect.genericReason",
 				{"The server did not answer the login in 15 s. Only 1.2.5 servers can be joined."});
 			return;

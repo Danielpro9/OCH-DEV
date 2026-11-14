@@ -6,6 +6,10 @@
 #include "java/BufferedImage.h"
 #include "GuiButton.h"
 #include "GuiButtonLanguage.h"
+#if PLATFORM_DSI
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#include "net/minecraft/src/skin/SkinManager.h"
+#endif
 #include "GuiLanguage.h"
 #include "GuiOptions.h"
 #include "legacy/LegacyHelpOptions.h"
@@ -384,6 +388,9 @@ void GuiMainMenu::initGui()
     if (mc->gameSettings != nullptr && mc->gameSettings->legacyUI)
     {
         legacyCreateMainMenuButtons(controlList, multiplayerButton, width, height, mc->hideQuitButton);
+#if PLATFORM_DSI
+        dsiLayoutBottomPanel();
+#endif
         selectedControlIndex = -1;
         hoveredControlIndex = -1;
         syncLegacySelection();
@@ -438,11 +445,147 @@ void GuiMainMenu::initGui()
     }
 
     controlList.push_back(new GuiButtonLanguage(5, width / 2 - 124, row5Y));
+#if PLATFORM_DSI
+    dsiLayoutBottomPanel();
+#endif
 #if !PLATFORM_PS2 && !PLATFORM_DSI
     if (mc->session == nullptr)
         multiplayerButton->enabled = false;
 #endif
 }
+
+#if PLATFORM_DSI
+// The buttons stand in a column on the right of the bottom screen (touched there,
+// drawn there by dsiDrawBottomPanel()); the player's skin takes the left. The
+// logo and the panorama keep the top screen to themselves.
+void GuiMainMenu::dsiLayoutBottomPanel()
+{
+    const int_t left = width * 38 / 100;
+    const int_t columnWidth = width - left - 8;
+    std::vector<GuiButton *> rows;
+    GuiButton *language = nullptr;
+    for (GuiButton *button : controlList)
+    {
+        if (button == nullptr)
+            continue;
+        if (dynamic_cast<GuiButtonLanguage *>(button) != nullptr)
+            language = button;
+        else
+            rows.push_back(button);
+    }
+    if (rows.empty())
+        return;
+    const int_t rowHeight = 20;
+    const int_t count = static_cast<int_t>(rows.size());
+    int_t gap = count > 1 ? (height - 24 - count * rowHeight) / (count - 1) : 0;
+    gap = std::max<int_t>(2, std::min<int_t>(gap, 8));
+    const int_t total = count * rowHeight + (count - 1) * gap;
+    const int_t top = std::max<int_t>(4, (height - total) / 2);
+    for (int_t i = 0; i < count; ++i)
+        rows[static_cast<std::size_t>(i)]->setRect(left, top + i * (rowHeight + gap), columnWidth, rowHeight);
+    if (language != nullptr)
+        language->setRect(6, height - 26, 20, 20);
+}
+
+// The player's skin from the front, 2D: head and hat, body, arms, legs, each cut
+// from the skin's own texture (a built-in skin has a 16x32 front picture of its
+// own) and scaled up with whole-number steps.
+void GuiMainMenu::dsiDrawSkinFront(int_t zoneRight)
+{
+    if (mc == nullptr || mc->renderEngine == nullptr)
+        return;
+    const SkinEntry *skin = SkinManager::getSkinById(SkinManager::getSelectedSkinId());
+    std::string path;
+    bool frontPicture = false;
+    if (skin != nullptr && !skin->isCustom && !skin->frontPath.empty())
+    {
+        path = skin->frontPath;
+        frontPicture = true;
+    }
+    else
+        path = SkinManager::getActiveSkinTexture();
+
+    static std::string s_path;
+    static int_t s_id = 0;
+    static unsigned s_epoch = ~0u;
+    const unsigned epoch = RenderEngine::textureEpoch();
+    if (s_path != path || s_epoch != epoch || s_id <= 0)
+    {
+        s_path = path;
+        s_epoch = epoch;
+        s_id = mc->renderEngine->getTexture(path);
+    }
+    const int_t texId = s_id;
+    if (texId <= 0)
+        return;
+
+    const int_t scale = std::max<int_t>(1, std::min<int_t>((zoneRight - 12) / 16, (height - 64) / 32));
+    const int_t figureW = 16 * scale, figureH = 32 * scale;
+    const int_t x0 = (zoneRight - figureW) / 2;
+    const int_t y0 = std::max<int_t>(6, (height - figureH - 28) / 2);
+
+    // A soft panel behind the figure and a floor line under it.
+    drawRect(4, y0 - 6, zoneRight - 2, y0 + figureH + 24, 0xff2a2d33);
+    drawRect(4, y0 - 6, zoneRight - 2, y0 - 5, 0xff4a4e57);
+    drawRect(4, y0 + figureH + 23, zoneRight - 2, y0 + figureH + 24, 0xff4a4e57);
+    drawRect(x0 - 2, y0 + figureH, x0 + figureW + 2, y0 + figureH + 2, 0xff15171b);
+
+    if (frontPicture)
+    {
+        dsiBottomCanvasTexScaled(static_cast<int>(texId), x0, y0, figureW, figureH, 0, 0, 256, 256, false);
+    }
+    else
+    {
+        int_t tw = 64, th = 32;
+        mc->renderEngine->getTextureDimensions(texId, &tw, &th);
+        if (tw <= 0) tw = 64;
+        if (th <= 0) th = 32;
+        const bool tall = th >= 64;
+        auto part = [&](int_t dx, int_t dy, int_t dw, int_t dh, int_t tx, int_t ty, int_t tpw, int_t tph, bool mirror)
+        {
+            dsiBottomCanvasTexScaled(static_cast<int>(texId), x0 + dx * scale, y0 + dy * scale, dw * scale, dh * scale,
+                static_cast<int>(tx * 256 / tw), static_cast<int>(ty * 256 / th),
+                static_cast<int>(tpw * 256 / tw), static_cast<int>(tph * 256 / th), mirror);
+        };
+        part(4, 8, 8, 12, 20, 20, 8, 12, false);   // body
+        part(0, 8, 4, 12, 44, 20, 4, 12, false);   // right arm (the viewer's left)
+        if (tall)
+            part(12, 8, 4, 12, 36, 52, 4, 12, false);
+        else
+            part(12, 8, 4, 12, 44, 20, 4, 12, true);
+        part(4, 20, 4, 12, 4, 20, 4, 12, false);   // right leg
+        if (tall)
+            part(8, 20, 4, 12, 20, 52, 4, 12, false);
+        else
+            part(8, 20, 4, 12, 4, 20, 4, 12, true);
+        part(4, 0, 8, 8, 8, 8, 8, 8, false);       // head
+        part(4, 0, 8, 8, 40, 8, 8, 8, false);      // hat layer
+    }
+
+    std::string name = mc->gameSettings != nullptr && !mc->gameSettings->playerName.empty()
+        ? mc->gameSettings->playerName : std::string("Player");
+    if (fontRenderer != nullptr)
+    {
+        const int_t nameWidth = fontRenderer->getStringWidth(name);
+        drawString(fontRenderer, name, (zoneRight - nameWidth) / 2, y0 + figureH + 8, 0xffffff);
+    }
+}
+
+// The whole screen's buttons and the skin, recorded for the bottom screen
+// instead of drawn on the top one. False if the canvas cannot be used (the
+// buttons are then drawn on the top screen, where they have been moved to...
+// still touchable, still working, just not on the bottom).
+bool GuiMainMenu::dsiDrawBottomPanel(int_t mouseX, int_t mouseY, float_t partialTick)
+{
+    if (!dsiBottomCanvasBegin(mc, width, height))
+        return false;
+    drawRect(0, 0, width, height, 0xff1d1f24);
+    dsiDrawSkinFront(width * 38 / 100 - 2);
+    GuiScreen::drawScreen(mouseX, mouseY, partialTick);
+    dsiBottomCanvasEnd();
+    return true;
+}
+#endif
 
 void GuiMainMenu::actionPerformed(GuiButton *button)
 {
@@ -822,6 +965,9 @@ void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
     }
 #endif
 
+#if PLATFORM_DSI
+    if (!dsiDrawBottomPanel(mouseX, mouseY, partialTick))
+#endif
     GuiScreen::drawScreen(mouseX, mouseY, partialTick);
 
 #if PLATFORM_DSI

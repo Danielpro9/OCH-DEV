@@ -1631,12 +1631,16 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48};
 #define DSI_SLACK_GENERATION_SHARE_PCT            40
 // Nether/End density noise (dsi/world/DsiDensityField.h): the finest octaves of
 // the two 16-octave fields that are left out. Octave i weighs 2^i / 512 of a
-// density unit, so six of them are at most 63/512 = 0.12 (the Wii build drops
+// density unit, so seven of them are at most 127/512 = 0.25 (the Wii build drops
 // four from the overworld's fields).
-#define DSI_DENSITY_SKIP_FINE_OCTAVES             6
+#ifndef DSI_DENSITY_SKIP_FINE_OCTAVES
+#define DSI_DENSITY_SKIP_FINE_OCTAVES             7
+#endif
 // The same for the 8-octave selector that blends the two fields: the Wii
 // build's value for the overworld (WII_TERRAIN_SELECT_SKIP_FINE_OCTAVES).
+#ifndef DSI_DENSITY_SELECTOR_SKIP_FINE_OCTAVES
 #define DSI_DENSITY_SELECTOR_SKIP_FINE_OCTAVES    2
+#endif
 // How long generation or meshing may be left waiting by the scheduler (no
 // slack at all, or a step that never fits it) before the frame's and the
 // tick's own budgets run it the old way.

@@ -70,6 +70,9 @@ void dsiSetLighting(bool enabled) { g_dsiLighting = enabled; }
 static bool g_dsiShadows = false;
 bool dsiGetShadows() { return g_dsiShadows; }
 void dsiSetShadows(bool enabled) { g_dsiShadows = enabled; }
+static bool g_dsiMinimap = true;
+bool dsiGetMinimap() { return g_dsiMinimap; }
+void dsiSetMinimap(bool enabled) { g_dsiMinimap = enabled; }
 
 // See dsi/DsiEarlyInit.h (dsiMeshStepExpired()); set by the slack scheduler.
 std::uint64_t g_dsiMeshStepDeadlineUs = 0;

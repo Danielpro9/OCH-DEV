@@ -27,6 +27,8 @@ public:
 	virtual bool mousePressed(Minecraft *mc, int_t mouseX, int_t mouseY);
 	virtual void setKeyboardSelected(bool selected);
 	virtual bool adjustKeyboard(Minecraft *mc, int_t direction) { (void)mc; (void)direction; return false; }
+	// Moves/resizes the button (the main menu's bottom-screen layout).
+	void setRect(int_t x, int_t y, int_t w, int_t h) { xPosition = x; yPosition = y; width = w; height = h; }
 
 protected:
 	int_t width;

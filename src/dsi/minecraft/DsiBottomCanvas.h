@@ -51,6 +51,10 @@ void dsiBottomCanvasFill(int x1, int y1, int x2, int y2, unsigned int argb);
 void dsiBottomCanvasGradient(int x1, int y1, int x2, int y2, unsigned int argbTop, unsigned int argbBottom);
 // Gui::drawTexturedModalRect on whatever texture is bound.
 void dsiBottomCanvasTexRect(int x, int y, int u, int v, int w, int h);
+// A part of texture `texId` scaled onto (x, y, w, h): u, v, srcW, srcH in 1/256 of
+// the sheet (any texture size), nearest neighbour, transparent texels skipped,
+// optionally mirrored left to right.
+void dsiBottomCanvasTexScaled(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH, bool mirror);
 // One 8x8 cell of the font sheet `textureId` at (x, y), tinted.
 void dsiBottomCanvasGlyph(int textureId, int glyph, int x, int y, unsigned int argb);
 void dsiBottomCanvasItem(ItemStack *stack, int x, int y);
@@ -67,6 +71,7 @@ inline bool dsiBottomCanvasOwnsDisplay() { return false; }
 inline void dsiBottomCanvasFill(int, int, int, int, unsigned int) {}
 inline void dsiBottomCanvasGradient(int, int, int, int, unsigned int, unsigned int) {}
 inline void dsiBottomCanvasTexRect(int, int, int, int, int, int) {}
+inline void dsiBottomCanvasTexScaled(int, int, int, int, int, int, int, int, int, bool) {}
 inline void dsiBottomCanvasGlyph(int, int, int, int, unsigned int) {}
 inline void dsiBottomCanvasItem(ItemStack *, int, int) {}
 

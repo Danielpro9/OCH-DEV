@@ -183,6 +183,11 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 		dsiSetShadows(value == "true");
 		return true;
 	}
+	if (key == "dsiMinimap")
+	{
+		dsiSetMinimap(value != "false");
+		return true;
+	}
 	if (key == "dsiNewTextures")
 		return true; // the removed "Use New Textures" option: read and dropped
 	if (key == "dsiButtons")
@@ -307,6 +312,7 @@ void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys)
 	keys.insert("dsiViewRadius");
 	keys.insert("dsiViewHalf");
 	keys.insert("dsiShadows");
+	keys.insert("dsiMinimap");
 	keys.insert("dsiButtons"); // moved to controls.txt: dropped on save
 }
 void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
@@ -316,6 +322,7 @@ void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 	out << "dsiViewHalf:" << (g_dsiViewHalf && g_dsiViewRadius == 2 ? "true" : "false") << "\n";
 	out << "dsiLighting:" << (dsiGetLighting() ? "true" : "false") << "\n";
 	out << "dsiShadows:" << (dsiGetShadows() ? "true" : "false") << "\n";
+	out << "dsiMinimap:" << (dsiGetMinimap() ? "true" : "false") << "\n";
 }
 
 #endif // DSI_PLATFORM

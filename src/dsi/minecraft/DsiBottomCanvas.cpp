@@ -555,6 +555,11 @@ void drawTex(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const B
 		srcH = cmd.h;
 		destW = cmd.w;
 		destH = cmd.h;
+		if (cmd.c1 != 0) // dsiBottomCanvasTexScaled(): the source size is its own
+		{
+			srcW = static_cast<int>(cmd.c1 >> 16);
+			srcH = static_cast<int>(cmd.c1 & 0xffffu);
+		}
 	}
 	if (destW <= 0 || destH <= 0)
 		return;
@@ -578,7 +583,8 @@ void drawTex(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const B
 	std::int16_t column[kW];
 	for (int x = x0; x < x1; ++x)
 	{
-		const int sx = srcU + ((2 * (x - b.x0) + 1) * srcW) / (2 * bw);
+		int sx = ((2 * (x - b.x0) + 1) * srcW) / (2 * bw);
+		sx = (!glyph && (cmd.c0 & 1u) != 0 && cmd.c1 != 0) ? srcU + srcW - 1 - sx : srcU + sx; // c0 bit 0: mirrored
 		column[x - x0] = static_cast<std::int16_t>(glyph ? sx : (sx * view.w) >> 8);
 	}
 	const int maxX = view.w - 1;
@@ -1032,6 +1038,25 @@ void dsiBottomCanvasTexRect(int x, int y, int u, int v, int w, int h)
 	cmd.v = static_cast<std::int16_t>(v);
 	cmd.tex = tex;
 	cmd.c0 = 0xffffffffu;
+	record(cmd);
+}
+
+void dsiBottomCanvasTexScaled(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH, bool mirror)
+{
+	Canvas *c = g_c;
+	if (c == nullptr || !c->active || w <= 0 || h <= 0 || srcW <= 0 || srcH <= 0 || texId <= 0)
+		return;
+	ensureSheet(*c, texId);
+	Command cmd = blank(kTex);
+	cmd.x = static_cast<std::int16_t>(x);
+	cmd.y = static_cast<std::int16_t>(y);
+	cmd.w = static_cast<std::int16_t>(w);
+	cmd.h = static_cast<std::int16_t>(h);
+	cmd.u = static_cast<std::int16_t>(u);
+	cmd.v = static_cast<std::int16_t>(v);
+	cmd.tex = texId;
+	cmd.c0 = mirror ? 1u : 0u;
+	cmd.c1 = (static_cast<std::uint32_t>(srcW) << 16) | static_cast<std::uint32_t>(srcH);
 	record(cmd);
 }
 

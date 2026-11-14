@@ -30,4 +30,5 @@ private:
     // DSi only: "Lighting" and "Entity Shadows"; null elsewhere.
     LegacyOptionCheckbox *lightingCheckbox;
     LegacyOptionCheckbox *shadowsCheckbox;
+    LegacyOptionCheckbox *minimapCheckbox;
 };
