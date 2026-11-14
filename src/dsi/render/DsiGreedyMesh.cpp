@@ -774,9 +774,10 @@ bool g_dsiGreedySmooth = false;
 __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
 {
 	FaceKey key = { 0, 0, 0, 0, 0, false };
+	// Only called for the slab's exposed cells (SectionSlab::exposed, built
+	// from the same greedy and opaque tables): a greedy cube whose neighbour on
+	// this side is not opaque, so neither test is repeated here.
 	const int_t id = slab.at(x, y, z);
-	if (!slab.greedy[id])
-		return key; // air, a non-cube, an unknown id: the same early outs as before
 
 	Block *block = Block::blocksList[id];
 
@@ -793,9 +794,6 @@ __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc,
 		case 5: ++nx; break;
 		default: return key;
 	}
-
-	if (slab.opaque[slab.at(nx, ny, nz)])
-		return key;
 
 	const DsiBlockRenderInfo &renderInfo = dsiGetBlockRenderInfo(id);
 	int_t texture = -1;

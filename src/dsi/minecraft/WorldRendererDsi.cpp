@@ -350,6 +350,10 @@ struct DsiMeshBuildProfile
 	std::uint32_t steps = 0;
 	std::uint32_t published = 0;
 	std::uint32_t greedyFacesBefore = 0;
+	// Of the published builds: sections that already showed a mesh (a
+	// rebuild), and of those the ones a player edit asked for.
+	std::uint32_t rebuilt = 0;
+	std::uint32_t urgent = 0;
 };
 DsiMeshBuildProfile g_dsiMeshBuildProfile;
 
@@ -389,10 +393,18 @@ void WorldRenderer::updateRenderer()
 		return;
 
 	const std::uint64_t startUs = PlatformCompat::getMonotonicMicros();
+	const bool hadMesh = isInitialized;
+	const bool wasUrgent = urgentRebuild;
 	const bool published = dsiBuildRendererStep(PLATFORM_CHUNK_BUILD_BLOCKS_PER_STEP);
 	DsiMeshBuildProfile &profile = g_dsiMeshBuildProfile;
 	profile.totalUs += PlatformCompat::getMonotonicMicros() - startUs;
 	++profile.steps;
+	if (published && hadMesh)
+	{
+		++profile.rebuilt;
+		if (wasUrgent)
+			++profile.urgent;
+	}
 	if (published && ++profile.published >= 128)
 	{
 		const std::uint64_t otherUs = profile.totalUs > profile.greedyUs + profile.blocksUs
@@ -406,6 +418,8 @@ void WorldRenderer::updateRenderer()
 			(unsigned long long)(profile.setupUs / 128u),
 			(unsigned long long)(profile.prepUs / 128u),
 			(unsigned)profile.steps);
+		MC_LOG_INFO("dsi.perf", "section builds (128): %u rebuilds of a shown mesh (%u player edits), smooth=%d\n",
+			(unsigned)profile.rebuilt, (unsigned)profile.urgent, (int)Minecraft::isAmbientOcclusionEnabled());
 		MC_LOG_INFO("dsi.perf", "section blocks by type (128): cube=%u/%lluus cross=%u/%lluus torch=%u/%lluus fluid=%u/%lluus crops=%u/%lluus other=%u/%lluus (count/us per section)\n",
 			(unsigned)(profile.typeCount[0] / 128u), (unsigned long long)(profile.typeUs[0] / 128u),
 			(unsigned)(profile.typeCount[1] / 128u), (unsigned long long)(profile.typeUs[1] / 128u),
