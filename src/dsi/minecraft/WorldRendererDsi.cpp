@@ -508,6 +508,9 @@ void WorldRenderer::dsiResetBuildState()
 		dsiBuildVertexCount[p] = 0;
 		std::vector<std::int32_t>().swap(dsiBuildRawBufferFast[p]);
 		dsiBuildVertexCountFast[p] = 0;
+		dsiBuildFastAcc[p].clear();
+		RenderWordVector().swap(dsiBuildFastAcc[p].compileRecords);
+		std::vector<std::uint16_t>().swap(dsiBuildFastAcc[p].compileQuadMeta);
 		dsiBuildHasTexture[p] = false;
 		dsiBuildHasColor[p] = false;
 		dsiBuildHasBrightness[p] = false;
@@ -775,6 +778,15 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// only consumer of what this lets through -- see the flag's own
 		// comment (Tessellator.h). No return sits between the two.
 		tessellator->dsiTerrainFastEmit = true;
+		// The fast stream compiled to GX records as it is emitted, inside the
+		// loops below so their deadline checks see the compile's cost too.
+#if !defined(DSI_BENCH_NO_FASTCOMPILE)
+		tessellator->dsiFastCompileTarget = &dsiBuildFastAcc[dsiBuildPass];
+		tessellator->dsiFastCompileCount = &dsiBuildVertexCountFast[dsiBuildPass];
+		tessellator->dsiFastCompileExpected = dsiLiveMeshFast[dsiBuildPass].captured.vertexCount;
+		tessellator->dsiFastCompileCullable = DSI_TERRAIN_FACE_CULL && dsiBuildPass == 0;
+#endif
+		auto dsiDrainFastStream = [&]() { tessellator->drainFastToTarget(); };
 
 		bool stepDrew = false;
 		const std::uint64_t dsiPhaseStartUs = PlatformCompat::getMonotonicMicros();
@@ -959,6 +971,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 					break;
 				}
 
+				dsiDrainFastStream();
 				dsiBuildGreedySlice = sliceEnd;
 				if (dsiBuildGreedySlice >= 16)
 				{
@@ -1240,6 +1253,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						const int dsiSlot = dsiType >= 0 && dsiType <= 6 ? (int)dsiType : 7;
 						const std::uint64_t dsiTypeStartUs = PlatformCompat::getMonotonicMicros();
 						stepDrew |= renderblocks.renderBlockByRenderType(block, x, y, z);
+						dsiDrainFastStream();
 						const std::uint64_t dsiTypeEndUs = PlatformCompat::getMonotonicMicros();
 						g_dsiMeshBuildProfile.typeUs[dsiSlot] += dsiTypeEndUs - dsiTypeStartUs;
 						++g_dsiMeshBuildProfile.typeCount[dsiSlot];
@@ -1298,7 +1312,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			}
 		};
 		reserveBuild(dsiBuildRawBuffer[dsiBuildPass], dsiLiveMesh[dsiBuildPass].captured.vertexCount);
+#if defined(DSI_BENCH_NO_FASTCOMPILE)
 		reserveBuild(dsiBuildRawBufferFast[dsiBuildPass], dsiLiveMeshFast[dsiBuildPass].captured.vertexCount);
+#endif
 		bool dsiCapturedDirect = false;
 		if (dsiBuildPass == 0)
 		{
@@ -1355,8 +1371,14 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// own mesh that skips dsiRepackCapturedMeshStep()'s stage 0 entirely.
 		// See dsiLiveMeshFast's own comment (WorldRenderer.h) for why this
 		// cannot just be merged into stepMesh/dsiBuildRawBuffer instead.
+#if defined(DSI_BENCH_NO_FASTCOMPILE)
 		tessellator->appendFastPreconverted(dsiBuildRawBufferFast[dsiBuildPass],
 			dsiBuildVertexCountFast[dsiBuildPass]);
+#else
+		dsiDrainFastStream(); // anything emitted outside the two loops
+		tessellator->dsiFastCompileTarget = nullptr;
+		tessellator->dsiFastCompileCount = nullptr;
+#endif
 		tessellator->dsiTerrainFastEmit = false;
 		tessellator->setTranslationD(0.0, 0.0, 0.0);
 		dsiBuildChunkLit |= Chunk::isLit;
@@ -1417,6 +1439,23 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// skip straight to stage 1 (FIFO compile) the first time this mesh
 		// is ever repacked -- the one scheduler call stage 0 would otherwise
 		// still cost just walking an all-no-op loop and yielding.
+#if !defined(DSI_BENCH_NO_FASTCOMPILE)
+		if (dsiBuildVertexCountFast[dsiBuildPass] > 0 && dsiBuildFastAcc[dsiBuildPass].dsiPrecompiled)
+		{
+			// Already compiled quad by quad as the pass emitted it: only the
+			// group sizing is left before the write sweep.
+			RenderCapturedMesh &fastMesh = dsiStagingMeshFast[dsiBuildPass].captured;
+			fastMesh.clear();
+			std::swap(fastMesh, dsiBuildFastAcc[dsiBuildPass]);
+			dsiBuildFastAcc[dsiBuildPass].clear();
+			RenderWordVector().swap(dsiBuildFastAcc[dsiBuildPass].compileRecords);
+			std::vector<std::uint16_t>().swap(dsiBuildFastAcc[dsiBuildPass].compileQuadMeta);
+			RenderWordVector().swap(dsiBuildFastAcc[dsiBuildPass].compiledCommands);
+			dsiFastCompileSeal(fastMesh, dsiRepackStageFast[dsiBuildPass], dsiRepackCursorFast[dsiBuildPass]);
+			dsiRepackRetryCountFast[dsiBuildPass] = 0;
+		}
+		else
+#endif
 		if (dsiBuildVertexCountFast[dsiBuildPass] > 0 && !dsiBuildRawBufferFast[dsiBuildPass].empty())
 		{
 			RenderCapturedMesh &fastMesh = dsiStagingMeshFast[dsiBuildPass].captured;

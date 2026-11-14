@@ -336,6 +336,15 @@ struct RenderCapturedMesh
     // daylight moves, a stale mesh has those words recoloured in place
     // (dsiRelightCompiledMesh()) instead of being rebuilt.
     std::uint32_t dsiLightGen = 0;
+
+    // Compiled as it was emitted (dsiFastCompileQuad()): every quad's record
+    // went straight into compileRecords when its four vertices were written,
+    // and raw was never kept. dsiCompileCompactStep() then only places the
+    // records (its second sweep). The alpha of the first and last vertex
+    // stand in for raw in dsiCompiledMeshAlpha31().
+    bool dsiPrecompiled = false;
+    std::uint8_t dsiPreAlphaFirst = 255;
+    std::uint8_t dsiPreAlphaLast = 255;
 #endif
 
     // A compiled mesh may have released raw (DSi publishes terrain that way)
@@ -380,9 +389,27 @@ struct RenderCapturedMesh
         tileTagged = false;
         RenderWordVector().swap(compileRecords);
         std::vector<std::uint16_t>().swap(compileQuadMeta);
+        compileRecordPos = 0;
+        compileRecordEnd = 0;
+        dsiPrecompiled = false;
+        dsiPreAlphaFirst = 255;
+        dsiPreAlphaLast = 255;
 #endif
     }
 };
+
+#ifdef DSI_PLATFORM
+// The fast pre-converted terrain stream (v16 positions, t16 texture
+// coordinates, 32-byte vertices), compiled quad by quad as it is written
+// instead of being kept whole and compiled at the end of the build: the same
+// records in the same order as dsiCompileCompactStep()'s first sweep makes
+// from the kept copy. Begin, one Quad call per quad (quadWords: its four
+// vertices, writeFastTerrainVertex()'s layout), then Seal, which leaves the
+// mesh at the compile's second sweep (stage 1, cursor = vertexCount).
+void dsiFastCompileBegin(RenderCapturedMesh& acc, bool cullable, int expectedVertices);
+void dsiFastCompileQuad(RenderCapturedMesh& acc, const std::int32_t* quadWords);
+void dsiFastCompileSeal(RenderCapturedMesh& acc, int& stage, int& cursor);
+#endif
 
 struct RenderStaticMesh
 {

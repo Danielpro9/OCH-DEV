@@ -468,6 +468,10 @@ private:
 	RenderStaticMesh dsiStagingMeshFast[2];
 	std::vector<std::int32_t> dsiBuildRawBufferFast[2];
 	int_t dsiBuildVertexCountFast[2];
+	// The fast stream of the pass being built, compiled to GX records as it
+	// is emitted (Tessellator::compileFastPreconverted()); moved into
+	// dsiStagingMeshFast[] when the pass ends.
+	RenderCapturedMesh dsiBuildFastAcc[2];
 
 	std::vector<std::int32_t> dsiBuildRawBuffer[2];
 	std::vector<TessellatorTextureMesh> dsiBuildExtraTextureMeshes[2];

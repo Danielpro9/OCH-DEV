@@ -244,6 +244,26 @@ bool Tessellator::appendFastPreconverted(std::vector<std::int32_t> &raw, int_t &
     return true;
 }
 
+bool Tessellator::compileFastPreconverted(RenderCapturedMesh &acc, bool cullable, int_t expectedVertices, int_t &vertexCount)
+{
+    if (fastPreconvertedVertexCount <= 0)
+        return false;
+    if (!acc.dsiPrecompiled)
+        dsiFastCompileBegin(acc, cullable, expectedVertices);
+    const std::int32_t *quad = fastPreconvertedData.get();
+    for (int_t v = 0; v < fastPreconvertedVertexCount; v += 4, quad += 32)
+        dsiFastCompileQuad(acc, quad);
+    vertexCount += fastPreconvertedVertexCount;
+    fastPreconvertedSize = 0;
+    fastPreconvertedVertexCount = 0;
+    if (fastPreconvertedCapacity > 32768)
+    {
+        fastPreconvertedData.reset();
+        fastPreconvertedCapacity = 0;
+    }
+    return true;
+}
+
 std::int32_t *Tessellator::appendFastQuadWords()
 {
     if (fastPreconvertedSize + 32 > fastPreconvertedCapacity)

@@ -82,6 +82,25 @@ public:
 	// (and its vertex count) without the intermediate mesh copy. False when
 	// there are none.
 	bool appendFastPreconverted(std::vector<std::int32_t> &raw, int_t &vertexCount);
+	// The same vertices compiled straight into GX quad records as they are
+	// handed over (dsiFastCompileQuad()), while they are still in the cache:
+	// the build keeps no copy of them and the repack starts at the write
+	// sweep. The first call on an empty accumulator opens it.
+	bool compileFastPreconverted(RenderCapturedMesh &acc, bool cullable, int_t expectedVertices, int_t &vertexCount);
+	// Where drainFastToTarget() compiles to: set by the chunk builder for the
+	// span of one build step, null otherwise. Long emitters (the greedy
+	// mesher) drain before each clock check so the deadline sees the
+	// compile's cost along with their own.
+	RenderCapturedMesh *dsiFastCompileTarget = nullptr;
+	int_t *dsiFastCompileCount = nullptr;
+	int_t dsiFastCompileExpected = 0;
+	bool dsiFastCompileCullable = false;
+	void drainFastToTarget()
+	{
+		if (dsiFastCompileTarget != nullptr && fastPreconvertedVertexCount > 0)
+			compileFastPreconverted(*dsiFastCompileTarget, dsiFastCompileCullable,
+				dsiFastCompileExpected, *dsiFastCompileCount);
+	}
 	// Tiled greedy merge (DsiGreedyMesh.cpp): the same face layout as
 	// addAxisAlignedFaceWithUVFast(), written straight into the pre-converted
 	// stream, but textured from atlas tile `tile`'s own repeating texture --

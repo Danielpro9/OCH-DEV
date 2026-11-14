@@ -2994,6 +2994,11 @@ std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, con
 // once when the mesh compiles instead of on every replay.
 std::uint8_t dsiCompiledMeshAlpha31(const RenderCapturedMesh& mesh)
 {
+	if (mesh.dsiPrecompiled && mesh.hasColor && mesh.vertexCount > 0)
+	{
+		const float averageAlpha = static_cast<float>(mesh.dsiPreAlphaFirst + mesh.dsiPreAlphaLast) / (255.0f * 2.0f);
+		return static_cast<std::uint8_t>(averageAlpha * 31.0f + 0.5f);
+	}
 	if (!mesh.hasColor || mesh.raw.empty() || mesh.vertexCount <= 0)
 		return 31;
 	const std::uint8_t* base = reinterpret_cast<const std::uint8_t*>(mesh.raw.data());
@@ -3386,6 +3391,82 @@ std::uint32_t dsiTileSwitch(DsiGroups& table, const DsiQuadInfo& info)
 // be kept apart, the table is dropped -- a plain undivided run, as before.
 constexpr std::uint16_t kDsiQuadDropped = 0xFFFFu;
 
+// One quad of the first sweep: classified, its record written to
+// compileRecords (or marked dropped) and its group sized. Shared by the
+// compile's own first sweep and dsiFastCompileQuad(), which runs it as each
+// quad is emitted.
+inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, DsiGroups& table, const std::uint8_t* quad)
+{
+	DsiQuadInfo info;
+	dsiInspectQuad(mesh, quad, table.cullable, table.tileEpoch, info);
+	table.droppedTiles |= info.drop;
+	if (!info.drop)
+	{
+		if (mesh.compileRecords.size() < (std::size_t)mesh.compileRecordEnd + kDsiMaxQuadRecordWords)
+			mesh.compileRecords.resize(mesh.compileRecords.size() * 2u + kDsiMaxQuadRecordWords);
+		const std::uint32_t words = dsiEmitCompactQuad(mesh, quad, dsiTileSwitch(table, info),
+			mesh.compileRecords.data() + mesh.compileRecordEnd);
+		mesh.compileRecordEnd += words;
+		mesh.compileQuadMeta.push_back(static_cast<std::uint16_t>((info.group << 8) | words));
+		table.endWord[info.group] += words;
+		++table.quadCount[info.group];
+		if (info.face != kDsiFaceOther)
+		{
+			table.planeMin[info.cell] = static_cast<std::int16_t>(std::min<std::int32_t>(table.planeMin[info.cell], info.plane));
+			table.planeMax[info.cell] = static_cast<std::int16_t>(std::max<std::int32_t>(table.planeMax[info.cell], info.plane));
+		}
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			table.clusterMin[info.cluster][axis] = static_cast<std::int16_t>(std::min<std::int32_t>(table.clusterMin[info.cluster][axis], info.lo[axis]));
+			table.clusterMax[info.cluster][axis] = static_cast<std::int16_t>(std::max<std::int32_t>(table.clusterMax[info.cluster][axis], info.hi[axis]));
+		}
+	}
+	else
+	{
+		mesh.compileQuadMeta.push_back(kDsiQuadDropped);
+	}
+}
+
+// End of the first sweep: sizes -> each group's first word (the write sweep
+// advances these one record at a time, so they finish as each group's end
+// word), and the command list at its final size.
+inline void dsiCompileSizeGroups(RenderCapturedMesh& mesh, DsiGroups& table)
+{
+	std::uint32_t running = 0;
+	for (int g = 0; g < DsiGroups::kGroupCount; ++g)
+	{
+		const std::uint32_t words = table.endWord[g];
+		table.endWord[g] = running;
+		running += words;
+	}
+	mesh.compiledCommands.clear();
+	mesh.compiledCommands.resize(running);
+}
+
+// A fresh group table: empty cells and clusters, the tile epoch the compile
+// snapshots.
+inline void dsiCompileInitTable(RenderCapturedMesh& mesh, bool cullable)
+{
+	mesh.dsiGroups.assign(1, DsiGroups{});
+	DsiGroups& init = mesh.dsiGroups[0];
+	std::memset(&init, 0, sizeof(init));
+	for (int cell = 0; cell < DsiGroups::kCellCount; ++cell)
+	{
+		init.planeMin[cell] = INT16_MAX;
+		init.planeMax[cell] = INT16_MIN;
+	}
+	for (int c = 0; c < DsiGroups::kClusterCount; ++c)
+	{
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			init.clusterMin[c][axis] = INT16_MAX;
+			init.clusterMax[c][axis] = INT16_MIN;
+		}
+	}
+	init.cullable = cullable;
+	init.tileEpoch = dsiTerrainTileEpoch();
+}
+
 bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stage, int& cursor, bool cullable)
 {
 	const int vertexCount = mesh.vertexCount;
@@ -3395,7 +3476,12 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 	// The per-tile textures this compile may reference must stay the same set
 	// from the first sweep to the last write: if the cache moved to a new
 	// epoch meanwhile, start over against the new one.
-	if (cursor != 0 && (mesh.dsiGroups.empty() || mesh.dsiGroups[0].tileEpoch != dsiTerrainTileEpoch()))
+	// A mesh compiled as it was emitted has no copy to start over from: its
+	// records stand, and a tile part from an older epoch is simply not drawn
+	// (dsiTilePartDrawable()) until the section is rebuilt
+	// (WorldRenderer::dsiHasStaleTileParts()).
+	if (cursor != 0 && !mesh.dsiPrecompiled &&
+		(mesh.dsiGroups.empty() || mesh.dsiGroups[0].tileEpoch != dsiTerrainTileEpoch()))
 		cursor = 0;
 
 	if (cursor == 0)
@@ -3410,24 +3496,7 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 		mesh.compileRecords.clear();
 		mesh.compileRecords.resize((std::size_t)(vertexCount >> 2) * 13u + kDsiMaxQuadRecordWords);
 		mesh.compileQuadMeta.reserve((std::size_t)(vertexCount >> 2));
-		mesh.dsiGroups.assign(1, DsiGroups{});
-		DsiGroups& init = mesh.dsiGroups[0];
-		std::memset(&init, 0, sizeof(init));
-		for (int cell = 0; cell < DsiGroups::kCellCount; ++cell)
-		{
-			init.planeMin[cell] = INT16_MAX;
-			init.planeMax[cell] = INT16_MIN;
-		}
-		for (int c = 0; c < DsiGroups::kClusterCount; ++c)
-		{
-			for (int axis = 0; axis < 3; ++axis)
-			{
-				init.clusterMin[c][axis] = INT16_MAX;
-				init.clusterMax[c][axis] = INT16_MIN;
-			}
-		}
-		init.cullable = cullable;
-		init.tileEpoch = dsiTerrainTileEpoch();
+		dsiCompileInitTable(mesh, cullable);
 	}
 	DsiGroups& table = mesh.dsiGroups[0];
 	const std::uint64_t stepStartUs = dsiMeshStepStartOr(PlatformCompat::getMonotonicMicros());
@@ -3445,35 +3514,7 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 		int stoppedAt = end;
 		for (int v = cursor; v < end; v += 4)
 		{
-			const std::uint8_t* quad = raw + (std::size_t)v * mesh.stride;
-			DsiQuadInfo info;
-			dsiInspectQuad(mesh, quad, table.cullable, table.tileEpoch, info);
-			table.droppedTiles |= info.drop;
-			if (!info.drop)
-			{
-				if (mesh.compileRecords.size() < (std::size_t)mesh.compileRecordEnd + kDsiMaxQuadRecordWords)
-					mesh.compileRecords.resize(mesh.compileRecords.size() * 2u + kDsiMaxQuadRecordWords);
-				const std::uint32_t words = dsiEmitCompactQuad(mesh, quad, dsiTileSwitch(table, info),
-					mesh.compileRecords.data() + mesh.compileRecordEnd);
-				mesh.compileRecordEnd += words;
-				mesh.compileQuadMeta.push_back(static_cast<std::uint16_t>((info.group << 8) | words));
-				table.endWord[info.group] += words;
-				++table.quadCount[info.group];
-				if (info.face != kDsiFaceOther)
-				{
-					table.planeMin[info.cell] = static_cast<std::int16_t>(std::min<std::int32_t>(table.planeMin[info.cell], info.plane));
-					table.planeMax[info.cell] = static_cast<std::int16_t>(std::max<std::int32_t>(table.planeMax[info.cell], info.plane));
-				}
-				for (int axis = 0; axis < 3; ++axis)
-				{
-					table.clusterMin[info.cluster][axis] = static_cast<std::int16_t>(std::min<std::int32_t>(table.clusterMin[info.cluster][axis], info.lo[axis]));
-					table.clusterMax[info.cluster][axis] = static_cast<std::int16_t>(std::max<std::int32_t>(table.clusterMax[info.cluster][axis], info.hi[axis]));
-				}
-			}
-			else
-			{
-				mesh.compileQuadMeta.push_back(kDsiQuadDropped);
-			}
+			dsiCompileOneQuad(mesh, table, raw + (std::size_t)v * mesh.stride);
 			if (outOfTime(v >> 2))
 			{
 				stoppedAt = v + 4;
@@ -3484,17 +3525,7 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 		if (cursor < vertexCount)
 			return false;
 
-		// Sizes -> each group's first word; the write sweep advances these one
-		// record at a time, so they finish as each group's end word.
-		std::uint32_t running = 0;
-		for (int g = 0; g < DsiGroups::kGroupCount; ++g)
-		{
-			const std::uint32_t words = table.endWord[g];
-			table.endWord[g] = running;
-			running += words;
-		}
-		mesh.compiledCommands.clear();
-		mesh.compiledCommands.resize(running);
+		dsiCompileSizeGroups(mesh, table);
 		// Yield between the sweeps, the same way stage 0 yields before stage
 		// 1: keeps one call's cost to one sweep's budget.
 		return false;
@@ -3540,6 +3571,59 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 }
 
 } // namespace
+
+void dsiFastCompileBegin(RenderCapturedMesh& acc, bool cullable, int expectedVertices)
+{
+	acc.clear();
+	acc.stride = 32;
+	acc.primitive = RenderPrimitive::Quads;
+	acc.hasTexture = true;
+	acc.texCoordOffset = 12;
+	acc.hasColor = true;
+	acc.colorOffset = 20;
+	acc.hasBrightness = true;
+	acc.brightnessOffset = 28;
+	acc.positionIsV16 = true;
+	acc.texCoordIsT16 = true;
+	acc.tileTagged = true;
+	acc.dsiPrecompiled = true;
+	acc.dsiLightGen = g_lightmapGeneration;
+	const std::size_t quads = expectedVertices > 0 ? (std::size_t)(expectedVertices >> 2) : 64u;
+	acc.compileRecords.resize(quads * 13u + kDsiMaxQuadRecordWords);
+	acc.compileQuadMeta.reserve(quads);
+	dsiCompileInitTable(acc, cullable);
+}
+
+void dsiFastCompileQuad(RenderCapturedMesh& acc, const std::int32_t* quadWords)
+{
+	// Colours are looked up against the lightmap of the moment; a mesh whose
+	// quads saw more than one is recoloured when first drawn (any stale
+	// generation is, dsiRelightCompiledMesh() works from the tags alone).
+	if (acc.vertexCount == 0)
+		acc.dsiLightGen = g_lightmapGeneration;
+	else if (acc.dsiLightGen != g_lightmapGeneration)
+		acc.dsiLightGen = g_lightmapGeneration - 1u;
+	const std::uint8_t* quad = reinterpret_cast<const std::uint8_t*>(quadWords);
+	if (acc.vertexCount == 0)
+		acc.dsiPreAlphaFirst = quad[acc.colorOffset + 3];
+	acc.dsiPreAlphaLast = quad[3 * 32 + acc.colorOffset + 3];
+	dsiCompileOneQuad(acc, acc.dsiGroups[0], quad);
+	acc.vertexCount += 4;
+}
+
+void dsiFastCompileSeal(RenderCapturedMesh& acc, int& stage, int& cursor)
+{
+	if (acc.dsiGroups.empty())
+	{
+		stage = 2;
+		cursor = 0;
+		return;
+	}
+	dsiCompileSizeGroups(acc, acc.dsiGroups[0]);
+	acc.compileRecordPos = 0;
+	stage = 1;
+	cursor = acc.vertexCount; // the write sweep
+}
 
 // Fixed 5-word-per-vertex layout, one self-contained command header per
 // vertex (matching ClassiCube's DSTexturedVertex struct, NOT this file's own
