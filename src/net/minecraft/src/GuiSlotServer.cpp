@@ -99,6 +99,15 @@ void GuiSlotServer::drawSlot(int_t index, int_t x, int_t y, int_t, Tessellator *
     {
         GuiMultiplayer::incrementThreadsPending();
         ThreadPollServers::start(server);
+#if defined(PS2_PLATFORM) || defined(WII_PLATFORM) || defined(DSI_PLATFORM)
+        // The poll ran right here (no threads): show what it found this
+        // frame rather than the cleared row.
+        std::lock_guard<std::mutex> guard(server->stateMutex);
+        motd = server->motd;
+        playerCount = server->playerCount;
+        lag = server->lag;
+        polled = server->polled;
+#endif
     }
 
     FontRenderer *font = parentGui->getFontRenderer();

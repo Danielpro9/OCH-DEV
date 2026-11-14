@@ -380,3 +380,77 @@ bool DsiNetworkSocket::recvAvailable(std::vector<byte_t> &out)
     // the normal case for a non-blocking socket polled once per tick.
     return errno == EWOULDBLOCK || errno == EAGAIN;
 }
+
+bool DsiNetworkSocket::legacyPing(const std::string &host, int port, std::string &response)
+{
+    response.clear();
+    if (wifiState() != WifiState::Connected)
+    {
+        g_lastError = "Wi-Fi is not connected";
+        return false;
+    }
+    DsiNetworkSocket socket;
+    if (!socket.connect(host, port))
+        return false;
+
+    // 0xFE 0x01: a 1.4+ server answers with its protocol and version, a
+    // 1.2.5 one reads the 0xFE alone and answers in its own format.
+    const unsigned char ping[2] = {0xFE, 0x01};
+    std::size_t sent = 0;
+    for (int frame = 0; frame < 120 && sent < sizeof(ping); ++frame)
+    {
+        const int n = send(socket.fd, ping + sent, sizeof(ping) - sent, 0);
+        if (n > 0)
+            sent += static_cast<std::size_t>(n);
+        else if (n < 0 && errno != EWOULDBLOCK && errno != EAGAIN)
+            break;
+        else
+            swiWaitForVBlank();
+    }
+    if (sent < sizeof(ping))
+    {
+        g_lastError = "Could not send the status ping";
+        return false;
+    }
+
+    std::vector<byte_t> in;
+    bool open = true;
+    for (int frame = 0; frame < 180 && open; ++frame)
+    {
+        open = socket.recvAvailable(in);
+        if (in.size() >= 3)
+        {
+            if (static_cast<unsigned char>(in[0]) != 0xFF)
+                break;
+            const std::size_t chars = (static_cast<std::size_t>(static_cast<unsigned char>(in[1])) << 8) |
+                static_cast<unsigned char>(in[2]);
+            if (in.size() >= 3 + chars * 2)
+            {
+                for (std::size_t i = 0; i < chars; ++i)
+                {
+                    const unsigned c = (static_cast<unsigned>(static_cast<unsigned char>(in[3 + i * 2])) << 8) |
+                        static_cast<unsigned char>(in[4 + i * 2]);
+                    if (c < 0x80)
+                        response.push_back(static_cast<char>(c));
+                    else if (c < 0x800)
+                    {
+                        response.push_back(static_cast<char>(0xC0 | (c >> 6)));
+                        response.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+                    }
+                    else
+                    {
+                        response.push_back(static_cast<char>(0xE0 | (c >> 12)));
+                        response.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+                        response.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+                    }
+                }
+                return true;
+            }
+        }
+        swiWaitForVBlank();
+    }
+    g_lastError = "No status reply";
+    MC_LOG_INFO("network", "DSi: status ping to %s:%d got %u bytes, no usable reply\n",
+        host.c_str(), port, static_cast<unsigned>(in.size()));
+    return false;
+}

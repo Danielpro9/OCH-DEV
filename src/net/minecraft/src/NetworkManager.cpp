@@ -340,12 +340,28 @@ void NetworkManager::processReadPackets()
 
 	if (empty)
 	{
+#ifdef DSI_PLATFORM
+		// Nothing at all back after the login request: a server that is not
+		// 1.2.5 (protocol 29) -- a modern server, or a host's proxy in front
+		// of a sleeping one -- waits for a handshake this client never sends
+		// and the join sat on "Logging in" for a minute. 15 s with no packet
+		// ever read says so instead.
+		if (!dsiAnyPacketRead && timeSinceLastRead == 300)
+		{
+			networkShutdown("disconnect.genericReason",
+				{"The server did not answer the login in 15 s. Only 1.2.5 servers can be joined."});
+			return;
+		}
+#endif
 		if (timeSinceLastRead++ == 1200)
 			networkShutdown("disconnect.timeout", std::vector<std::string>());
 	}
 	else
 	{
 		timeSinceLastRead = 0;
+#ifdef DSI_PLATFORM
+		dsiAnyPacketRead = true;
+#endif
 	}
 
 	for (int_t i = 1000; i-- >= 0;)

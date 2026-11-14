@@ -118,6 +118,9 @@ private:
 	PlatformThread wiiWriteThread;
 #endif
 	int_t timeSinceLastRead;
+#ifdef DSI_PLATFORM
+	bool dsiAnyPacketRead = false;
+#endif
 	int_t sendQueueByteLength;
 	std::size_t readQueueByteLength;
 	int_t field_20100_w;

@@ -102,6 +102,13 @@ extern "C" int dsiViewRadius(void)
 #endif
 }
 
+// The Nether keeps a 4x4-chunk window at radius 2 and up (ChunkProvider::
+// dsiUpdateNetherWindow()); at radius 1 it is the usual 3x3.
+extern "C" int dsiNetherFourByFour(void)
+{
+	return g_dsiNetherView && dsiViewRadius() >= 2 ? 1 : 0;
+}
+
 extern "C" void dsiSetViewInNether(int nether)
 {
 	g_dsiNetherView = nether != 0;

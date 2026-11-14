@@ -227,6 +227,9 @@ public:
 	// world tick (fluids, scheduled and random ticks).
 	enum : std::uint8_t { DsiMarkLight = 1, DsiMarkEdit = 2, DsiMarkPopulate = 4, DsiMarkPublish = 8, DsiMarkTick = 16 };
 	std::uint8_t dsiMarkReason = 0;
+	// Block ids of world-tick marks (no reason given, not light, not a player
+	// edit), for the rebuild-cause log line; WorldRendererDsi.cpp clears it.
+	static unsigned short dsiTickMarkIds[256];
 #endif
 	class PlayerEditMarkScope
 	{

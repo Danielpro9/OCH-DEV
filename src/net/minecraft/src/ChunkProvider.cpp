@@ -255,6 +255,48 @@ void ChunkProvider::frontStore(int_t i, int_t j, Chunk *chunk)
 	entry.z = j;
 }
 
+#if PLATFORM_DSI
+extern "C" int dsiNetherFourByFour(void);
+
+// The Nether at radius 2 keeps a 4x4-chunk window instead of 5x5 (user
+// request: the 5x5 one was a third more chunks to generate, populate and
+// mesh for a fog-limited 24-block view). An even width cannot be centred on
+// a chunk, so the window takes the extra chunk on the side of the chunk the
+// player stands in: x 0-7 keeps two chunks west and one east, 8-15 the
+// opposite -- either way at least 24 blocks of loaded terrain in every
+// direction. The 6..9 band keeps the last choice, so walking along the middle
+// of a chunk does not flip the window back and forth; stepping into the next
+// chunk lands on the same window (15 -> 0 swaps both the chunk and the side).
+void ChunkProvider::dsiUpdateNetherWindow(int_t blockX, int_t blockZ)
+{
+	int_t lowX = 0, highX = 0, lowZ = 0, highZ = 0;
+	if (dsiNetherFourByFour() && chunkLoadRadius == 2)
+	{
+		const int_t lx = blockX & 15, lz = blockZ & 15;
+		if (lx >= 10)
+			dsiWindowEast = true;
+		else if (lx <= 5)
+			dsiWindowEast = false;
+		if (lz >= 10)
+			dsiWindowSouth = true;
+		else if (lz <= 5)
+			dsiWindowSouth = false;
+		lowX = dsiWindowEast ? 1 : 0;
+		highX = 1 - lowX;
+		lowZ = dsiWindowSouth ? 1 : 0;
+		highZ = 1 - lowZ;
+	}
+	if (lowX != dsiWindowTrimLowX || highX != dsiWindowTrimHighX || lowZ != dsiWindowTrimLowZ || highZ != dsiWindowTrimHighZ)
+	{
+		dsiWindowTrimLowX = lowX;
+		dsiWindowTrimHighX = highX;
+		dsiWindowTrimLowZ = lowZ;
+		dsiWindowTrimHighZ = highZ;
+		++windowEpoch;
+	}
+}
+#endif
+
 void ChunkProvider::setCurrentChunkOver(int_t i, int_t j)
 {
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
@@ -390,14 +432,21 @@ bool ChunkProvider::canChunkExist(int_t i, int_t j) const
 		if (i < -8 || i > 7 || j < -8 || j > 7)
 			return false;
 	}
-	const int_t minX = JavaArithmetic::intSub(curChunkX, chunkLoadRadius);
-	const int_t minZ = JavaArithmetic::intSub(curChunkZ, chunkLoadRadius);
-	const int_t maxX = JavaArithmetic::intAdd(curChunkX, chunkLoadRadius);
-	const int_t maxZ = JavaArithmetic::intAdd(curChunkZ, chunkLoadRadius);
+	int_t minX = JavaArithmetic::intSub(curChunkX, chunkLoadRadius);
+	int_t minZ = JavaArithmetic::intSub(curChunkZ, chunkLoadRadius);
+	int_t maxX = JavaArithmetic::intAdd(curChunkX, chunkLoadRadius);
+	int_t maxZ = JavaArithmetic::intAdd(curChunkZ, chunkLoadRadius);
+#if PLATFORM_DSI
+	// The Nether at radius 2: 4x4 chunks, not 5x5 (dsiUpdateNetherWindow()).
+	minX += dsiWindowTrimLowX;
+	maxX -= dsiWindowTrimHighX;
+	minZ += dsiWindowTrimLowZ;
+	maxZ -= dsiWindowTrimHighZ;
+#endif
 	if (i >= minX && j >= minZ && i <= maxX && j <= maxZ)
 		return true;
 #if PLATFORM_DSI
-	if (isDsiLookaheadChunk(i, j))
+	if (!dsiWindowTrimmed() && isDsiLookaheadChunk(i, j))
 		return true;
 #endif
 	if (worldObj != nullptr && worldObj->isChunkResident(i, j))

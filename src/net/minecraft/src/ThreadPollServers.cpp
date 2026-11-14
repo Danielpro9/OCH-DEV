@@ -30,7 +30,8 @@ void ThreadPollServers::run(std::shared_ptr<ServerNBTStorage> server)
         const auto endTime = std::chrono::steady_clock::now();
         const long_t latency = (long_t)std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count();
         std::lock_guard<std::mutex> guard(server->stateMutex);
-        server->lag = latency;
+        // -3: the poll only said it is waiting (DSi Wi-Fi still coming up).
+        server->lag = server->lag == -3 ? -2 : latency;
     }
     catch (...)
     {

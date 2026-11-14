@@ -1741,6 +1741,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
     else if (ChunkProvider* chunkProviderMap = dynamic_cast<ChunkProvider*>(chunkProvider))
     {
         chunkProviderMap->setChunkLoadRadiusFromRenderDistance(mc->gameSettings->renderDistance);
+#if PLATFORM_DSI
+        chunkProviderMap->dsiUpdateNetherWindow(MathHelper::floor_double(renderPosX), MathHelper::floor_double(renderPosZ));
+#endif
         chunkProviderMap->setCurrentChunkOver(chunkX, chunkZ);
 #if PLATFORM_ASYNC_CHUNK_GENERATION
         chunkProviderMap->serviceAsyncChunkStreaming();

@@ -14,6 +14,10 @@
 #include "dsi/minecraft/DsiBottomIcons.h"
 #include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/BlockGrass.h"
+#include "net/minecraft/src/Chunk.h"
+#include "net/minecraft/src/IChunkProvider.h"
+#include "net/minecraft/src/World.h"
+#include "net/minecraft/src/WorldProvider.h"
 #include "net/minecraft/src/EntityPlayerSP.h"
 #include "net/minecraft/src/InventoryPlayer.h"
 #include "net/minecraft/src/Item.h"
@@ -48,6 +52,8 @@ enum : std::uint8_t
 	kText = 6,
 	kTextShadow = 7,
 	kBarBack = 8,
+	kMapMarker = 9,
+	kMapMarkerEdge = 10,
 	kFirstDynamic = 16,
 };
 
@@ -56,6 +62,25 @@ enum : std::uint8_t
 // hotbar's: its colours never move, so the hotbar redraws leave it alone.
 constexpr int kLayoutPaletteBase = 256 - kDsiTouchLayoutColours;
 constexpr int kLayoutFirstTile = 1 + (DSI_BOTTOM_HOTBAR_HEIGHT / 8) * (256 / 8);
+
+// The minimap fills the layout's "Touch Zone" panel: its plain inner tiles,
+// columns 1-22 and screen tile rows 5-18 (176x112 pixels), become tiles of
+// their own after the layout's. One block is 2x2 pixels: 88x56 blocks around
+// the player, north up. 16 surface classes x 3 slope shades sit in fixed
+// palette entries just below the layout's, so hotbar redraws never move them.
+constexpr int kMapTileCols = 22;
+constexpr int kMapTileRows = 14;
+constexpr int kMapScreenTileX = 1;
+constexpr int kMapScreenTileY = 5;
+constexpr int kMapW = kMapTileCols * 8;
+constexpr int kMapH = kMapTileRows * 8;
+constexpr int kMapBlocksW = kMapW / 2;
+constexpr int kMapBlocksH = kMapH / 2;
+constexpr int kMapClasses = 16;
+constexpr int kMapPaletteBase = kLayoutPaletteBase - kMapClasses * 3;
+constexpr int kMapFirstTile = kLayoutFirstTile + kDsiTouchLayoutTiles;
+static_assert(kMapFirstTile + kMapTileCols * kMapTileRows <= (23 * 2048) / 64,
+	"minimap tiles must end below the map block at 46KB");
 
 // 3x5 digits, one row per byte, bit 2 = leftmost column.
 const std::uint8_t kDigits[10][5] = {
@@ -91,6 +116,39 @@ int g_drawnSelected = -1;
 bool g_drawnValid = false;
 int g_iconRetryFrames = 0;
 
+// Surface classes: RGB (0-255) of each; slope shades are x1.18 / x0.82 of it.
+const std::uint8_t kMapClassRgb[kMapClasses][3] = {
+	{18, 18, 22},    // 0 nothing / not loaded
+	{46, 100, 254},  // 1 water
+	{255, 85, 0},    // 2 lava
+	{85, 160, 48},   // 3 grass
+	{134, 96, 67},   // 4 dirt, farmland
+	{128, 128, 128}, // 5 stone
+	{216, 200, 136}, // 6 sand, sandstone
+	{136, 130, 130}, // 7 gravel, clay
+	{138, 108, 69},  // 8 wood, planks
+	{42, 112, 24},   // 9 leaves, plants
+	{240, 240, 240}, // 10 snow
+	{160, 200, 240}, // 11 ice
+	{112, 32, 32},   // 12 netherrack
+	{84, 64, 51},    // 13 soul sand, obsidian
+	{228, 216, 140}, // 14 glowstone
+	{150, 150, 150}, // 15 anything else
+};
+
+void fillMapPalette()
+{
+	for (int c = 0; c < kMapClasses; ++c)
+	{
+		const int r = kMapClassRgb[c][0], g = kMapClassRgb[c][1], b = kMapClassRgb[c][2];
+		auto clamp = [](int v) { return v > 255 ? 255 : v; };
+		g_palette[kMapPaletteBase + c * 3 + 0] = RGB15(r >> 3, g >> 3, b >> 3);
+		g_palette[kMapPaletteBase + c * 3 + 1] =
+			RGB15(clamp(r * 118 / 100) >> 3, clamp(g * 118 / 100) >> 3, clamp(b * 118 / 100) >> 3);
+		g_palette[kMapPaletteBase + c * 3 + 2] = RGB15((r * 82 / 100) >> 3, (g * 82 / 100) >> 3, (b * 82 / 100) >> 3);
+	}
+}
+
 void resetPalette()
 {
 	g_palette[kTransparent] = RGB15(0, 0, 0);
@@ -104,8 +162,11 @@ void resetPalette()
 	g_palette[kBarBack] = RGB15(0, 0, 0);
 	for (int i = kBarBack + 1; i < kFirstDynamic; ++i)
 		g_palette[i] = RGB15(0, 0, 0);
+	g_palette[kMapMarker] = RGB15(31, 4, 4);
+	g_palette[kMapMarkerEdge] = RGB15(31, 31, 31);
 	for (int i = 0; i < kDsiTouchLayoutColours; ++i)
 		g_palette[kLayoutPaletteBase + i] = kDsiTouchLayoutPalette[i];
+	fillMapPalette();
 	g_paletteCount = kFirstDynamic;
 	std::memset(g_colourKey, 0, sizeof(g_colourKey));
 }
@@ -121,7 +182,7 @@ std::uint8_t colourIndex(std::uint16_t c15)
 		const unsigned int slot = (h + probe) & 511u;
 		if (g_colourKey[slot] == 0)
 		{
-			if (g_paletteCount < kLayoutPaletteBase)
+			if (g_paletteCount < kMapPaletteBase)
 			{
 				g_palette[g_paletteCount] = c15;
 				g_colourKey[slot] = static_cast<std::uint16_t>(c15 + 1);
@@ -264,11 +325,13 @@ bool ensureReady()
 
 	// Bank H (32KB) is the only sub-engine background bank not taken: A-D
 	// are the 3D engine's texture image banks and E its palette bank
-	// (DsiEarlyVideo.cpp). Map at offset 0 (2KB), tiles at 16KB.
+	// (DsiEarlyVideo.cpp). Bank I right after it: 48KB in all. Tiles from
+	// offset 0 (strip, touch layout, minimap: 717 tiles), the map in the last
+	// 2KB block (46KB) -- with the map at 0 and the tiles at 16KB, the
+	// minimap's tiles did not fit.
 	vramSetBankH(VRAM_H_SUB_BG);
-	// Bank I right after H: room for the touch layout's tiles.
 	vramSetBankI(VRAM_I_SUB_BG_0x06208000);
-	g_bg = bgInitSub(0, BgType_Text8bpp, BgSize_T_256x256, 0, 1);
+	g_bg = bgInitSub(0, BgType_Text8bpp, BgSize_T_256x256, 23, 0);
 	if (g_bg < 0)
 	{
 		MC_LOG_WARN("dsi", "bottom hotbar: bgInitSub failed\n");
@@ -308,6 +371,23 @@ bool ensureReady()
 		for (int i = 0; i < kDsiTouchLayoutColours; ++i)
 			BG_PALETTE_SUB[kLayoutPaletteBase + i] = kDsiTouchLayoutPalette[i];
 	}
+	// The minimap's tiles over the Touch Zone's inner panel, blank (class 0)
+	// until its first rows are drawn.
+	{
+		volatile std::uint32_t *mapTiles = blank + kMapFirstTile * 16;
+		const std::uint32_t fill = 0x01010101u * static_cast<std::uint32_t>(kMapPaletteBase);
+		for (int i = 0; i < kMapTileCols * kMapTileRows * 16; ++i)
+			mapTiles[i] = fill;
+		for (int ty = 0; ty < kMapTileRows; ++ty)
+			for (int tx = 0; tx < kMapTileCols; ++tx)
+				map[(kMapScreenTileY + ty) * 32 + kMapScreenTileX + tx] =
+					static_cast<std::uint16_t>(kMapFirstTile + ty * kMapTileCols + tx);
+		fillMapPalette();
+		for (int i = 0; i < kMapClasses * 3; ++i)
+			BG_PALETTE_SUB[kMapPaletteBase + i] = g_palette[kMapPaletteBase + i];
+		BG_PALETTE_SUB[kMapMarker] = RGB15(31, 4, 4);
+		BG_PALETTE_SUB[kMapMarkerEdge] = RGB15(31, 31, 31);
+	}
 	BG_PALETTE_SUB[0] = RGB15(0, 0, 0);
 	MC_LOG_INFO("dsi", "bottom hotbar: sub BG0 on VRAM bank H ready\n");
 	return true;
@@ -328,6 +408,226 @@ void setVisible(bool visible)
 }
 } // namespace
 
+
+// ---------------------------------------------------------------- minimap
+namespace
+{
+std::uint8_t g_mapPixels[kMapH][kMapW];
+std::uint8_t g_blockClass[256];
+bool g_blockClassReady = false;
+// The pass being drawn: its centre (block coordinates, fixed for the whole
+// pass so the rows line up) and the next block row to draw. -1: idle.
+int g_mapRow = -1;
+int g_mapCentreX = 0, g_mapCentreZ = 0, g_mapCentreY = 64;
+bool g_mapHell = false;
+World *g_mapWorld = nullptr;
+int g_mapIdleFrames = 0;
+int g_mapDrawnYaw = -1;
+// The surface height of the block row above the one being drawn (north
+// neighbour, for the slope shade), one per map column.
+int g_mapNorthHeight[kMapBlocksW];
+constexpr int kMapRowsPerFrame = 4;   // 352 columns a frame: a pass is 14 frames
+constexpr int kMapRefreshFrames = 120; // standing still: redrawn every ~2 s
+
+void buildBlockClasses()
+{
+	std::memset(g_blockClass, 15, sizeof(g_blockClass));
+	g_blockClass[0] = 0;
+	const struct { int id; int cls; } table[] = {
+		{8, 1}, {9, 1}, {10, 2}, {11, 2}, {2, 3}, {3, 4}, {60, 4}, {1, 5}, {4, 5}, {7, 5}, {48, 5},
+		{67, 5}, {43, 5}, {44, 5}, {98, 5}, {12, 6}, {24, 6}, {13, 7}, {82, 7}, {5, 8}, {17, 8}, {53, 8},
+		{47, 8}, {54, 8}, {58, 8}, {85, 8}, {18, 9}, {31, 9}, {32, 9}, {37, 9}, {38, 9}, {81, 9},
+		{83, 9}, {106, 9}, {111, 9}, {78, 10}, {80, 10}, {79, 11}, {87, 12}, {112, 12}, {113, 12},
+		{114, 12}, {88, 13}, {49, 13}, {89, 14},
+	};
+	for (const auto &e : table)
+		g_blockClass[e.id] = static_cast<std::uint8_t>(e.cls);
+	g_blockClassReady = true;
+}
+
+// The block that shows from above in one column and its height (y + 1 of
+// it); 0 when nothing does. Overworld/End: the heightmap's top plus a snow
+// layer on it. Nether: the first solid block at or below the player's head
+// (the heightmap there is the bedrock roof), at most 32 blocks down.
+int columnSurface(Chunk *chunk, int lx, int lz, int &cls)
+{
+	if (!g_mapHell)
+	{
+		const int h = chunk->heightMap[lz << 4 | lx];
+		if (h <= 0)
+		{
+			cls = 0;
+			return 0;
+		}
+		int id = chunk->getBlockID(lx, h - 1, lz);
+		if (h < 128 && chunk->getBlockID(lx, h, lz) == 78)
+			id = 78;
+		cls = g_blockClass[id & 255];
+		return h;
+	}
+	int y = g_mapCentreY + 1;
+	if (y > 126)
+		y = 126;
+	for (int n = 0; n < 32 && y > 0; ++n, --y)
+	{
+		const int id = chunk->getBlockID(lx, y, lz);
+		if (id != 0)
+		{
+			cls = g_blockClass[id & 255];
+			return y + 1;
+		}
+	}
+	cls = 0;
+	return 0;
+}
+
+// Draws block rows [row, row + count) of the current pass into g_mapPixels.
+void drawMapRows(int row, int count)
+{
+	IChunkProvider *provider = g_mapWorld->getIChunkProvider();
+	const int x0 = g_mapCentreX - kMapBlocksW / 2;
+	for (int r = row; r < row + count && r < kMapBlocksH; ++r)
+	{
+		const int wz = g_mapCentreZ - kMapBlocksH / 2 + r;
+		Chunk *chunk = nullptr;
+		int chunkX = 0x7fffffff;
+		std::uint8_t *line0 = g_mapPixels[r * 2];
+		std::uint8_t *line1 = g_mapPixels[r * 2 + 1];
+		for (int c = 0; c < kMapBlocksW; ++c)
+		{
+			const int wx = x0 + c;
+			if ((wx >> 4) != chunkX)
+			{
+				chunkX = wx >> 4;
+				chunk = provider != nullptr ? provider->getChunkIfExists(chunkX, wz >> 4) : nullptr;
+				if (chunk != nullptr && chunk->isEmpty())
+					chunk = nullptr;
+			}
+			int cls = 0, h = 0;
+			if (chunk != nullptr)
+				h = columnSurface(chunk, wx & 15, wz & 15, cls);
+			const int north = g_mapNorthHeight[c];
+			g_mapNorthHeight[c] = h;
+			const int shade = (r == 0 || h == 0 || north == 0 || h == north) ? 0 : (h > north ? 1 : 2);
+			const std::uint8_t px = static_cast<std::uint8_t>(kMapPaletteBase + cls * 3 + shade);
+			line0[c * 2] = line0[c * 2 + 1] = px;
+			line1[c * 2] = line1[c * 2 + 1] = px;
+		}
+	}
+}
+
+// The player: a red dot with a white rim at the map centre and a white tick
+// toward where they face (8 directions). Never drawn into g_mapPixels: it is
+// laid over the two tile rows under it as they are uploaded, so a turn only
+// re-uploads those rows and the terrain under it is never redrawn.
+int g_markerYaw = 0;
+
+std::uint8_t markerPixel(int x, int y)
+{
+	const int dx = x - kMapW / 2, dy = y - kMapH / 2;
+	if (dx >= -2 && dx <= 1 && dy >= -2 && dy <= 1)
+		return (dx == -2 || dx == 1 || dy == -2 || dy == 1) ? kMapMarkerEdge : kMapMarker;
+	// Yaw 0 faces south (+z, down on the map), 90 west, 180 north, 270 east.
+	static const signed char kDir[8][2] = {{0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {1, 0}, {1, 1}};
+	const int ux = kDir[g_markerYaw][0], uy = kDir[g_markerYaw][1];
+	for (int step = 3; step <= 5; ++step)
+	{
+		const int tx = ux > 0 ? step - 1 : ux * step;
+		const int ty = uy > 0 ? step - 1 : uy * step;
+		if (dx == tx && dy == ty)
+			return kMapMarkerEdge;
+	}
+	return 0;
+}
+
+// Tile rows [first, first + count) of g_mapPixels to VRAM, 32-bit writes;
+// the marker's rows (pixel rows 48-63, tile rows 6-7) get it laid over.
+void uploadMapTileRows(int first, int count)
+{
+	volatile std::uint32_t *tiles = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + kMapFirstTile * 16;
+	std::uint8_t rows[8][kMapW];
+	for (int ty = first; ty < first + count && ty < kMapTileRows; ++ty)
+	{
+		std::memcpy(rows, g_mapPixels[ty * 8], sizeof(rows));
+		if (ty * 8 + 8 > kMapH / 2 - 6 && ty * 8 < kMapH / 2 + 6)
+			for (int y = 0; y < 8; ++y)
+				for (int x = kMapW / 2 - 6; x < kMapW / 2 + 6; ++x)
+					if (const std::uint8_t m = markerPixel(x, ty * 8 + y))
+						rows[y][x] = m;
+		for (int tx = 0; tx < kMapTileCols; ++tx)
+		{
+			volatile std::uint32_t *dst = tiles + (ty * kMapTileCols + tx) * 16;
+			for (int y = 0; y < 8; ++y)
+			{
+				std::uint32_t w0, w1;
+				std::memcpy(&w0, &rows[y][tx * 8], 4);
+				std::memcpy(&w1, &rows[y][tx * 8 + 4], 4);
+				dst[y * 2] = w0;
+				dst[y * 2 + 1] = w1;
+			}
+		}
+	}
+}
+
+int yawOctantOf(float yaw)
+{
+	int deg = static_cast<int>(yaw) % 360;
+	if (deg < 0)
+		deg += 360;
+	return ((deg + 22) / 45) & 7;
+}
+
+void minimapFrame(Minecraft *mc)
+{
+	if (mc->theWorld == nullptr || mc->thePlayer == nullptr || g_bg < 0)
+		return;
+	if (!g_blockClassReady)
+		buildBlockClasses();
+	EntityPlayer *player = mc->thePlayer;
+	const int px = static_cast<int>(player->posX) - (player->posX < 0 ? 1 : 0);
+	const int pz = static_cast<int>(player->posZ) - (player->posZ < 0 ? 1 : 0);
+	g_markerYaw = yawOctantOf(player->rotationYaw);
+
+	if (g_mapRow < 0)
+	{
+		// Idle: a new pass once the player is two blocks from the drawn
+		// centre, the world changed, or every ~2 s for edits and newly
+		// loaded chunks. A turn alone re-uploads the marker's two tile rows.
+		++g_mapIdleFrames;
+		const int movedX = px - g_mapCentreX, movedZ = pz - g_mapCentreZ;
+		if (movedX > 1 || movedX < -1 || movedZ > 1 || movedZ < -1 || mc->theWorld != g_mapWorld ||
+			g_mapIdleFrames >= kMapRefreshFrames)
+		{
+			g_mapWorld = mc->theWorld;
+			g_mapHell = mc->theWorld->worldProvider != nullptr && mc->theWorld->worldProvider->isHellWorld;
+			g_mapCentreX = px;
+			g_mapCentreZ = pz;
+			g_mapCentreY = static_cast<int>(player->posY);
+			g_mapRow = 0;
+			g_mapIdleFrames = 0;
+		}
+		else
+		{
+			if (g_markerYaw != g_mapDrawnYaw)
+			{
+				g_mapDrawnYaw = g_markerYaw;
+				uploadMapTileRows((kMapH / 2 - 8) / 8, 2);
+			}
+			return;
+		}
+	}
+
+	const int row = g_mapRow;
+	drawMapRows(row, kMapRowsPerFrame);
+	g_mapRow += kMapRowsPerFrame;
+	uploadMapTileRows(row / 4, kMapRowsPerFrame / 4);
+	if (row * 2 < kMapH / 2 + 6 && (row + kMapRowsPerFrame) * 2 > kMapH / 2 - 6)
+		g_mapDrawnYaw = g_markerYaw;
+	if (g_mapRow >= kMapBlocksH)
+		g_mapRow = -1;
+}
+} // namespace
+
 void dsiBottomHotbarReset()
 {
 	g_ready = false;
@@ -336,6 +636,10 @@ void dsiBottomHotbarReset()
 	g_drawnValid = false;
 	for (int i = 0; i < kSlots; ++i)
 		g_iconSig[i].itemID = -2;
+	// The tiles were overwritten: the minimap starts a fresh pass.
+	g_mapRow = -1;
+	g_mapWorld = nullptr;
+	g_mapDrawnYaw = -1;
 }
 
 void dsiBottomHotbarFrame(Minecraft *mc)
@@ -417,6 +721,7 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 		upload();
 	}
 	setVisible(true);
+	minimapFrame(mc);
 }
 
 void dsiBottomHotbarAfterSwap()

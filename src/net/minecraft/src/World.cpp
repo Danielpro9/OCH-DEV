@@ -1749,8 +1749,20 @@ bool World::setBlockAndMetadataWithNotify(int x, int y, int z, int blockId, int 
     return false;
 }
 
+#if PLATFORM_DSI
+unsigned short World::dsiTickMarkIds[256];
+#endif
+
 void World::markBlockNeedsUpdate(int x, int y, int z)
 {
+#if PLATFORM_DSI
+    if (dsiMarkReason == 0 && !isMarkingFromLighting() && !isMarkingFromPlayerEdit())
+    {
+        unsigned short &count = dsiTickMarkIds[getBlockId(x, y, z) & 255];
+        if (count != 0xFFFF)
+            ++count;
+    }
+#endif
     for (size_t i = 0; i < worldAccesses.size(); i++)
     {
         worldAccesses[i]->markBlockAndNeighborsNeedsUpdate(x, y, z);

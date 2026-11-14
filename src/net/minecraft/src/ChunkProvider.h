@@ -31,6 +31,11 @@ public:
 	~ChunkProvider() override;
 
 	void setCurrentChunkOver(int_t i, int_t j);
+#if PLATFORM_DSI
+	// Before setCurrentChunkOver(), with the player's block position.
+	void dsiUpdateNetherWindow(int_t blockX, int_t blockZ);
+	bool dsiWindowTrimmed() const { return (dsiWindowTrimLowX | dsiWindowTrimHighX | dsiWindowTrimLowZ | dsiWindowTrimHighZ) != 0; }
+#endif
 	void setChunkLoadRadius(int_t radius);
 	void setChunkLoadRadiusFromRenderDistance(int_t renderDistance);
 #if PLATFORM_ASYNC_CHUNK_GENERATION
@@ -258,6 +263,11 @@ private:
 	// changed: windowEpoch counts those changes, lastChunkWindowEpoch is the
 	// epoch under which lastChunk passed the check (0 = not checked).
 	std::uint32_t                         windowEpoch = 1;
+#if PLATFORM_DSI
+	int_t                                 dsiWindowTrimLowX = 0, dsiWindowTrimHighX = 0;
+	int_t                                 dsiWindowTrimLowZ = 0, dsiWindowTrimHighZ = 0;
+	bool                                  dsiWindowEast = false, dsiWindowSouth = false;
+#endif
 	std::uint32_t                         lastChunkWindowEpoch = 0;
 	std::uint32_t chunkWindowCheckedEpoch() const;
 	// Four more entries of the same kind, one per chunk of any 2x2 block of

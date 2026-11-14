@@ -47,6 +47,14 @@ public:
     // The last connect() failure, for the "failed to connect" screen.
     static std::string lastError();
 
+    // The server list's status ping: connects, sends 0xFE 0x01 and reads the
+    // kick packet (0xFF) the server answers with, decoded to UTF-8 -- either
+    // "motd\xC2\xA7online\xC2\xA7max" (1.2.5) or "\xC2\xA71\0protocol\0version\0motd\0online\0max"
+    // (1.4 and later). Blocks on vblanks for at most ~3 s after the connect.
+    // False (with lastError() set) when Wi-Fi is not up or nothing usable
+    // came back.
+    static bool legacyPing(const std::string &host, int port, std::string &response);
+
     // A pseudo file descriptor: "connecting" to the host name "lan" means
     // using the direct DS-to-DS link (DsiLocalLink's byte stream) instead of
     // a TCP socket. rawFd()/isOpen()/recvAvailable()/close() and

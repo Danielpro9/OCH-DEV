@@ -91,6 +91,8 @@
 #include "platform/PlatformCompat.h"
 #include "platform/Log.h"
 #include "net/minecraft/src/World.h"
+#include <cstdio>
+#include <cstring>
 #include "net/minecraft/src/ConnectedTextures.h"
 #include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/RenderBlocks.h"
@@ -447,6 +449,32 @@ void WorldRenderer::updateRenderer()
 		MC_LOG_INFO("dsi.perf", "section rebuild causes (128): light=%u edit=%u populate=%u publish=%u tick=%u\n",
 			(unsigned)profile.reasonCount[0], (unsigned)profile.reasonCount[1], (unsigned)profile.reasonCount[2],
 			(unsigned)profile.reasonCount[3], (unsigned)profile.reasonCount[4]);
+		{
+			// Which blocks the world-tick marks came from (top five), to find
+			// the ticks that rebuild a mesh for nothing visible.
+			int top[5] = {-1, -1, -1, -1, -1};
+			for (int id = 0; id < 256; ++id)
+			{
+				const unsigned short n = World::dsiTickMarkIds[id];
+				if (n == 0)
+					continue;
+				for (int k = 0; k < 5; ++k)
+					if (top[k] < 0 || n > World::dsiTickMarkIds[top[k]])
+					{
+						for (int m = 4; m > k; --m)
+							top[m] = top[m - 1];
+						top[k] = id;
+						break;
+					}
+			}
+			char text[96];
+			int len = 0;
+			for (int k = 0; k < 5 && top[k] >= 0 && len < (int)sizeof(text) - 16; ++k)
+				len += std::snprintf(text + len, sizeof(text) - len, " %d:%u", top[k], (unsigned)World::dsiTickMarkIds[top[k]]);
+			text[len] = '\0';
+			MC_LOG_INFO("dsi.perf", "tick marks by block id (id:count):%s\n", len > 0 ? text : " none");
+			std::memset(World::dsiTickMarkIds, 0, sizeof(World::dsiTickMarkIds));
+		}
 		MC_LOG_INFO("dsi.perf", "section blocks by type (128): cube=%u/%lluus cross=%u/%lluus torch=%u/%lluus fluid=%u/%lluus crops=%u/%lluus other=%u/%lluus (count/us per section)\n",
 			(unsigned)(profile.typeCount[0] / 128u), (unsigned long long)(profile.typeUs[0] / 128u),
 			(unsigned)(profile.typeCount[1] / 128u), (unsigned long long)(profile.typeUs[1] / 128u),

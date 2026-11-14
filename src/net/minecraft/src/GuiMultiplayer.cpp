@@ -483,6 +483,24 @@ void GuiMultiplayer::pollServer(const std::shared_ptr<ServerNBTStorage> &server)
     std::string host;
     int_t port = 25565;
     splitServerAddress(server->host, host, port);
+#ifdef DSI_PLATFORM
+    // No JavaNetwork socket on this platform (it always said "Can't reach
+    // server"): the DSi socket does the ping itself. While Wi-Fi is still
+    // coming up the row says so and is polled again on a later frame.
+    if (DsiNetworkSocket::wifiState() != DsiNetworkSocket::WifiState::Connected)
+    {
+        std::lock_guard<std::mutex> guard(server->stateMutex);
+        const bool failed = DsiNetworkSocket::wifiState() == DsiNetworkSocket::WifiState::Failed;
+        server->motd = failed ? "\xC2\xA7" "4No Wi-Fi" : "\xC2\xA7" "7Waiting for Wi-Fi...";
+        server->playerCount.clear();
+        server->lag = -3;
+        server->polled = failed;
+        return;
+    }
+    std::string response;
+    if (!DsiNetworkSocket::legacyPing(host, port, response))
+        throw std::runtime_error("Can't reach server");
+#else
     std::unique_ptr<JavaNetwork::Socket> socket = JavaNetwork::createSocket();
     if (socket == nullptr || !socket->connect(host, port))
         throw std::runtime_error("Can't reach server");
@@ -498,6 +516,30 @@ void GuiMultiplayer::pollServer(const std::shared_ptr<ServerNBTStorage> &server)
 
     std::string response = Packet::readString(*input, 256);
     socket->close();
+#endif
+
+    // 1.4 and later answer "\xC2\xA7" "1\0protocol\0version\0motd\0online\0max":
+    // shown with the server's version in front, in red when it is not
+    // protocol 29 (1.2.5, the only one this client can join).
+    if (response.size() > 3 && response.compare(0, 3, "\xC2\xA7" "1") == 0 && response[3] == '\0')
+    {
+        std::vector<std::string> parts;
+        std::size_t start = 4;
+        for (std::size_t zero = response.find('\0', start); zero != std::string::npos;
+             zero = response.find('\0', start))
+        {
+            parts.emplace_back(response.substr(start, zero - start));
+            start = zero + 1;
+        }
+        parts.emplace_back(response.substr(start));
+        if (parts.size() >= 5)
+        {
+            int_t protocol = -1;
+            String::tryParseInt(parts[0], protocol);
+            response = (protocol == 29 ? std::string() : "\xC2\xA7" "c[" + parts[1] + "] " "\xC2\xA7" "7") +
+                parts[2] + "\xC2\xA7" + parts[3] + "\xC2\xA7" + parts[4];
+        }
+    }
 
     std::vector<jstring> fields;
     const std::string delimiter = "\xC2\xA7";
