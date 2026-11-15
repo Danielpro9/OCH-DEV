@@ -28,6 +28,10 @@ bool mountFrom(const std::string &baseDir);
 // preserve the ISO9660 case and version suffix selected by its resolver.
 bool mountFile(const std::string &path);
 bool mounted();
+
+// A root that mounted() tries (once) when nothing is mounted yet, so checks that run before
+// any asset lookup -- the sound installer, the startup music -- still find assets.pak.
+void setDefaultRoot(const std::string &baseDir);
 const std::string &archivePath();
 
 bool isPakPath(const std::string &path);

@@ -2,6 +2,7 @@
 #include "net/minecraft/src/NetworkManager.h"
 #endif
 #include "net/minecraft/src/WorldSettings.h"
+#include "net/minecraft/src/legacy/LegacySceneLayout.h"
 #include "net/minecraft/src/WorldType.h"
 #include "net/minecraft/src/WorldInfo.h"
 #include "client/Minecraft.h"
@@ -1462,6 +1463,10 @@ void Minecraft::displayGuiScreen(GuiScreen *guiscreen)
         ingameGUI->clearChatMessages();
 
     currentScreen = guiscreen;
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+    // Menus outside a world are laid out for the bottom screen (no banner above them).
+    legacySetSplitMenuLayout(GuiMainMenu::dsiSplitMenuWanted(this, guiscreen));
+#endif
     if (guiscreen != nullptr)
     {
 #if PLATFORM_DSI

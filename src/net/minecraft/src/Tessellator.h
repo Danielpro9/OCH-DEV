@@ -27,6 +27,9 @@ struct TessellatorTextureMesh
 };
 
 // net.minecraft.src.Tessellator
+// Set while a menu is recorded on the bottom screen: the screen's own direct draws are dropped.
+extern bool g_dsiSuppressTessDraw;
+
 class Tessellator
 {
 public:

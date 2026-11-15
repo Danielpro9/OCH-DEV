@@ -1831,6 +1831,11 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 		if ((mc->theWorld->worldProvider->isNether && !Config::isFogOff()) ||
 			dsiViewEdgeBlocks() < PLATFORM_VISIBLE_CHUNK_RADIUS * 16)
 			dsiTerrainCullDistance = dsiNetherViewDistance();
+		// A menu on the top screen (pause, inventory, F3...) leaves the terrain 3x3
+		// chunks: the world behind it is mostly hidden, and its quads go to the menu
+		// (user request). The meshes stay; closing the menu draws them again.
+		if (mc->currentScreen != nullptr && dsiTerrainCullDistance > 16.0f)
+			dsiTerrainCullDistance = 16.0f;
 		dsiFogEyeX = static_cast<float>(dsiFogViewEntity->lastTickPosX +
 			(dsiFogViewEntity->posX - dsiFogViewEntity->lastTickPosX) * d);
 		dsiFogEyeY = static_cast<float>(dsiFogViewEntity->lastTickPosY +

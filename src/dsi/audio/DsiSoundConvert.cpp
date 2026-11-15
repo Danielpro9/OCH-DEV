@@ -276,7 +276,9 @@ std::string dsiFindConvertedSound(const std::string &soundUrl)
 	if (!stem.empty())
 	{
 #ifndef DSI_SOUND_STANDALONE_TEST
-		// resources_dsi/ inside the mounted assets.pak.
+		// resources_dsi/ inside assets.pak (or assets.pack) in the OptiCraft folder. The
+		// sound code can ask before any texture lookup has mounted it, so mount it here.
+		AssetPak::mountFrom(PlatformResources::baseDir());
 		if (AssetPak::mounted())
 		{
 			const std::string key = "resources_dsi/" + stem + ".wav";

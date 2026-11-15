@@ -1642,15 +1642,18 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
 #if PLATFORM_DSI && DSI_BOTTOM_MENU
         // Menus outside a world (options, worlds, servers...) in the title's split:
         // the screen is drawn on the bottom screen, the panorama/banner/splash on top.
-        bool dsiSplitMenu = mc->theWorld == nullptr && dynamic_cast<GuiMainMenu *>(mc->currentScreen) == nullptr &&
-            !VirtualKeyboard::instance().isActive() && GuiMainMenu::dsiSubMenuBackdropAvailable(mc);
+        bool dsiSplitMenu = GuiMainMenu::dsiSplitMenuWanted(mc, mc->currentScreen);
         if (dsiSplitMenu)
             dsiSplitMenu = dsiBottomCanvasBegin(mc, mc->currentScreen->width, mc->currentScreen->height);
         if (dsiSplitMenu)
+        {
             GuiMainMenu::dsiDrawSubMenuBottomBackdrop(mc, mc->currentScreen->width, mc->currentScreen->height);
+            g_dsiSuppressTessDraw = true;
+        }
 #endif
         mc->currentScreen->drawScreen(scaledMouseX, scaledMouseY, partialTicks);
 #if PLATFORM_DSI && DSI_BOTTOM_MENU
+        g_dsiSuppressTessDraw = false;
         if (dsiSplitMenu)
         {
             dsiBottomCanvasEnd();

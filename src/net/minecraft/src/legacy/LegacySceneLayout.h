@@ -12,6 +12,9 @@ struct LegacySceneLayout
 
 LegacySceneLayout legacySceneLayout(int_t screenWidth, int_t screenHeight);
 
+// DSi: a menu drawn on the bottom screen has no banner above it, so its content may start at the top.
+void legacySetSplitMenuLayout(bool on);
+
 // Legacy's composition was authored against a desktop window at the GUI scale the
 // Legacy UI forces, which lands near 395 logical pixels tall. A console screen is
 // 240, so the scene metrics scale off the real height instead of switching on a

@@ -3,6 +3,7 @@
 #include "net/minecraft/src/RenderEngine.h"
 #include "net/minecraft/src/Tessellator.h"
 #include "platform/RenderAPI.h"
+#include "dsi/minecraft/DsiBottomCanvas.h"
 
 #include <algorithm>
 
@@ -65,6 +66,13 @@ void legacyDrawUiTexture(int_t texture, int_t x, int_t y, int_t width, int_t hei
 {
     if (texture < 0 || width <= 0 || height <= 0)
         return;
+    if (dsiBottomCanvasActive())
+    {
+        // A menu on the bottom screen: the whole texture, source coordinates on
+        // the canvas's 256x256 grid.
+        dsiBottomCanvasTexScaled(texture, x, y, width, height, 0, 0, 256, 256, false);
+        return;
+    }
 
     renderBindTexture(texture);
     renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
@@ -90,6 +98,25 @@ void legacyDrawUiTextureNineSlice(int_t texture, int_t x, int_t y, int_t width, 
         return;
     if (border * 2 > width || border * 2 > height)
         border = std::min<int_t>(width, height) / 2;
+
+    if (dsiBottomCanvasActive())
+    {
+        const int_t cx[4] = { x, x + border, x + width - border, x + width };
+        const int_t cy[4] = { y, y + border, y + height - border, y + height };
+        const int_t sx[4] = { 0, border * 256 / spriteWidth, 256 - border * 256 / spriteWidth, 256 };
+        const int_t sy[4] = { 0, border * 256 / spriteHeight, 256 - border * 256 / spriteHeight, 256 };
+        for (int_t row = 0; row < 3; ++row)
+            for (int_t column = 0; column < 3; ++column)
+            {
+                if (cy[row + 1] <= cy[row] || cx[column + 1] <= cx[column] ||
+                    sx[column + 1] <= sx[column] || sy[row + 1] <= sy[row])
+                    continue;
+                dsiBottomCanvasTexScaled(texture, cx[column], cy[row], cx[column + 1] - cx[column],
+                    cy[row + 1] - cy[row], sx[column], sy[row], sx[column + 1] - sx[column],
+                    sy[row + 1] - sy[row], false);
+            }
+        return;
+    }
 
     // Column / row edges in destination pixels and in texture space (0..1).
     const int_t dx[4] = { x, x + border, x + width - border, x + width };

@@ -10,6 +10,16 @@ int_t legacyScaleToScreen(int_t screenHeight, int_t referenceValue, int_t minimu
     return std::max<int_t>(minimum, std::min<int_t>(maximum, scaled));
 }
 
+namespace
+{
+bool g_splitMenuLayout = false;
+}
+
+void legacySetSplitMenuLayout(bool on)
+{
+    g_splitMenuLayout = on;
+}
+
 LegacySceneLayout legacySceneLayout(int_t screenWidth, int_t screenHeight)
 {
     LegacySceneLayout scene{};
@@ -19,6 +29,15 @@ LegacySceneLayout legacySceneLayout(int_t screenWidth, int_t screenHeight)
     // Legacy drops the logo about a tenth of the way down the screen and gives it
     // a little under a fifth of the height, so it reads as centred in the upper
     // band rather than stuck against the top edge.
+    if (g_splitMenuLayout)
+    {
+        // The banner is on the other screen: the content starts at the top edge.
+        scene.titleY = 2;
+        scene.titleMaxHeight = std::max<int_t>(24, safeHeight * 19 / 100);
+        scene.titleMaxWidth = std::min<int_t>(std::max<int_t>(96, safeWidth - 24), safeWidth * 68 / 100);
+        scene.contentTop = 6;
+        return scene;
+    }
     scene.titleY = std::max<int_t>(4, safeHeight * 10 / 100);
     scene.titleMaxHeight = std::max<int_t>(24, safeHeight * 19 / 100);
 

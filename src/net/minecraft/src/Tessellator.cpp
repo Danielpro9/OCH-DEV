@@ -106,6 +106,8 @@ void Tessellator::ensureRawBufferCapacity(int_t additionalInts)
 	bufferSize = newSize;
 }
 
+bool g_dsiSuppressTessDraw = false;
+
 int_t Tessellator::draw()
 {
 	if (!isDrawing)
@@ -114,7 +116,7 @@ int_t Tessellator::draw()
 	}
 	isDrawing = false;
 
-	if (vertexCount > 0)
+	if (vertexCount > 0 && !g_dsiSuppressTessDraw)
 	{
 		RenderInterleavedMesh mesh;
 		mesh.data = rawBuffer;

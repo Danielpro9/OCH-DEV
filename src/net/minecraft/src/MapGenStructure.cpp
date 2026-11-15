@@ -1,4 +1,6 @@
 #include "MapGenStructure.h"
+#include <typeinfo>
+#include "platform/Log.h"
 
 #include <cmath>
 #include <limits>
@@ -233,7 +235,18 @@ bool MapGenStructure::dsiPlaceStructuresStep(World *world, Random &random, int_t
 					++p.componentIndex;
 					continue;
 				}
-				if (!component->addComponentParts(world, random, chunkBounds))
+				const std::uint64_t pieceStartUs = PlatformCompat::getMonotonicMicros();
+				const bool pieceKept = component->addComponentParts(world, random, chunkBounds);
+				{
+					// Which piece type is behind a long structure step (village houses,
+					// wells, fields...): logged when one piece alone takes 6 ms or more.
+					const std::uint64_t pieceUs = PlatformCompat::getMonotonicMicros() - pieceStartUs;
+					if (pieceUs >= 6000)
+						MC_LOG_INFO("dsi", "structure piece %s took %lluus at chunk %d,%d\n",
+							typeid(*component).name(), static_cast<unsigned long long>(pieceUs),
+							static_cast<int>(chunkX), static_cast<int>(chunkZ));
+				}
+				if (!pieceKept)
 				{
 					delete component;
 					components.erase(components.begin() + static_cast<std::ptrdiff_t>(p.componentIndex));

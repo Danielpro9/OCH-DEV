@@ -228,8 +228,20 @@ bool mountFile(const std::string &path)
     return true;
 }
 
+namespace
+{
+std::string s_defaultRoot;
+}
+
+void setDefaultRoot(const std::string &baseDir)
+{
+    s_defaultRoot = baseDir;
+}
+
 bool mounted()
 {
+    if (!archive().isOpen() && !s_defaultRoot.empty())
+        mountFrom(s_defaultRoot);
     return archive().isOpen();
 }
 

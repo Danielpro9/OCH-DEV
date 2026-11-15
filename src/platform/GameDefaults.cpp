@@ -20,9 +20,8 @@ const PlatformGameDefaults& platformGameDefaults()
         // the per-face cost of RenderBlocks on a chunk build. The setting stays
         // available in the options.
 #if PLATFORM_DSI
-        // DSi: Smooth Lighting starts on -- the greedy mesher's corner
-        // shading is cheap enough now (user request, log 2d4032ef).
-        d.ambientOcclusion = true;
+        // DSi: Smooth Lighting starts off (user request): it costs build time and quads.
+        d.ambientOcclusion = false;
 #else
         d.ambientOcclusion = false;
 #endif

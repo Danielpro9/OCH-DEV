@@ -38,6 +38,7 @@ public:
     // panorama, banner and splash on the top screen, the screen itself on the
     // bottom one (EntityRenderer calls these around its drawScreen()).
     static bool dsiSubMenuBackdropAvailable(Minecraft *mc);
+    static bool dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen);
     static void dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t height);
     static void dsiDrawSubMenuTop(Minecraft *mc, int_t width, int_t height, float_t partialTick);
 #endif

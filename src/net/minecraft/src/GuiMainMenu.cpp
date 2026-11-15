@@ -687,6 +687,12 @@ bool GuiMainMenu::dsiSubMenuBackdropAvailable(Minecraft *mc)
         mc->renderEngine->hasResource(legacyPanoramaResourcePath());
 }
 
+bool GuiMainMenu::dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen)
+{
+    return screen != nullptr && mc->theWorld == nullptr && dynamic_cast<GuiMainMenu *>(screen) == nullptr &&
+        dsiSubMenuBackdropAvailable(mc);
+}
+
 // The still panorama behind a menu on the bottom screen (what the title shows).
 void GuiMainMenu::dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t height)
 {

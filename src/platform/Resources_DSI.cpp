@@ -16,6 +16,12 @@
 // so there is nothing to prefer it over the SD card for yet.
 std::string PlatformResources::baseDir()
 {
+	static bool s_rootRegistered = false;
+	if (!s_rootRegistered)
+	{
+		s_rootRegistered = true;
+		AssetPak::setDefaultRoot(dsiGetSaveDir());
+	}
 	return dsiGetSaveDir();
 }
 
