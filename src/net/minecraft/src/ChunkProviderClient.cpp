@@ -42,7 +42,7 @@ void ChunkProviderClient::markChunkTopologyChanged()
 
 bool ChunkProviderClient::chunkExists(int_t i, int_t j)
 {
-	#ifdef WII_PLATFORM
+	#if defined(WII_PLATFORM) || defined(DSI_PLATFORM)
 	// The bounded Wii client uses one shared EmptyChunk for every missing
 	// column. Reporting that placeholder as loaded lets entities attach to it;
 	// when the real chunk arrives they remain indexed in the placeholder and can
@@ -59,7 +59,7 @@ bool ChunkProviderClient::chunkExists(int_t i, int_t j)
 
 Chunk *ChunkProviderClient::getChunkIfExists(int_t i, int_t j)
 {
-#ifdef WII_PLATFORM
+#if defined(WII_PLATFORM) || defined(DSI_PLATFORM)
 	auto it = chunkMapping.find(ChunkCoordIntPair::chunkXZ2Long(i, j));
 	return it != chunkMapping.end() ? it->second : nullptr;
 #else

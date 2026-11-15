@@ -615,7 +615,7 @@ void NetClientHandler::handleMultiBlockChange(Packet52MultiBlockChange* packet)
     const int_t baseX = JavaArithmetic::intMul(packet->xPosition, 16);
     const int_t baseZ = JavaArithmetic::intMul(packet->zPosition, 16);
 
-#ifdef WII_PLATFORM
+#if defined(WII_PLATFORM) || defined(DSI_PLATFORM)
     const bool keepChunk = worldClient->shouldKeepChunk(packet->xPosition, packet->zPosition);
 #endif
 
@@ -633,7 +633,7 @@ void NetClientHandler::handleMultiBlockChange(Packet52MultiBlockChange* packet)
         const int_t blockId = (blockData & 0x0fff) >> 4;
         const int_t metadata = blockData & 0xf;
 
-#ifdef WII_PLATFORM
+#if defined(WII_PLATFORM) || defined(DSI_PLATFORM)
         worldClient->deferBlockChange(JavaArithmetic::intAdd(baseX, localX), y, JavaArithmetic::intAdd(baseZ, localZ), blockId, metadata);
         if (!keepChunk)
             continue;
@@ -646,7 +646,7 @@ void NetClientHandler::handleMultiBlockChange(Packet52MultiBlockChange* packet)
 void NetClientHandler::handleMapChunk(Packet51MapChunk* packet)
 {
     mapChunkCount++;
-#ifdef WII_PLATFORM
+#if defined(WII_PLATFORM) || defined(DSI_PLATFORM)
     // Keep the initialize packet plus subsequent section deltas compressed for
     // bounded client caches. This lets an evicted 1.2.5 column be reconstructed
     // without asking the server to resend a chunk it still considers loaded.
@@ -696,7 +696,7 @@ void NetClientHandler::handleMapChunk(Packet51MapChunk* packet)
 
 void NetClientHandler::handleBlockChange(Packet53BlockChange* packet)
 {
-#ifdef WII_PLATFORM
+#if defined(WII_PLATFORM) || defined(DSI_PLATFORM)
 	worldClient->deferBlockChange(packet->xPosition, packet->yPosition,
 		packet->zPosition, packet->type, packet->metadata);
 	if (!worldClient->shouldKeepChunk(JavaArithmetic::intShr(packet->xPosition, 4), JavaArithmetic::intShr(packet->zPosition, 4)))

@@ -3229,6 +3229,12 @@ static void dsiRepairDtcmTables(const char *where)
 
 void Minecraft::preloadWorld(const std::string &s)
 {
+#if PLATFORM_DSI
+    // A server's world is filled by the packets it sends: touching 9 columns here
+    // generated nothing useful and cost 0.5-1.5 s on every dimension change/respawn.
+    if (theWorld != nullptr && theWorld->multiplayerWorld)
+        return;
+#endif
     loadingScreen->printText(s);
     loadingScreen->displayLoadingString("Building terrain");
     platformMemoryCheckpoint("preloadWorld begin");

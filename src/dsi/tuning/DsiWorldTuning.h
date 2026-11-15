@@ -177,6 +177,19 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #undef  PLATFORM_CHUNK_MAP_RESERVE
 #define PLATFORM_CHUNK_MAP_RESERVE               16
 
+// Online worlds: a 1.2.5 server streams a 17x17 (289 columns) window and the
+// protocol cannot ask for a column again, so keeping every one resident ran the
+// 12 MB heap out (std::bad_alloc, worst in the Nether where the columns hold
+// more distinct blocks). Same scheme the Wii uses: only the columns inside the
+// unload radius are materialised, the rest stay as their original zlib payload
+// (a few KB each) and are inflated when the player gets close.
+#undef  PLATFORM_MP_DEFERRED_CHUNKS
+#define PLATFORM_MP_DEFERRED_CHUNKS              1
+#undef  PLATFORM_MP_COMPRESSED_CHUNK_CACHE_BYTES
+#define PLATFORM_MP_COMPRESSED_CHUNK_CACHE_BYTES (3u * 1024u * 1024u)
+#undef  PLATFORM_MP_CHUNK_PROMOTIONS_PER_TICK
+#define PLATFORM_MP_CHUNK_PROMOTIONS_PER_TICK    2
+
 // Initial vertex buffer of the global Tessellator (and of every per-texture
 // sub-tessellator, which copies its parent's size), in ints. The PS2 value was
 // 256 KB each, resident for the whole session; the buffer doubles on demand
