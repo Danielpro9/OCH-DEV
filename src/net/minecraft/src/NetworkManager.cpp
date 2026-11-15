@@ -526,9 +526,6 @@ void NetworkManager::closeConnection()
 // exists to put a blocking recv()/send() on instead. Mirrors what
 // readThreadRun()/writeThreadRun() do on every other platform, just all in
 // one non-blocking pass instead of two threads each looping until starved.
-static unsigned g_dsiLastPacketIds[16];
-static unsigned g_dsiLastPacketCount = 0;
-
 void NetworkManager::dsiPumpNetwork(int maxSmallPackets)
 {
 	if (!dsiSocket.isOpen())
@@ -539,16 +536,6 @@ void NetworkManager::dsiPumpNetwork(int maxSmallPackets)
 	{
 		MC_LOG_WARN("network", "DSi: the server closed the connection (%u bytes sent, %u received)\n",
 			DsiNetworkSocket::bytesSent(), DsiNetworkSocket::bytesReceived());
-		{
-			char ids[16 * 5 + 1];
-			int n = 0;
-			const unsigned count = g_dsiLastPacketCount < 16 ? g_dsiLastPacketCount : 16;
-			for (unsigned i = 0; i < count; ++i)
-				n += std::snprintf(ids + n, sizeof(ids) - static_cast<unsigned>(n), "%02x ",
-					static_cast<unsigned>(g_dsiLastPacketIds[(g_dsiLastPacketCount - count + i) & 15]));
-			ids[n] = '\0';
-			MC_LOG_WARN("network", "DSi: last packets read (oldest first): %s\n", ids);
-		}
 		networkShutdown("disconnect.closed", std::vector<std::string>());
 		return;
 	}
@@ -611,12 +598,6 @@ void NetworkManager::dsiPumpNetwork(int maxSmallPackets)
 				socketInputStream->clear();
 			if (!(readPacket() && socketInputStream != nullptr))
 				break;
-			{
-				// The last packet ids read, for the close line below.
-				std::lock_guard<std::mutex> guard(readQueueLock);
-				if (!readPackets.empty() && readPackets.back() != nullptr)
-					g_dsiLastPacketIds[g_dsiLastPacketCount++ & 15] = readPackets.back()->getPacketId();
-			}
 			if (dsiPacketsLogged < 24)
 			{
 				++dsiPacketsLogged;
