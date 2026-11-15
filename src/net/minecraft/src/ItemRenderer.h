@@ -29,6 +29,11 @@ private:
 
     Minecraft* mc;
     ItemStack* itemToRender;
+    // itemToRender is only ever compared as a pointer, never dereferenced: a server
+    // replaces the inventory's ItemStack objects (slot/window packets), which left it
+    // dangling and the hand render read freed memory (crash in isItemEnchanted()).
+    int renderedItemID = -1;
+    int renderedItemDamage = 0;
     float equippedProgress;
     float prevEquippedProgress;
     RenderBlocks* renderBlocksInstance;

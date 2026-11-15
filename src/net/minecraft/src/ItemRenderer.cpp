@@ -458,10 +458,15 @@ void ItemRenderer::renderItemInFirstPerson(float partialTick) {
     renderRotate((player->rotationPitch - armPitch) * 0.1f, 1.0f, 0.0f, 0.0f);
     renderRotate((player->rotationYaw - armYaw) * 0.1f, 0.0f, 1.0f, 0.0f);
 
-    ItemStack* itemstack = itemToRender;
-    if (!isRenderableStack(itemstack)) {
-        itemstack = nullptr;
-        itemToRender = nullptr;
+    // The live held stack, not the remembered pointer (see ItemRenderer.h).
+    ItemStack* itemstack = nullptr;
+    if (itemToRender != nullptr) {
+        ItemStack* held = player->inventory != nullptr ? player->inventory->getCurrentItem() : nullptr;
+        if (isRenderableStack(held)) {
+            itemstack = held;
+        } else {
+            itemToRender = nullptr;
+        }
     }
 
     const int blockX = MathHelper::floor_double(player->posX);
@@ -826,18 +831,18 @@ void ItemRenderer::updateEquippedItem() {
     EntityPlayerSP* entityplayersp = mc->thePlayer;
     EntityPlayer* entityplayer = (EntityPlayer*)entityplayersp;
     ItemStack* itemstack1 = entityplayer->inventory->getCurrentItem();
-    if (!isRenderableStack(itemToRender)) {
-        itemToRender = nullptr;
-    }
     if (!isRenderableStack(itemstack1)) {
         itemstack1 = nullptr;
+    }
+    if (itemToRender != nullptr && itemstack1 == nullptr) {
+        itemToRender = nullptr;
     }
     bool flag = field_20099_f == entityplayer->inventory->currentItem && itemstack1 == itemToRender;
     if (itemToRender == nullptr && itemstack1 == nullptr) {
         flag = true;
     }
     if (itemstack1 != nullptr && itemToRender != nullptr && itemstack1 != itemToRender &&
-        itemstack1->itemID == itemToRender->itemID && itemstack1->getItemDamage() == itemToRender->getItemDamage()) {
+        itemstack1->itemID == renderedItemID && itemstack1->getItemDamage() == renderedItemDamage) {
         itemToRender = itemstack1;
         flag = true;
     }
@@ -849,6 +854,8 @@ void ItemRenderer::updateEquippedItem() {
     equippedProgress += f2;
     if (equippedProgress < 0.1f) {
         itemToRender = itemstack1;
+        renderedItemID = itemstack1 != nullptr ? itemstack1->itemID : -1;
+        renderedItemDamage = itemstack1 != nullptr ? itemstack1->getItemDamage() : 0;
         field_20099_f = entityplayer->inventory->currentItem;
     }
 }
