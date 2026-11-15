@@ -124,7 +124,13 @@ void TileEntityRenderer::renderTileEntity(TileEntity *tileentity, float f)
         return;
 #endif
 
+    #if PLATFORM_DSI
+    // Chests, signs and the like draw within 16 blocks (user request): each is a handful of
+    // quads, and a village or a server base ran the polygon budget out.
+    if (tileentity->getDistanceFrom(playerX, playerY, playerZ) < 256.0)
+#else
     if (tileentity->getDistanceFrom(playerX, playerY, playerZ) < 4096.0)
+#endif
     {
         const int_t brightness = worldObj->getLightBrightnessForSkyBlocks(
             tileentity->xCoord, tileentity->yCoord, tileentity->zCoord, 0);

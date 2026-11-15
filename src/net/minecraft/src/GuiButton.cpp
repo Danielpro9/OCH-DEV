@@ -51,6 +51,9 @@ void GuiButton::drawButton(Minecraft *mc, int_t mouseX, int_t mouseY)
 	static CachedTextureId cachedButtonTextureId;
 	const int_t buttonTexture = cachedButtonTextureId.get(mc->renderEngine, "/gui/gui.png");
 	renderBindTexture(buttonTexture);
+#ifdef DSI_PLATFORM
+	renderReissueBoundTexture();
+#endif
 	renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 	bool hovered = keyboardSelected || (mouseX >= xPosition && mouseY >= yPosition
 	            && mouseX < xPosition + width && mouseY < yPosition + height);

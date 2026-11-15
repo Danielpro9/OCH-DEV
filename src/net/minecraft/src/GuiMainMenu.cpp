@@ -535,6 +535,17 @@ void GuiMainMenu::dsiDrawSkinCard(int_t x, int_t y, int_t w, int_t h)
 {
     if (mc == nullptr || mc->renderEngine == nullptr || w <= 0 || h <= 0)
         return;
+    // The selection saved in options.txt is only put into SkinManager when a world's
+    // player is created or the skin screen opens, so a fresh boot showed Steve.
+    {
+        static std::string s_appliedSkin;
+        if (mc->gameSettings != nullptr && !mc->gameSettings->selectedSkin.empty() &&
+            mc->gameSettings->selectedSkin != s_appliedSkin)
+        {
+            s_appliedSkin = mc->gameSettings->selectedSkin;
+            SkinManager::setSelectedSkinId(s_appliedSkin);
+        }
+    }
     const SkinEntry *skin = SkinManager::getSkinById(SkinManager::getSelectedSkinId());
     std::string path;
     bool frontPicture = false;
@@ -731,7 +742,7 @@ bool GuiMainMenu::dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen)
         // Vanilla screens: only the plain button screens, whose widgets all go through
         // the recorded drawing. Lists (worlds, packs, languages) draw their rows
         // straight to the 3D engine and stay on the top screen.
-        static const char *const kVanilla[] = {"GuiOptions", "GuiVideoSettings", "GuiControls"};
+        static const char *const kVanilla[] = {"GuiOptions", "GuiVideoSettings", "GuiControls", "GuiOptiCraftOptions", "GuiBetaOptions"};
         for (const char *needle : kVanilla)
             if (std::strstr(name, needle) != nullptr)
                 return true;
@@ -749,10 +760,16 @@ void GuiMainMenu::dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t
 {
     if (!mc->gameSettings->legacyUI)
     {
-        static CachedTextureId cachedFace;
-        const int_t face = cachedFace.get(mc->renderEngine, "/title/bg/panorama0.png");
-        if (face > 0)
-            dsiBottomCanvasTexScaled(static_cast<int>(face), 0, 0, width, height, 0, 0, 256, 256, false);
+        // Vanilla's dirt background, tiled and darkened as the 3D engine draws it.
+        static CachedTextureId cachedDirt;
+        const int_t dirt = cachedDirt.get(mc->renderEngine, "/gui/background.png");
+        if (dirt > 0)
+        {
+            for (int_t ty = 0; ty < height; ty += 32)
+                for (int_t tx = 0; tx < width; tx += 32)
+                    dsiBottomCanvasTexScaled(static_cast<int>(dirt), tx, ty, 32, 32, 0, 0, 256, 256, false);
+            dsiBottomCanvasFill(0, 0, width, height, 0xc0000000u);
+        }
         else
             dsiBottomCanvasFill(0, 0, width, height, 0xff2b2f38u);
         return;
@@ -780,21 +797,24 @@ void GuiMainMenu::dsiDrawSubMenuTop(Minecraft *mc, int_t width, int_t height, fl
 {
     if (!mc->gameSettings->legacyUI)
     {
-        // Vanilla: the dirt background and the Minecraft logo, no buttons.
+        // Vanilla: a still panorama face and the Minecraft logo, no buttons.
         Tessellator *tess = &Tessellator::instance;
-        static CachedTextureId cachedDirt, cachedLogo;
+        static CachedTextureId cachedFace, cachedLogo;
         renderDisable(RenderCapability::Lighting);
         renderDisable(RenderCapability::Fog);
-        renderBindTexture(cachedDirt.get(mc->renderEngine, "/gui/background.png"));
-        renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-        const float_t f = 32.0f;
-        tess->startDrawingQuads();
-        tess->setColorOpaque_I(0x404040);
-        tess->addVertexWithUV(0, height, 0.0, 0.0, static_cast<float_t>(height) / f);
-        tess->addVertexWithUV(width, height, 0.0, static_cast<float_t>(width) / f, static_cast<float_t>(height) / f);
-        tess->addVertexWithUV(width, 0, 0.0, static_cast<float_t>(width) / f, 0.0);
-        tess->addVertexWithUV(0, 0, 0.0, 0.0, 0.0);
-        tess->draw();
+        const int_t faceId = cachedFace.get(mc->renderEngine, "/title/bg/panorama0.png");
+        if (faceId > 0)
+        {
+            renderBindTexture(faceId);
+            renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            tess->startDrawingQuads();
+            tess->setColorOpaque_I(0xffffff);
+            tess->addVertexWithUV(0, height, 0.0, 0.0, 1.0);
+            tess->addVertexWithUV(width, height, 0.0, 1.0, 1.0);
+            tess->addVertexWithUV(width, 0, 0.0, 1.0, 0.0);
+            tess->addVertexWithUV(0, 0, 0.0, 0.0, 0.0);
+            tess->draw();
+        }
         const int_t logoId = cachedLogo.get(mc->renderEngine, "/title/mclogo.png");
         if (logoId > 0)
         {

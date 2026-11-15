@@ -489,6 +489,9 @@ void renderAlphaFunc(RenderCompare function, float reference);
 void renderCullFace(RenderFace face);
 void renderColorMask(bool red, bool green, bool blue, bool alpha);
 void renderBindTexture(int texture);
+#ifdef DSI_PLATFORM
+void renderReissueBoundTexture();
+#endif
 void renderSetActiveTextureUnit(int textureUnit);
 void renderSetClientActiveTextureUnit(int textureUnit);
 void renderSetMultiTextureCoord(int textureUnit, float u, float v);

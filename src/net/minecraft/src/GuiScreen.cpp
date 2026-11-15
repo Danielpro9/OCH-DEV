@@ -649,9 +649,12 @@ void GuiScreen::handleConsoleJavaUiNavigation()
 	if (!suppressPointerInput && platformMenuPointerActive())
 		return;
 	const PlatformTextInputSnapshot pad = platformTextInputSnapshot(platformMenuPad());
-	if ((pad.pressed & PLATFORM_TEXT_UP) != 0)
+	// B held + a direction is for a list (the server list scrolls with it): the buttons
+	// keep their highlight.
+	const bool backHeld = (pad.held & PLATFORM_TEXT_BACK) != 0;
+	if (!backHeld && (pad.pressed & PLATFORM_TEXT_UP) != 0)
 		moveKeyboardSelection(-1);
-	else if ((pad.pressed & PLATFORM_TEXT_DOWN) != 0)
+	else if (!backHeld && (pad.pressed & PLATFORM_TEXT_DOWN) != 0)
 		moveKeyboardSelection(1);
 	else if ((pad.pressed & PLATFORM_TEXT_LEFT) != 0)
 		adjustKeyboardSelection(-1);

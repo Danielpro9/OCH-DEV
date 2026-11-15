@@ -20,6 +20,11 @@ void legacySetSplitMenuLayout(bool on)
     g_splitMenuLayout = on;
 }
 
+bool legacySplitMenuLayoutActive()
+{
+    return g_splitMenuLayout;
+}
+
 LegacySceneLayout legacySceneLayout(int_t screenWidth, int_t screenHeight)
 {
     LegacySceneLayout scene{};

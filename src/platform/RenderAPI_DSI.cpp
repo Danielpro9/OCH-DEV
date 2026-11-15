@@ -4683,6 +4683,18 @@ void renderBindTexture(int texture)
 	}
 }
 
+// Writes the bound texture's real format to the hardware again. Raw TEX_FORMAT writes
+// elsewhere (compiled tile records, glyph paths) leave libnds believing a texture is
+// still active, so a plain bind is skipped and a button is drawn with the font's or a
+// terrain tile's format (the garbled labels on menus after a world).
+void renderReissueBoundTexture()
+{
+	if (g_boundTexture <= 0 || g_textureSuppressed)
+		return;
+	glBindTexture(0, 0);
+	glBindTexture(0, g_boundTexture);
+}
+
 void renderSetActiveTextureUnit(int textureUnit)
 {
 	// DS has one texture unit; remembered only so renderSetMultiTextureCoord

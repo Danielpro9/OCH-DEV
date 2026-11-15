@@ -161,7 +161,21 @@ LegacyOptionsLayout legacyOptionsLayout(int_t screenWidth, int_t screenHeight, i
 
     layout.rowHeight = profile.scaleRows ? scaledRowHeight(safeHeight, profile.rowHeight) : profile.rowHeight;
     layout.rowSpacing = profile.scaleRows ? scaledRowSpacing(safeHeight, profile.rowSpacing) : profile.rowSpacing;
-    const int_t contentHeight = safeRows * layout.rowHeight + (safeRows - 1) * layout.rowSpacing;
+    int_t contentHeight = safeRows * layout.rowHeight + (safeRows - 1) * layout.rowSpacing;
+    if (legacySplitMenuLayoutActive())
+    {
+        // On the bottom screen the rows grow a quarter (they were sized for the top screen
+        // under a banner), as far as the panel still fits.
+        const int_t bigRow = layout.rowHeight * 5 / 4;
+        const int_t bigSpacing = layout.rowSpacing * 5 / 4;
+        const int_t bigContent = safeRows * bigRow + (safeRows - 1) * bigSpacing;
+        if (profile.topPadding + bigContent + profile.bottomPadding <= safeHeight - 12)
+        {
+            layout.rowHeight = bigRow;
+            layout.rowSpacing = bigSpacing;
+            contentHeight = bigContent;
+        }
+    }
     layout.panelHeight = profile.topPadding + contentHeight + profile.bottomPadding;
 
     const LegacySceneLayout scene = legacySceneLayout(safeWidth, safeHeight);
