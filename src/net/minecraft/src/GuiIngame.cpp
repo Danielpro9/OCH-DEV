@@ -1435,6 +1435,14 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 #endif
 	int_t chatLines = 10;
 	bool chatOpen = false;
+#ifdef DSI_PLATFORM
+	// Every glyph is a quad (twice with the shadow): a server's welcome text cost
+	// 11-17 ms a frame, so the DSi shows fewer, shorter-lived, shadowless lines.
+	chatLines = 6;
+	const int_t chatLifeTicks = 140;
+#else
+	const int_t chatLifeTicks = 200;
+#endif
 	if (dynamic_cast<GuiChat *>(mc->currentScreen) != nullptr)
 	{
 		chatLines = 20;
@@ -1455,8 +1463,8 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	for (int_t i5 = 0; i5 + chatScroll < (int_t)chatMessageList.size() && i5 < chatLines; i5++)
 	{
 		ChatLine *line = chatMessageList[i5 + chatScroll];
-		if (line->updateCounter >= 200 && !chatOpen) continue;
-		float d = static_cast<float>(line->updateCounter) / 200.0f;
+		if (line->updateCounter >= chatLifeTicks && !chatOpen) continue;
+		float d = static_cast<float>(line->updateCounter) / static_cast<float>(chatLifeTicks);
 		d = 1.0f - d;
 		d *= 10.0f;
 		if (d < 0.0f) d = 0.0f;
@@ -1470,7 +1478,11 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 			int_t cy = -i5 * 9;
 			drawRect(cx, cy - 1, cx + 320, cy + 8, JavaArithmetic::intShl(msgAlpha / 2, 24));
 			renderEnable(RenderCapability::Blend);
+#ifdef DSI_PLATFORM
+			fr->drawString(line->message, cx, cy, JavaArithmetic::intAdd(0xffffff, JavaArithmetic::intShl(msgAlpha, 24)));
+#else
 			fr->drawStringWithShadow(line->message, cx, cy, JavaArithmetic::intAdd(0xffffff, JavaArithmetic::intShl(msgAlpha, 24)));
+#endif
 		}
 	}
 	renderPopMatrix();

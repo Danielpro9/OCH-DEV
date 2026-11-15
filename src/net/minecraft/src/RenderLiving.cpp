@@ -478,6 +478,13 @@ void RenderLiving::passSpecialRender(EntityLiving* entityliving, double d, doubl
 
 void RenderLiving::renderLivingLabel(EntityLiving* entityliving, std::string s, double d, double d1, double d2, int i) {
     float f = entityliving->getDistanceToEntity(renderManager->livingPlayer);
+#ifdef DSI_PLATFORM
+    // A name tag is two glyph passes of quads: on a server full of players that
+    // was a good part of the entity phase, and past ~24 blocks it is a few pixels.
+    if (i > 24) {
+        i = 24;
+    }
+#endif
     if (f > (float)i) {
         return;
     }
@@ -512,7 +519,9 @@ void RenderLiving::renderLivingLabel(EntityLiving* entityliving, std::string s, 
     tessellator->addVertex(j + 1, -1 + byte0, 0.0f);
     tessellator->draw();
     renderEnable(RenderCapability::Texture2D);
+#ifndef DSI_PLATFORM
     fontrenderer->drawString(s, -halfWidth, byte0, 0x20ffffff);
+#endif
     renderEnable(RenderCapability::DepthTest);
     renderDepthMask(true);
     fontrenderer->drawString(s, -halfWidth, byte0, -1);

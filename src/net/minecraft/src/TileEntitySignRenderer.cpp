@@ -60,6 +60,12 @@ bool TileEntitySignRenderer::renderTileEntitySignParts(TileEntitySign *tileentit
         renderPopMatrix();
     }
 
+#ifdef DSI_PLATFORM
+    // Sign text is up to ~60 quads a sign and unreadable on a 256x192 screen beyond a
+    // few blocks: past 8 blocks only the board is drawn (server spawns are full of signs).
+    if (renderDynamicPart && (d * d + d1 * d1 + d2 * d2) > 64.0)
+        renderDynamicPart = false;
+#endif
     if (renderDynamicPart)
     {
         FontRenderer *fontrenderer = getFontRenderer();
