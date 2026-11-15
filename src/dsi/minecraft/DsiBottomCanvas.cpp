@@ -1,6 +1,7 @@
 // See DsiBottomCanvas.h for what this is and why it uses the sub 2D engine.
 #ifdef DSI_PLATFORM
 
+#include <algorithm>
 #include "dsi/minecraft/DsiBottomCanvas.h"
 
 #if DSI_BOTTOM_SCREEN_INVENTORY
@@ -287,6 +288,77 @@ std::uint16_t rgb8(int r, int g, int b)
 
 // --- sheets ----------------------------------------------------------------
 
+// A photographic sheet (the menu panorama) does not fit 255 colours under the plain
+// bit masks below, and the coarsest mask (2 bits a channel) turns it into 64 flat
+// tones. This one keeps the 200 most used colours of a 4-bit-a-channel histogram, at
+// their average, and maps every pixel to the nearest of them.
+bool popularityPalette(const std::uint8_t *src, int w, int h, Sheet &sheet)
+{
+	constexpr int kMaxColours = 200;
+	std::vector<std::uint32_t> count(4096, 0), sumR(4096, 0), sumG(4096, 0), sumB(4096, 0);
+	for (int i = 0; i < w * h; ++i)
+	{
+		const std::uint8_t *p = src + i * 4;
+		if (p[3] < 128)
+			continue;
+		const int bin = ((p[0] >> 4) << 8) | ((p[1] >> 4) << 4) | (p[2] >> 4);
+		++count[bin];
+		sumR[bin] += p[0];
+		sumG[bin] += p[1];
+		sumB[bin] += p[2];
+	}
+	std::vector<int> bins;
+	for (int b = 0; b < 4096; ++b)
+		if (count[b] != 0)
+			bins.push_back(b);
+	if (bins.empty())
+		return false;
+	if (static_cast<int>(bins.size()) > kMaxColours)
+	{
+		std::nth_element(bins.begin(), bins.begin() + kMaxColours, bins.end(),
+			[&](int a, int b) { return count[a] > count[b]; });
+	}
+	const int colours = static_cast<int>(bins.size()) < kMaxColours ? static_cast<int>(bins.size()) : kMaxColours;
+	int pr[kMaxColours], pg[kMaxColours], pb[kMaxColours];
+	for (int c = 0; c < colours; ++c)
+	{
+		const int b = bins[c];
+		pr[c] = static_cast<int>(sumR[b] / count[b]);
+		pg[c] = static_cast<int>(sumG[b] / count[b]);
+		pb[c] = static_cast<int>(sumB[b] / count[b]);
+		sheet.pal[c + 1] = rgb8(pr[c], pg[c], pb[c]);
+	}
+	std::vector<std::uint8_t> lut(4096, 1);
+	for (int b = 0; b < 4096; ++b)
+	{
+		if (count[b] == 0)
+			continue;
+		const int r = static_cast<int>(sumR[b] / count[b]), g = static_cast<int>(sumG[b] / count[b]),
+			bl = static_cast<int>(sumB[b] / count[b]);
+		int best = 0, bestDist = 0x7fffffff;
+		for (int c = 0; c < colours; ++c)
+		{
+			const int dr = pr[c] - r, dg = pg[c] - g, db = pb[c] - bl;
+			const int d = dr * dr * 3 + dg * dg * 4 + db * db * 2; // the eye is most sensitive to green
+			if (d < bestDist)
+			{
+				bestDist = d;
+				best = c;
+			}
+		}
+		lut[b] = static_cast<std::uint8_t>(best + 1);
+	}
+	for (int i = 0; i < w * h; ++i)
+	{
+		const std::uint8_t *p = src + i * 4;
+		sheet.idx[i] = p[3] < 128 ? 0 : lut[((p[0] >> 4) << 8) | ((p[1] >> 4) << 4) | (p[2] >> 4)];
+	}
+	sheet.pal[0] = 0;
+	sheet.w = w;
+	sheet.h = h;
+	return true;
+}
+
 bool paletteImage(const BufferedImage &image, Sheet &sheet)
 {
 	const int w = image.getWidth();
@@ -295,7 +367,7 @@ bool paletteImage(const BufferedImage &image, Sheet &sheet)
 		return false;
 	const std::uint8_t *src = image.getRawPixels();
 	sheet.idx.assign(static_cast<std::size_t>(w) * h, 0);
-	static const std::uint16_t kMasks[4] = {0x7fff, 0x7bde, 0x739c, 0x6318};
+	static const std::uint16_t kMasks[3] = {0x7fff, 0x7bde, 0x739c};
 	for (std::uint16_t mask : kMasks)
 	{
 		// static, not locals: 3 KB that would sit on the 16 KB DTCM stack.
@@ -345,7 +417,7 @@ bool paletteImage(const BufferedImage &image, Sheet &sheet)
 			return true;
 		}
 	}
-	return false;
+	return popularityPalette(src, w, h, sheet);
 }
 
 // The sheet behind `texId` as the rasteriser samples it: the RGBA copy RenderAPI

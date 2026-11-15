@@ -595,8 +595,9 @@ bool GuiMainMenu::dsiDrawBottomPanel(int_t mouseX, int_t mouseY, float_t partial
         int_t tw = 0, th = 0;
         if (texture > 0 && mc->renderEngine->getTextureDimensions(texture, &tw, &th) && tw > 0 && th > 0)
         {
-            const float_t ticks = static_cast<float_t>(legacyScenePanoramaTimer()) + partialTick;
-            const LegacyPanoramaUv uv = legacyPanoramaUv(width, height, tw, th, legacyPanoramaLoopOffset(ticks));
+            // A still picture: the bitmap is only repainted when the pointer or the
+            // selection moves, and a scrolling one would repaint it every frame.
+            const LegacyPanoramaUv uv = legacyPanoramaUv(width, height, tw, th, 0.4f);
             const int_t texelU = static_cast<int_t>(uv.u0 * static_cast<float_t>(tw));
             const int_t u = texelU * 256 / tw;
             const int_t v = static_cast<int_t>(uv.v0 * 256.0f);
@@ -643,7 +644,33 @@ bool GuiMainMenu::dsiDrawBottomPanel(int_t mouseX, int_t mouseY, float_t partial
         drawString(fontRenderer, name, std::max<int_t>(2, cardX + cardWidth / 2 - nameWidth / 2), nameY, 0xffffff);
         syncLegacySelection();
     }
-    GuiScreen::drawScreen(mouseX, mouseY, partialTick);
+    // The buttons go in the base layer without any highlight; the one under the
+    // finger or the D-pad is drawn again over it in the overlay layer, so moving
+    // the highlight repaints that button, not the whole bitmap (which flashed and
+    // dragged).
+    int_t highlight = -1;
+    if (legacyUi)
+        highlight = hoveredControlIndex >= 0 ? hoveredControlIndex : selectedControlIndex;
+    else
+        for (std::size_t i = 0; i < controlList.size(); ++i)
+        {
+            GuiButton *b = controlList[i];
+            if (b != nullptr && mouseX >= b->xPosition && mouseX < b->xPosition + b->getButtonWidth() &&
+                mouseY >= b->yPosition && mouseY < b->yPosition + b->getButtonHeight())
+                highlight = static_cast<int_t>(i);
+        }
+    if (legacyUi)
+        legacyApplyMenuSelection(controlList, -1);
+    GuiScreen::drawScreen(-1000, -1000, partialTick);
+    if (highlight >= 0 && highlight < static_cast<int_t>(controlList.size()) && controlList[highlight] != nullptr &&
+        controlList[highlight]->enabled)
+    {
+        dsiBottomCanvasLayer(1);
+        if (legacyUi)
+            legacyApplyMenuSelection(controlList, highlight);
+        controlList[highlight]->drawButton(mc, mouseX, mouseY);
+        dsiBottomCanvasLayer(0);
+    }
     dsiBottomCanvasEnd();
     return true;
 }

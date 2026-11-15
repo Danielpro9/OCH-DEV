@@ -269,7 +269,10 @@ bool DsiNetworkSocket::connect(const std::string &host, int port)
     if (resolved == nullptr || resolved->h_addr_list == nullptr || resolved->h_addr_list[0] == nullptr)
     {
         MC_LOG_ERROR("network", "DSi: gethostbyname(%s) failed\n", connectHost.c_str());
-        g_lastError = "Unknown host " + connectHost;
+        if (connectHost == "localhost")
+            g_lastError = "localhost is this console: use the PC's Wi-Fi IP";
+        else
+            g_lastError = "Unknown host " + connectHost;
         return false;
     }
 
@@ -315,6 +318,25 @@ bool DsiNetworkSocket::connect(const std::string &host, int port)
         MC_LOG_ERROR("network", "DSi: connect(%s [%s]:%d) failed: %s\n",
             connectHost.c_str(), resolvedIp, connectPort, strerror(errno));
         g_lastError = std::string(strerror(errno)) + " at " + resolvedIp + ":" + std::to_string(connectPort);
+        // A private address (192.168.x.x, 10.x.x.x, 172.16-31.x.x) outside this console's
+        // own network cannot be reached from it: usually the IP of a PC's virtual adapter
+        // (WSL, Docker, VirtualBox) typed instead of its Wi-Fi one.
+        {
+            const bool isPrivate = addrBytes[0] == 10 || (addrBytes[0] == 192 && addrBytes[1] == 168) ||
+                (addrBytes[0] == 172 && addrBytes[1] >= 16 && addrBytes[1] <= 31);
+            struct in_addr gateway, mask, dns1, dns2;
+            const struct in_addr own = Wifi_GetIPInfo(&gateway, &mask, &dns1, &dns2);
+            const std::uint32_t target32 = target.sin_addr.s_addr;
+            if (isPrivate && own.s_addr != 0 && (target32 & mask.s_addr) != (own.s_addr & mask.s_addr))
+            {
+                const std::uint8_t *o = reinterpret_cast<const std::uint8_t *>(&own);
+                char text[96];
+                std::snprintf(text, sizeof(text), "%s is not on the DSi's network (%u.%u.%u.x)", resolvedIp,
+                    (unsigned)o[0], (unsigned)o[1], (unsigned)o[2]);
+                g_lastError = text;
+                MC_LOG_ERROR("network", "DSi: %s\n", text);
+            }
+        }
         ::closesocket(socketFd);
         return false;
     }
