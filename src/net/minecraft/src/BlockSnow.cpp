@@ -96,5 +96,22 @@ void BlockSnow::updateTick(World *world, int_t i, int_t j, int_t k, Random &rand
 bool BlockSnow::shouldSideBeRendered(IBlockAccess *iblockaccess, int_t i, int_t j, int_t k, int_t l)
 {
 	if (l == 1) return true;
+	if (l >= 2)
+	{
+		// A side against another snow layer that is as tall is hidden: without this
+		// every layer in a snowfield drew four side quads nobody sees (5 quads a
+		// block instead of 1), which is what emptied the DSi's quad budget in snow.
+		if (iblockaccess->getBlockId(i, j, k) == blockID)
+		{
+			static const int_t kDx[6] = {0, 0, 0, 0, -1, 1};
+			static const int_t kDz[6] = {0, 0, -1, 1, 0, 0};
+			// (i, j, k) is the neighbour on face l; this block is one step back.
+			const int_t ownX = i - kDx[l], ownZ = k - kDz[l];
+			const int_t ownHeight = iblockaccess->getBlockMetadata(ownX, j, ownZ) & 7;
+			const int_t neighbourHeight = iblockaccess->getBlockMetadata(i, j, k) & 7;
+			if (neighbourHeight >= ownHeight)
+				return false;
+		}
+	}
 	return Block::shouldSideBeRendered(iblockaccess, i, j, k, l);
 }

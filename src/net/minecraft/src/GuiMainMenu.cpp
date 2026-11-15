@@ -698,7 +698,7 @@ bool GuiMainMenu::dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen)
     // join, connecting...) stay on the top screen, so the virtual keyboard keeps the
     // bottom one (user request).
     const char *const name = typeid(*screen).name();
-    static const char *const kTopOnly[] = {"Multiplayer", "GuiDsi", "Server", "Connecting", "Disconnected", "Lan"};
+    static const char *const kTopOnly[] = {"Multiplayer", "GuiDsi", "Server", "Connect", "Disconnected", "Lan"};
     for (const char *needle : kTopOnly)
         if (std::strstr(name, needle) != nullptr)
             return false;
