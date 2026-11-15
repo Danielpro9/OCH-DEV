@@ -32,6 +32,7 @@ namespace
 // next vblank interrupt instead of busy-spinning the CPU" job without it.
 bool g_wifiReady = false;
 bool g_wifiAttempted = false;
+bool g_localLinkUsed = false; // the local link initialised dswifi this session
 bool g_wifiInitialized = false; // Wifi_InitDefault() done once; later starts only re-enable
 bool g_wifiFailed = false;
 std::string g_lastError;
@@ -43,6 +44,13 @@ void DsiNetworkSocket::startWifi()
 {
     if (g_wifiAttempted)
         return;
+    if (g_localLinkUsed && !g_wifiInitialized)
+    {
+        g_wifiAttempted = true;
+        g_wifiFailed = true;
+        g_lastError = "Restart the game to play online after local";
+        return;
+    }
     g_wifiAttempted = true;
     g_wifiFailed = false;
     // See ensureWifiReady() below for the ARM7 gate.
@@ -109,6 +117,8 @@ std::string DsiNetworkSocket::wifiStatusText()
         return status == ASSOCSTATUS_ACQUIRINGDHCP ? "Wi-Fi: getting an address..." : "Wi-Fi: connecting...";
     }
     case WifiState::Failed:
+        if (g_lastError.compare(0, 7, "Restart") == 0)
+            return g_lastError;
         return "Wi-Fi: no network (DSi Internet settings)";
     default:
         return "Wi-Fi: off";
@@ -144,6 +154,13 @@ bool DsiNetworkSocket::ensureWifiReady()
         return false;
     }
 
+    if (g_localLinkUsed && !g_wifiInitialized)
+    {
+        g_wifiAttempted = true;
+        g_wifiFailed = true;
+        g_lastError = "Restart the game to play online after local";
+        return false;
+    }
     g_wifiAttempted = true;
 
     // Tells the ARM7 side (main_arm7.c) it is now actually worth spending
@@ -199,6 +216,11 @@ bool DsiNetworkSocket::ensureWifiReady()
 
     MC_LOG_ERROR("network", "DSi: WiFi association timed out\n");
     return false;
+}
+
+void DsiNetworkSocket::noteLocalLinkUsed()
+{
+    g_localLinkUsed = true;
 }
 
 bool DsiNetworkSocket::wifiLibraryUp()

@@ -245,6 +245,7 @@ bool initRadio()
     if (!Wifi_InitDefault(INIT_ONLY | WIFI_LOCAL_ONLY | WIFI_DS_MODE_ONLY))
         return false;
     fifoSetValue32Handler(FIFO_DSWIFI, wifiSyncHandler, 0);
+    DsiNetworkSocket::noteLocalLinkUsed();
     s_radioUp = true;
     return true;
 }

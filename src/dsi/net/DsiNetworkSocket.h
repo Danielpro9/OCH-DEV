@@ -40,6 +40,9 @@ public:
     // crashes in wifi_lwip_deinit and a second Wifi_InitDefault asserts, so the local link
     // asks the player to restart instead.
     static bool wifiLibraryUp();
+    // The local link started dswifi in the local mode this session: online play cannot
+    // initialise it a second time (Wifi_InitIPC asserts), so it asks for a restart.
+    static void noteLocalLinkUsed();
 
     // Non-blocking side of ensureWifiReady(), for the online server list:
     // switches the chip on and starts connecting to the saved settings
