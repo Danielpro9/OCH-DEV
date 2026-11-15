@@ -1,5 +1,5 @@
 #include "GuiScreen.h"
-#if PLATFORM_DSI
+#ifdef DSI_PLATFORM
 #include "dsi/minecraft/DsiBottomCanvas.h"
 #endif
 #include "SoundManager.h"
@@ -110,7 +110,7 @@ void drawCursorTexture(Minecraft *mc, float_t zLevel, int_t mouseX, int_t mouseY
 	renderEnable(RenderCapability::Blend);
 	renderBlendFunc(RenderBlendFactor::SrcAlpha, RenderBlendFactor::OneMinusSrcAlpha);
 	renderEnable(RenderCapability::Texture2D);
-#if PLATFORM_DSI
+#ifdef DSI_PLATFORM
 	// Nothing about the pointer should depend on what the screen under it left
 	// behind: fog (still on from the world) tints a GUI quad on this GPU, and
 	// the pointer is drawn after item cubes that now sit slightly in front of
@@ -694,7 +694,7 @@ void GuiScreen::drawWorldBackground(int_t ticks)
 
 void GuiScreen::drawBackground(int_t ticks)
 {
-#if PLATFORM_DSI
+#ifdef DSI_PLATFORM
 	// Recorded on the bottom screen: the panorama is already behind it.
 	if (dsiBottomCanvasActive())
 		return;
