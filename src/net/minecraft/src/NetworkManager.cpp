@@ -22,6 +22,17 @@ std::atomic<int_t> NetworkManager::numReadThreads{0};
 std::atomic<int_t> NetworkManager::numWriteThreads{0};
 std::mutex NetworkManager::threadSyncObject;
 
+#ifdef DSI_PLATFORM
+NetworkManager *NetworkManager::dsiActive = nullptr;
+
+void NetworkManager::dsiFramePump()
+{
+	if (dsiActive != nullptr && dsiActive->running && !dsiActive->serverHandler &&
+		dsiActive->dsiSocket.rawFd() != DsiNetworkSocket::kLinkFd)
+		dsiActive->dsiPumpNetwork(16);
+}
+#endif
+
 NetworkManager::NetworkManager(const std::string &host, int_t port, const std::string &s, NetHandler *nethandler)
 	: networkSocket(JavaNetwork::createSocket())
 	, running(true)
@@ -110,10 +121,17 @@ NetworkManager::NetworkManager(const std::string &host, int_t port, const std::s
 #endif
 #endif
 	(void)s;
+#ifdef DSI_PLATFORM
+	dsiActive = this;
+#endif
 }
 
 NetworkManager::~NetworkManager()
 {
+#ifdef DSI_PLATFORM
+	if (dsiActive == this)
+		dsiActive = nullptr;
+#endif
 	networkShutdown("disconnect.closed", std::vector<std::string>());
 #ifdef WII_PLATFORM
 	if (wiiReadThread.joinable() && !wiiReadThread.isCurrent()) wiiReadThread.join();
@@ -508,7 +526,7 @@ void NetworkManager::closeConnection()
 // exists to put a blocking recv()/send() on instead. Mirrors what
 // readThreadRun()/writeThreadRun() do on every other platform, just all in
 // one non-blocking pass instead of two threads each looping until starved.
-void NetworkManager::dsiPumpNetwork()
+void NetworkManager::dsiPumpNetwork(int maxSmallPackets)
 {
 	if (!dsiSocket.isOpen())
 		return;
@@ -572,7 +590,7 @@ void NetworkManager::dsiPumpNetwork()
 		// get through them. So up to kMaxSmallPackets are parsed per poll, but
 		// a map-chunk packet (its parse includes the inflate) always ends the
 		// poll, keeping the per-call cost what it was.
-		constexpr int kMaxSmallPackets = 8;
+		const int kMaxSmallPackets = maxSmallPackets;
 		for (int parsed = 0; parsed < kMaxSmallPackets && !dsiRecvBuffer.empty(); ++parsed)
 		{
 			dsiRecvStreamBuf.rebind(dsiRecvBuffer.data(), dsiRecvBuffer.size());
@@ -603,7 +621,11 @@ void NetworkManager::dsiPumpNetwork()
 		}
 	}
 
-	sendPacket();
+	// Everything the game queued goes out in this one flush (it used to be one
+	// packet per 20 Hz tick, so the queue -- and the delay -- grew with every action).
+	for (int sentPackets = 0; sentPackets < 64 && sendPacket(); ++sentPackets)
+	{
+	}
 
 	if (!dsiSendStreamBuf.sendPending(dsiSocket.rawFd()))
 	{

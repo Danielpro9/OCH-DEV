@@ -32,6 +32,11 @@ class Packet;
 class NetworkManager
 {
 public:
+#ifdef DSI_PLATFORM
+	// Called every rendered frame (Minecraft.cpp), not just every 20 Hz tick: reads,
+	// parses a few packets and flushes the whole send queue, so latency is one frame.
+	static void dsiFramePump();
+#endif
 	NetworkManager(const std::string &host, int_t port, const std::string &s, NetHandler *nethandler);
 	~NetworkManager();
 
@@ -86,7 +91,8 @@ private:
 	// Called from processReadPackets(), which every caller (WorldClient::
 	// tick(), GuiConnecting, NetClientHandler) already invokes every tick
 	// regardless of platform, so no new call site is needed anywhere else.
-	void dsiPumpNetwork();
+	void dsiPumpNetwork(int maxSmallPackets = 48);
+	static NetworkManager *dsiActive;
 #endif
 
 	std::mutex sendQueueLock;

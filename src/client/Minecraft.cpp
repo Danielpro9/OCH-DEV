@@ -1,3 +1,6 @@
+#ifdef DSI_PLATFORM
+#include "net/minecraft/src/NetworkManager.h"
+#endif
 #include "net/minecraft/src/WorldSettings.h"
 #include "net/minecraft/src/WorldType.h"
 #include "net/minecraft/src/WorldInfo.h"
@@ -1000,6 +1003,8 @@ void Minecraft::run()
                     DsiLanSync::frame();
                     DsiLocalLink::tick();
                 }
+                // Online: read, parse and flush the socket every frame (not per tick).
+                NetworkManager::dsiFramePump();
                 {
                     int traceN = 0;
                     if (dsiPostPortalTrace(traceN))

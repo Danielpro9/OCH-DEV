@@ -404,16 +404,29 @@ bool DsiNetworkSocket::recvAvailable(std::vector<byte_t> &out)
     // recv() work -- the same per-call-budget reasoning this session's
     // chunk-load/save slicing already applies elsewhere, just sized for a
     // socket read instead of a zlib call.
-    byte_t chunk[2048];
-    const int count = recv(fd, chunk, sizeof(chunk), 0);
-    if (count > 0)
+    // Up to 16 KB per call (a few reads in a row): one 2 KB read per 20 Hz tick capped
+    // the download at 40 KB/s and made every reply wait for the next tick.
+    static byte_t chunk[4096];
+    bool gotAny = false;
+    for (int reads = 0; reads < 4; ++reads)
     {
-        g_bytesReceived += static_cast<unsigned>(count);
-        out.insert(out.end(), chunk, chunk + count);
-        return true;
+        const int count = recv(fd, chunk, sizeof(chunk), 0);
+        if (count > 0)
+        {
+            g_bytesReceived += static_cast<unsigned>(count);
+            out.insert(out.end(), chunk, chunk + count);
+            gotAny = true;
+            if (count < static_cast<int>(sizeof(chunk)))
+                break;
+            continue;
+        }
+        if (count == 0)
+            return gotAny; // orderly close by the peer (after what it still sent)
+        break;
     }
-    if (count == 0)
-        return false; // orderly close by the peer
+    if (gotAny)
+        return true;
+    const int count = -1;
 
     // EWOULDBLOCK/EAGAIN: nothing available right now, not an error --
     // the normal case for a non-blocking socket polled once per tick.
