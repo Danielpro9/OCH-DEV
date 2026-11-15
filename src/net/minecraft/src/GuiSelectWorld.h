@@ -20,7 +20,7 @@ public:
 
 	void initGui() override;
 	void initButtons();
-#if PLATFORM_DSI
+#ifdef DSI_PLATFORM
 	void updateScreen() override;
 #endif
 

@@ -52,7 +52,7 @@ void GuiSelectWorld::initGui()
 	initButtons();
 }
 
-#if PLATFORM_DSI
+#ifdef DSI_PLATFORM
 // The world list on the DS pad, as the server list does: Left/Right, or B held with
 // Up/Down, step through the worlds and scroll the list (the buttons below keep Up/Down).
 void GuiSelectWorld::updateScreen()
