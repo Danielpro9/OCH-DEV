@@ -294,7 +294,7 @@ std::uint16_t rgb8(int r, int g, int b)
 // their average, and maps every pixel to the nearest of them.
 bool popularityPalette(const std::uint8_t *src, int w, int h, Sheet &sheet)
 {
-	constexpr int kMaxColours = 200;
+	constexpr int kMaxColours = 216; // the canvas keeps 232 for the base layer: leave room for the buttons
 	std::vector<std::uint32_t> count(4096, 0), sumR(4096, 0), sumG(4096, 0), sumB(4096, 0);
 	for (int i = 0; i < w * h; ++i)
 	{
@@ -328,31 +328,42 @@ bool popularityPalette(const std::uint8_t *src, int w, int h, Sheet &sheet)
 		pb[c] = static_cast<int>(sumB[b] / count[b]);
 		sheet.pal[c + 1] = rgb8(pr[c], pg[c], pb[c]);
 	}
-	std::vector<std::uint8_t> lut(4096, 1);
-	for (int b = 0; b < 4096; ++b)
-	{
-		if (count[b] == 0)
-			continue;
-		const int r = static_cast<int>(sumR[b] / count[b]), g = static_cast<int>(sumG[b] / count[b]),
-			bl = static_cast<int>(sumB[b] / count[b]);
-		int best = 0, bestDist = 0x7fffffff;
-		for (int c = 0; c < colours; ++c)
+	// Every pixel goes to the nearest palette colour after a 4x4 ordered dither,
+	// so the smooth sky and clouds keep their gradients instead of banding.
+	// Answers are cached per 5-bit-a-channel colour (0 = not yet searched).
+	std::vector<std::uint8_t> lut(32768, 0);
+	static const int kBayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+	for (int y = 0; y < h; ++y)
+		for (int x = 0; x < w; ++x)
 		{
-			const int dr = pr[c] - r, dg = pg[c] - g, db = pb[c] - bl;
-			const int d = dr * dr * 3 + dg * dg * 4 + db * db * 2; // the eye is most sensitive to green
-			if (d < bestDist)
+			const std::uint8_t *p = src + (y * w + x) * 4;
+			if (p[3] < 128)
 			{
-				bestDist = d;
-				best = c;
+				sheet.idx[y * w + x] = 0;
+				continue;
 			}
+			const int d = (kBayer[(y & 3) * 4 + (x & 3)] - 8) / 2; // about +-4 of 255
+			const int r = clampi(p[0] + d, 0, 255), g = clampi(p[1] + d, 0, 255), bl = clampi(p[2] + d, 0, 255);
+			const int key = ((r >> 3) << 10) | ((g >> 3) << 5) | (bl >> 3);
+			std::uint8_t best = lut[key];
+			if (best == 0)
+			{
+				const int qr = (r & 0xf8) | 4, qg = (g & 0xf8) | 4, qb = (bl & 0xf8) | 4;
+				int bestDist = 0x7fffffff;
+				for (int c = 0; c < colours; ++c)
+				{
+					const int dr = pr[c] - qr, dg = pg[c] - qg, db = pb[c] - qb;
+					const int dist = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+					if (dist < bestDist)
+					{
+						bestDist = dist;
+						best = static_cast<std::uint8_t>(c + 1);
+					}
+				}
+				lut[key] = best;
+			}
+			sheet.idx[y * w + x] = best;
 		}
-		lut[b] = static_cast<std::uint8_t>(best + 1);
-	}
-	for (int i = 0; i < w * h; ++i)
-	{
-		const std::uint8_t *p = src + i * 4;
-		sheet.idx[i] = p[3] < 128 ? 0 : lut[((p[0] >> 4) << 8) | ((p[1] >> 4) << 4) | (p[2] >> 4)];
-	}
 	sheet.pal[0] = 0;
 	sheet.w = w;
 	sheet.h = h;

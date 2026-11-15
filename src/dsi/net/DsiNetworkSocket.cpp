@@ -12,6 +12,7 @@
 
 #include <dswifi9.h>
 #include <nds.h>
+#include <nds/cothread.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -136,7 +137,7 @@ bool DsiNetworkSocket::ensureWifiReady()
                 return true;
             if (state == WifiState::Failed)
                 return false;
-            swiWaitForVBlank();
+            cothread_yield_irq(IRQ_VBLANK);
         }
         MC_LOG_ERROR("network", "DSi: WiFi association timed out\n");
         g_lastError = "Wi-Fi did not connect in 10 s";
@@ -193,7 +194,7 @@ bool DsiNetworkSocket::ensureWifiReady()
             g_lastError = "No saved Wi-Fi network in range";
             return false;
         }
-        swiWaitForVBlank();
+        cothread_yield_irq(IRQ_VBLANK);
     }
 
     MC_LOG_ERROR("network", "DSi: WiFi association timed out\n");
@@ -391,6 +392,11 @@ bool DsiNetworkSocket::recvAvailable(std::vector<byte_t> &out)
         return DsiLocalLink::streamReady(); // false once the host is gone
     }
 
+    // dswifi/lwIP process received frames in a cothread that only runs when
+    // the main thread yields: without this the DS sends fine but never sees
+    // the server's reply (stuck on "Logging in").
+    cothread_yield();
+
     // One read's worth per poll call, not a loop-until-EWOULDBLOCK: a
     // single Minecraft packet is at most a few KB (map chunk packets, the
     // biggest kind, are already size-capped upstream), so draining more
@@ -438,7 +444,7 @@ bool DsiNetworkSocket::legacyPing(const std::string &host, int port, std::string
         else if (n < 0 && errno != EWOULDBLOCK && errno != EAGAIN)
             break;
         else
-            swiWaitForVBlank();
+            cothread_yield_irq(IRQ_VBLANK);
     }
     if (sent < sizeof(ping))
     {
@@ -480,7 +486,7 @@ bool DsiNetworkSocket::legacyPing(const std::string &host, int port, std::string
                 return true;
             }
         }
-        swiWaitForVBlank();
+        cothread_yield_irq(IRQ_VBLANK);
     }
     g_lastError = "No status reply";
     MC_LOG_INFO("network", "DSi: status ping to %s:%d got %u bytes, no usable reply\n",

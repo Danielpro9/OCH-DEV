@@ -7,6 +7,7 @@
 #include <cerrno>
 
 #include <sys/socket.h>
+#include <nds/cothread.h>
 
 std::streambuf::int_type DsiRecvStreamBuf::underflow()
 {
@@ -45,6 +46,7 @@ bool DsiSendStreamBuf::sendPending(int fd)
     }
 
     const int sent = send(fd, pending.data(), pending.size(), 0);
+    cothread_yield(); // let lwIP transmit now
     if (sent > 0)
     {
         {
