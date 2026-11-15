@@ -51,6 +51,8 @@
 #include "java/Resource.h"
 #endif
 #include <algorithm>
+#include <cstring>
+#include <typeinfo>
 #include <fstream>
 #include <memory>
 #include <vector>
@@ -689,8 +691,18 @@ bool GuiMainMenu::dsiSubMenuBackdropAvailable(Minecraft *mc)
 
 bool GuiMainMenu::dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen)
 {
-    return screen != nullptr && mc->theWorld == nullptr && dynamic_cast<GuiMainMenu *>(screen) == nullptr &&
-        dsiSubMenuBackdropAvailable(mc);
+    if (screen == nullptr || mc->theWorld != nullptr || dynamic_cast<GuiMainMenu *>(screen) != nullptr ||
+        !dsiSubMenuBackdropAvailable(mc))
+        return false;
+    // The multiplayer screens (local/online choice, server list, direct connect, LAN
+    // join, connecting...) stay on the top screen, so the virtual keyboard keeps the
+    // bottom one (user request).
+    const char *const name = typeid(*screen).name();
+    static const char *const kTopOnly[] = {"Multiplayer", "GuiDsi", "Server", "Connecting", "Disconnected", "Lan"};
+    for (const char *needle : kTopOnly)
+        if (std::strstr(name, needle) != nullptr)
+            return false;
+    return true;
 }
 
 // The still panorama behind a menu on the bottom screen (what the title shows).

@@ -35,6 +35,11 @@ public:
     // need its own call site anywhere else. Safe to call even if WiFi was
     // never brought up (ensureWifiReady() never ran) or already released.
     static void releaseWifi();
+    // True once the internet client brought dswifi up (with its IP stack) this session.
+    // dswifi cannot be shut down and started again in the local mode after that: Wifi_Deinit
+    // crashes in wifi_lwip_deinit and a second Wifi_InitDefault asserts, so the local link
+    // asks the player to restart instead.
+    static bool wifiLibraryUp();
 
     // Non-blocking side of ensureWifiReady(), for the online server list:
     // switches the chip on and starts connecting to the saved settings

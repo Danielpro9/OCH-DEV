@@ -1,5 +1,6 @@
 #include "DsiLocalLink.h"
 #include "DsiLinkStream.h"
+#include "DsiNetworkSocket.h"
 
 #include "dsi/arm7/DsiArm7WifiGate.h"
 #include "platform/Log.h"
@@ -214,8 +215,18 @@ void refreshHosts()
 // Brings the chip up in DS-compatible local multiplayer mode. Blocks for the
 // few frames the ARM7 needs to answer; called from tick() only after the
 // "Activating Wi-Fi" screen has been drawn at least once.
+const char *s_initError = nullptr;
+
 bool initRadio()
 {
+    s_initError = nullptr;
+    if (DsiNetworkSocket::wifiLibraryUp())
+    {
+        // Online play already started the Wi-Fi library this session; it cannot go back
+        // to the local mode (Wifi_Deinit crashes, a second init asserts).
+        s_initError = "Restart the game to play locally after online";
+        return false;
+    }
     // The ARM7 only services the chip once it has been told it is wanted
     // (see DsiArm7WifiGate.h).
     fifoSendValue32(DSI_ARM7_WIFI_REQUESTED_CHANNEL, 1);
@@ -462,7 +473,7 @@ void DsiLocalLink::tickState()
             return;
         if (!initRadio())
         {
-            fail("Could not start the Wi-Fi chip");
+            fail(s_initError != nullptr ? s_initError : "Could not start the Wi-Fi chip");
             return;
         }
         if (s_isHost)

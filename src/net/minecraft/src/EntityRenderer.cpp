@@ -1642,7 +1642,10 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
 #if PLATFORM_DSI && DSI_BOTTOM_MENU
         // Menus outside a world (options, worlds, servers...) in the title's split:
         // the screen is drawn on the bottom screen, the panorama/banner/splash on top.
-        bool dsiSplitMenu = GuiMainMenu::dsiSplitMenuWanted(mc, mc->currentScreen);
+        // With the virtual keyboard open the menu stays on the top screen: the keyboard
+        // takes the bottom one.
+        bool dsiSplitMenu = !VirtualKeyboard::instance().isActive() &&
+            GuiMainMenu::dsiSplitMenuWanted(mc, mc->currentScreen);
         if (dsiSplitMenu)
             dsiSplitMenu = dsiBottomCanvasBegin(mc, mc->currentScreen->width, mc->currentScreen->height);
         if (dsiSplitMenu)

@@ -201,6 +201,11 @@ bool DsiNetworkSocket::ensureWifiReady()
     return false;
 }
 
+bool DsiNetworkSocket::wifiLibraryUp()
+{
+    return g_wifiInitialized;
+}
+
 void DsiNetworkSocket::releaseWifi()
 {
     if (!g_wifiAttempted)
