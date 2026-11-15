@@ -1,10 +1,12 @@
 #include "GuiScreen.h"
+#include <algorithm>
 #ifdef DSI_PLATFORM
 #include "dsi/minecraft/DsiBottomCanvas.h"
 #endif
 #include "SoundManager.h"
 #include "GameSettings.h"
 #include "GuiButton.h"
+#include "GuiContainer.h"
 #include "GuiParticle.h"
 #include "GuiTextField.h"
 #include "Tessellator.h"
@@ -307,6 +309,34 @@ void GuiScreen::setWorldAndResolution(Minecraft *minecraft, int_t w, int_t h)
 		delete btn;
 	controlList.clear();
 	initGui();
+#if PLATFORM_DSI
+	// Vanilla screens (Legacy UI off) stack their buttons for a taller screen than the
+	// DS's 192 lines: options and video settings ran off the bottom. When the lowest
+	// button ends past the screen, the block moves up under the title and the rows are
+	// squeezed together just enough to fit (a few pixels of overlap at worst).
+	if (mc != nullptr && mc->gameSettings != nullptr && !mc->gameSettings->legacyUI && controlList.size() > 2 &&
+		dynamic_cast<GuiContainer *>(this) == nullptr)
+	{
+		int_t minY = 1 << 30, maxBottom = -1;
+		for (GuiButton *button : controlList)
+		{
+			minY = std::min<int_t>(minY, button->yPosition);
+			maxBottom = std::max<int_t>(maxBottom, button->yPosition + button->getButtonHeight());
+		}
+		const int_t margin = 4;
+		if (maxBottom > height - margin)
+		{
+			const int_t top = std::min<int_t>(minY, 30);
+			const int_t available = height - margin - top;
+			const int_t range = maxBottom - minY;
+			int_t scaleNum = std::max<int_t>(70, available * 100 / std::max<int_t>(1, range));
+			if (scaleNum > 100)
+				scaleNum = 100;
+			for (GuiButton *button : controlList)
+				button->yPosition = top + (button->yPosition - minY) * scaleNum / 100;
+		}
+	}
+#endif
 }
 
 void GuiScreen::initGui()

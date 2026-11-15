@@ -462,6 +462,21 @@ void GuiMainMenu::initGui()
     }
 
     controlList.push_back(new GuiButtonLanguage(5, width / 2 - 124, row5Y));
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+    {
+        // The vanilla column sits low (it was laid out under a logo on the top screen):
+        // on the bottom screen it is centred, with nothing above it.
+        int_t minY = 1 << 30, maxY = -1;
+        for (GuiButton *button : controlList)
+        {
+            minY = std::min<int_t>(minY, button->yPosition);
+            maxY = std::max<int_t>(maxY, button->yPosition + button->getButtonHeight());
+        }
+        const int_t shift = (height - (maxY - minY)) / 2 - minY;
+        for (GuiButton *button : controlList)
+            button->yPosition += shift;
+    }
+#endif
 #if !PLATFORM_PS2 && !PLATFORM_DSI
     if (mc->session == nullptr)
         multiplayerButton->enabled = false;
@@ -610,6 +625,17 @@ bool GuiMainMenu::dsiDrawBottomPanel(int_t mouseX, int_t mouseY, float_t partial
             panoramaDrawn = true;
         }
     }
+    if (!panoramaDrawn && mc->renderEngine != nullptr)
+    {
+        // Legacy UI off: one face of the vanilla panorama, as a still picture.
+        static CachedTextureId cachedFace;
+        const int_t texture = cachedFace.get(mc->renderEngine, "/title/bg/panorama0.png");
+        if (texture > 0)
+        {
+            dsiBottomCanvasTexScaled(static_cast<int>(texture), 0, 0, width, height, 0, 0, 256, 256, false);
+            panoramaDrawn = true;
+        }
+    }
     if (!panoramaDrawn)
         drawRect(0, 0, width, height, static_cast<int_t>(0xff2b2f38u));
 
@@ -698,7 +724,7 @@ bool GuiMainMenu::dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen)
     // join, connecting...) stay on the top screen, so the virtual keyboard keeps the
     // bottom one (user request).
     const char *const name = typeid(*screen).name();
-    static const char *const kTopOnly[] = {"Multiplayer", "GuiDsi", "Server", "Connect", "Disconnected", "Lan"};
+    static const char *const kTopOnly[] = {"Multiplayer", "GuiDsi", "Server", "Connect", "Disconnected"};
     for (const char *needle : kTopOnly)
         if (std::strstr(name, needle) != nullptr)
             return false;
@@ -997,8 +1023,14 @@ void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
     }
     else
     {
+#if PLATFORM_DSI
+        // No white wash over the vanilla panorama on the DSi: it read as a grey film like
+        // Legacy Look's gamma. Only the darkening toward the bottom stays.
+        drawGradientRect(0, 0, width, height, 0x00000000, static_cast<int_t>(0x50000000u));
+#else
         drawGradientRect(0, 0, width, height, static_cast<int_t>(0x80ffffffu), 0x00ffffff);
         drawGradientRect(0, 0, width, height, 0x00000000, static_cast<int_t>(0x80000000u));
+#endif
     }
 
     LegacyUiRect legacyTitleRect{};
@@ -1237,13 +1269,6 @@ void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
     // alongside it on request, reusing the same numbers Display_dsi.cpp's
     // heartbeat already logs to debug.log every 60 frames -- just surfaced
     // on screen too now instead of only in the log.
-    if (fontRenderer != nullptr && mc != nullptr)
-    {
-        const std::string ramLine = mc->debug + ", " +
-            std::to_string(dsiGetHeapCommitted() / 1024u) + "/" +
-            std::to_string(dsiGetHeapCeiling() / 1024u) + "KB";
-        fontRenderer->drawStringWithShadow(ramLine, 2, 2, 0xffffff);
-    }
 
     {
         const long_t now = System::nanoTime();

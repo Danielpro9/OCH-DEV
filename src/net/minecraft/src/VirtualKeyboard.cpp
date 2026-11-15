@@ -29,7 +29,7 @@ namespace
 		{ "Space", 46, 68, DSI_HIT_SPACE  },
 		{ "Del",  116, 30, DSI_HIT_DELETE },
 		{ "Clr",  148, 30, DSI_HIT_CLEAR  },
-		{ "Ent",  180, 30, DSI_HIT_ENTER  },
+		{ "Send", 180, 30, DSI_HIT_ENTER  },
 		{ "OK",   212, 30, DSI_HIT_OK     },
 	};
 }
@@ -355,7 +355,7 @@ bool VirtualKeyboard::renderBottom(FontRenderer* font, Minecraft* mc)
 	}
 
 	drawString(font, "Tap a key, or D-pad + A", 14, 152, 0xaaaaaa);
-	drawString(font, "Ent = next line / confirm, OK = close", 14, 164, 0xaaaaaa);
+	drawString(font, "Send = send/confirm (or START), OK = close", 14, 164, 0xaaaaaa);
 	dsiBottomCanvasEnd();
 	return true;
 }
