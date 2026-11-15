@@ -1465,7 +1465,15 @@ void Minecraft::displayGuiScreen(GuiScreen *guiscreen)
     currentScreen = guiscreen;
 #if PLATFORM_DSI && DSI_BOTTOM_MENU
     // Menus outside a world are laid out for the bottom screen (no banner above them).
-    legacySetSplitMenuLayout(GuiMainMenu::dsiSplitMenuWanted(this, guiscreen));
+    {
+        const bool dsiSplit = GuiMainMenu::dsiSplitMenuWanted(this, guiscreen);
+        legacySetSplitMenuLayout(dsiSplit);
+        if (dsiSplit)
+        {
+            MC_LOG_INFO("dsi", "split menu: %s\n", typeid(*guiscreen).name());
+            McLog::flush();
+        }
+    }
 #endif
     if (guiscreen != nullptr)
     {

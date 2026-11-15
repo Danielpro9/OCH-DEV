@@ -711,8 +711,6 @@ void GuiMainMenu::dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t
     }
     else
         dsiBottomCanvasFill(0, 0, width, height, 0xff2b2f38u);
-    // A light veil so the buttons and text read over the picture.
-    dsiBottomCanvasFill(0, 0, width, height, 0x40000000u);
 }
 
 // The title's top screen (panorama, banner, splash) for the other menus, drawn

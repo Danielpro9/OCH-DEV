@@ -165,7 +165,10 @@ struct Canvas
 	bool inOverlay = false;
 	bool palDirty = true;
 
-	Sheet sheets[4];
+	// Eight, not four: a menu on this screen (panorama, gui.png and the legacy button,
+	// slider and tick-box sprites) uses more distinct sheets than four, and with four
+	// each frame evicted and decoded a PNG again -- seconds a frame.
+	Sheet sheets[8];
 	Atlases atlases;
 	int preparedTex = -1;
 	unsigned int preparedEpoch = ~0u;
@@ -488,6 +491,8 @@ void prepareSheet(Canvas &c, int texId)
 		}
 		if (free == nullptr || s.lastUse < free->lastUse)
 			free = &s;
+		else if (s.lastUse == free->lastUse && s.tex < 0)
+			free = &s;
 	}
 	// Static GUI sheets keep no CPU copy once they are in texture VRAM, and only
 	// the pixels' palette is kept here.
@@ -509,6 +514,7 @@ void prepareSheet(Canvas &c, int texId)
 		return;
 	}
 	free->failed = false;
+	MC_LOG_INFO("dsi", "bottom canvas: decoded texture %d (%dx%d)\n", texId, free->w, free->h);
 }
 
 // --- rasteriser ------------------------------------------------------------
