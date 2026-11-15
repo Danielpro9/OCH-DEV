@@ -189,6 +189,12 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #define PLATFORM_MP_COMPRESSED_CHUNK_CACHE_BYTES (3u * 1024u * 1024u)
 #undef  PLATFORM_MP_CHUNK_PROMOTIONS_PER_TICK
 #define PLATFORM_MP_CHUNK_PROMOTIONS_PER_TICK    2
+#undef  PLATFORM_MP_MAX_DEFERRED_CHUNKS
+#define PLATFORM_MP_MAX_DEFERRED_CHUNKS          400u
+#undef  PLATFORM_MP_MAX_CHANGES_PER_CHUNK
+#define PLATFORM_MP_MAX_CHANGES_PER_CHUNK        64u
+#undef  PLATFORM_MP_MAX_DEFERRED_CHANGES
+#define PLATFORM_MP_MAX_DEFERRED_CHANGES         1024u
 
 // Initial vertex buffer of the global Tessellator (and of every per-texture
 // sub-tessellator, which copies its parent's size), in ints. The PS2 value was
