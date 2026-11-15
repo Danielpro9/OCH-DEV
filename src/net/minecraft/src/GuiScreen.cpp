@@ -1,4 +1,7 @@
 #include "GuiScreen.h"
+#if PLATFORM_DSI
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#endif
 #include "SoundManager.h"
 #include "GameSettings.h"
 #include "GuiButton.h"
@@ -691,6 +694,11 @@ void GuiScreen::drawWorldBackground(int_t ticks)
 
 void GuiScreen::drawBackground(int_t ticks)
 {
+#if PLATFORM_DSI
+	// Recorded on the bottom screen: the panorama is already behind it.
+	if (dsiBottomCanvasActive())
+		return;
+#endif
 	renderDisable(RenderCapability::Lighting);
 	renderDisable(RenderCapability::Fog);
 	Tessellator *tess = &Tessellator::instance;

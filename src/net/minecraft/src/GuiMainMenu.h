@@ -28,6 +28,20 @@ protected:
 public:
     void drawScreen(int_t mouseX, int_t mouseY, float_t partialTick) override;
 
+public:
+#if defined(DSI_PLATFORM)
+#ifndef DSI_BOTTOM_MENU
+#define DSI_BOTTOM_MENU 1
+#endif
+#if DSI_BOTTOM_MENU
+    // The other menu screens (options, worlds, servers...) in the same split: the
+    // panorama, banner and splash on the top screen, the screen itself on the
+    // bottom one (EntityRenderer calls these around its drawScreen()).
+    static bool dsiSubMenuBackdropAvailable(Minecraft *mc);
+    static void dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t height);
+    static void dsiDrawSubMenuTop(Minecraft *mc, int_t width, int_t height, float_t partialTick);
+#endif
+#endif
 private:
     void drawPanorama(int_t mouseX, int_t mouseY, float_t partialTick, float_t aspectRatio);
     void rotateAndBlurSkybox(float_t partialTick, bool copyFramebuffer = true);

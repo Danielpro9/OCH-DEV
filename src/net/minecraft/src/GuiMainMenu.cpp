@@ -674,6 +674,77 @@ bool GuiMainMenu::dsiDrawBottomPanel(int_t mouseX, int_t mouseY, float_t partial
     dsiBottomCanvasEnd();
     return true;
 }
+
+namespace
+{
+std::string g_dsiLastSplash; // the title screen's splash, kept for the other menus' top screen
+}
+
+bool GuiMainMenu::dsiSubMenuBackdropAvailable(Minecraft *mc)
+{
+    return mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->legacyUI &&
+        mc->renderEngine != nullptr && mc->fontRenderer != nullptr &&
+        mc->renderEngine->hasResource(legacyPanoramaResourcePath());
+}
+
+// The still panorama behind a menu on the bottom screen (what the title shows).
+void GuiMainMenu::dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t height)
+{
+    static CachedTextureId cachedPanorama;
+    const int_t texture = cachedPanorama.get(mc->renderEngine, legacyPanoramaResourcePath());
+    int_t tw = 0, th = 0;
+    if (texture > 0 && mc->renderEngine->getTextureDimensions(texture, &tw, &th) && tw > 0 && th > 0)
+    {
+        const LegacyPanoramaUv uv = legacyPanoramaUv(width, height, tw, th, 0.4f);
+        const int_t u = static_cast<int_t>(uv.u0 * static_cast<float_t>(tw)) * 256 / tw;
+        const int_t v = static_cast<int_t>(uv.v0 * 256.0f);
+        const int_t uw = std::max<int_t>(1, static_cast<int_t>((uv.u1 - uv.u0) * 256.0f));
+        const int_t vh = std::max<int_t>(1, static_cast<int_t>((uv.v1 - uv.v0) * 256.0f));
+        dsiBottomCanvasTexScaled(static_cast<int>(texture), 0, 0, width, height,
+            static_cast<int>(u), static_cast<int>(v), static_cast<int>(uw), static_cast<int>(vh), false);
+    }
+    else
+        dsiBottomCanvasFill(0, 0, width, height, 0xff2b2f38u);
+    // A light veil so the buttons and text read over the picture.
+    dsiBottomCanvasFill(0, 0, width, height, 0x40000000u);
+}
+
+// The title's top screen (panorama, banner, splash) for the other menus, drawn
+// over whatever the screen itself put there.
+void GuiMainMenu::dsiDrawSubMenuTop(Minecraft *mc, int_t width, int_t height, float_t partialTick)
+{
+    legacyDrawPanorama(mc, width, height, legacyScenePanoramaTimer(), partialTick, 0.0f);
+
+    const LegacySceneLayout scene = legacySceneLayout(width, height);
+    LegacyMainMenuLayout titleLayout{};
+    titleLayout.titleY = scene.titleY + height / 10;
+    titleLayout.titleMaxWidth = scene.titleMaxWidth * 11 / 10;
+    titleLayout.titleMaxHeight = scene.titleMaxHeight * 11 / 10;
+    LegacyUiRect rect{};
+    const bool titleDrawn = legacyDrawTitleTexture(mc, titleLayout, width, 0.0f, &rect);
+    if (g_dsiLastSplash.empty())
+        return;
+
+    FontRenderer *font = mc->fontRenderer;
+    const float_t splashScaleRaw = 1.8f - MathHelper::abs(MathHelper::sin(
+        (static_cast<float_t>(System::currentTimeMillis() % 1000LL) / 1000.0f) * 3.1415927f * 2.0f) * 0.1f);
+    const float_t splashScale = 1.5f * splashScaleRaw / 1.8f;
+    const int_t splashTextWidth = font->getStringWidth(g_dsiLastSplash);
+    const float_t splashWidth = static_cast<float_t>(splashTextWidth) * splashScale;
+    const float_t bandTop = titleDrawn ? static_cast<float_t>(rect.y + rect.height) : 74.0f;
+    const float_t bandBottom = static_cast<float_t>(legacyHintRowY(height));
+    const float_t centerY = (bandTop + bandBottom) * 0.5f + (bandBottom - bandTop) * 0.10f + 4.0f * splashScale;
+    float_t centerX = static_cast<float_t>(width / 2);
+    if (centerX + splashWidth * 0.5f > static_cast<float_t>(width - 4))
+        centerX = static_cast<float_t>(width - 4) - splashWidth * 0.5f;
+    if (centerX - splashWidth * 0.5f < 4.0f)
+        centerX = 4.0f + splashWidth * 0.5f;
+    renderPushMatrix();
+    renderTranslate(centerX, centerY, 0.0f);
+    renderScale(splashScale, splashScale, splashScale);
+    font->drawStringWithShadow(g_dsiLastSplash, -splashTextWidth / 2, -8, 0xffff00);
+    renderPopMatrix();
+}
 #endif
 
 void GuiMainMenu::actionPerformed(GuiButton *button)
@@ -1024,6 +1095,9 @@ void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
     // The 3DS split: the splash is a straight centred line at a fixed size,
     // in the band between the banner and the prompt row.
     splashScale = 1.5f * splashScaleRaw / 1.8f;
+#endif
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+    g_dsiLastSplash = splashText;
 #endif
     const float_t splashWidth = static_cast<float_t>(cachedSplashWidth) * splashScale;
     float_t splashCenterX = legacyTitleDrawn

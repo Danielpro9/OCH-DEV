@@ -32,6 +32,10 @@
 #include "ScaledResolution.h"
 #include "GuiIngame.h"
 #include "GuiScreen.h"
+#if PLATFORM_DSI
+#include "GuiMainMenu.h"
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#endif
 #include "GuiParticle.h"
 #include "ChunkProviderLoadOrGenerate.h"
 #include "ChunkProvider.h"
@@ -1635,7 +1639,25 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         // between the outer frame= total and the sum of the named phases.
         const std::uint32_t cycGuiScreen = platformProfileRenderPhaseBegin();
 #endif
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+        // Menus outside a world (options, worlds, servers...) in the title's split:
+        // the screen is drawn on the bottom screen, the panorama/banner/splash on top.
+        bool dsiSplitMenu = mc->theWorld == nullptr && dynamic_cast<GuiMainMenu *>(mc->currentScreen) == nullptr &&
+            !VirtualKeyboard::instance().isActive() && GuiMainMenu::dsiSubMenuBackdropAvailable(mc);
+        if (dsiSplitMenu)
+            dsiSplitMenu = dsiBottomCanvasBegin(mc, mc->currentScreen->width, mc->currentScreen->height);
+        if (dsiSplitMenu)
+            GuiMainMenu::dsiDrawSubMenuBottomBackdrop(mc, mc->currentScreen->width, mc->currentScreen->height);
+#endif
         mc->currentScreen->drawScreen(scaledMouseX, scaledMouseY, partialTicks);
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+        if (dsiSplitMenu)
+        {
+            dsiBottomCanvasEnd();
+            renderClear(RenderClearMask::Depth);
+            GuiMainMenu::dsiDrawSubMenuTop(mc, mc->currentScreen->width, mc->currentScreen->height, partialTicks);
+        }
+#endif
 #if PLATFORM_PROFILE_RENDER_PHASES
         platformProfileRenderPhaseEnd(cycGuiScreen, PlatformRenderPhase::GuiScreen);
 #endif
