@@ -1,4 +1,5 @@
 #include "GuiButton.h"
+#include "dsi/minecraft/DsiBottomCanvas.h"
 #include "FontRenderer.h"
 #include "RenderEngine.h"
 #include "Minecraft.h"
@@ -48,13 +49,34 @@ void GuiButton::drawButton(Minecraft *mc, int_t mouseX, int_t mouseY)
 	// static id here is correct across every GuiButton instance: they all
 	// bind this same texture.
 	static CachedTextureId cachedButtonTextureId;
-	renderBindTexture(cachedButtonTextureId.get(mc->renderEngine, "/gui/gui.png"));
+	const int_t buttonTexture = cachedButtonTextureId.get(mc->renderEngine, "/gui/gui.png");
+	renderBindTexture(buttonTexture);
 	renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 	bool hovered = keyboardSelected || (mouseX >= xPosition && mouseY >= yPosition
 	            && mouseX < xPosition + width && mouseY < yPosition + height);
 	int_t k = getHoverState(hovered);
-	drawTexturedModalRect(xPosition,              yPosition, 0,               46 + k * 20, width / 2,       height);
-	drawTexturedModalRect(xPosition + width / 2,  yPosition, 200 - width / 2, 46 + k * 20, width / 2,       height);
+#ifdef DSI_PLATFORM
+	if (dsiBottomCanvasActive())
+	{
+		// On the bottom screen the sheet is named, not "whatever is bound": a bind that
+		// had not taken left the font sheet as the button, which drew its glyphs
+		// stretched across it.
+		if (buttonTexture > 0)
+		{
+			dsiBottomCanvasTexScaled(static_cast<int>(buttonTexture), xPosition, yPosition, width / 2, height,
+				0, 46 + k * 20, width / 2, height, false);
+			dsiBottomCanvasTexScaled(static_cast<int>(buttonTexture), xPosition + width / 2, yPosition,
+				width - width / 2, height, 200 - width / 2, 46 + k * 20, width / 2, height, false);
+		}
+		else
+			dsiBottomCanvasFill(xPosition, yPosition, xPosition + width, yPosition + height, 0xff606060u);
+	}
+	else
+#endif
+	{
+		drawTexturedModalRect(xPosition,              yPosition, 0,               46 + k * 20, width / 2,       height);
+		drawTexturedModalRect(xPosition + width / 2,  yPosition, 200 - width / 2, 46 + k * 20, width / 2,       height);
+	}
 	mouseDragged(mc, mouseX, mouseY);
 
 	if (cachedWidthString != displayString)

@@ -710,9 +710,11 @@ std::string g_dsiLastSplash; // the title screen's splash, kept for the other me
 
 bool GuiMainMenu::dsiSubMenuBackdropAvailable(Minecraft *mc)
 {
-    return mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->legacyUI &&
-        mc->renderEngine != nullptr && mc->fontRenderer != nullptr &&
-        mc->renderEngine->hasResource(legacyPanoramaResourcePath());
+    if (mc == nullptr || mc->gameSettings == nullptr || mc->renderEngine == nullptr || mc->fontRenderer == nullptr)
+        return false;
+    // Legacy UI off: the vanilla option screens use the same split, with a still
+    // panorama face and the vanilla logo.
+    return !mc->gameSettings->legacyUI || mc->renderEngine->hasResource(legacyPanoramaResourcePath());
 }
 
 bool GuiMainMenu::dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen)
@@ -724,6 +726,17 @@ bool GuiMainMenu::dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen)
     // join, connecting...) stay on the top screen, so the virtual keyboard keeps the
     // bottom one (user request).
     const char *const name = typeid(*screen).name();
+    if (!mc->gameSettings->legacyUI)
+    {
+        // Vanilla screens: only the plain button screens, whose widgets all go through
+        // the recorded drawing. Lists (worlds, packs, languages) draw their rows
+        // straight to the 3D engine and stay on the top screen.
+        static const char *const kVanilla[] = {"GuiOptions", "GuiVideoSettings", "GuiControls"};
+        for (const char *needle : kVanilla)
+            if (std::strstr(name, needle) != nullptr)
+                return true;
+        return false;
+    }
     static const char *const kTopOnly[] = {"Multiplayer", "GuiDsi", "Server", "Connect", "Disconnected"};
     for (const char *needle : kTopOnly)
         if (std::strstr(name, needle) != nullptr)
@@ -734,6 +747,16 @@ bool GuiMainMenu::dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen)
 // The still panorama behind a menu on the bottom screen (what the title shows).
 void GuiMainMenu::dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t height)
 {
+    if (!mc->gameSettings->legacyUI)
+    {
+        static CachedTextureId cachedFace;
+        const int_t face = cachedFace.get(mc->renderEngine, "/title/bg/panorama0.png");
+        if (face > 0)
+            dsiBottomCanvasTexScaled(static_cast<int>(face), 0, 0, width, height, 0, 0, 256, 256, false);
+        else
+            dsiBottomCanvasFill(0, 0, width, height, 0xff2b2f38u);
+        return;
+    }
     static CachedTextureId cachedPanorama;
     const int_t texture = cachedPanorama.get(mc->renderEngine, legacyPanoramaResourcePath());
     int_t tw = 0, th = 0;
@@ -755,6 +778,49 @@ void GuiMainMenu::dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t
 // over whatever the screen itself put there.
 void GuiMainMenu::dsiDrawSubMenuTop(Minecraft *mc, int_t width, int_t height, float_t partialTick)
 {
+    if (!mc->gameSettings->legacyUI)
+    {
+        // Vanilla: the dirt background and the Minecraft logo, no buttons.
+        Tessellator *tess = &Tessellator::instance;
+        static CachedTextureId cachedDirt, cachedLogo;
+        renderDisable(RenderCapability::Lighting);
+        renderDisable(RenderCapability::Fog);
+        renderBindTexture(cachedDirt.get(mc->renderEngine, "/gui/background.png"));
+        renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        const float_t f = 32.0f;
+        tess->startDrawingQuads();
+        tess->setColorOpaque_I(0x404040);
+        tess->addVertexWithUV(0, height, 0.0, 0.0, static_cast<float_t>(height) / f);
+        tess->addVertexWithUV(width, height, 0.0, static_cast<float_t>(width) / f, static_cast<float_t>(height) / f);
+        tess->addVertexWithUV(width, 0, 0.0, static_cast<float_t>(width) / f, 0.0);
+        tess->addVertexWithUV(0, 0, 0.0, 0.0, 0.0);
+        tess->draw();
+        const int_t logoId = cachedLogo.get(mc->renderEngine, "/title/mclogo.png");
+        if (logoId > 0)
+        {
+            renderBindTexture(logoId);
+            renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            const float_t scale = static_cast<float_t>(width) < 290.0f ? (static_cast<float_t>(width) - 16.0f) / 274.0f : 1.0f;
+            const float_t x0 = static_cast<float_t>(width) / 2.0f - 137.0f * scale;
+            const float_t y0 = static_cast<float_t>(height) / 4.0f;
+            auto piece = [&](float_t dx, int_t v)
+            {
+                const float_t x1 = x0 + dx * scale, x2 = x1 + 155.0f * scale;
+                const float_t y1 = y0, y2 = y0 + 44.0f * scale;
+                const float_t u0 = 0.0f, u1 = 155.0f / 256.0f;
+                const float_t v0 = static_cast<float_t>(v) / 256.0f, v1 = static_cast<float_t>(v + 44) / 256.0f;
+                tess->startDrawingQuads();
+                tess->addVertexWithUV(x1, y2, 0.0, u0, v1);
+                tess->addVertexWithUV(x2, y2, 0.0, u1, v1);
+                tess->addVertexWithUV(x2, y1, 0.0, u1, v0);
+                tess->addVertexWithUV(x1, y1, 0.0, u0, v0);
+                tess->draw();
+            };
+            piece(0.0f, 0);
+            piece(155.0f, 45);
+        }
+        return;
+    }
     legacyDrawPanorama(mc, width, height, legacyScenePanoramaTimer(), partialTick, 0.0f);
 
     const LegacySceneLayout scene = legacySceneLayout(width, height);

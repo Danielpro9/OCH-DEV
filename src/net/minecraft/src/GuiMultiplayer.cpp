@@ -105,6 +105,10 @@ void GuiMultiplayer::handleConsoleServerListNavigation()
     int_t direction = 0;
     if (pad.pressed & PLATFORM_TEXT_LEFT)       direction = -1;
     else if (pad.pressed & PLATFORM_TEXT_RIGHT) direction = 1;
+    // B held + Up/Down also move through the list (user request): the list was only
+    // reachable with Left/Right, which was not obvious.
+    else if ((pad.held & PLATFORM_TEXT_BACK) != 0 && (pad.pressed & PLATFORM_TEXT_UP) != 0)   direction = -1;
+    else if ((pad.held & PLATFORM_TEXT_BACK) != 0 && (pad.pressed & PLATFORM_TEXT_DOWN) != 0) direction = 1;
     if (direction == 0)
         return;
 
