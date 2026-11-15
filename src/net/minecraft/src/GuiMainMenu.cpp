@@ -768,7 +768,7 @@ void GuiMainMenu::dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t
             for (int_t ty = 0; ty < height; ty += 32)
                 for (int_t tx = 0; tx < width; tx += 32)
                     dsiBottomCanvasTexScaled(static_cast<int>(dirt), tx, ty, 32, 32, 0, 0, 256, 256, false);
-            dsiBottomCanvasFill(0, 0, width, height, 0xc0000000u);
+            dsiBottomCanvasFill(0, 0, width, height, 0xe0000000u);
         }
         else
             dsiBottomCanvasFill(0, 0, width, height, 0xff2b2f38u);

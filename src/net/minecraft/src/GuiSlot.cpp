@@ -205,6 +205,9 @@ void GuiSlot::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 	renderDisable(RenderCapability::Fog);
 	Tessellator *tess = &Tessellator::instance;
 	renderBindTexture(cachedSlotBackgroundTextureId(mc));
+#ifdef DSI_PLATFORM
+	renderReissueBoundTexture();
+#endif
 	renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 	float_t f = 32.0f;
 	tess->startDrawingQuads();
@@ -320,6 +323,9 @@ void GuiSlot::overlayBackground(int_t topY, int_t bottomY, int_t alphaTop, int_t
 {
 	Tessellator *tess = &Tessellator::instance;
 	renderBindTexture(cachedSlotBackgroundTextureId(mc));
+#ifdef DSI_PLATFORM
+	renderReissueBoundTexture();
+#endif
 	renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 	float_t f = 32.0f;
 	tess->startDrawingQuads();

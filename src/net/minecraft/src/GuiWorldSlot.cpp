@@ -16,6 +16,12 @@ int_t GuiWorldSlot::getSize()
 	return (int_t)parentWorldGui->saveList.size();
 }
 
+void GuiWorldSlot::selectIndex(int_t index)
+{
+	elementClicked(index, false);
+	ensureVisible(index);
+}
+
 void GuiWorldSlot::elementClicked(int_t index, bool doubleClicked)
 {
 	parentWorldGui->selectedWorld = index;

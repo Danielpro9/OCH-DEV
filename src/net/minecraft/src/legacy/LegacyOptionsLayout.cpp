@@ -10,6 +10,7 @@
 
 namespace
 {
+int_t g_rowScalePercent = 100;
 struct LegacyOptionsLayoutProfile
 {
     int_t targetWidth;
@@ -162,12 +163,12 @@ LegacyOptionsLayout legacyOptionsLayout(int_t screenWidth, int_t screenHeight, i
     layout.rowHeight = profile.scaleRows ? scaledRowHeight(safeHeight, profile.rowHeight) : profile.rowHeight;
     layout.rowSpacing = profile.scaleRows ? scaledRowSpacing(safeHeight, profile.rowSpacing) : profile.rowSpacing;
     int_t contentHeight = safeRows * layout.rowHeight + (safeRows - 1) * layout.rowSpacing;
-    if (legacySplitMenuLayoutActive())
+    if (legacySplitMenuLayoutActive() && g_rowScalePercent > 100)
     {
-        // On the bottom screen the rows grow a quarter (they were sized for the top screen
-        // under a banner), as far as the panel still fits.
-        const int_t bigRow = layout.rowHeight * 5 / 4;
-        const int_t bigSpacing = layout.rowSpacing * 5 / 4;
+        // Rows of a screen that asked for it (Video) grow on the bottom screen, as far as
+        // the panel still fits.
+        const int_t bigRow = layout.rowHeight * g_rowScalePercent / 100;
+        const int_t bigSpacing = layout.rowSpacing * g_rowScalePercent / 100;
         const int_t bigContent = safeRows * bigRow + (safeRows - 1) * bigSpacing;
         if (profile.topPadding + bigContent + profile.bottomPadding <= safeHeight - 12)
         {
@@ -208,4 +209,9 @@ int_t legacyOptionsMaxRows(int_t screenWidth, int_t screenHeight, LegacyOptionsL
     if (available < rowHeight)
         return 1;
     return std::max<int_t>(1, (available + rowSpacing) / (rowHeight + rowSpacing));
+}
+
+void legacySetOptionsRowScale(int_t percent)
+{
+    g_rowScalePercent = percent;
 }

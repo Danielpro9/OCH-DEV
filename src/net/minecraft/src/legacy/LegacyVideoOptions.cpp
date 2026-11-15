@@ -53,7 +53,9 @@ void LegacyVideoOptions::initGui()
 #else
     const int_t rowCount = 8;
 #endif
+    legacySetOptionsRowScale(115); // 15% bigger rows on the bottom screen
     configureLegacyLayout(rowCount, true, LegacyOptionsLayoutPreset::Compact);
+    legacySetOptionsRowScale(100);
     const int_t x = legacyLayout.contentX;
     const int_t w = legacyLayout.contentWidth;
     const int_t h = legacyLayout.rowHeight;

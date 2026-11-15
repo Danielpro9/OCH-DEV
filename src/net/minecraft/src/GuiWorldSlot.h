@@ -19,6 +19,9 @@ public:
 	// when the cache is already empty (first ever load).
 	void invalidateCache();
 
+	// Moves the selection (D-pad navigation) and scrolls it into view.
+	void selectIndex(int_t index);
+
 protected:
 	int_t getSize() override;
 	void elementClicked(int_t index, bool doubleClicked) override;

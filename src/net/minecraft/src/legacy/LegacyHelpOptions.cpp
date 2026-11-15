@@ -5,6 +5,8 @@
 #include "LegacyHeritageOptions.h"
 #include "LegacyLanguageOptions.h"
 #include "LegacyMainMenuLayout.h"
+#include "LegacySceneLayout.h"
+#include <algorithm>
 #include "LegacyVideoOptions.h"
 #include "LegacyViewOptions.h"
 #include "net/minecraft/src/GameSettings.h"
@@ -32,7 +34,22 @@ LegacyHelpOptions::LegacyHelpOptions(GuiScreen *parent, GameSettings *settingsVa
 void LegacyHelpOptions::initGui()
 {
     configureLegacyLayout(6, false);
-    const LegacyMainMenuLayout layout = legacyMainMenuLayout(width, height, 6);
+    LegacyMainMenuLayout layout = legacyMainMenuLayout(width, height, 6);
+    if (legacySplitMenuLayoutActive())
+    {
+        // On the bottom screen the column grows 30% like the title's, shrinking only if
+        // it would not fit.
+        layout.buttonWidth = std::min<int_t>(layout.buttonWidth * 13 / 10, width * 80 / 100);
+        layout.buttonHeight = layout.buttonHeight * 13 / 10;
+        layout.buttonSpacing = std::max<int_t>(2, layout.buttonHeight / 5);
+        while (layout.buttonHeight > 12 && 6 * layout.buttonHeight + 5 * layout.buttonSpacing > height - 12)
+        {
+            --layout.buttonHeight;
+            layout.buttonSpacing = std::max<int_t>(2, layout.buttonHeight / 5);
+        }
+        layout.buttonX = (width - layout.buttonWidth) / 2;
+        layout.firstButtonY = (height - (6 * layout.buttonHeight + 5 * layout.buttonSpacing)) / 2;
+    }
     const int_t stride = layout.buttonHeight + layout.buttonSpacing;
     const char *labels[] = {
         "Video",

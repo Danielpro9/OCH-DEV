@@ -30,6 +30,9 @@ struct LegacyOptionsLayout
     }
 };
 
+// Row size multiplier (percent) the next layouts use on the bottom screen; 100 = unchanged.
+void legacySetOptionsRowScale(int_t percent);
+
 LegacyOptionsLayout legacyOptionsLayout(int_t screenWidth, int_t screenHeight, int_t rowCount,
     LegacyOptionsLayoutPreset preset = LegacyOptionsLayoutPreset::Wide);
 

@@ -20,6 +20,9 @@ public:
 
 	void initGui() override;
 	void initButtons();
+#if PLATFORM_DSI
+	void updateScreen() override;
+#endif
 
 protected:
 	void loadSaves();

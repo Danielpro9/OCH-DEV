@@ -1,4 +1,5 @@
 #include "GuiSelectWorld.h"
+#include "platform/Input.h"
 #include "GuiWorldSlot.h"
 #include "GuiButton.h"
 #include "GuiYesNo.h"
@@ -50,6 +51,34 @@ void GuiSelectWorld::initGui()
 	worldSlotContainer->registerScrollButtons(controlList, 4, 5);
 	initButtons();
 }
+
+#if PLATFORM_DSI
+// The world list on the DS pad, as the server list does: Left/Right, or B held with
+// Up/Down, step through the worlds and scroll the list (the buttons below keep Up/Down).
+void GuiSelectWorld::updateScreen()
+{
+	if (worldSlotContainer == nullptr || saveList.empty())
+		return;
+	if (platformTextInputExclusive() || platformMenuPointerActive() ||
+		platformContainerNavigationActive() || platformPadRebindExclusive())
+		return;
+	const PlatformTextInputSnapshot pad = platformTextInputSnapshot(platformMenuPad());
+	int_t direction = 0;
+	if (pad.pressed & PLATFORM_TEXT_LEFT)       direction = -1;
+	else if (pad.pressed & PLATFORM_TEXT_RIGHT) direction = 1;
+	else if ((pad.held & PLATFORM_TEXT_BACK) != 0 && (pad.pressed & PLATFORM_TEXT_UP) != 0)   direction = -1;
+	else if ((pad.held & PLATFORM_TEXT_BACK) != 0 && (pad.pressed & PLATFORM_TEXT_DOWN) != 0) direction = 1;
+	if (direction == 0)
+		return;
+	const int_t count = static_cast<int_t>(saveList.size());
+	int_t index = selectedWorld;
+	if (index < 0 || index >= count)
+		index = direction > 0 ? 0 : count - 1;
+	else
+		index = (index + direction + count) % count;
+	worldSlotContainer->selectIndex(index);
+}
+#endif
 
 void GuiSelectWorld::loadSaves()
 {
