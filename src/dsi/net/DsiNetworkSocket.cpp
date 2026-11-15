@@ -341,40 +341,10 @@ bool DsiNetworkSocket::connect(const std::string &host, int port)
     // platform's NetworkManager constructor (a synchronous connect(), the
     // same "Connecting..." UX vanilla Minecraft already has). Only the
     // ongoing per-tick reads/writes after this need to be non-blocking.
-    // Connect without blocking and wait a bounded 5 s: a host that does not answer (a
-    // private address of another network, a dead server) used to hold the whole game
-    // for ~20 s of the stack's own retries.
-    int connectNonBlocking = 1;
-    (void)ioctl(socketFd, FIONBIO, &connectNonBlocking);
-    int connectResult = ::connect(socketFd, reinterpret_cast<sockaddr *>(&target), sizeof(target));
-    if (connectResult < 0 && (errno == EINPROGRESS || errno == EWOULDBLOCK || errno == EALREADY))
-    {
-        int failure = ETIMEDOUT;
-        bool connected = false;
-        for (int frame = 0; frame < 60 * 5; ++frame)
-        {
-            cothread_yield_irq(IRQ_VBLANK);
-            char probe;
-            const int got = ::recv(socketFd, &probe, 1, MSG_PEEK);
-            if (got >= 0 || errno == EWOULDBLOCK || errno == EAGAIN)
-            {
-                connected = true; // connected: nothing to read yet, or data/close
-                break;
-            }
-            if (errno != ENOTCONN && errno != EINPROGRESS && errno != EALREADY)
-            {
-                failure = errno;
-                break;
-            }
-        }
-        if (connected)
-            connectResult = 0;
-        else
-        {
-            connectResult = -1;
-            errno = failure;
-        }
-    }
+    // Blocking, as before: a bounded non-blocking wait was tried, but the stack's
+    // recv() reports "nothing to read" while the connection is still being set up, so
+    // it could not tell connected from connecting and every join was closed at once.
+    const int connectResult = ::connect(socketFd, reinterpret_cast<sockaddr *>(&target), sizeof(target));
     if (connectResult < 0)
     {
         MC_LOG_ERROR("network", "DSi: connect(%s [%s]:%d) failed: %s\n",
