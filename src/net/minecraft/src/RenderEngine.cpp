@@ -2829,7 +2829,11 @@ std::unique_ptr<BufferedImage> RenderEngine::dsiDecodeTextureById(int_t texture)
 			continue;
 		// Plain resource paths only: the prefixed names (unwrapped columns,
 		// clamped or blurred variants) are not GUI sheets.
-		if (entry.first.empty() || entry.first[0] != '/')
+		// A custom skin is an absolute device path ("sd:/OptiCraft/skins/x.png"): it is
+		// not a pack resource, but the player card on the title screen needs it too.
+		const bool devicePath = !entry.first.empty() && entry.first[0] != '%' &&
+			entry.first.find(":/") != std::string::npos;
+		if (entry.first.empty() || (entry.first[0] != '/' && !devicePath))
 			return nullptr;
 		// Named, so a menu photo (the panorama) is decoded straight to the size
 		// it was uploaded at, not its full one -- that came out over the canvas's
