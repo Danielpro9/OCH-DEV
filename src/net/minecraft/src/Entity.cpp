@@ -6,6 +6,9 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#ifdef DSI_PLATFORM
+#include <unordered_set>
+#endif
 
 #include "AxisAlignedBB.h"
 #include "Block.h"
@@ -271,10 +274,29 @@ bool Entity::isAssignableTo(const std::type_info &type) const
 	return typeid(*this) == type;
 }
 
+#ifdef DSI_PLATFORM
+namespace
+{
+std::unordered_set<const Entity *> &liveEntities()
+{
+	static std::unordered_set<const Entity *> s_live;
+	return s_live;
+}
+}
+
+bool Entity::dsiIsLive(const Entity *entity)
+{
+	return entity != nullptr && liveEntities().count(entity) != 0;
+}
+#endif
+
 Entity::Entity(World *world) :
 	boundingBoxStorage(),
 	boundingBox(&boundingBoxStorage)
 {
+#ifdef DSI_PLATFORM
+	liveEntities().insert(this);
+#endif
 	entityId = nextEntityID;
 	nextEntityID = JavaArithmetic::intAdd(nextEntityID, 1);
 	renderDistanceWeight = 1.0;
@@ -343,6 +365,9 @@ Entity::Entity(World *world) :
 
 Entity::~Entity()
 {
+#ifdef DSI_PLATFORM
+	liveEntities().erase(this);
+#endif
 	delete dataWatcher;
 	// boundingBox now points at boundingBoxStorage (owned inline) — nothing to free.
 }

@@ -31,6 +31,11 @@ class Entity
 public:
 	Entity(World *world);
 	virtual ~Entity();
+#ifdef DSI_PLATFORM
+	// True for an Entity that has been constructed and not yet destroyed: World's destructor
+	// skips a dangling pointer left in one of its lists instead of deleting it twice.
+	static bool dsiIsLive(const Entity *entity);
+#endif
 
 protected:
 	virtual void entityInit() = 0;

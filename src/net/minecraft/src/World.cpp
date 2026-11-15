@@ -193,6 +193,13 @@ static bool isActiveClientEntity(Entity *entity)
 
 static void deleteWorldOwnedEntity(Entity *entity)
 {
+#ifdef DSI_PLATFORM
+    // A dangling pointer left in one of the world's lists (a crash on the DSi in
+    // ~World with a null call: "game: tick", dimension change on a server) is
+    // skipped, not deleted a second time.
+    if (!Entity::dsiIsLive(entity))
+        return;
+#endif
     if (!isActiveClientEntity(entity))
         delete entity;
 }
