@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "DsiLanSync.h"
 
 #include "DsiLanEntities.h"
@@ -1368,9 +1369,29 @@ void arrivalTick(Minecraft *mc)
     EntityPlayerSP *p = mc->thePlayer;
     if (p == nullptr)
         return;
-    const double x = s_welcome.x / 32.0, y = s_welcome.y / 32.0, z = s_welcome.z / 32.0;
-    const int cx = MathHelper::floor_double(x) >> 4, cz = MathHelper::floor_double(z) >> 4;
+    double x = s_welcome.x / 32.0, y = s_welcome.y / 32.0, z = s_welcome.z / 32.0;
+    int cx = MathHelper::floor_double(x) >> 4, cz = MathHelper::floor_double(z) >> 4;
     ++s_arriveTicks;
+    // A host far from the world spawn: the guest's own copy of that area is not
+    // generated (the chunk window was set up at the spawn), so it sat frozen on
+    // the loading terrain. Arrive at the spawn chunks instead.
+    if (world != nullptr)
+    {
+        const ChunkCoordinates spawn = world->getSpawnPoint();
+        const int scx = spawn.x >> 4, scz = spawn.z >> 4;
+        const int far = (std::abs(cx - scx) > 8) || (std::abs(cz - scz) > 8);
+        if (far)
+        {
+            cx = scx;
+            cz = scz;
+            x = spawn.x + 0.5;
+            z = spawn.z + 0.5;
+            if (chunkPopulated(world, cx, cz))
+                y = static_cast<double>(world->getTopSolidOrLiquidBlock(spawn.x, spawn.z));
+            else
+                y = p->posY - static_cast<double>(p->yOffset) - 0.2;
+        }
+    }
     // y is the host's feet (boundingBox.minY); a player's posY is its eyes,
     // yOffset above them -- set as posY, the guest arrived ~1.6 blocks into
     // the ground and had to jump out of a hole (log 55ef4fc6).
