@@ -42,10 +42,26 @@ namespace
 	// the face buttons (see render() help line).
 	const char* KB_ROWS[] = {
 		"1234567890?",
-		"qwertyuiop@",
+		"qwertyuiop!",
 		"asdfghjkl_=",
 		"zxcvbnm/.-:",
 	};
+	// The digit row with Shift ("Aa"): the usual symbols over the digits, so
+	// '@' (moved off the letter row to make room for '!') is Shift+2.
+	const char* KB_SHIFT_DIGITS = "!@#$%&*()+;";
+	const int KB_COLS_ALL = 11;
+
+	char kbKey(int row, int col, bool shifted)
+	{
+		const char c = KB_ROWS[row][col];
+		if (!shifted)
+			return c;
+		if (c >= 'a' && c <= 'z')
+			return (char)(c - 'a' + 'A');
+		if (row == 0 && col < KB_COLS_ALL)
+			return KB_SHIFT_DIGITS[col];
+		return c;
+	}
 	const int KB_COLS     = 11;
 	const int KB_ROWCOUNT = 4;
 
@@ -224,9 +240,7 @@ void VirtualKeyboard::tick()
 	// Cross: type the selected key.
 	if (pressed & keyType)
 	{
-		char c = KB_ROWS[selY][selX];
-		if (shift && c >= 'a' && c <= 'z')
-			c = (char)(c - 'a' + 'A');
+		const char c = kbKey(selY, selX, shift);
 		lwjgl::Keyboard::detail::pushChar((int)(unsigned char)c);
 	}
 	// Square: backspace.
@@ -272,9 +286,7 @@ void VirtualKeyboard::touchKey(int hit)
 		return;
 	if (hit < KB_COLS * KB_ROWCOUNT)
 	{
-		char c = KB_ROWS[hit / KB_COLS][hit % KB_COLS];
-		if (shift && c >= 'a' && c <= 'z')
-			c = (char)(c - 'a' + 'A');
+		const char c = kbKey(hit / KB_COLS, hit % KB_COLS, shift);
 		lwjgl::Keyboard::detail::pushChar((int)(unsigned char)c);
 		return;
 	}
@@ -337,9 +349,7 @@ bool VirtualKeyboard::renderBottom(FontRenderer* font, Minecraft* mc)
 			const bool sel = touchHit >= 0 ? touchHit == row * KB_COLS + col : (selX == col && selY == row);
 			drawRect(x0, y0, x0 + DSI_KEY_W - 2, y0 + DSI_KEY_H - 2, sel ? 0xffffffff : 0xff707070);
 			drawRect(x0 + 1, y0 + 1, x0 + DSI_KEY_W - 3, y0 + DSI_KEY_H - 3, sel ? 0xff606060 : 0xff101010);
-			char ch = KB_ROWS[row][col];
-			if (shift && ch >= 'a' && ch <= 'z')
-				ch = (char)(ch - 'a' + 'A');
+			const char ch = kbKey(row, col, shift);
 			const char s[2] = { ch, 0 };
 			drawString(font, std::string(s), x0 + (DSI_KEY_W - 2 - font->getStringWidth(s)) / 2, y0 + 7, 0xffffff);
 		}
@@ -416,9 +426,7 @@ void VirtualKeyboard::render(FontRenderer* font, int_t screenWidth, int_t screen
 			const bool sel = (row == selY && col == selX);
 			drawRect(x0, y0, x0 + keyW - 2, y0 + keyH - 2, sel ? 0xffffffff : 0xff707070);
 			drawRect(x0 + 1, y0 + 1, x0 + keyW - 3, y0 + keyH - 3, sel ? 0xff606060 : 0xff101010);
-			char ch = KB_ROWS[row][col];
-			if (shift && ch >= 'a' && ch <= 'z')
-				ch = (char)(ch - 'a' + 'A');
+			const char ch = kbKey(row, col, shift);
 			const char s[2] = { ch, 0 };
 			drawString(font, std::string(s), x0 + 8, y0 + 5, 0xffffff);
 		}
