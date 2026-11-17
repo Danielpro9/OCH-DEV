@@ -119,11 +119,22 @@ private:
     static constexpr int kCaveSourceRecords = 64;
     // Nodes kept over all records at most (24 bytes each): past it, the least
     // recently used records not needed by the batch being replayed are freed.
-    static constexpr std::size_t kCaveMaxCachedNodes = 24576;
+    static constexpr std::size_t kCaveMaxCachedNodes = 16384;
     std::size_t cachedNodes = 0;
     void freeRecord(CaveSourceRecord &record);
+    static constexpr int kRecordIndexSize = 128;
+    std::int8_t recordIndex[kRecordIndexSize] = {};
+    bool recordIndexValid = false;
+    static std::uint32_t recordHash(int_t x, int_t z)
+    {
+        return (static_cast<std::uint32_t>(x) * 0x9E3779B1u ^ static_cast<std::uint32_t>(z) * 0x85EBCA77u) >> 25;
+    }
+    int findRecordSlot(int_t sourceX, int_t sourceZ) const;
+    void rebuildRecordIndex();
     void trimRecords(const CaveSourceRecord *keep);
-    CaveSourceRecord sourceRecords[kCaveSourceRecords];
+    // One past the cache: the scratch record a column without tunnels is
+    // planned into (never cached, never indexed).
+    CaveSourceRecord sourceRecords[kCaveSourceRecords + 1];
     unsigned recordClock = 0;
     unsigned sweepId = 0;
     bool recordsSeedValid = false;
@@ -135,6 +146,14 @@ private:
     // record is complete (it always records at least one tunnel per call).
     template <class OverBudget>
     bool continueSourceRecord(CaveSourceRecord &record, const OverBudget &overBudget);
+    // recordCaveNode() for Java 1.2.5 worlds: the same walk (every Random draw
+    // in the same order: lengths, branches, skipped nodes and widths are the
+    // same) with position, angles and velocities in Q16 integers instead of
+    // soft-float, ~18 float operations and two sinCos a step.
+    std::uint32_t recordCaveNodeFixed(CaveSourceRecord &record, long_t seed,
+                                      std::int32_t x, std::int32_t y, std::int32_t z,
+                                      float width, std::int32_t yaw, std::int32_t pitch,
+                                      int_t startStep, int_t endStep, MapGenCaveReal verticalScale);
     std::uint32_t recordCaveNode(CaveSourceRecord &record, long_t seed,
                                  MapGenCaveReal x, MapGenCaveReal y, MapGenCaveReal z,
                                  float width, float yaw, float pitch, int_t startStep,

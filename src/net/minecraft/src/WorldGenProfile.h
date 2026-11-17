@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform/PlatformTuning.h"
+#include "java/Type.h"
 
 class WorldInfo;
 
@@ -47,7 +48,10 @@ bool javaTerrain();
 // Set from the world's level.dat before its biome source and chunk provider
 // are built (World's constructors).
 void setTerrainGenerator(int generator);
-void applyWorldInfo(const WorldInfo *info);
+// dimension: the world's (WorldProvider::worldType). The Nether and the End
+// of a Java 1.2.5 world generate as in a simplified one -- the Java settings
+// (cave radius 8, decoration counts) are for the overworld only.
+void applyWorldInfo(const WorldInfo *info, int_t dimension = 0);
 
 // While a Java-generator chunk is generated or populated: MathHelper::sin/cos
 // answer with Java's own 65536-entry table values instead of the small table

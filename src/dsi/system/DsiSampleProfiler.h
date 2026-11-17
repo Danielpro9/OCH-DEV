@@ -33,7 +33,11 @@ void dsiSampleProfilerTick();
 extern "C" volatile std::uint32_t g_dsiProgress;
 void dsiHangReportIfAny();
 inline void dsiHangKick() { g_dsiProgress = g_dsiProgress + 1u; }
+// Stops the 1 kHz timer IRQ for good (game exit): it must not fire into a
+// loader that has replaced this program in memory.
+void dsiSampleProfilerStop();
 #else
+inline void dsiSampleProfilerStop() {}
 inline void dsiSampleProfilerTick() {}
 inline void dsiHangReportIfAny() {}
 inline void dsiHangKick() {}

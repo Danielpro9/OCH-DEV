@@ -201,6 +201,13 @@ void dsiHangReportIfAny()
 		g_wdPc[i] = g_wdLr[i] = 0;
 }
 
+void dsiSampleProfilerStop()
+{
+	irqDisable(IRQ_TIMER(kTimer));
+	timerStop(kTimer);
+	g_started = true; // never started again
+}
+
 void dsiSampleProfilerTick()
 {
 	if (!g_started)

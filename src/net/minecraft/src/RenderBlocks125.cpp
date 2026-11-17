@@ -181,7 +181,14 @@ bool RenderBlocks::renderBlockVine(Block *block, int_t x, int_t y, int_t z)
     const tess_coord_t u1 = (static_cast<tess_coord_t>(textureX) + static_cast<tess_coord_t>(15.99)) / 256.0f;
     const tess_coord_t v0 = static_cast<tess_coord_t>(textureY) / 256.0f;
     const tess_coord_t v1 = (static_cast<tess_coord_t>(textureY) + static_cast<tess_coord_t>(15.99)) / 256.0f;
+#if defined(DSI_PLATFORM)
+    // Vanilla's 0.05 is below the DSi vertex grid (1/16 of a block): it came
+    // out as 0, the vine in the plane of the block it hangs on, and the two
+    // fought for the same pixels. One sixteenth is the nearest step off it.
+    const tess_coord_t inset = static_cast<tess_coord_t>(0.0625);
+#else
     const tess_coord_t inset = static_cast<tess_coord_t>(0.05);
+#endif
     const int_t metadata = accessGetBlockMetadata(x, y, z);
 
     if ((metadata & 2) != 0)

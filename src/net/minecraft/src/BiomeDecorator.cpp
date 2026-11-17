@@ -7,6 +7,7 @@
 #include "BlockDeadBush.h"
 #include "BlockFlower.h"
 #include "World.h"
+#include "WorldGenProfile.h"
 #include "WorldGenBigMushroom.h"
 #include "WorldGenCactus.h"
 #include "WorldGenClay.h"
@@ -229,6 +230,22 @@ void BiomeDecorator::generateOres()
     genStandardOre2(1, lapisGen.get(), 16, 16);
 }
 
+namespace
+{
+// Tall grass patches a chunk gets. Java 1.2.5 worlds on the DSi take half of
+// the biome's count: every patch is up to 128 placement attempts, the
+// heaviest part of a grassy chunk's decoration (DSi-only request; the
+// simplified generator already decorates its own lighter way).
+inline int_t dsiGrassPatches(int_t perChunk)
+{
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+    if (WorldGenProfile::javaTerrain())
+        return (perChunk + 1) / 2;
+#endif
+    return perChunk;
+}
+} // namespace
+
 bool BiomeDecorator::advanceDecoration()
 {
     if (currentWorld == nullptr || randomGenerator == nullptr) return true;
@@ -368,7 +385,7 @@ bool BiomeDecorator::advanceDecoration()
                 }
                 ++decorationIndex; decorationStage = DecorationStage::YellowFlowers; return false;
             case DecorationStage::Grass:
-                if (decorationIndex < grassPerChunk &&
+                if (decorationIndex < dsiGrassPatches(grassPerChunk) &&
                     (PLATFORM_POPULATE_GRASS_PER_CHUNK_MAX < 0 || decorationIndex < PLATFORM_POPULATE_GRASS_PER_CHUNK_MAX))
                 {
                     const int_t x = JavaArithmetic::intAdd(JavaArithmetic::intAdd(chunk_X, randomGenerator->nextInt(16)), 8);

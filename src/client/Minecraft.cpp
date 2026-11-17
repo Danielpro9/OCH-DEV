@@ -22,6 +22,7 @@
 #include "dsi/net/DsiLocalLink.h"
 #include "dsi/system/DsiHeapProfile.h"
 #include "dsi/system/DsiSampleProfiler.h"
+#include "dsi/net/DsiNetworkSocket.h"
 #include "net/minecraft/src/RegionFileCache.h"
 #include "dsi/render/DsiGreedyMesh.h"
 #include "dsi/render/DsiWaterMerge.h"
@@ -864,9 +865,39 @@ void Minecraft::setIngameNotInFocus()
     mouseHelper->ungrabMouseCursor();
 }
 
+#if PLATFORM_DSI
+#include <nds.h>
+namespace
+{
+// Right before exit(0): what a loader taking over (TWiLight's bootstub) or a
+// console reset (no bootstub: libnds asks the ARM7 to reboot the DSi) needs
+// quiet -- no sound channel playing, no DMA still copying into VRAM.
+void dsiPrepareForExit()
+{
+    soundDisable();
+    for (int channel = 0; channel < 4; ++channel)
+    {
+        while (dmaBusy(channel))
+        {
+        }
+        DMA_CR(channel) = 0;
+    }
+    swiWaitForVBlank();
+    swiWaitForVBlank();
+}
+} // namespace
+#endif
+
 void Minecraft::shutdownMinecraftApplet()
 {
 #if PLATFORM_DSI
+    // Close Game: the hang watchdog's timer IRQ off first (the final save can
+    // take seconds, and the IRQ must not survive into the loader), the radio
+    // down, then the usual teardown; dsiPrepareForExit() quiets the rest.
+    dsiSampleProfilerStop();
+    if (DsiLocalLink::active())
+        DsiLocalLink::stop();
+    DsiNetworkSocket::releaseWifi();
     GameSettings::dsiFlushPendingOptions();
 #endif
     try
@@ -912,7 +943,12 @@ void Minecraft::shutdownMinecraftApplet()
     lwjgl::Display::swapBuffers();
 #if PLATFORM_EXIT_PROCESS_ON_SHUTDOWN
     if (!hasCrashed)
+    {
+#if PLATFORM_DSI
+        dsiPrepareForExit();
+#endif
         exit(0);
+    }
 #else
     return;
 #endif
@@ -3418,11 +3454,9 @@ bool Minecraft::isFancyGraphicsEnabled()
 bool Minecraft::isAmbientOcclusionEnabled()
 {
 #if defined(DSI_PLATFORM) && PLATFORM_ENABLE_GREEDY_MESH
-    // DSi: Smooth Lighting is a real option (off by default). With it on the
-    // greedy mesher steps aside for ordinary cubes (dsi_is_greedy_cube()) and
-    // the light is worked out per corner inside the greedy pass.
-    return theMinecraft != nullptr && theMinecraft->gameSettings != nullptr &&
-           theMinecraft->gameSettings->ambientOcclusion;
+    // DSi: Smooth Lighting is always on, as in Java -- there is no option for
+    // it any more. The light is worked out per corner inside the greedy pass.
+    return true;
 #elif defined(DSI_PLATFORM)
     // DSi without the greedy mesher: smooth lighting is only built into the
     // greedy pass, so the option cannot take effect.

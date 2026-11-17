@@ -748,6 +748,7 @@ const std::uint8_t *coordGlyph(char c)
 	static const std::uint8_t kX[5] = {5, 5, 2, 5, 5};
 	static const std::uint8_t kY[5] = {5, 5, 2, 2, 2};
 	static const std::uint8_t kZ[5] = {7, 1, 2, 4, 7};
+	static const std::uint8_t kColon[5] = {0, 2, 0, 2, 0};
 	if (c >= '0' && c <= '9')
 		return kDigits[c - '0'];
 	switch (c)
@@ -756,6 +757,7 @@ const std::uint8_t *coordGlyph(char c)
 	case 'X': return kX;
 	case 'Y': return kY;
 	case 'Z': return kZ;
+	case ':': return kColon;
 	default: return nullptr;
 	}
 }
@@ -767,11 +769,14 @@ void drawCoordBar(int x, int y, int z)
 	g_coordZ = z;
 	std::memset(&g_mapPixels[kMapVisibleH][0], kPanel, sizeof(g_mapPixels[0]) * (kMapH - kMapVisibleH));
 	char text[48];
-	std::snprintf(text, sizeof(text), "X%d Y%d Z%d", x, y, z);
-	// Each glyph 6x10 pixels with 2 between; a space is 4.
+	// "X: 12 Y: 64 Z: -3": the colon keeps the letter apart from the number.
+	std::snprintf(text, sizeof(text), "X:%d Y:%d Z:%d", x, y, z);
+	// Each glyph 6x10 pixels with 2 between; a space is 6, a colon 4 wide
+	// plus a 2-pixel gap after it.
+	const auto advance = [](char c) { return c == ' ' ? 6 : (c == ':' ? 6 : 8); };
 	int width = 0;
 	for (const char *c = text; *c; ++c)
-		width += *c == ' ' ? 4 : 8;
+		width += advance(*c);
 	int penX = (kMapW - width) / 2;
 	if (penX < 1)
 		penX = 1;
@@ -780,20 +785,23 @@ void drawCoordBar(int x, int y, int z)
 	{
 		if (*c == ' ')
 		{
-			penX += 4;
+			penX += advance(' ');
 			continue;
 		}
 		const std::uint8_t *glyph = coordGlyph(*c);
+		// The colon's dots sit in the glyph's middle column: drawn one
+		// column left so the narrow advance still centres it.
+		const int glyphX = *c == ':' ? penX - 2 : penX;
 		if (glyph != nullptr)
 			for (int row = 0; row < 5; ++row)
 				for (int col = 0; col < 3; ++col)
 					if (glyph[row] & (4 >> col))
 						for (int sy = 0; sy < 2; ++sy)
 						{
-							g_mapPixels[penY + row * 2 + sy][penX + col * 2] = kText;
-							g_mapPixels[penY + row * 2 + sy][penX + col * 2 + 1] = kText;
+							g_mapPixels[penY + row * 2 + sy][glyphX + col * 2] = kText;
+							g_mapPixels[penY + row * 2 + sy][glyphX + col * 2 + 1] = kText;
 						}
-		penX += 8;
+		penX += advance(*c);
 	}
 }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "java/Type.h"
 #include "java/String.h"
 #include "platform/PlatformTuning.h"
@@ -49,6 +51,10 @@ public:
 	// prepareJavaSinTable(). No effect where SIN_TABLE already is Java's table.
 	static void prepareJavaSinTable();
 	static void setJavaSinTable(bool on);
+	// sin(index * 2pi / 65536) from the active table as a Q16 integer (the
+	// table's float, converted exactly from its bits): for fixed-point code
+	// that would otherwise pay a soft-float multiply and conversion per call.
+	static std::int32_t sinIndexQ16(int_t index);
 
 private:
 	// Sized by PLATFORM_SIN_TABLE_BITS rather than vanilla's hardcoded 0x10000.

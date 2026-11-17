@@ -12,8 +12,8 @@
 
 namespace
 {
-constexpr std::size_t kMinBytes = 128;
-constexpr std::uint32_t kTableSize = 16384; // power of two
+constexpr std::size_t kMinBytes = 512; // the blocks that hold the megabytes; small ones pay nothing
+constexpr std::uint32_t kTableSize = 8192;  // power of two
 constexpr std::uint32_t kSiteCount = 512;   // power of two
 constexpr unsigned kStackWords = 96;
 

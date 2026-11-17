@@ -9,6 +9,9 @@
 #include "java/Arithmetic.h"
 #include "platform/PlatformCompat.h"
 #include "platform/PlatformTuning.h"
+#include <cstring>
+
+extern "C" int dsiJavaTerrain(void);
 #if PLATFORM_DSI
 #include "dsi/world/DsiExactFloat.h"
 #endif
@@ -631,24 +634,261 @@ std::uint32_t MapGenCaves::recordCaveNode(CaveSourceRecord &record, long_t seed,
     return index;
 }
 
+namespace
+{
+// Exact float of v / 65536 for |v| < 2^63 (rounded toward zero below 2^-126
+// does not occur: cave values are blocks).
+inline float q16ToFloat(std::int64_t v)
+{
+    if (v == 0)
+        return 0.0f;
+    const bool negative = v < 0;
+    std::uint64_t m = negative ? static_cast<std::uint64_t>(-v) : static_cast<std::uint64_t>(v);
+    const int top = 63 - __builtin_clzll(m);           // highest set bit
+    int exponent = top - 16;                            // value = m * 2^-16
+    std::uint32_t mantissa;
+    if (top > 23)
+    {
+        const int drop = top - 23;
+        const std::uint64_t half = std::uint64_t(1) << (drop - 1);
+        const std::uint64_t rest = m & ((std::uint64_t(1) << drop) - 1u);
+        std::uint64_t kept = m >> drop;
+        // Round to nearest, ties to even, as an int-to-float conversion does.
+        if (rest > half || (rest == half && (kept & 1u) != 0u))
+        {
+            ++kept;
+            if (kept >> 24)
+            {
+                kept >>= 1;
+                ++exponent;
+            }
+        }
+        mantissa = static_cast<std::uint32_t>(kept);
+    }
+    else
+        mantissa = static_cast<std::uint32_t>(m << (23 - top));
+    const std::uint32_t bits = (negative ? 0x80000000u : 0u) |
+        (static_cast<std::uint32_t>(exponent + 127) << 23) | (mantissa & 0x7fffffu);
+    float f;
+    std::memcpy(&f, &bits, 4);
+    return f;
+}
+
+// floatToInt(angle * 10430.378f) for an angle in Q16 radians: the sine table
+// index (Java's MathHelper), with 10430.378 * 2^16 = 683565253.
+inline int_t sineIndexOfQ16(std::int32_t angle)
+{
+    return static_cast<int_t>((static_cast<std::int64_t>(angle) * 683565253LL) >> 32);
+}
+
+inline std::int32_t mulQ16(std::int32_t a, std::int32_t b)
+{
+    return static_cast<std::int32_t>((static_cast<std::int64_t>(a) * b) >> 16);
+}
+
+inline std::int32_t floatToQ16(float f)
+{
+    return static_cast<std::int32_t>(f * 65536.0f);
+}
+} // namespace
+
+std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t seed,
+                                               std::int32_t x, std::int32_t y, std::int32_t z,
+                                               float width, std::int32_t yaw, std::int32_t pitch,
+                                               int_t startStep, int_t endStep, CaveReal verticalScale)
+{
+    std::int32_t yawVelocity = 0;
+    std::int32_t pitchVelocity = 0;
+    Random nodeRandom(seed);
+
+    if (endStep <= 0)
+    {
+        const int_t maxSteps = JavaArithmetic::intSub(JavaArithmetic::intMul(range, 16), 16);
+        endStep = JavaArithmetic::intSub(maxSteps, nodeRandom.nextInt(maxSteps / 4));
+    }
+
+    bool isLargeNode = false;
+    if (startStep == -1)
+    {
+        startStep = endStep / 2;
+        isLargeNode = true;
+    }
+
+    const int_t branchStep = nodeRandom.nextInt(endStep / 2) + endStep / 4;
+    const bool gentlePitch = nodeRandom.nextInt(6) == 0;
+
+    const std::uint32_t index = static_cast<std::uint32_t>(record.segments.size());
+    CaveSegmentRecord segment{};
+    segment.width = width;
+    segment.verticalScale = verticalScale;
+    segment.largeNode = isLargeNode;
+    segment.hasChildren = false;
+    segment.firstNode = static_cast<std::uint32_t>(record.nodes.size());
+    record.segments.push_back(segment);
+
+    bool branched = false;
+    long_t leftSeed = 0;
+    long_t rightSeed = 0;
+    float leftWidth = 0.0f;
+    float rightWidth = 0.0f;
+    const std::int32_t pitchDecay = gentlePitch ? 60293 : 45875; // 0.92, 0.7
+    // step * 32768 / endStep (the radius sine's index) as a multiply by a
+    // reciprocal taken once: the division per recorded node was a tenth of
+    // the walk (ARM-emulated profile).
+    const std::uint32_t radiusStepScale = endStep > 0 ? 0x80000000u / static_cast<std::uint32_t>(endStep) : 0u;
+    const std::int32_t widthQ16 = floatToQ16(width);
+    const std::int64_t originX = static_cast<std::int64_t>(JavaArithmetic::intMul(record.sourceX, 16)) << 16;
+    const std::int64_t originZ = static_cast<std::int64_t>(JavaArithmetic::intMul(record.sourceZ, 16)) << 16;
+    const int_t originBlockX = JavaArithmetic::intMul(record.sourceX, 16);
+    const int_t originBlockZ = JavaArithmetic::intMul(record.sourceZ, 16);
+    for (; startStep < endStep; ++startStep)
+    {
+        const int_t pitchIndex = sineIndexOfQ16(pitch);
+        const int_t yawIndex = sineIndexOfQ16(yaw);
+        const std::int32_t sinPitch = MathHelper::sinIndexQ16(pitchIndex);
+        const std::int32_t cosPitch = MathHelper::sinIndexQ16(pitchIndex + 16384);
+        const std::int32_t sinYaw = MathHelper::sinIndexQ16(yawIndex);
+        const std::int32_t cosYaw = MathHelper::sinIndexQ16(yawIndex + 16384);
+        x += mulQ16(cosYaw, cosPitch);
+        y += sinPitch;
+        z += mulQ16(sinYaw, cosPitch);
+
+        pitch = mulQ16(pitch, pitchDecay);
+        pitch += mulQ16(pitchVelocity, 6554); // * 0.1
+        yaw += mulQ16(yawVelocity, 6554);
+        pitchVelocity = mulQ16(pitchVelocity, 58982); // * 0.9
+        yawVelocity = mulQ16(yawVelocity, 49152);     // * 0.75
+        {
+            // (nextFloat() - nextFloat()) * nextFloat() * 2, then * 4: the
+            // three 24-bit draws, in Java's order, as one integer product.
+            const std::int32_t a = nodeRandom.next(24);
+            const std::int32_t b = nodeRandom.next(24);
+            const std::int64_t c = nodeRandom.next(24);
+            pitchVelocity += static_cast<std::int32_t>((static_cast<std::int64_t>(a - b) * c) >> 31);
+        }
+        {
+            const std::int32_t a = nodeRandom.next(24);
+            const std::int32_t b = nodeRandom.next(24);
+            const std::int64_t c = nodeRandom.next(24);
+            yawVelocity += static_cast<std::int32_t>((static_cast<std::int64_t>(a - b) * c) >> 30);
+        }
+
+        if (!isLargeNode && startStep == branchStep && width > 1.0f && endStep > 0)
+        {
+            leftSeed = nodeRandom.nextLong();
+            leftWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
+            rightSeed = nodeRandom.nextLong();
+            rightWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
+            branched = true;
+            break;
+        }
+
+        if (!isLargeNode && nodeRandom.nextInt(4) == 0)
+            continue;
+
+        // 1.5 + sin(step * pi / endStep) * width; pi is index 32768.
+        const std::int32_t sine = MathHelper::sinIndexQ16(
+            static_cast<int_t>((static_cast<std::uint64_t>(startStep) * radiusStepScale) >> 16));
+        const std::int32_t radiusQ16 = 98304 + mulQ16(sine, widthQ16);
+        const CaveReal horizontalRadius = q16ToFloat(radiusQ16);
+        const CaveReal nodeX = q16ToFloat(originX + x);
+        const CaveReal nodeZ = q16ToFloat(originZ + z);
+        record.nodes.push_back(CaveNodeRecord{nodeX, q16ToFloat(y), nodeZ, horizontalRadius,
+                                              static_cast<std::int16_t>(JavaArithmetic::intSub(endStep, startStep)),
+                                              static_cast<std::int16_t>(JavaArithmetic::floorFloatBits(nodeX) - originBlockX),
+                                              static_cast<std::int16_t>(JavaArithmetic::floorFloatBits(nodeZ) - originBlockZ),
+                                              static_cast<std::int16_t>(radiusQ16 >> 15)});
+    }
+
+    record.segments[index].nodeCount =
+        static_cast<std::uint32_t>(record.nodes.size()) - record.segments[index].firstNode;
+    if (branched)
+    {
+        record.segments[index].hasChildren = true;
+        recordCaveNodeFixed(record, leftSeed, x, y, z, leftWidth, yaw - 102944, pitch / 3,
+                            startStep, endStep, caveReal(1.0));
+        recordCaveNodeFixed(record, rightSeed, x, y, z, rightWidth, yaw + 102944, pitch / 3,
+                            startStep, endStep, caveReal(1.0));
+    }
+    record.segments[index].subtreeEnd = static_cast<std::uint32_t>(record.segments.size());
+    return index;
+}
+
+int MapGenCaves::findRecordSlot(int_t sourceX, int_t sourceZ) const
+{
+    // Open-addressed (x, z) -> slot index over the 64 records: a sweep asks
+    // for 289 columns a chunk at Java's radius, and the linear scan of all
+    // 64 records for each was a sixth of a cave sweep (ARM-emulated profile).
+    std::uint32_t h = recordHash(sourceX, sourceZ);
+    for (int probe = 0; probe < kRecordIndexSize; ++probe, h = (h + 1u) & (kRecordIndexSize - 1u))
+    {
+        const int slot = recordIndex[h];
+        if (slot < 0)
+            return -1;
+        const CaveSourceRecord &record = sourceRecords[slot];
+        if (record.valid && record.sourceX == sourceX && record.sourceZ == sourceZ)
+            return slot;
+    }
+    return -1;
+}
+
+void MapGenCaves::rebuildRecordIndex()
+{
+    for (int i = 0; i < kRecordIndexSize; ++i)
+        recordIndex[i] = -1;
+    for (int i = 0; i < kCaveSourceRecords; ++i)
+    {
+        if (!sourceRecords[i].valid)
+            continue;
+        std::uint32_t h = recordHash(sourceRecords[i].sourceX, sourceRecords[i].sourceZ);
+        while (recordIndex[h] >= 0)
+            h = (h + 1u) & (kRecordIndexSize - 1u);
+        recordIndex[h] = static_cast<std::int8_t>(i);
+    }
+}
+
 int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, long_t worldSeed)
 {
     ++recordClock;
     int victim = -1;
-    for (int i = 0; i < kCaveSourceRecords; ++i)
+    if (!recordIndexValid)
     {
-        CaveSourceRecord &record = sourceRecords[i];
-        if (record.valid && record.sourceX == sourceX && record.sourceZ == sourceZ)
+        rebuildRecordIndex();
+        recordIndexValid = true;
+    }
+    if (const int found = findRecordSlot(sourceX, sourceZ); found >= 0)
+    {
+        CaveSourceRecord &record = sourceRecords[found];
         {
-            const bool empty = record.complete && record.roots.empty();
-            // A column without tunnels (14 in 15 in Java's caves) costs a seed
-            // and a few draws to plan again: it never holds a slot that a
-            // recorded tunnel system could use.
-            record.lastUse = empty ? 0u : recordClock;
-            record.sweep = empty ? 0u : sweepId;
-            return i;
+            record.lastUse = recordClock;
+            record.sweep = sweepId;
+            return found;
         }
     }
+    // Plan the column first: most have no tunnel at all (14 in 15 in Java's
+    // caves), and those are answered from the scratch record without touching
+    // the cache -- caching them pushed recorded tunnel systems out and made
+    // every sweep re-index the cache.
+    pendingJobs.clear();
+    planOnly = true;
+    rand.setSeed(sourceSeed(sourceX, sourceZ, worldSeed));
+    generateChunk(world, sourceX, sourceZ, sourceX, sourceZ, nullptr);
+    planOnly = false;
+    if (pendingJobs.empty())
+    {
+        CaveSourceRecord &scratch = sourceRecords[kCaveSourceRecords];
+        scratch.sourceX = sourceX;
+        scratch.sourceZ = sourceZ;
+        scratch.valid = false; // not a cache entry
+        scratch.complete = true;
+        scratch.nextRoot = 0;
+        scratch.roots.clear();
+        scratch.segments.clear();
+        scratch.nodes.clear();
+        scratch.plannedRoots.clear();
+        return kCaveSourceRecords;
+    }
+
     // A free slot, else the least recently used one this sweep has not
     // planned from (its jobs may still be waiting to be replayed).
     for (int i = 0; i < kCaveSourceRecords; ++i)
@@ -678,31 +918,23 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
     // Release the slot's storage instead of clear(): a slot that once held a
     // large cave system would keep that capacity for the rest of the session
     // (64 slots at their historical peak was ~2.5 MB of a 12.6 MB heap).
+    // (freeRecord() does not touch pendingJobs: the plan above survives.)
     freeRecord(record);
     record.sourceX = sourceX;
     record.sourceZ = sourceZ;
     record.valid = true;
     record.lastUse = recordClock;
     record.sweep = sweepId;
+    // The slot changed columns: re-index (64 entries; only on a miss).
+    rebuildRecordIndex();
+    recordIndexValid = true;
 
-    // The column's draws, exactly as a sweep takes them (generateChunk() in
-    // plan mode only queues its tunnels).
-    pendingJobs.clear();
-    planOnly = true;
-    rand.setSeed(sourceSeed(sourceX, sourceZ, worldSeed));
-    generateChunk(world, sourceX, sourceZ, sourceX, sourceZ, nullptr);
-    planOnly = false;
+    // The column's draws were taken above, exactly as a sweep takes them
+    // (generateChunk() in plan mode only queues its tunnels).
     record.plannedRoots.swap(pendingJobs);
     pendingJobs.clear();
     record.nextRoot = 0;
     record.complete = false;
-    if (record.plannedRoots.empty())
-    {
-        // No tunnel starts here: complete at once, and first to be reused.
-        record.complete = true;
-        record.lastUse = 0;
-        record.sweep = 0;
-    }
     return victim;
 }
 
@@ -716,6 +948,7 @@ void MapGenCaves::freeRecord(CaveSourceRecord &record)
     record.nextRoot = 0;
     record.complete = false;
     record.valid = false;
+    recordIndexValid = false;
 }
 
 void MapGenCaves::trimRecords(const CaveSourceRecord *keep)
@@ -745,9 +978,19 @@ bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudge
     while (record.nextRoot < record.plannedRoots.size())
     {
         const CaveJob &job = record.plannedRoots[record.nextRoot++];
-        record.roots.push_back(recordCaveNode(record, job.seed, job.x, job.y, job.z, job.width,
-                                              job.yaw, job.pitch, job.startStep, job.endStep,
-                                              job.verticalScale));
+        if (dsiJavaTerrain())
+        {
+            const float relX = static_cast<float>(job.x) - static_cast<float>(JavaArithmetic::intMul(record.sourceX, 16));
+            const float relZ = static_cast<float>(job.z) - static_cast<float>(JavaArithmetic::intMul(record.sourceZ, 16));
+            record.roots.push_back(recordCaveNodeFixed(record, job.seed, floatToQ16(relX),
+                                                       floatToQ16(static_cast<float>(job.y)), floatToQ16(relZ),
+                                                       job.width, floatToQ16(job.yaw), floatToQ16(job.pitch),
+                                                       job.startStep, job.endStep, job.verticalScale));
+        }
+        else
+            record.roots.push_back(recordCaveNode(record, job.seed, job.x, job.y, job.z, job.width,
+                                                  job.yaw, job.pitch, job.startStep, job.endStep,
+                                                  job.verticalScale));
         if (record.nextRoot < record.plannedRoots.size() && overBudget())
             return false;
     }

@@ -196,6 +196,31 @@ void MathHelper::setJavaSinTable(bool)
 // BL regardless), and each is called from "dozens of per-tick/per-frame
 // sites" per fastSqrtApprox()'s own comment above. ITCM gives that BL a
 // fixed-latency fetch instead of a main-RAM one on every one of those calls.
+std::int32_t MathHelper::sinIndexQ16(int_t index)
+{
+	float f;
+#if PLATFORM_SIN_TABLE_BITS != 16
+	if (g_javaSinActive)
+		f = javaSinAt(index);
+	else
+		f = SIN_TABLE[(index & 0xffff) >> (16 - PLATFORM_SIN_TABLE_BITS)];
+#else
+	f = SIN_TABLE[index & 0xffff];
+#endif
+	// |f| <= 1: Q16 = mantissa >> (134 - exponent), truncated toward zero
+	// like a float-to-int conversion of f * 65536.
+	std::uint32_t bits;
+	std::memcpy(&bits, &f, 4);
+	const int exponent = static_cast<int>((bits >> 23) & 0xff);
+	const int shift = 134 - exponent;
+	if (shift > 23 + 8 || exponent == 0)
+		return 0;
+	const std::uint32_t mantissa = (bits & 0x7fffffu) | 0x800000u;
+	const std::int32_t magnitude = shift >= 0 ? static_cast<std::int32_t>(mantissa >> shift)
+	                                          : static_cast<std::int32_t>(mantissa << -shift);
+	return (bits >> 31) != 0 ? -magnitude : magnitude;
+}
+
 PLATFORM_FAST_CODE float MathHelper::sin(float f)
 {
 #if PLATFORM_SIN_TABLE_BITS != 16

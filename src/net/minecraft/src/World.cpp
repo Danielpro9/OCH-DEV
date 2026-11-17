@@ -349,7 +349,7 @@ World::World(ISaveHandler* saveHandler, const jstring& name, WorldProvider* worl
     this->villageCollectionObj = new VillageCollection(this);
     this->villageSiegeObj = new VillageSiege(this);
     
-    WorldGenProfile::applyWorldInfo(this->worldInfo);
+    WorldGenProfile::applyWorldInfo(this->worldInfo, this->worldProvider != nullptr ? this->worldProvider->worldType : 0);
     worldProvider->registerWorld(this);
     chunkProvider = getChunkProvider();
     calculateInitialSkylight();
@@ -401,7 +401,7 @@ World::World(World* world, WorldProvider* worldProvider)
     this->villageCollectionObj = new VillageCollection(this);
     this->villageSiegeObj = new VillageSiege(this);
     
-    WorldGenProfile::applyWorldInfo(this->worldInfo);
+    WorldGenProfile::applyWorldInfo(this->worldInfo, this->worldProvider != nullptr ? this->worldProvider->worldType : 0);
     worldProvider->registerWorld(this);
     chunkProvider = getChunkProvider();
     calculateInitialSkylight();
@@ -494,7 +494,7 @@ World::World(ISaveHandler* saveHandler, const jstring& name, WorldSettings* sett
     this->villageCollectionObj = new VillageCollection(this);
     this->villageSiegeObj = new VillageSiege(this);
     WorldLoadTrace::step("registerWorld");
-    WorldGenProfile::applyWorldInfo(this->worldInfo);
+    WorldGenProfile::applyWorldInfo(this->worldInfo, this->worldProvider != nullptr ? this->worldProvider->worldType : 0);
     this->worldProvider->registerWorld(this);
     WorldLoadTrace::step("chunkProvider");
     this->chunkProvider = getChunkProvider();
@@ -587,7 +587,7 @@ World::World(ISaveHandler* saveHandler, const jstring& name, long_t seed, WorldP
     this->villageCollectionObj = new VillageCollection(this);
     this->villageSiegeObj = new VillageSiege(this);
     WorldLoadTrace::step("registerWorld");
-    WorldGenProfile::applyWorldInfo(this->worldInfo);
+    WorldGenProfile::applyWorldInfo(this->worldInfo, this->worldProvider != nullptr ? this->worldProvider->worldType : 0);
     this->worldProvider->registerWorld(this);
     WorldLoadTrace::step("chunkProvider");
     this->chunkProvider = getChunkProvider();

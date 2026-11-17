@@ -50,6 +50,8 @@ void LegacyVideoOptions::initGui()
     const int_t rowCount = 7;
 #elif PLATFORM_PS2
     const int_t rowCount = 6;
+#elif PLATFORM_DSI
+    const int_t rowCount = 7; // Smooth Lighting is always on: no row for it
 #else
     const int_t rowCount = 8;
 #endif
@@ -63,13 +65,20 @@ void LegacyVideoOptions::initGui()
 
     graphicsCheckbox = new LegacyOptionCheckbox(BUTTON_GRAPHICS, x, legacyLayout.rowY(row++), w, h,
         "Fancy Graphics", settings->fancyGraphics);
+#if PLATFORM_DSI
+    // Smooth Lighting is always on on the DSi, as in Java (players never found
+    // the option, and played the port without it).
+    smoothLightingCheckbox = nullptr;
+#else
     smoothLightingCheckbox = new LegacyOptionCheckbox(BUTTON_SMOOTH_LIGHTING, x, legacyLayout.rowY(row++), w, h,
         "Smooth Lighting", legacySmoothLightingChecked(settings->ofAoLevel));
+#endif
     viewBobbingCheckbox = new LegacyOptionCheckbox(BUTTON_VIEW_BOBBING, x, legacyLayout.rowY(row++), w, h,
         "View Bobbing", settings->viewBobbing);
 
     controlList.push_back(graphicsCheckbox);
-    controlList.push_back(smoothLightingCheckbox);
+    if (smoothLightingCheckbox != nullptr)
+        controlList.push_back(smoothLightingCheckbox);
     controlList.push_back(viewBobbingCheckbox);
 
 #if PLATFORM_DSI
@@ -121,7 +130,8 @@ void LegacyVideoOptions::initGui()
 void LegacyVideoOptions::syncCheckboxes()
 {
     graphicsCheckbox->setChecked(settings->fancyGraphics);
-    smoothLightingCheckbox->setChecked(legacySmoothLightingChecked(settings->ofAoLevel));
+    if (smoothLightingCheckbox != nullptr)
+        smoothLightingCheckbox->setChecked(legacySmoothLightingChecked(settings->ofAoLevel));
     viewBobbingCheckbox->setChecked(settings->viewBobbing);
     if (cloudsCheckbox != nullptr)
         cloudsCheckbox->setChecked(legacyCloudsChecked(settings->ofClouds));

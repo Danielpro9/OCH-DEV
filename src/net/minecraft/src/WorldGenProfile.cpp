@@ -46,10 +46,12 @@ void setTerrainGenerator(int generator)
 #endif
 }
 
-void applyWorldInfo(const WorldInfo *info)
+void applyWorldInfo(const WorldInfo *info, int_t dimension)
 {
-	if (info != nullptr)
-		setTerrainGenerator(info->getTerrainGenerator());
+	if (info == nullptr)
+		return;
+	const int generator = info->getTerrainGenerator();
+	setTerrainGenerator(dimension != 0 && generator == kJava ? kSimplified : generator);
 }
 
 GenerationScope::GenerationScope()
