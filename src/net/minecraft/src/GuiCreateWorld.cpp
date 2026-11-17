@@ -150,7 +150,7 @@ void GuiCreateWorld::updateButtonText()
         if (terrainGenerator == WorldGenProfile::kJava)
             terrainGeneratorButton->displayString = isEs ? "Terreno: Java 1.2.5" : "Terrain: Java 1.2.5";
         else
-            terrainGeneratorButton->displayString = isEs ? "Terreno: Simplificado" : "Terrain: Simplified";
+            terrainGeneratorButton->displayString = isEs ? "Terreno: OptiCraft DS" : "Terrain: OptiCraft DS";
     }
 }
 

@@ -1,4 +1,6 @@
 #include "platform/Storage.h"
+#include "platform/storage/AssetPak.h"
+#include "platform/storage/PakStorage.h"
 #include "platform/storage/PosixFileSystem.h"
 
 #include <cstdio>
@@ -6,14 +8,25 @@
 // BlocksDS's FatFs-backed filesystem exposes the same POSIX surface
 // PosixFileSystem.cpp already uses for PS2/Wii (fopen/stat/opendir/mkdir/
 // rename/unlink -- see docs/guides/filesystem.md in the BlocksDS repo), so this
-// backend is a straight delegation, no DSi-specific I/O of its own. There is no
-// pak/asset-archive story for DSi yet (see StorageBackend_WII.cpp for what that
-// looks like once one exists), so unlike that file this one has no
-// AssetPak::isPakPath() branch to take.
+// backend is a straight delegation, no DSi-specific I/O of its own.
+// "pak://" paths are the mounted assets.pak (read-only; see PakStorage): a world
+// shipped inside it -- the legacy tutorial -- opens through the same save-format
+// code as one on the SD card. Without these branches the tutorial was looked
+// for as loose folders and reported missing on a pak-only install.
 namespace PlatformStorage
 {
-bool exists(const std::string& path) { return posixExists(path); }
-bool mkdirs(const std::string& path) { return makeDirectories(path); }
+bool exists(const std::string& path)
+{
+    if (AssetPak::isPakPath(path))
+        return PakStorage::exists(path);
+    return posixExists(path);
+}
+bool mkdirs(const std::string& path)
+{
+    if (AssetPak::isPakPath(path))
+        return PakStorage::isDirectory(path);
+    return makeDirectories(path);
+}
 bool removeFile(const std::string& path) { return removePath(path); }
 bool renameFile(const std::string& from, const std::string& to) { return renamePath(from, to); }
 bool supportsAtomicRename() { return true; }
@@ -33,10 +46,22 @@ bool supportsAtomicRename() { return true; }
 // it off cleanly disables the whole mechanism rather than leaving it
 // half-armed.
 bool supportsSessionLocks() { return false; }
-bool readFile(const std::string& path, std::vector<unsigned char>& out) { return posixReadFile(path, out); }
-std::int64_t getFileSize(const std::string& path) { return fileSize(path); }
+bool readFile(const std::string& path, std::vector<unsigned char>& out)
+{
+    if (AssetPak::isPakPath(path))
+        return PakStorage::readFile(path, out);
+    return posixReadFile(path, out);
+}
+std::int64_t getFileSize(const std::string& path)
+{
+    if (AssetPak::isPakPath(path))
+        return PakStorage::fileSize(path);
+    return fileSize(path);
+}
 bool readFileRange(const std::string& path, std::size_t offset, void* out, std::size_t length)
 {
+    if (AssetPak::isPakPath(path))
+        return PakStorage::readFileRange(path, offset, out, length);
     std::FILE* file = std::fopen(path.c_str(), "rb");
     if (file == nullptr)
         return false;
@@ -47,11 +72,23 @@ bool readFileRange(const std::string& path, std::size_t offset, void* out, std::
 }
 bool writeFile(const std::string& path, const void* data, std::size_t length) { return posixWriteFile(path, data, length); }
 bool appendFile(const std::string& path, const void* data, std::size_t length) { return posixAppendFile(path, data, length); }
-bool pathIsDirectory(const std::string& path) { return isDirectory(path); }
-bool listPathEntries(const std::string& path, std::vector<std::string>& out) { return listEntries(path, out); }
+bool pathIsDirectory(const std::string& path)
+{
+    if (AssetPak::isPakPath(path))
+        return PakStorage::isDirectory(path);
+    return isDirectory(path);
+}
+bool listPathEntries(const std::string& path, std::vector<std::string>& out)
+{
+    if (AssetPak::isPakPath(path))
+        return PakStorage::listEntries(path, out);
+    return listEntries(path, out);
+}
 
 bool listDirs(const std::string& path, std::vector<std::string>& out)
 {
+    if (AssetPak::isPakPath(path))
+        return PakStorage::listDirs(path, out);
     std::vector<std::string> entries;
     if (!listEntries(path, entries))
     {

@@ -1123,14 +1123,14 @@ void GuiIngame::dsiRenderPlayerStatusHud(int_t sw, int_t sh)
 	// turned off on this backend anyway (RenderAPI_DSI.cpp's
 	// renderEnable/renderDisable(RenderCapability::DepthTest) are both
 	// unconditional no-ops there).
+	// The animated cases (shaking hearts at low health, regeneration, the
+	// food shake at zero saturation, flashing hearts) move with the HUD's
+	// tick counter -- their jitter is seeded from updateCounter -- never
+	// within a tick: the row is rebuilt once a tick then (20 a second), not
+	// drawn from scratch every frame (1.2 ms a frame in survival, log b65d6eb3).
+	unsigned long long signature = static_cast<unsigned long long>(pcLegacyHudStatusSignature(state));
 	if (!pcLegacyCanCacheHudStatus(state))
-	{
-		cache.statusValid = false;
-		renderPlayerStatusHudUncached(sw, sh);
-		return;
-	}
-
-	const unsigned long long signature = static_cast<unsigned long long>(pcLegacyHudStatusSignature(state));
+		signature ^= (static_cast<unsigned long long>(static_cast<unsigned>(updateCounter)) + 1ull) * 0x9E3779B97F4A7C15ull;
 	const bool needsCompile = !cache.statusValid || cache.statusWidth != sw || cache.statusHeight != sh ||
 		cache.statusSignature != signature;
 	if (needsCompile)

@@ -221,55 +221,63 @@ void ChunkProviderGenerate::javaShapeDensity()
 // sea level, air elsewhere (the buffer comes in zeroed).
 void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_t endCellX)
 {
+	// Java's trilinear fill of the 5x17x5 lattice, in Q16 integers: the float
+	// version was three soft-float operations a block, 32768 blocks, ~60 ms a
+	// chunk (log b65d6eb3, "JavaFill" 15 ms x 4). The steps are Java's own
+	// (1/8 down, 1/4 across), exact shifts here; densities stay well inside
+	// +-32768. Only a density within 1/65536 of zero can land on the other
+	// side of it than in float -- a lone block at most.
 	const byte_t stoneId = static_cast<byte_t>(Block::stone->blockID);
 	const byte_t waterId = static_cast<byte_t>(Block::waterStill->blockID);
 	const TerrainNoiseBuffer &field = javaField;
+	const int_t firstColumn = firstCellX * kNoiseDepth;
+	const int_t endColumn = std::min<int_t>(endCellX + 1, kNoiseWidth) * kNoiseDepth;
+	std::int32_t q[kNoiseWidth * kNoiseDepth * kNoiseHeight];
+	for (int_t i = firstColumn * kNoiseHeight; i < endColumn * kNoiseHeight; ++i)
+	{
+		float v = static_cast<float>(field[static_cast<std::size_t>(i)]) * 65536.0f;
+		if (v > 2.0e9f) v = 2.0e9f;
+		if (v < -2.0e9f) v = -2.0e9f;
+		q[i] = static_cast<std::int32_t>(v);
+	}
+	const auto at = [&](int_t x, int_t z, int_t y) { return q[(x * kNoiseDepth + z) * kNoiseHeight + y]; };
+
 	for (int_t cellX = firstCellX; cellX < endCellX && cellX < kCells; ++cellX)
 	{
 		for (int_t cellZ = 0; cellZ < kCells; ++cellZ)
 		{
 			for (int_t cellY = 0; cellY < 16; ++cellY)
 			{
-				constexpr terrain_noise_real_t verticalStep = static_cast<terrain_noise_real_t>(0.125f);
-				terrain_noise_real_t density00 = field[((cellX + 0) * kNoiseDepth + cellZ + 0) * kNoiseHeight + cellY + 0];
-				terrain_noise_real_t density01 = field[((cellX + 0) * kNoiseDepth + cellZ + 1) * kNoiseHeight + cellY + 0];
-				terrain_noise_real_t density10 = field[((cellX + 1) * kNoiseDepth + cellZ + 0) * kNoiseHeight + cellY + 0];
-				terrain_noise_real_t density11 = field[((cellX + 1) * kNoiseDepth + cellZ + 1) * kNoiseHeight + cellY + 0];
-				const terrain_noise_real_t delta00 = (field[((cellX + 0) * kNoiseDepth + cellZ + 0) * kNoiseHeight + cellY + 1] - density00) * verticalStep;
-				const terrain_noise_real_t delta01 = (field[((cellX + 0) * kNoiseDepth + cellZ + 1) * kNoiseHeight + cellY + 1] - density01) * verticalStep;
-				const terrain_noise_real_t delta10 = (field[((cellX + 1) * kNoiseDepth + cellZ + 0) * kNoiseHeight + cellY + 1] - density10) * verticalStep;
-				const terrain_noise_real_t delta11 = (field[((cellX + 1) * kNoiseDepth + cellZ + 1) * kNoiseHeight + cellY + 1] - density11) * verticalStep;
+				std::int32_t density00 = at(cellX, cellZ, cellY);
+				std::int32_t density01 = at(cellX, cellZ + 1, cellY);
+				std::int32_t density10 = at(cellX + 1, cellZ, cellY);
+				std::int32_t density11 = at(cellX + 1, cellZ + 1, cellY);
+				// Halved before the difference so it cannot overflow.
+				const std::int32_t delta00 = ((at(cellX, cellZ, cellY + 1) >> 1) - (density00 >> 1)) >> 2;
+				const std::int32_t delta01 = ((at(cellX, cellZ + 1, cellY + 1) >> 1) - (density01 >> 1)) >> 2;
+				const std::int32_t delta10 = ((at(cellX + 1, cellZ, cellY + 1) >> 1) - (density10 >> 1)) >> 2;
+				const std::int32_t delta11 = ((at(cellX + 1, cellZ + 1, cellY + 1) >> 1) - (density11 >> 1)) >> 2;
 
 				for (int_t subY = 0; subY < 8; ++subY)
 				{
-					constexpr terrain_noise_real_t horizontalStep = static_cast<terrain_noise_real_t>(0.25f);
-					terrain_noise_real_t left = density00;
-					terrain_noise_real_t right = density01;
-					const terrain_noise_real_t leftDelta = (density10 - density00) * horizontalStep;
-					const terrain_noise_real_t rightDelta = (density11 - density01) * horizontalStep;
 					const int_t y = cellY * 8 + subY;
+					const byte_t empty = y < kSeaLevel ? waterId : static_cast<byte_t>(0);
+					std::int32_t left = density00;
+					std::int32_t right = density01;
+					const std::int32_t leftDelta = ((density10 >> 1) - (density00 >> 1)) >> 1;
+					const std::int32_t rightDelta = ((density11 >> 1) - (density01 >> 1)) >> 1;
+					byte_t *column = blocks + (((cellX * 4) << 11) | ((cellZ * 4) << 7) | y);
 
 					for (int_t subX = 0; subX < 4; ++subX)
 					{
-						int_t index = ((subX + cellX * 4) << 11) | ((cellZ * 4) << 7) | y;
-						constexpr int_t stride = 128;
-						index -= stride;
-						constexpr terrain_noise_real_t depthStep = static_cast<terrain_noise_real_t>(0.25f);
-						const terrain_noise_real_t depthDelta = (right - left) * depthStep;
-						terrain_noise_real_t density = left - depthDelta;
-
+						const std::int32_t depthDelta = ((right >> 1) - (left >> 1)) >> 1;
+						std::int32_t density = left;
+						byte_t *cell = column + (subX << 11);
 						for (int_t subZ = 0; subZ < 4; ++subZ)
 						{
+							cell[subZ << 7] = density > 0 ? stoneId : empty;
 							density += depthDelta;
-							index += stride;
-							if (density > static_cast<terrain_noise_real_t>(0.0f))
-								blocks[index] = stoneId;
-							else if (y < kSeaLevel)
-								blocks[index] = waterId;
-							else
-								blocks[index] = 0;
 						}
-
 						left += leftDelta;
 						right += rightDelta;
 					}

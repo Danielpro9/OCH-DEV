@@ -32,6 +32,9 @@ public:
 	double nextDouble();
 	float nextDoubleFloat();
 	int_t nextInt5();
+	// Takes `count` nextInt(5) draws whose values are not needed: the same
+	// seed afterwards (rejected draws included), one LCG step each.
+	void skipNextInt5(int_t count);
 
 	// C++ does not preserve Java's left-to-right evaluation order for every
 	// expression. These helpers sequence common multi-draw Java expressions.

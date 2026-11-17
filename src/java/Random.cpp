@@ -359,6 +359,23 @@ int_t Random::nextInt5()
 	}
 }
 
+void Random::skipNextInt5(int_t count)
+{
+	// nextInt(5) rejects a draw u (31 bits) when u - u % 5 + 4 overflows,
+	// i.e. u >= 2^31 - 3, and draws again; otherwise one step. 
+	ulong_t s = static_cast<ulong_t>(seed);
+	while (count-- > 0)
+	{
+		for (;;)
+		{
+			s = (s * RANDOM_MUL + RANDOM_ADD) & RANDOM_AND;
+			if (static_cast<std::uint32_t>(s >> 17) < 0x7FFFFFFDu)
+				break;
+		}
+	}
+	seed = static_cast<long_t>(s);
+}
+
 int_t Random::nextIntDifference(int_t bound)
 {
 	const int_t first = nextInt(bound);

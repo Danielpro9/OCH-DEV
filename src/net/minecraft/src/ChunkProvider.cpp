@@ -1,5 +1,7 @@
 #include "platform/Log.h"
 #include "ChunkProvider.h"
+#include "NibbleArray.h"
+#include "ExtendedBlockStorage.h"
 #include "platform/WorkProfiler.h"
 #include "dsi/DsiEarlyInit.h"
 #include "platform/PlatformCompat.h"
@@ -1687,10 +1689,35 @@ void ChunkProvider::unloadChunk(std::uint64_t key, Chunk *chunk)
 #if PLATFORM_DSI
 void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 {
-	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u",
+	// Bytes the loaded chunks' sections hold, by array: what a RAM cut on
+	// chunk storage has to go after.
+	std::size_t sections = 0, idBytes = 0, metaBytes = 0, blockLightBytes = 0, skyLightBytes = 0, uniformArrays = 0;
+	for (const Chunk *chunk : chunkList)
+	{
+		if (chunk == nullptr)
+			continue;
+		for (int_t sy = 0; sy < Chunk::SECTION_COUNT; ++sy)
+		{
+			const ExtendedBlockStorage *section = chunk->sectionAt(sy);
+			if (section == nullptr)
+				continue;
+			++sections;
+			idBytes += section->func_48692_g().capacity();
+			const NibbleArray &meta = section->func_48697_j();
+			const NibbleArray &blockLight = section->getBlocklightArray();
+			const NibbleArray &skyLight = section->getSkylightArray();
+			metaBytes += meta.data.capacity();
+			blockLightBytes += blockLight.data.capacity();
+			skyLightBytes += skyLight.data.capacity();
+			uniformArrays += (meta.isUniform() ? 1u : 0u) + (blockLight.isUniform() ? 1u : 0u) + (skyLight.isUniform() ? 1u : 0u);
+		}
+	}
+	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u sections=%u ids=%uKB meta=%uKB blight=%uKB sky=%uKB uniform=%u",
 		(unsigned)chunkMap.size(), (unsigned)chunkList.size(), (unsigned)pendingSaveQueue.size(),
 		(unsigned)loadQueue.size(), (unsigned)populateQueue.size(), (unsigned)generationQueue.size(),
-		(unsigned)droppedChunksSet.size());
+		(unsigned)droppedChunksSet.size(), (unsigned)sections, (unsigned)(idBytes / 1024u),
+		(unsigned)(metaBytes / 1024u), (unsigned)(blockLightBytes / 1024u), (unsigned)(skyLightBytes / 1024u),
+		(unsigned)uniformArrays);
 }
 
 // Writes out at most `budget` queued chunks (same 1/tick this platform

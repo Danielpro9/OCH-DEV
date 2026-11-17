@@ -6,6 +6,7 @@
 #include <nds.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 #include "client/Minecraft.h"
@@ -76,6 +77,10 @@ constexpr int kMapW = kMapTileCols * 8;
 constexpr int kMapH = kMapTileRows * 8;
 constexpr int kMapBlocksW = kMapW / 2;
 constexpr int kMapBlocksH = kMapH / 2;
+// The bottom two tile rows of the panel show the player's X / Y / Z; the map
+// above them is 96 pixels tall, centred on the player.
+constexpr int kCoordTileRows = 2;
+constexpr int kMapVisibleH = kMapH - kCoordTileRows * 8;
 constexpr int kMapClasses = 16;
 constexpr int kMapPaletteBase = kLayoutPaletteBase - kMapClasses * 3;
 constexpr int kMapFirstTile = kLayoutFirstTile + kDsiTouchLayoutTiles;
@@ -512,7 +517,7 @@ int columnSurface(Chunk *chunk, int lx, int lz, bool hell, int fromY, std::uint8
 // they are uploaded, so a turn re-uploads two rows and nothing is recomposed.
 std::uint8_t markerPixel(int x, int y)
 {
-	const int dx = x - kMapW / 2, dy = y - kMapH / 2;
+	const int dx = x - kMapW / 2, dy = y - kMapVisibleH / 2;
 	if (dx >= -2 && dx <= 1 && dy >= -2 && dy <= 1)
 		return (dx == -2 || dx == 1 || dy == -2 || dy == 1) ? kMapMarkerEdge : kMapMarker;
 	// Yaw 0 faces south (+z, down on the map), 90 west, 180 north, 270 east.
@@ -537,7 +542,7 @@ void uploadMapTileRows(int first, int count)
 	for (int ty = first; ty < first + count && ty < kMapTileRows; ++ty)
 	{
 		std::memcpy(rows, g_mapPixels[ty * 8], sizeof(rows));
-		if (ty * 8 + 8 > kMapH / 2 - 6 && ty * 8 < kMapH / 2 + 6)
+		if (ty * 8 + 8 > kMapVisibleH / 2 - 6 && ty * 8 < kMapVisibleH / 2 + 6)
 			for (int y = 0; y < 8; ++y)
 				for (int x = kMapW / 2 - 6; x < kMapW / 2 + 6; ++x)
 					if (const std::uint8_t m = markerPixel(x, ty * 8 + y))
@@ -604,7 +609,7 @@ void sampleMapRow(int wz, int x0)
 void composeMap()
 {
 	const int x0 = g_mapCentreX - kMapBlocksW / 2;
-	const int z0 = g_mapCentreZ - kMapBlocksH / 2;
+	const int z0 = g_mapCentreZ - kMapVisibleH / 4;
 	sampleMapRow(z0 - 1, x0);
 	std::memcpy(g_mapPrevH, g_mapRowH, kMapBlocksW);
 	for (int r = 0; r < kMapBlocksH; ++r)
@@ -674,7 +679,7 @@ void pickScan(int playerChunkX, int playerChunkZ, int playerY)
 	if (provider == nullptr)
 		return;
 	const int cx0 = (g_mapCentreX - kMapBlocksW / 2) >> 4, cx1 = (g_mapCentreX + kMapBlocksW / 2 - 1) >> 4;
-	const int cz0 = (g_mapCentreZ - kMapBlocksH / 2) >> 4, cz1 = (g_mapCentreZ + kMapBlocksH / 2 - 1) >> 4;
+	const int cz0 = (g_mapCentreZ - kMapVisibleH / 4) >> 4, cz1 = (g_mapCentreZ + kMapVisibleH / 4 - 1) >> 4;
 	int bestScore = 0x7fffffff;
 	int bestCx = 0, bestCz = 0;
 	for (int cz = cz0; cz <= cz1; ++cz)
@@ -731,6 +736,65 @@ void pickScan(int playerChunkX, int playerChunkZ, int playerY)
 	}
 	m.scanRow = 0;
 	g_mapScanSlot = static_cast<int>(&m - g_mapChunks);
+}
+
+// The coordinate bar: "X -123 Y 64 Z 4567" in the 3x5 font at twice its
+// size, light on the panel colour, over the panel's bottom two tile rows.
+int g_coordX = 0x7fffffff, g_coordY = 0, g_coordZ = 0;
+
+const std::uint8_t *coordGlyph(char c)
+{
+	static const std::uint8_t kMinus[5] = {0, 0, 7, 0, 0};
+	static const std::uint8_t kX[5] = {5, 5, 2, 5, 5};
+	static const std::uint8_t kY[5] = {5, 5, 2, 2, 2};
+	static const std::uint8_t kZ[5] = {7, 1, 2, 4, 7};
+	if (c >= '0' && c <= '9')
+		return kDigits[c - '0'];
+	switch (c)
+	{
+	case '-': return kMinus;
+	case 'X': return kX;
+	case 'Y': return kY;
+	case 'Z': return kZ;
+	default: return nullptr;
+	}
+}
+
+void drawCoordBar(int x, int y, int z)
+{
+	g_coordX = x;
+	g_coordY = y;
+	g_coordZ = z;
+	std::memset(&g_mapPixels[kMapVisibleH][0], kPanel, sizeof(g_mapPixels[0]) * (kMapH - kMapVisibleH));
+	char text[48];
+	std::snprintf(text, sizeof(text), "X%d Y%d Z%d", x, y, z);
+	// Each glyph 6x10 pixels with 2 between; a space is 4.
+	int width = 0;
+	for (const char *c = text; *c; ++c)
+		width += *c == ' ' ? 4 : 8;
+	int penX = (kMapW - width) / 2;
+	if (penX < 1)
+		penX = 1;
+	const int penY = kMapVisibleH + 3;
+	for (const char *c = text; *c && penX < kMapW - 6; ++c)
+	{
+		if (*c == ' ')
+		{
+			penX += 4;
+			continue;
+		}
+		const std::uint8_t *glyph = coordGlyph(*c);
+		if (glyph != nullptr)
+			for (int row = 0; row < 5; ++row)
+				for (int col = 0; col < 3; ++col)
+					if (glyph[row] & (4 >> col))
+						for (int sy = 0; sy < 2; ++sy)
+						{
+							g_mapPixels[penY + row * 2 + sy][penX + col * 2] = kText;
+							g_mapPixels[penY + row * 2 + sy][penX + col * 2 + 1] = kText;
+						}
+		penX += 8;
+	}
 }
 
 int yawOctantOf(float yaw)
@@ -803,6 +867,7 @@ void minimapFrame(Minecraft *mc)
 		g_mapCentreX = px;
 		g_mapCentreZ = pz;
 		composeMap();
+		drawCoordBar(px, py, pz);
 		uploadMapTileRows(0, kMapTileRows);
 		g_mapDirty = false;
 		g_mapSinceCompose = 0;
@@ -811,7 +876,13 @@ void minimapFrame(Minecraft *mc)
 	else if (g_markerYaw != g_mapDrawnYaw)
 	{
 		g_mapDrawnYaw = g_markerYaw;
-		uploadMapTileRows((kMapH / 2 - 8) / 8, 2);
+		uploadMapTileRows((kMapVisibleH / 2 - 8) / 8, 2);
+	}
+
+	if (px != g_coordX || py != g_coordY || pz != g_coordZ || g_mapSinceCompose == 0)
+	{
+		drawCoordBar(px, py, pz);
+		uploadMapTileRows(kMapTileRows - kCoordTileRows, kCoordTileRows);
 	}
 }
 } // namespace
@@ -829,6 +900,7 @@ void dsiBottomHotbarReset()
 	g_mapDrawnYaw = -1;
 	g_mapShown = false;
 	g_mapSinceCompose = 99;
+	g_coordX = 0x7fffffff;
 }
 
 void dsiBottomHotbarFrame(Minecraft *mc)

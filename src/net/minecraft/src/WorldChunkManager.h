@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include <memory>
 #include <vector>
 
@@ -56,6 +58,12 @@ public:
     // A biome cache block's three arrays for the 16x16 area at (x, z): what
     // getTemperatures(), getRainfall() and getBiomeGenAt(..., false) give,
     // from one walk of the biome layers instead of three.
+#if defined(DSI_PLATFORM)
+    // Walks the biome layers for one coarse tile the area (in coarse cells)
+    // needs and does not have yet: true when it did (a generation step's
+    // worth of work), false when the area is ready.
+    bool warmCoarseBiomeTile(int_t x, int_t z, int_t width, int_t height);
+#endif
     void fillBiomeCacheBlock(BiomeNoiseBuffer &temperatures, BiomeNoiseBuffer &rainfall,
                              std::vector<BiomeGenBase *> &biomes, int_t x, int_t z);
 
@@ -103,6 +111,31 @@ protected:
 
     std::shared_ptr<GenLayer> genBiomes;
     std::shared_ptr<GenLayer> biomeIndexLayer;
+
+#if defined(DSI_PLATFORM)
+    // The GenLayer chain's output at a position does not depend on the area it
+    // is asked for (Java's own biome cache relies on it), so on the DSi the
+    // chain is walked for aligned tiles, kept, and areas are cut out of them:
+    // neighbouring chunks' windows overlap, and every walk pays the chain's
+    // margins again. Same ids, bit for bit.
+    struct BiomeTile
+    {
+        int_t tileX = 0, tileZ = 0;
+        unsigned lastUse = 0;
+        bool valid = false;
+        std::vector<std::uint8_t> ids;
+    };
+    // 8x8 coarse cells (2x2 chunks) a tile: one tile is about one chunk's
+    // old 10x10 walk, and a chunk now needs a quarter of a new one on average.
+    static constexpr int kBiomeTileSlots = 12;
+    static constexpr int_t kCoarseTileSize = 8;
+    BiomeTile coarseTiles[kBiomeTileSlots];
+    unsigned biomeTileClock = 0;
+    std::vector<int_t> coarseTileArea;
+    const std::vector<int_t> &tiledBiomeIdArea(GenLayer &layer, BiomeTile *tiles, int_t tileSize,
+                                               std::vector<int_t> &out,
+                                               int_t x, int_t z, int_t width, int_t height);
+#endif
     std::unique_ptr<BiomeCache> biomeCache125;
     std::vector<BiomeGenBase *> biomesToSpawnIn;
     std::vector<BiomeGenBase *> biomeBuffer;

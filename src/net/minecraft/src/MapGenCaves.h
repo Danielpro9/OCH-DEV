@@ -64,21 +64,26 @@ private:
     // source column's tunnels are now walked once, kept as node records, and
     // replayed per target with exactly the same per-node tests, in the same
     // order, on the same values: the carved blocks are identical.
+    // 24 bytes (was 36): the vertical radius is the horizontal one times the
+    // segment's verticalScale, the same float product the walk computes, and
+    // the integer bounds fit 16 bits (x/z relative to the source column).
     struct CaveNodeRecord
     {
         MapGenCaveReal x, y, z;
-        MapGenCaveReal horizontalRadius, verticalRadius;
-        int_t remaining; // endStep - step, for the reach test
-        // floor(x), floor(z), floor(2 * horizontalRadius): integer bounds that
-        // settle the reach and box tests without float work unless a node is
-        // within a block of either threshold (see replayCaveSegment()).
-        int_t blockX, blockZ, twiceRadius;
+        MapGenCaveReal horizontalRadius;
+        std::int16_t remaining; // endStep - step, for the reach test (< 128)
+        // floor(x), floor(z) minus the source column's block origin, and
+        // floor(2 * horizontalRadius): integer bounds that settle the reach
+        // and box tests without float work unless a node is within a block
+        // of either threshold (see replayCaveSegment()).
+        std::int16_t relBlockX, relBlockZ, twiceRadius;
     };
     // One generateCaveNode() call: its non-skipped nodes, then (if it reached
     // its branch step) its two children, stored right after it in pre-order.
     struct CaveSegmentRecord
     {
         float width;
+        MapGenCaveReal verticalScale;
         bool largeNode;
         bool hasChildren;
         std::uint32_t firstNode;
@@ -112,6 +117,12 @@ private:
         std::uint32_t root;
     };
     static constexpr int kCaveSourceRecords = 64;
+    // Nodes kept over all records at most (24 bytes each): past it, the least
+    // recently used records not needed by the batch being replayed are freed.
+    static constexpr std::size_t kCaveMaxCachedNodes = 24576;
+    std::size_t cachedNodes = 0;
+    void freeRecord(CaveSourceRecord &record);
+    void trimRecords(const CaveSourceRecord *keep);
     CaveSourceRecord sourceRecords[kCaveSourceRecords];
     unsigned recordClock = 0;
     unsigned sweepId = 0;

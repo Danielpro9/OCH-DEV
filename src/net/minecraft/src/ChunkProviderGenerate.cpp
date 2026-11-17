@@ -293,11 +293,28 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 			byte_t fillerBlock = biome->fillerBlock;
 
 			const int_t columnIndex = localZ * 16 + localX;
+#if PLATFORM_FLOAT_TERRAIN_NOISE
+			// The bedrock draw is taken for every block of the column, but a
+			// value 0..4 only matters at y <= 4: above that the draws are only
+			// counted and taken in one tight loop right before the next draw
+			// that is used (the sandstone depth below, or y = 4). Same draws,
+			// same order, same seed after.
+			int_t skippedBedrockDraws = 0;
+#endif
 			for (int_t y = 127; y >= 0; --y)
 			{
 				const int_t index = columnIndex * 128 + y;
 #if PLATFORM_FLOAT_TERRAIN_NOISE
-				if (y <= rand.nextInt5())
+				bool bedrock = false;
+				if (y >= 5)
+					++skippedBedrockDraws;
+				else
+				{
+					rand.skipNextInt5(skippedBedrockDraws);
+					skippedBedrockDraws = 0;
+					bedrock = y <= rand.nextInt5();
+				}
+				if (bedrock)
 #else
 				if (y <= rand.nextInt(5))
 #endif
@@ -348,6 +365,10 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 					blocks[index] = fillerBlock;
 					if (remainingDepth == 0 && fillerBlock == static_cast<byte_t>(Block::sand->blockID))
 					{
+#if PLATFORM_FLOAT_TERRAIN_NOISE
+						rand.skipNextInt5(skippedBedrockDraws);
+						skippedBedrockDraws = 0;
+#endif
 						remainingDepth = rand.nextInt(4);
 						fillerBlock = static_cast<byte_t>(Block::sandStone->blockID);
 					}
@@ -756,6 +777,12 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		{
 			// Java's biome blend and 2D height noise, then the 3D density a few
 			// octaves a step (JavaDensity), then the fill (JavaFill).
+			// The blend's 10x10 coarse biomes come from cached tiles; a
+			// missing tile is walked in a step of its own first.
+			if (generationWorldChunkManager()->warmCoarseBiomeTile(
+					JavaArithmetic::intSub(JavaArithmetic::intMul(generationTask.chunkX, 4), 2),
+					JavaArithmetic::intSub(JavaArithmetic::intMul(generationTask.chunkZ, 4), 2), 10, 10))
+				break;
 			seedChunkGeneration(generationTask.chunkX, generationTask.chunkZ);
 			WorldLoadTrace::step("terrain");
 			std::fill(blocks, blocks + 32768, static_cast<byte_t>(0));

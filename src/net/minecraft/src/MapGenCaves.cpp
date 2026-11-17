@@ -558,6 +558,7 @@ std::uint32_t MapGenCaves::recordCaveNode(CaveSourceRecord &record, long_t seed,
     const std::uint32_t index = static_cast<std::uint32_t>(record.segments.size());
     CaveSegmentRecord segment{};
     segment.width = width;
+    segment.verticalScale = verticalScale;
     segment.largeNode = isLargeNode;
     segment.hasChildren = false;
     segment.firstNode = static_cast<std::uint32_t>(record.nodes.size());
@@ -607,12 +608,13 @@ std::uint32_t MapGenCaves::recordCaveNode(CaveSourceRecord &record, long_t seed,
         const CaveReal horizontalRadius = caveReal(1.5) + caveReal(
             MathHelper::sin(static_cast<float>(startStep) * PI_F /
                             static_cast<float>(endStep)) * width);
-        const CaveReal verticalRadius = horizontalRadius * verticalScale;
-        record.nodes.push_back(CaveNodeRecord{x, y, z, horizontalRadius, verticalRadius,
-                                              JavaArithmetic::intSub(endStep, startStep),
-                                              JavaArithmetic::floorFloatBits(x),
-                                              JavaArithmetic::floorFloatBits(z),
-                                              JavaArithmetic::floorFloatBits(horizontalRadius * caveReal(2.0))});
+        const int_t originX = JavaArithmetic::intMul(record.sourceX, 16);
+        const int_t originZ = JavaArithmetic::intMul(record.sourceZ, 16);
+        record.nodes.push_back(CaveNodeRecord{x, y, z, horizontalRadius,
+                                              static_cast<std::int16_t>(JavaArithmetic::intSub(endStep, startStep)),
+                                              static_cast<std::int16_t>(JavaArithmetic::floorFloatBits(x) - originX),
+                                              static_cast<std::int16_t>(JavaArithmetic::floorFloatBits(z) - originZ),
+                                              static_cast<std::int16_t>(JavaArithmetic::floorFloatBits(horizontalRadius * caveReal(2.0)))});
     }
 
     record.segments[index].nodeCount =
@@ -638,8 +640,12 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
         CaveSourceRecord &record = sourceRecords[i];
         if (record.valid && record.sourceX == sourceX && record.sourceZ == sourceZ)
         {
-            record.lastUse = recordClock;
-            record.sweep = sweepId;
+            const bool empty = record.complete && record.roots.empty();
+            // A column without tunnels (14 in 15 in Java's caves) costs a seed
+            // and a few draws to plan again: it never holds a slot that a
+            // recorded tunnel system could use.
+            record.lastUse = empty ? 0u : recordClock;
+            record.sweep = empty ? 0u : sweepId;
             return i;
         }
     }
@@ -672,9 +678,7 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
     // Release the slot's storage instead of clear(): a slot that once held a
     // large cave system would keep that capacity for the rest of the session
     // (64 slots at their historical peak was ~2.5 MB of a 12.6 MB heap).
-    std::vector<CaveSegmentRecord>().swap(record.segments);
-    std::vector<CaveNodeRecord>().swap(record.nodes);
-    std::vector<std::uint32_t>().swap(record.roots);
+    freeRecord(record);
     record.sourceX = sourceX;
     record.sourceZ = sourceZ;
     record.valid = true;
@@ -692,7 +696,45 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
     pendingJobs.clear();
     record.nextRoot = 0;
     record.complete = false;
+    if (record.plannedRoots.empty())
+    {
+        // No tunnel starts here: complete at once, and first to be reused.
+        record.complete = true;
+        record.lastUse = 0;
+        record.sweep = 0;
+    }
     return victim;
+}
+
+void MapGenCaves::freeRecord(CaveSourceRecord &record)
+{
+    cachedNodes -= std::min(cachedNodes, record.nodes.size());
+    std::vector<CaveSegmentRecord>().swap(record.segments);
+    std::vector<CaveNodeRecord>().swap(record.nodes);
+    std::vector<std::uint32_t>().swap(record.roots);
+    std::vector<CaveJob>().swap(record.plannedRoots);
+    record.nextRoot = 0;
+    record.complete = false;
+    record.valid = false;
+}
+
+void MapGenCaves::trimRecords(const CaveSourceRecord *keep)
+{
+    while (cachedNodes > kCaveMaxCachedNodes)
+    {
+        int victim = -1;
+        for (int i = 0; i < kCaveSourceRecords; ++i)
+        {
+            const CaveSourceRecord &record = sourceRecords[i];
+            if (!record.valid || &record == keep || record.sweep == sweepId || record.nodes.empty())
+                continue;
+            if (victim < 0 || record.lastUse < sourceRecords[victim].lastUse)
+                victim = i;
+        }
+        if (victim < 0)
+            return; // everything left is needed by the batch being replayed
+        freeRecord(sourceRecords[victim]);
+    }
 }
 
 template <class OverBudget>
@@ -722,14 +764,18 @@ bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudge
         int_t maxX = std::numeric_limits<int_t>::min();
         int_t minZ = std::numeric_limits<int_t>::max();
         int_t maxZ = std::numeric_limits<int_t>::min();
+        const int_t originX = JavaArithmetic::intMul(record.sourceX, 16);
+        const int_t originZ = JavaArithmetic::intMul(record.sourceZ, 16);
         for (std::uint32_t n = 0; n < segment.nodeCount; ++n)
         {
             const CaveNodeRecord &node = record.nodes[segment.firstNode + n];
             const int_t reach = node.twiceRadius + 1 + 8;
-            if (node.blockX - reach < minX) minX = node.blockX - reach;
-            if (node.blockX + 1 + reach > maxX) maxX = node.blockX + 1 + reach;
-            if (node.blockZ - reach < minZ) minZ = node.blockZ - reach;
-            if (node.blockZ + 1 + reach > maxZ) maxZ = node.blockZ + 1 + reach;
+            const int_t blockX = originX + node.relBlockX;
+            const int_t blockZ = originZ + node.relBlockZ;
+            if (blockX - reach < minX) minX = blockX - reach;
+            if (blockX + 1 + reach > maxX) maxX = blockX + 1 + reach;
+            if (blockZ - reach < minZ) minZ = blockZ - reach;
+            if (blockZ + 1 + reach > maxZ) maxZ = blockZ + 1 + reach;
         }
         if (segment.hasChildren)
         {
@@ -754,6 +800,8 @@ bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudge
     record.nodes.shrink_to_fit();
     record.roots.shrink_to_fit();
     record.complete = true;
+    cachedNodes += record.nodes.size();
+    trimRecords(&record);
     return true;
 }
 
@@ -785,12 +833,19 @@ MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
     const int_t reachFloor = JavaArithmetic::floorFloatBits(maxDistance);
     const int_t reachLowSquared = reachFloor * reachFloor;
     const int_t reachHighSquared = (reachFloor + 1) * (reachFloor + 1);
+    const int_t originX = JavaArithmetic::intMul(record.sourceX, 16);
+    const int_t originZ = JavaArithmetic::intMul(record.sourceZ, 16);
+    const CaveReal verticalScale = segment.verticalScale;
     for (std::uint32_t n = firstNode; n < segment.nodeCount; ++n)
     {
-        const CaveNodeRecord &node = record.nodes[segment.firstNode + n];
-        const CaveReal x = node.x;
-        const CaveReal z = node.z;
-        const CaveReal horizontalRadius = node.horizontalRadius;
+        const CaveNodeRecord &rec = record.nodes[segment.firstNode + n];
+        struct
+        {
+            int_t blockX, blockZ, twiceRadius, remaining;
+        } const node = {originX + rec.relBlockX, originZ + rec.relBlockZ, rec.twiceRadius, rec.remaining};
+        const CaveReal x = rec.x;
+        const CaveReal z = rec.z;
+        const CaveReal horizontalRadius = rec.horizontalRadius;
 
         // Both tests below are first settled with integers when the node is
         // clearly on one side (x is in [blockX, blockX + 1), 2 * radius in
@@ -836,7 +891,7 @@ MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
             continue;
 
         const bool carved =
-            carveCaveNode(chunkX, chunkZ, blocks, x, node.y, z, horizontalRadius, node.verticalRadius);
+            carveCaveNode(chunkX, chunkZ, blocks, x, rec.y, z, horizontalRadius, horizontalRadius * verticalScale);
         if (carved && segment.largeNode)
             return CaveSegmentReplay::Stopped;
         if (overBudget())
@@ -857,15 +912,8 @@ bool MapGenCaves::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, b
     if (!recordsSeedValid || recordsSeed != worldSeed)
     {
         for (CaveSourceRecord &record : sourceRecords)
-        {
-            record.valid = false;
-            record.complete = false;
-            record.segments.clear();
-            record.nodes.clear();
-            record.roots.clear();
-            record.plannedRoots.clear();
-            record.nextRoot = 0;
-        }
+            freeRecord(record);
+        cachedNodes = 0;
         recordsSeedValid = true;
         recordsSeed = worldSeed;
     }
