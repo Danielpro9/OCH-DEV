@@ -12,6 +12,7 @@
 #include "World.h"
 #include "WorldInfo.h"
 #include "WorldType.h"
+#include "WorldGenProfile.h"
 #include "java/Arithmetic.h"
 #include "java/Random.h"
 
@@ -66,18 +67,21 @@ WorldChunkManager::WorldChunkManager(long_t worldSeed, WorldType *worldType)
 #if PLATFORM_FAST_BIOME_SOURCE
     // The chain above is still constructed: findBiomePosition and the world-type
     // plumbing read it, and leaving it in place keeps the flag a one-line switch.
-    // It is simply no longer walked per chunk.
-    initFastBiomeSource(worldSeed);
+    // It is simply no longer walked per chunk -- except in Java 1.2.5 worlds
+    // (WorldGenProfile), whose biomes are the GenLayer field itself.
+    useFastSource = !WorldGenProfile::javaTerrain();
+    if (useFastSource)
+        initFastBiomeSource(worldSeed);
 #endif
 }
 
 const std::vector<int_t> &WorldChunkManager::biomeIdArea(int_t x, int_t z, int_t width, int_t height)
 {
 #if PLATFORM_FAST_BIOME_SOURCE
-    return fastBiomeIdArea(x, z, width, height);
-#else
-    return biomeIndexLayer->getInts(x, z, width, height);
+    if (useFastSource)
+        return fastBiomeIdArea(x, z, width, height);
 #endif
+    return biomeIndexLayer->getInts(x, z, width, height);
 }
 
 const std::vector<int_t> &WorldChunkManager::coarseBiomeIdArea(int_t x, int_t z, int_t width, int_t height)
@@ -85,10 +89,10 @@ const std::vector<int_t> &WorldChunkManager::coarseBiomeIdArea(int_t x, int_t z,
 #if PLATFORM_FAST_BIOME_SOURCE
     // The noise field has no separate coarse level, and giving the two different
     // sources would let decoration disagree with the terrain it decorates.
-    return fastBiomeIdArea(x, z, width, height);
-#else
-    return genBiomes->getInts(x, z, width, height);
+    if (useFastSource)
+        return fastBiomeIdArea(x, z, width, height);
 #endif
+    return genBiomes->getInts(x, z, width, height);
 }
 
 WorldChunkManager::WorldChunkManager(World *world)

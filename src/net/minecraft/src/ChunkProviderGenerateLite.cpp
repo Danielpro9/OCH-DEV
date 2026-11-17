@@ -34,6 +34,7 @@
 #include "java/System.h"
 #include "platform/Log.h"
 #include "dsi/world/DsiHeightmapQ16.h"
+#include "WorldGenProfile.h"
 #endif
 
 #include <cstdint>
@@ -105,6 +106,40 @@ namespace
 			}
 		}
 
+		// The light variant's lattice (WorldGenProfile::kSimplified): the three
+		// coarse continental octaves at the chunk's 5x5 points, every 4 blocks
+		// (the last row/column is the next chunk's first: shared, so the
+		// interpolated terrain meets across chunk edges).
+		void prepareLatticeQ16(int_t chunkBlockX, int_t chunkBlockZ)
+		{
+			DsiHeightmap::Axis latticeX[5][4], latticeZ[5][4];
+			DsiHeightmap::Axis unusedDetail[2];
+			for (int_t point = 0; point < 5; ++point)
+			{
+				DsiHeightmap::prepareAxis(static_cast<std::int32_t>(JavaArithmetic::intAdd(chunkBlockX, point * 4) + offXInt),
+					latticeX[point], unusedDetail);
+				DsiHeightmap::prepareAxis(static_cast<std::int32_t>(JavaArithmetic::intAdd(chunkBlockZ, point * 4) + offZInt),
+					latticeZ[point], unusedDetail);
+			}
+			for (int_t a = 0; a < 5; ++a)
+				for (int_t b = 0; b < 5; ++b)
+					q16CoarseLattice[a][b] = DsiHeightmap::continentalCoarseQ16(perm, latticeX[a], latticeZ[b]);
+		}
+
+		std::int32_t surfaceYLightQ16(int_t localX, int_t localZ, const DsiHeightmap::Shape &s00, const DsiHeightmap::Shape &s10,
+			const DsiHeightmap::Shape &s01, const DsiHeightmap::Shape &s11, std::int32_t fractionX, std::int32_t fractionZ,
+			std::int32_t &detailOut) const
+		{
+			const int_t cellX = localX >> 2;
+			const int_t cellZ = localZ >> 2;
+			return DsiHeightmap::surfaceHeightLightQ16(perm,
+				q16CoarseLattice[cellX][cellZ], q16CoarseLattice[cellX + 1][cellZ],
+				q16CoarseLattice[cellX][cellZ + 1], q16CoarseLattice[cellX + 1][cellZ + 1],
+				q16ContinentalX[localX][3], q16ContinentalZ[localZ][3], q16DetailX[localX], q16DetailZ[localZ],
+				s00, s10, s01, s11, fractionX, fractionZ,
+				PLATFORM_HEIGHTMAP_BASE_HEIGHT, PLATFORM_HEIGHTMAP_AMPLITUDE, detailOut);
+		}
+
 		std::int32_t surfaceYQ16(int_t localX, int_t localZ, const DsiHeightmap::Shape &s00, const DsiHeightmap::Shape &s10,
 			const DsiHeightmap::Shape &s01, const DsiHeightmap::Shape &s11, std::int32_t fractionX, std::int32_t fractionZ,
 			std::int32_t &detailOut) const
@@ -169,6 +204,7 @@ namespace
 		DsiHeightmap::Axis q16ContinentalZ[16][4];
 		DsiHeightmap::Axis q16DetailX[16][2];
 		DsiHeightmap::Axis q16DetailZ[16][2];
+		std::int32_t q16CoarseLattice[5][5] = {};
 #endif
 
 		static int_t ifloor(float v)
@@ -374,6 +410,8 @@ void ChunkProviderGenerate::heightmapPrepareBlend(int_t i, int_t j)
 	}
 #if PLATFORM_DSI
 	noise->prepareChunkQ16(chunkBlockX, chunkBlockZ);
+	if (WorldGenProfile::terrainGenerator() == WorldGenProfile::kSimplified)
+		noise->prepareLatticeQ16(chunkBlockX, chunkBlockZ);
 #else
 	noise->prepareChunk(chunkBlockX, chunkBlockZ);
 #endif
@@ -413,6 +451,10 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 				(liteLatticeShape[a][b].heightVariation < 0.0f ? -0.5f : 0.5f));
 		}
 	constexpr float kQ16ToStoneNoise = detailToStoneNoise / 65536.0f;
+	// Worlds made with the option take the lighter column noise (the coarse
+	// continental octaves interpolated from the lattice); older worlds keep the
+	// per-column one they were generated with.
+	const bool lightNoise = WorldGenProfile::terrainGenerator() == WorldGenProfile::kSimplified;
 	for (int_t l = l0; l < l1; l++)
 	{
 		const int_t latticeX = l >> latticeShift;
@@ -422,10 +464,15 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 			const int_t latticeZ = k >> latticeShift;
 			const std::int32_t fractionZQ16 = (k & ((1 << latticeShift) - 1)) * 16384;
 			std::int32_t detailQ16 = 0;
-			const std::int32_t heightQ16 = noise->surfaceYQ16(l, k,
-				latticeQ16[latticeX][latticeZ], latticeQ16[latticeX + 1][latticeZ],
-				latticeQ16[latticeX][latticeZ + 1], latticeQ16[latticeX + 1][latticeZ + 1],
-				fractionXQ16, fractionZQ16, detailQ16);
+			const std::int32_t heightQ16 = lightNoise
+				? noise->surfaceYLightQ16(l, k,
+					latticeQ16[latticeX][latticeZ], latticeQ16[latticeX + 1][latticeZ],
+					latticeQ16[latticeX][latticeZ + 1], latticeQ16[latticeX + 1][latticeZ + 1],
+					fractionXQ16, fractionZQ16, detailQ16)
+				: noise->surfaceYQ16(l, k,
+					latticeQ16[latticeX][latticeZ], latticeQ16[latticeX + 1][latticeZ],
+					latticeQ16[latticeX][latticeZ + 1], latticeQ16[latticeX + 1][latticeZ + 1],
+					fractionXQ16, fractionZQ16, detailQ16);
 			int_t h = static_cast<int_t>(heightQ16 >> 16);
 			if (h < 1)   h = 1;
 			if (h > 120) h = 120;

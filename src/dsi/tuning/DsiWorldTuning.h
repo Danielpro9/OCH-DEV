@@ -1886,6 +1886,55 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // not have; the view distance is NOT touched (3x3 chunks is already the
 // smallest this engine streams). DSi-mode builds are unaffected.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Overworld generator chosen per world (WorldGenProfile.h, "Terrain generation"
+// in Create New World). Java 1.2.5 worlds take Java's own populate counts, cave
+// radius, ravines, lakes and spawn animals; simplified worlds keep the PS2
+// profile values (Ps2WorldTuning.h, PS2_FAST_WORLDGEN) they always had.
+// dsiJavaTerrain() is one global read (WorldGenProfile.cpp).
+#ifdef __cplusplus
+extern "C"
+#endif
+int dsiJavaTerrain(void);
+#define DSI_WORLDGEN(javaValue, simplifiedValue) (dsiJavaTerrain() ? (javaValue) : (simplifiedValue))
+// The source sweep is fixed when the cave/ravine generators are built, which
+// happens after the world's generator is known (World's constructors).
+#define PLATFORM_CAVE_SOURCE_RADIUS_RUNTIME       1
+#undef  PLATFORM_CAVE_SOURCE_RADIUS
+#define PLATFORM_CAVE_SOURCE_RADIUS               DSI_WORLDGEN(8, PS2_CAVE_SOURCE_RADIUS)
+#undef  PLATFORM_POPULATE_WATER_SPRINGS
+#define PLATFORM_POPULATE_WATER_SPRINGS           DSI_WORLDGEN(50, PS2_POPULATE_WATER_SPRINGS)
+#undef  PLATFORM_POPULATE_LAVA_SPRINGS
+#define PLATFORM_POPULATE_LAVA_SPRINGS            DSI_WORLDGEN(20, PS2_POPULATE_LAVA_SPRINGS)
+#undef  PLATFORM_POPULATE_DUNGEONS
+#define PLATFORM_POPULATE_DUNGEONS                DSI_WORLDGEN(8, PS2_POPULATE_DUNGEONS)
+#undef  PLATFORM_FLOWER_PLACEMENT_ATTEMPTS
+#define PLATFORM_FLOWER_PLACEMENT_ATTEMPTS        DSI_WORLDGEN(64, PS2_FLOWER_PLACEMENT_ATTEMPTS)
+#undef  PLATFORM_TALL_GRASS_PLACEMENT_ATTEMPTS
+#define PLATFORM_TALL_GRASS_PLACEMENT_ATTEMPTS    DSI_WORLDGEN(128, PS2_TALL_GRASS_PLACEMENT_ATTEMPTS)
+#undef  PLATFORM_POPULATE_TREES_PER_CHUNK_MAX
+#define PLATFORM_POPULATE_TREES_PER_CHUNK_MAX     DSI_WORLDGEN(-1, PS2_POPULATE_TREES_PER_CHUNK_MAX)
+#undef  PLATFORM_POPULATE_GRASS_PER_CHUNK_MAX
+#define PLATFORM_POPULATE_GRASS_PER_CHUNK_MAX     DSI_WORLDGEN(-1, PS2_POPULATE_GRASS_PER_CHUNK_MAX)
+#undef  PLATFORM_POPULATE_JUNGLE_HUGE_TREES
+#define PLATFORM_POPULATE_JUNGLE_HUGE_TREES       DSI_WORLDGEN(1, PS2_POPULATE_JUNGLE_HUGE_TREES)
+#undef  PLATFORM_POPULATE_JUNGLE_VINES
+#define PLATFORM_POPULATE_JUNGLE_VINES            DSI_WORLDGEN(50, PS2_POPULATE_JUNGLE_VINES)
+#undef  PLATFORM_POPULATE_DIRT_VEINS
+#define PLATFORM_POPULATE_DIRT_VEINS              DSI_WORLDGEN(20, PS2_POPULATE_DIRT_VEINS)
+#undef  PLATFORM_POPULATE_GRAVEL_VEINS
+#define PLATFORM_POPULATE_GRAVEL_VEINS            DSI_WORLDGEN(10, PS2_POPULATE_GRAVEL_VEINS)
+#undef  PLATFORM_POPULATE_SNOW_PASS
+#define PLATFORM_POPULATE_SNOW_PASS               DSI_WORLDGEN(1, PS2_POPULATE_SNOW_PASS)
+// These were #if switches; the generator reads them with if () on the DSi
+// (ChunkProviderGenerate*.cpp): lakes, the animals spawned with a chunk,
+// ravines, and decorating trees/ores into the generation buffer (simplified)
+// instead of into the world at populate (Java, where trees cross chunk edges).
+#define DSI_JAVA_LAKES                            1
+#define DSI_JAVA_WORLDGEN_ANIMALS                 1
+#define DSI_JAVA_RAVINES                          1
+#define DSI_JAVA_POPULATE_DECORATION              1
+
 #ifdef DSI_NTR_BUILD
 // Memory first. The OptiCraft DS v6.43 fork ran in this same 4 MB with these
 // values (its ARM9 image was ~2.35 MB, which left a ~1.6 MB heap); they are

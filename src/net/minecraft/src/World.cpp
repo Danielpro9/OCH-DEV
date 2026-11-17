@@ -3,6 +3,7 @@
 #endif
 #include <typeinfo>
 #include "World.h"
+#include "WorldGenProfile.h"
 #include "dsi/DsiEarlyInit.h"
 #include "platform/Log.h"
 #include "platform/WorldLoadTrace.h"
@@ -348,6 +349,7 @@ World::World(ISaveHandler* saveHandler, const jstring& name, WorldProvider* worl
     this->villageCollectionObj = new VillageCollection(this);
     this->villageSiegeObj = new VillageSiege(this);
     
+    WorldGenProfile::applyWorldInfo(this->worldInfo);
     worldProvider->registerWorld(this);
     chunkProvider = getChunkProvider();
     calculateInitialSkylight();
@@ -399,6 +401,7 @@ World::World(World* world, WorldProvider* worldProvider)
     this->villageCollectionObj = new VillageCollection(this);
     this->villageSiegeObj = new VillageSiege(this);
     
+    WorldGenProfile::applyWorldInfo(this->worldInfo);
     worldProvider->registerWorld(this);
     chunkProvider = getChunkProvider();
     calculateInitialSkylight();
@@ -491,6 +494,7 @@ World::World(ISaveHandler* saveHandler, const jstring& name, WorldSettings* sett
     this->villageCollectionObj = new VillageCollection(this);
     this->villageSiegeObj = new VillageSiege(this);
     WorldLoadTrace::step("registerWorld");
+    WorldGenProfile::applyWorldInfo(this->worldInfo);
     this->worldProvider->registerWorld(this);
     WorldLoadTrace::step("chunkProvider");
     this->chunkProvider = getChunkProvider();
@@ -583,6 +587,7 @@ World::World(ISaveHandler* saveHandler, const jstring& name, long_t seed, WorldP
     this->villageCollectionObj = new VillageCollection(this);
     this->villageSiegeObj = new VillageSiege(this);
     WorldLoadTrace::step("registerWorld");
+    WorldGenProfile::applyWorldInfo(this->worldInfo);
     this->worldProvider->registerWorld(this);
     WorldLoadTrace::step("chunkProvider");
     this->chunkProvider = getChunkProvider();

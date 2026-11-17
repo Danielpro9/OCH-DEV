@@ -1,9 +1,11 @@
 #include "WorldSettings.h"
+#include "WorldGenProfile.h"
 
 WorldSettings::WorldSettings(int64_t worldSeed, int_t type, bool featuresEnabled,
                              bool hardcore, WorldType *worldType, bool limited) :
 	seed(worldSeed), gameType(type), mapFeaturesEnabled(featuresEnabled),
-	hardcoreEnabled(hardcore), terrainType(worldType), limitedWorld(limited)
+	hardcoreEnabled(hardcore), terrainType(worldType), limitedWorld(limited),
+	terrainGenerator(WorldGenProfile::defaultForNewWorlds())
 {
 }
 
@@ -35,4 +37,14 @@ WorldType *WorldSettings::getTerrainType() const
 bool WorldSettings::isLimitedWorld() const
 {
 	return limitedWorld;
+}
+
+int_t WorldSettings::getTerrainGenerator() const
+{
+	return terrainGenerator;
+}
+
+void WorldSettings::setTerrainGenerator(int_t generator)
+{
+	terrainGenerator = generator;
 }

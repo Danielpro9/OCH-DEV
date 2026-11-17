@@ -1,4 +1,5 @@
 #include "Chunk.h"
+#include "WorldGenProfile.h"
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/world/DsiChunkImport.h"
 
@@ -869,7 +870,11 @@ void Chunk::generateSkylightMap(const std::uint32_t *columnMask)
 
 	WorldLoadTrace::step("propagateOcclusion");
 	isModified = true;
-#if PLATFORM_SEED_GAP_LIGHTING_ON_RELIGHT
+#if PLATFORM_SEED_GAP_LIGHTING_ON_RELIGHT || PLATFORM_RUNTIME_JAVA_TERRAIN
+	// Java 1.2.5 worlds have overhangs lit only from the side: seed the gap
+	// pass the heightmap generator's worlds can do without.
+	if (PLATFORM_SEED_GAP_LIGHTING_ON_RELIGHT || WorldGenProfile::javaTerrain())
+	{
 	if (columnMask == nullptr)
 	{
 		std::fill(updateSkylightColumns, updateSkylightColumns + 256, true);
@@ -883,6 +888,7 @@ void Chunk::generateSkylightMap(const std::uint32_t *columnMask)
 		}
 	}
 	isGapLightingUpdated = true;
+	}
 #endif
 }
 

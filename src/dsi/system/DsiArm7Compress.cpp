@@ -4,6 +4,7 @@
 
 #include <nds.h>
 
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -26,7 +27,18 @@ bool g_handlerInstalled = false;
 // a memcpy of a Beta chunk's ~85KB raw NBT, which is noise next to the
 // compression work itself, on either CPU.
 std::vector<std::uint8_t> g_inputBuf;
-std::vector<std::uint8_t> g_outputBuf;
+// The ARM7 writes the compressed bytes straight into main RAM, and the ARM9
+// later invalidates that range before reading it. An invalidate only works
+// on whole 32-byte cache lines: on an unaligned std::vector the first and last
+// lines are shared with whatever heap block sits next to it, and invalidating
+// them threw away that neighbour's unsaved (dirty) bytes -- silent heap
+// corruption after a chunk save. The output therefore lives at a 32-byte
+// aligned address inside g_outputStore, with a capacity that is a whole number
+// of lines, and its lines are written back and dropped before the ARM7 starts.
+std::vector<std::uint8_t> g_outputStore;
+std::uint8_t *g_outputPtr = nullptr;
+std::size_t g_outputCap = 0;
+constexpr std::size_t kCacheLine = 32;
 
 // Set by onCompressResponse(), which -- like every FifoDatamsgHandlerFunc --
 // runs in an interrupt context (nds/fifocommon.h's own doc comment), so
@@ -91,25 +103,30 @@ bool dsiArm7BeginCompress(const void *data, std::size_t length)
 
     g_inputBuf.assign(static_cast<const std::uint8_t *>(data), static_cast<const std::uint8_t *>(data) + length);
 
-    const uLong outCapBound = compressBound(static_cast<uLong>(length));
-    if (g_outputBuf.size() < outCapBound)
-        g_outputBuf.resize(static_cast<std::size_t>(outCapBound));
+    const std::size_t outCapBound = (static_cast<std::size_t>(compressBound(static_cast<uLong>(length))) + kCacheLine - 1) & ~(kCacheLine - 1);
+    if (g_outputCap < outCapBound)
+    {
+        g_outputStore.assign(outCapBound + kCacheLine, 0);
+        const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(g_outputStore.data());
+        g_outputPtr = reinterpret_cast<std::uint8_t *>((base + kCacheLine - 1) & ~static_cast<std::uintptr_t>(kCacheLine - 1));
+        g_outputCap = outCapBound;
+    }
+    // No ARM9 cache line may still hold (dirty or clean) bytes of the output
+    // range while the ARM7 writes it: a later eviction would overwrite the
+    // ARM7's bytes, and a stale clean line would be read instead of them.
+    DC_FlushRange(g_outputPtr, g_outputCap);
 
-    // The ARM7 reads g_inputBuf and writes g_outputBuf directly off main
-    // RAM, bypassing the ARM9's data cache entirely -- flush before
-    // sending the addresses so it sees bytes actually written, not stale
-    // RAM behind still-dirty ARM9 cache lines. No flush needed for
-    // g_outputBuf here: nothing has written anything meaningful into it
-    // yet this round (dsiArm7PollCompress() invalidates it before THIS
-    // side ever reads it back, which is the direction that actually
-    // matters).
+    // The ARM7 reads g_inputBuf directly off main RAM, bypassing the ARM9's
+    // data cache entirely -- flush before sending the addresses so it sees
+    // bytes actually written, not stale RAM behind still-dirty ARM9 cache
+    // lines. (The output range is flushed above, for the opposite reason.)
     DC_FlushRange(g_inputBuf.data(), g_inputBuf.size());
 
     DsiArm7CompressRequest req;
     req.inPtr = (std::uint32_t)(std::uintptr_t)g_inputBuf.data();
     req.inLen = (std::uint32_t)g_inputBuf.size();
-    req.outPtr = (std::uint32_t)(std::uintptr_t)g_outputBuf.data();
-    req.outCapacity = (std::uint32_t)g_outputBuf.size();
+    req.outPtr = (std::uint32_t)(std::uintptr_t)g_outputPtr;
+    req.outCapacity = (std::uint32_t)g_outputCap;
 
     g_requestPending = true;
     g_requestStartUs = PlatformCompat::getMonotonicMicros();
@@ -135,14 +152,16 @@ DsiArm7CompressResult dsiArm7PollCompress(std::size_t &compressedLengthOut)
     // Discard any stale ARM9-cached copy of this range before reading the
     // bytes the ARM7 -- which has no data cache of its own, so its writes
     // are visible in main RAM immediately -- actually wrote.
-    DC_InvalidateRange(g_outputBuf.data(), g_responseLength);
+    // Whole lines, all inside g_outputPtr..+g_outputCap (see g_outputStore).
+    const std::size_t invalidateBytes = (static_cast<std::size_t>(g_responseLength) + kCacheLine - 1) & ~(kCacheLine - 1);
+    DC_InvalidateRange(g_outputPtr, invalidateBytes < g_outputCap ? invalidateBytes : g_outputCap);
     compressedLengthOut = static_cast<std::size_t>(g_responseLength);
     return DsiArm7CompressResult::Done;
 }
 
 const void *dsiArm7CompressedData()
 {
-    return g_outputBuf.data();
+    return g_outputPtr;
 }
 
 std::uint64_t dsiArm7CompressElapsedUs()

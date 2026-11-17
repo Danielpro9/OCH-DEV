@@ -42,6 +42,14 @@ public:
 	static int_t repairSinTable();
 	static const void *sinTableAddress();
 
+	// Java worlds (WorldGenProfile::kJava): while one of their chunks is being
+	// generated or populated, sin()/cos() answer with the values of Java's own
+	// 65536-entry table, so caves, ravines and ore veins follow the same paths
+	// as in Java 1.2.5. The table is a quarter wave (64 KB), built once by
+	// prepareJavaSinTable(). No effect where SIN_TABLE already is Java's table.
+	static void prepareJavaSinTable();
+	static void setJavaSinTable(bool on);
+
 private:
 	// Sized by PLATFORM_SIN_TABLE_BITS rather than vanilla's hardcoded 0x10000.
 	// Normal desktop sets 16, which is the original 65536-entry table; low-end

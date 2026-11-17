@@ -74,6 +74,8 @@ protected:
     const std::vector<int_t> &coarseBiomeIdArea(int_t x, int_t z, int_t width, int_t height);
 
 #if PLATFORM_FAST_BIOME_SOURCE
+    // Off in Java 1.2.5 worlds (WorldGenProfile): the GenLayer chain is read.
+    bool useFastSource = false;
     // WorldChunkManagerFast.cpp
     void initFastBiomeSource(long_t worldSeed);
     const std::vector<int_t> &fastBiomeIdArea(int_t x, int_t z, int_t width, int_t height);

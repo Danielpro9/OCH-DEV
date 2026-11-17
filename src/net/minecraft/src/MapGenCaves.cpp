@@ -658,6 +658,15 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
         if (victim < 0 || record.lastUse < sourceRecords[victim].lastUse)
             victim = i;
     }
+    if (victim < 0)
+    {
+        // Every slot pinned by the current batch (a batch larger than
+        // kCaveSourceRecords columns): take the least recently used anyway.
+        victim = 0;
+        for (int i = 1; i < kCaveSourceRecords; ++i)
+            if (sourceRecords[i].lastUse < sourceRecords[victim].lastUse)
+                victim = i;
+    }
 
     CaveSourceRecord &record = sourceRecords[victim];
     // Release the slot's storage instead of clear(): a slot that once held a
@@ -893,6 +902,11 @@ bool MapGenCaves::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, b
         {
             if (cursor >= columnCount || overBudget())
                 break;
+            // Records are pinned only while the batch planned below still has
+            // jobs to replay (sourceRecordFor() keeps this batch's records):
+            // pinning a whole sweep held 289 columns at Java's radius of 8,
+            // more than the kCaveSourceRecords slots there are.
+            ++sweepId;
             replayJobs.clear();
             nextJob = 0;
             replayJobActive = false;

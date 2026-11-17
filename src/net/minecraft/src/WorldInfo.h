@@ -68,6 +68,10 @@ public:
 	void setTerrainType(WorldType *type);
 	bool isLimitedWorld() const;
 	void setLimitedWorld(bool flag);
+	// WorldGenProfile::k*; "OptiCraftTerrainGen" in level.dat, absent (0, the
+	// simplified generator as it was) in worlds made before the option.
+	int_t getTerrainGenerator() const;
+	void setTerrainGenerator(int_t generator);
 
 private:
 	long_t randomSeed;
@@ -90,4 +94,5 @@ private:
 	bool thundering;
 	int_t thunderTime;
 	bool limitedWorld;
+	int_t terrainGenerator;
 };

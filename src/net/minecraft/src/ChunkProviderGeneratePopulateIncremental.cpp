@@ -14,6 +14,7 @@
 #include "SpawnerAnimals.h"
 #include "World.h"
 #include "WorldChunkManager.h"
+#include "WorldGenProfile.h"
 #include "WorldGenDungeons.h"
 #include "WorldGenLakes.h"
 #include "java/Arithmetic.h"
@@ -76,6 +77,8 @@ bool ChunkProviderGenerate::advancePopulateTask()
         return true;
 
     InstantSandGuard sandGuard;
+    // Java 1.2.5 worlds: Java's sine table for ore veins and structures.
+    WorldGenProfile::GenerationScope generationScope;
     PopulateTask &task = populateTask;
     Random &random = task.random;
     const int_t blockX = task.blockX;
@@ -151,15 +154,24 @@ bool ChunkProviderGenerate::advancePopulateTask()
 
         case PopulateStage::WaterLake:
             profilePhase = PlatformPopulatePhase::Lakes;
-#if PLATFORM_POPULATE_LAKES
-            if (!task.villageGenerated && random.nextInt(4) == 0)
+#if PLATFORM_POPULATE_LAKES || defined(DSI_JAVA_LAKES)
+            if (PLATFORM_POPULATE_LAKES || useJavaTerrain)
             {
-                const int_t x = JavaArithmetic::intAdd(JavaArithmetic::intAdd(blockX, random.nextInt(16)), 8);
-                const int_t y = random.nextInt(128);
-                const int_t z = JavaArithmetic::intAdd(JavaArithmetic::intAdd(blockZ, random.nextInt(16)), 8);
-                WorldGenLakes(Block::waterStill->blockID).generate(worldObj, random, x, y, z);
+                if (!task.villageGenerated && random.nextInt(4) == 0)
+                {
+                    const int_t x = JavaArithmetic::intAdd(JavaArithmetic::intAdd(blockX, random.nextInt(16)), 8);
+                    const int_t y = random.nextInt(128);
+                    const int_t z = JavaArithmetic::intAdd(JavaArithmetic::intAdd(blockZ, random.nextInt(16)), 8);
+                    WorldGenLakes(Block::waterStill->blockID).generate(worldObj, random, x, y, z);
+                }
+                task.stage = PopulateStage::LavaLake;
             }
-            task.stage = PopulateStage::LavaLake;
+            else
+            {
+                task.stage = PopulateStage::Dungeons;
+                task.index = 0;
+                didWork = false;
+            }
 #else
             // Both lake rolls are skipped as one stage; see PLATFORM_POPULATE_LAKES.
             task.stage = PopulateStage::Dungeons;
@@ -208,6 +220,10 @@ bool ChunkProviderGenerate::advancePopulateTask()
                 break;
             }
 #if PLATFORM_CHUNK_LOCAL_DECORATION
+            // Java 1.2.5 worlds decorate here, into the world, as Java does
+            // (trees reach across chunk edges): the full pass below.
+            if (!useJavaTerrain)
+            {
             // Vegetation and ores were written into the chunk at generation
             // (ChunkProviderGenerateDecorateLocal.cpp). Only the liquid
             // springs remain here, and they run to completion in one step --
@@ -239,6 +255,7 @@ bool ChunkProviderGenerate::advancePopulateTask()
             task.stage = PopulateStage::Spawning;
             task.index = 0;
             break;
+            }
 #endif
             if (!task.decorationStarted)
             {
@@ -269,8 +286,8 @@ bool ChunkProviderGenerate::advancePopulateTask()
             break;
 
         case PopulateStage::Spawning:
-#if PLATFORM_POPULATE_WORLDGEN_ANIMALS
-            if (task.biome != nullptr)
+#if PLATFORM_POPULATE_WORLDGEN_ANIMALS || defined(DSI_JAVA_WORLDGEN_ANIMALS)
+            if (task.biome != nullptr && (PLATFORM_POPULATE_WORLDGEN_ANIMALS || useJavaTerrain))
             {
                 SpawnerAnimals::performWorldGenSpawning(
                     worldObj, task.biome, JavaArithmetic::intAdd(blockX, 8), JavaArithmetic::intAdd(blockZ, 8), 16, 16, random);

@@ -5,8 +5,10 @@
 #include "java/Arithmetic.h"
 #include "platform/PlatformTuning.h"
 
+#ifndef PLATFORM_CAVE_SOURCE_RADIUS_RUNTIME
 static_assert(PLATFORM_CAVE_SOURCE_RADIUS >= 0 && PLATFORM_CAVE_SOURCE_RADIUS <= 8,
               "Map generator source radius must stay within the vanilla sweep");
+#endif
 
 // A node's walk length is (range * 16 - 16) steps (MapGenCaves/MapGenRavine),
 // vanilla 112 blocks at range 8. With a reduced source radius the origins beyond

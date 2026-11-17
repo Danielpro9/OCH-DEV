@@ -131,6 +131,7 @@ struct Welcome
     std::int64_t seed = 0;
     int gameType = 0;
     bool mapFeatures = true, hardcore = false, limited = false;
+    int terrainGenerator = 0; // WorldGenProfile::k*, from the welcome's flag bits 8/16
     int worldTypeIndex = 0;
     int dim = 0;
     std::int64_t time = 0;
@@ -639,7 +640,12 @@ void sendWelcome(Minecraft *mc, int peer)
     w.u8(kVersion);
     w.i64(info->getSeed());
     w.u8(static_cast<std::uint32_t>(info->getGameType()));
-    w.u8((info->isMapFeaturesEnabled() ? 1 : 0) | (info->isHardcoreModeEnabled() ? 2 : 0) | (info->isLimitedWorld() ? 4 : 0));
+    // Bits 8/16: the overworld generator (WorldGenProfile), so the guest builds
+    // the host's terrain with the same one. An older host leaves them 0, the
+    // simplified generator as it was.
+    const int terrainGen = info->getTerrainGenerator();
+    w.u8((info->isMapFeaturesEnabled() ? 1 : 0) | (info->isHardcoreModeEnabled() ? 2 : 0) | (info->isLimitedWorld() ? 4 : 0) |
+         (terrainGen == 1 ? 8 : 0) | (terrainGen == 2 ? 16 : 0));
     w.u8(static_cast<std::uint32_t>(typeIndex));
     w.u8(static_cast<std::uint32_t>(dimensionOf(world) + 128));
     w.i64(world->getWorldTime());
@@ -966,6 +972,7 @@ void handleMessage(Minecraft *mc, int peer, std::uint8_t type, Reader &r)
             s_welcome.mapFeatures = (bits & 1) != 0;
             s_welcome.hardcore = (bits & 2) != 0;
             s_welcome.limited = (bits & 4) != 0;
+            s_welcome.terrainGenerator = (bits & 8) != 0 ? 1 : ((bits & 16) != 0 ? 2 : 0);
             s_welcome.worldTypeIndex = static_cast<int>(r.u8());
             s_welcome.dim = static_cast<int>(r.u8()) - 128;
             s_welcome.time = r.i64();
@@ -1744,6 +1751,7 @@ void DsiLanSync::startGuestWorld(Minecraft *mc)
 
     WorldSettings settings(s_welcome.seed, s_welcome.gameType, s_welcome.mapFeatures, s_welcome.hardcore, type,
         s_welcome.limited);
+    settings.setTerrainGenerator(s_welcome.terrainGenerator);
     MC_LOG_WARN("lan", "sync: building the host's world locally\n");
     mc->startWorld(kGuestSave, "LAN game", &settings);
     mc->displayGuiScreen(nullptr);

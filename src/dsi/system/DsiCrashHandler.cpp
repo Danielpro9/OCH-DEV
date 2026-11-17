@@ -109,6 +109,13 @@ void showScreen(const char *title, const char *cause, unsigned long pc, unsigned
 }
 } // namespace dsierr
 
+// libnds stops on its own internal checks through libndsCrash(message): it
+// stores the message here and runs an undefined instruction, so the fault
+// shows up as "Invalid instruction" with pc inside libndsCrash and the real
+// reason ("Unknown FIFO command", ...) was never shown (friend's crash photo,
+// build of 16 Nov: pc=libndsCrash+4, lr in the BIOS IRQ dispatcher).
+extern "C" const char *exceptionMsg;
+
 namespace
 {
 
@@ -137,6 +144,16 @@ void logCrashAndHalt()
 	{
 		description = "Undefined instruction";
 		shown = "Invalid instruction";
+	}
+	{
+		const std::uint32_t crashFn = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&libndsCrash)) & ~1u;
+		if (faultPc >= crashFn && faultPc < crashFn + 16u && exceptionMsg != nullptr)
+		{
+			static char libMsg[96];
+			std::snprintf(libMsg, sizeof(libMsg), "System check: %.70s", exceptionMsg);
+			description = libMsg;
+			shown = libMsg;
+		}
 	}
 	// First the screen (nothing here can hang), then the log.
 	dsierr::showScreen("THE GAME STOPPED", shown, faultPc, static_cast<unsigned long>(exceptionRegisters[14]), true);

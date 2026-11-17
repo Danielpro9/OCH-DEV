@@ -17,6 +17,10 @@ public:
 	bool isMapFeaturesEnabled() const;
 	WorldType *getTerrainType() const;
 	bool isLimitedWorld() const;
+	// Overworld generator, WorldGenProfile::k* (GuiCreateWorld's "Terrain
+	// generation"; a LAN guest takes the host's).
+	int_t getTerrainGenerator() const;
+	void setTerrainGenerator(int_t generator);
 
 private:
 	int64_t seed;
@@ -25,4 +29,5 @@ private:
 	bool hardcoreEnabled;
 	WorldType *terrainType;
 	bool limitedWorld;
+	int_t terrainGenerator;
 };

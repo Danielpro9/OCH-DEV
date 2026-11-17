@@ -48,6 +48,11 @@ protected:
     GuiButton *worldTypeButton;
     GuiButton *worldSizeButton;
     bool limitedWorld;
+    // "Terrain generation": WorldGenProfile::kSimplified or kJava. Offered where
+    // the build has both generators (offersTerrainChoice()).
+    GuiButton *terrainGeneratorButton;
+    int_t terrainGenerator;
+    static bool offersTerrainChoice();
     std::string gameModeDescriptionLine1;
     std::string gameModeDescriptionLine2;
     std::string seed;

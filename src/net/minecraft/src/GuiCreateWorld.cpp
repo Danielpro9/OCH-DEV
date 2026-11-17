@@ -9,6 +9,7 @@
 #include "WorldInfo.h"
 #include "WorldSettings.h"
 #include "WorldType.h"
+#include "WorldGenProfile.h"
 #include "PlayerControllerSP.h"
 #include "PlayerControllerCreative.h"
 #include "Minecraft.h"
@@ -34,6 +35,8 @@ GuiCreateWorld::GuiCreateWorld(GuiScreen *parent)
     , worldTypeButton(nullptr)
     , worldSizeButton(nullptr)
     , limitedWorld(false)
+    , terrainGeneratorButton(nullptr)
+    , terrainGenerator(WorldGenProfile::defaultForNewWorlds())
     , seed("")
     , localizedNewWorldText(StatCollector::translateToLocal("selectWorld.newWorld"))
     , worldTypeIndex(0)
@@ -75,6 +78,12 @@ void GuiCreateWorld::initGui()
     worldTypeButton->enabled2 = false;
     controlList.push_back(worldSizeButton = new GuiButton(7, width / 2 - 75, 125, 150, 20, ""));
     worldSizeButton->enabled2 = false;
+    terrainGeneratorButton = nullptr;
+    if (offersTerrainChoice())
+    {
+        controlList.push_back(terrainGeneratorButton = new GuiButton(8, width / 2 - 75, 148, 150, 20, ""));
+        terrainGeneratorButton->enabled2 = false;
+    }
 
     delete textboxWorldName;
     textboxWorldName = new GuiTextField(this, fontRenderer, width / 2 - 100, 60, 200, 20, "");
@@ -134,6 +143,25 @@ void GuiCreateWorld::updateButtonText()
                 : "World Size: Infinite";
         }
     }
+
+    if (terrainGeneratorButton != nullptr)
+    {
+        const bool isEs = (tr != nullptr && tr->getCurrentLanguage().rfind("es_", 0) == 0);
+        if (terrainGenerator == WorldGenProfile::kJava)
+            terrainGeneratorButton->displayString = isEs ? "Terreno: Java 1.2.5" : "Terrain: Java 1.2.5";
+        else
+            terrainGeneratorButton->displayString = isEs ? "Terreno: Simplificado" : "Terrain: Simplified";
+    }
+}
+
+bool GuiCreateWorld::offersTerrainChoice()
+{
+#if PLATFORM_RUNTIME_JAVA_TERRAIN && !defined(DSI_NTR_BUILD)
+    return true;
+#else
+    // Only Java's generator here (or, on the plain-DS build, only the light one).
+    return false;
+#endif
 }
 
 std::string GuiCreateWorld::generateUnusedFolderName(ISaveFormat *fmt, const std::string &base)
@@ -236,6 +264,7 @@ void GuiCreateWorld::actionPerformed(GuiButton *button)
         }
 
         WorldSettings settings(worldSeed, gameType, generateStructures, hardcore, type, limitedWorld);
+        settings.setTerrainGenerator(offersTerrainChoice() ? terrainGenerator : WorldGenProfile::defaultForNewWorlds());
         mc->startWorld(folderName, textboxWorldName->getText(), &settings);
         mc->displayGuiScreen(nullptr);
     }
@@ -247,12 +276,20 @@ void GuiCreateWorld::actionPerformed(GuiButton *button)
         worldTypeButton->enabled2 = moreOptions;
         if (worldSizeButton != nullptr)
             worldSizeButton->enabled2 = moreOptions;
+        if (terrainGeneratorButton != nullptr)
+            terrainGeneratorButton->enabled2 = moreOptions;
         moreWorldOptionsButton->displayString = StringTranslate::getInstance()->translateKey(
             moreOptions ? "gui.done" : "selectWorld.moreWorldOptions");
     }
     else if (button->id == 7)
     {
         limitedWorld = !limitedWorld;
+        updateButtonText();
+    }
+    else if (button->id == 8)
+    {
+        terrainGenerator = terrainGenerator == WorldGenProfile::kJava
+            ? WorldGenProfile::kSimplified : WorldGenProfile::kJava;
         updateButtonText();
     }
     else if (button->id == 2)

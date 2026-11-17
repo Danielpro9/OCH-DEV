@@ -48,8 +48,15 @@ class DsiDensityField
 {
 public:
 	// skipY: bit y set for the lattice layers whose noise is never read.
-	void begin(int_t sizeX_, int_t sizeY_, int_t sizeZ_, std::uint64_t skipY)
+	// fieldSkip/selectorSkip: how many of the finest octaves are left out (the
+	// Nether's and the End's DSI_DENSITY_* trade-off; 0 for Java 1.2.5 worlds,
+	// whose overworld keeps every octave).
+	void begin(int_t sizeX_, int_t sizeY_, int_t sizeZ_, std::uint64_t skipY,
+	           int_t fieldSkip_ = DSI_DENSITY_SKIP_FINE_OCTAVES,
+	           int_t selectorSkip_ = DSI_DENSITY_SELECTOR_SKIP_FINE_OCTAVES)
 	{
+		fieldSkip = fieldSkip_;
+		selectorSkip = selectorSkip_;
 		sizeX = sizeX_;
 		sizeY = sizeY_;
 		sizeZ = sizeZ_;
@@ -100,25 +107,25 @@ public:
 
 	// Steps: the selector two octaves at a time, then each field two octaves at
 	// a time. Returns true once the three sums are complete.
-	int_t stepCount() const { return kSelectorSteps + 2 * fieldSteps(); }
+	int_t stepCount() const { return selectorSteps() + 2 * fieldSteps(); }
 
 	bool step(const NoiseGeneratorOctaves &selector, const NoiseGeneratorOctaves &low,
 	          const NoiseGeneratorOctaves &high, int_t x0, int_t z0, const DsiDensityScales &scales, int_t &cursor)
 	{
 		std::int32_t *selAcc = acc.data();
-		if (cursor < kSelectorSteps)
+		if (cursor < selectorSteps())
 		{
-			const int_t first = DSI_DENSITY_SELECTOR_SKIP_FINE_OCTAVES + cursor * 2;
+			const int_t first = selectorSkip + cursor * 2;
 			selector.dsiAddDensityOctaves(selAcc, x0, z0, sizeX, sizeY, sizeZ, scales.selectorXZ, scales.selectorY,
 			                              scales.selectorXZ, first, first + 2 > 8 ? 8 : first + 2, mask.data());
-			if (cursor == kSelectorSteps - 1)
+			if (cursor == selectorSteps() - 1)
 				buildFieldMasks();
 		}
 		else
 		{
-			const int_t index = cursor - kSelectorSteps;
+			const int_t index = cursor - selectorSteps();
 			const bool isHigh = index >= fieldSteps();
-			const int_t first = DSI_DENSITY_SKIP_FINE_OCTAVES + (isHigh ? index - fieldSteps() : index) * 2;
+			const int_t first = fieldSkip + (isHigh ? index - fieldSteps() : index) * 2;
 			const NoiseGeneratorOctaves &generator = isHigh ? high : low;
 			generator.dsiAddDensityOctaves(selAcc + points * (isHigh ? 2 : 1), x0, z0, sizeX, sizeY, sizeZ,
 			                               scales.fieldXZ, scales.fieldY, scales.fieldXZ, first,
@@ -158,8 +165,8 @@ public:
 	}
 
 private:
-	enum { kSelectorSteps = (8 - DSI_DENSITY_SELECTOR_SKIP_FINE_OCTAVES + 1) / 2 }; // the selector's 8 octaves, two a step
-	static int_t fieldSteps() { return (16 - DSI_DENSITY_SKIP_FINE_OCTAVES + 1) / 2; }
+	int_t selectorSteps() const { return (8 - selectorSkip + 1) / 2; } // the selector's 8 octaves, two a step
+	int_t fieldSteps() const { return (16 - fieldSkip + 1) / 2; }
 
 	// blend = (selector / 10 + 1) / 2: below 0 (selector < -10) the shaping pass
 	// takes the low field alone, above 1 (selector > 10) the high one. One count
@@ -185,6 +192,8 @@ private:
 	}
 
 	int_t sizeX = 0, sizeY = 0, sizeZ = 0, columns = 0, points = 0;
+	int_t fieldSkip = DSI_DENSITY_SKIP_FINE_OCTAVES;
+	int_t selectorSkip = DSI_DENSITY_SELECTOR_SKIP_FINE_OCTAVES;
 	std::vector<std::int32_t> acc;    // selector, low, high
 	std::vector<std::uint64_t> mask;  // per column: selector, low, high
 	const void *cacheTag = nullptr;

@@ -12,6 +12,7 @@
 #include "java/String.h"
 #include "NoiseGeneratorOctaves.h"
 #include "platform/PlatformTuning.h"
+#include "WorldGenProfile.h"
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 #include "StructureBoundingBox.h"
 #endif
@@ -22,6 +23,7 @@
 
 class World;
 class Chunk;
+class DsiDensityField;
 class BiomeGenBase;
 class MapGenBase;
 class MapGenMineshaft;
@@ -100,6 +102,36 @@ private:
 	                                        int_t l, int_t i1, int_t j1); // compatibility alias
 #endif
 
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+	// Java 1.2.5 terrain on a build whose default is the heightmap generator
+	// (WorldGenProfile::kJava; ChunkProviderGenerateJava.cpp). The 3D density
+	// field is summed in integers on the DSi (dsi/world/DsiDensityField.h, as
+	// the Nether's) a few octaves a step, then shaped and filled as Java does.
+	// Java's seven octave noises, built from the provider's Random in Java's
+	// order (noiseGen1..6, mobSpawnerNoise) -- only for Java worlds, so the
+	// simplified ones keep neither the 41 KB of tables nor the draws.
+	struct JavaNoise
+	{
+		explicit JavaNoise(Random &random)
+			: low(random, 16), high(random, 16), selector(random, 8), stone(random, 4),
+			  scale(random, 10), depth(random, 16), mobSpawner(random, 8)
+		{
+		}
+		NoiseGeneratorOctaves low;
+		NoiseGeneratorOctaves high;
+		NoiseGeneratorOctaves selector;
+		NoiseGeneratorOctaves stone;
+		NoiseGeneratorOctaves scale;
+		NoiseGeneratorOctaves depth;
+		NoiseGeneratorOctaves mobSpawner;
+	};
+	void javaPrepareTerrain(int_t chunkX, int_t chunkZ);
+	bool javaDensityStep(int_t chunkX, int_t chunkZ, int_t &cursor);
+	void javaShapeDensity();
+	void javaFillCells(byte_t *blocks, int_t firstCellX, int_t endCellX);
+	void javaGenerateTerrain(int_t chunkX, int_t chunkZ, byte_t *blocks);
+	void javaStoneNoise(int_t chunkX, int_t chunkZ);
+#endif
 	void seedChunkGeneration(int_t chunkX, int_t chunkZ);
 	void generateBaseTerrain(int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t biomeIds[256]);
 	// The two halves generateBaseTerrain() calls in sequence -- split out so
@@ -168,6 +200,19 @@ public:
 private:
 #endif
 	World *worldObj;
+	// This provider builds Java 1.2.5 terrain (always, where there is no
+	// simplified generator; per world on the DSi -- WorldGenProfile).
+	bool useJavaTerrain;
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+	std::unique_ptr<JavaNoise> javaNoise;
+	std::unique_ptr<DsiDensityField> javaDensity;
+	TerrainNoiseBuffer javaSelector;
+	TerrainNoiseBuffer javaLow;
+	TerrainNoiseBuffer javaHigh;
+	TerrainNoiseBuffer javaDepth;   // Java's noise6, the 2D height offset
+	TerrainNoiseBuffer javaField;   // the shaped 5x17x5 density (Java's noiseArray)
+	std::vector<float> javaBiomeWeights;
+#endif
 	std::unique_ptr<WorldChunkManager> isolatedWorldChunkManager;
 	bool mapFeaturesEnabled;
 	std::vector<byte_t> blocksScratch;
@@ -217,6 +262,11 @@ private:
 		// normal work -- see ChunkProviderGenerateLite.cpp.
 		TerrainBlend,
 		TerrainColumns,
+#endif
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+		// Java worlds: the density octaves, then the block fill a cell row a step.
+		JavaDensity,
+		JavaFill,
 #endif
 		BiomeReplace,
 		Caves,

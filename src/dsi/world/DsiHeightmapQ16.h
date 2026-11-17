@@ -97,23 +97,13 @@ inline int32_t clampQ16(int32_t v, int32_t lo, int32_t hi)
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
-// fractionX/Z in Q16 (0..65535). Returns the surface height in Q16 and the
-// normalised detail octave sum in `detailOut` (Q16, about -1..1).
-inline int32_t surfaceHeightQ16(const unsigned char *perm,
-    const Axis *continentalX, const Axis *continentalZ, const Axis *detailX, const Axis *detailZ,
+// The surface height in Q16 from the two octave sums (continental and detail,
+// both normalised, about -1..1) and the four lattice biome shapes around the
+// column; fractionX/Z in Q16 (0..65535).
+inline int32_t surfaceFromNoiseQ16(int32_t continental, int32_t detail,
     const Shape &s00, const Shape &s10, const Shape &s01, const Shape &s11,
-    int32_t fractionX, int32_t fractionZ, int32_t baseHeight, int32_t amplitude, int32_t &detailOut)
+    int32_t fractionX, int32_t fractionZ, int32_t baseHeight, int32_t amplitude)
 {
-    const int32_t c0 = perlin2Q16(perm, continentalX[0], continentalZ[0]);
-    const int32_t c1 = perlin2Q16(perm, continentalX[1], continentalZ[1]);
-    const int32_t c2 = perlin2Q16(perm, continentalX[2], continentalZ[2]);
-    const int32_t c3 = perlin2Q16(perm, continentalX[3], continentalZ[3]);
-    const int32_t continental = mulQ16(c0 + (c1 >> 1) + (c2 >> 2) + (c3 >> 3), 34953); // / 1.875
-    const int32_t d0 = perlin2Q16(perm, detailX[0], detailZ[0]);
-    const int32_t d1 = perlin2Q16(perm, detailX[1], detailZ[1]);
-    const int32_t detail = mulQ16(d0 + (d1 >> 1), 43691); // / 1.5
-    detailOut = detail;
-
     const int32_t w00 = mulQ16(65536 - fractionX, 65536 - fractionZ);
     const int32_t w10 = mulQ16(fractionX, 65536 - fractionZ);
     const int32_t w01 = mulQ16(65536 - fractionX, fractionZ);
@@ -129,5 +119,63 @@ inline int32_t surfaceHeightQ16(const unsigned char *perm,
         relief = mulQ16(relief, 36045); // * 0.55
     const int32_t detailAmplitude = amplitude * (7864 + mulQ16(relief, 7864)); // amp * (0.12 + relief * 0.12), Q16
     return baseHeight * 65536 + biomeOffset + amplitude * mulQ16(continental, relief) + mulQ16(detail, detailAmplitude);
+}
+
+// The two detail octaves (wavelengths 32 and 16 blocks), normalised.
+inline int32_t detailQ16(const unsigned char *perm, const Axis *detailX, const Axis *detailZ)
+{
+    const int32_t d0 = perlin2Q16(perm, detailX[0], detailZ[0]);
+    const int32_t d1 = perlin2Q16(perm, detailX[1], detailZ[1]);
+    return mulQ16(d0 + (d1 >> 1), 43691); // / 1.5
+}
+
+// The three coarse continental octaves (wavelengths 128, 64 and 32 blocks),
+// weighted 1, 1/2, 1/4 and not yet normalised.
+inline int32_t continentalCoarseQ16(const unsigned char *perm, const Axis *continentalX, const Axis *continentalZ)
+{
+    const int32_t c0 = perlin2Q16(perm, continentalX[0], continentalZ[0]);
+    const int32_t c1 = perlin2Q16(perm, continentalX[1], continentalZ[1]);
+    const int32_t c2 = perlin2Q16(perm, continentalX[2], continentalZ[2]);
+    return c0 + (c1 >> 1) + (c2 >> 2);
+}
+
+// fractionX/Z in Q16 (0..65535). Returns the surface height in Q16 and the
+// normalised detail octave sum in `detailOut` (Q16, about -1..1). The terrain of
+// worlds made before the "Terrain generation" option: unchanged, so their old
+// and new chunks still meet without a step.
+inline int32_t surfaceHeightQ16(const unsigned char *perm,
+    const Axis *continentalX, const Axis *continentalZ, const Axis *detailX, const Axis *detailZ,
+    const Shape &s00, const Shape &s10, const Shape &s01, const Shape &s11,
+    int32_t fractionX, int32_t fractionZ, int32_t baseHeight, int32_t amplitude, int32_t &detailOut)
+{
+    const int32_t c3 = perlin2Q16(perm, continentalX[3], continentalZ[3]);
+    const int32_t continental = mulQ16(continentalCoarseQ16(perm, continentalX, continentalZ) + (c3 >> 3), 34953); // / 1.875
+    const int32_t detail = detailQ16(perm, detailX, detailZ);
+    detailOut = detail;
+    return surfaceFromNoiseQ16(continental, detail, s00, s10, s01, s11, fractionX, fractionZ, baseHeight, amplitude);
+}
+
+// Simplified worlds made with the option (WorldGenProfile::kSimplified): the
+// three coarse continental octaves are not evaluated per column but at the
+// chunk's 5x5 lattice points (every 4 blocks, shared with the neighbouring
+// chunks) and interpolated in between -- their shortest wavelength is 32
+// blocks, so a 4-block lattice follows them to well under a block. Only the
+// finest continental octave and the two detail octaves stay per column: 768
+// noise evaluations a chunk instead of 1536, and 75 at the lattice.
+// coarse00..11: continentalCoarseQ16() at the cell's four lattice corners.
+inline int32_t surfaceHeightLightQ16(const unsigned char *perm,
+    int32_t coarse00, int32_t coarse10, int32_t coarse01, int32_t coarse11,
+    const Axis &finestX, const Axis &finestZ, const Axis *detailX, const Axis *detailZ,
+    const Shape &s00, const Shape &s10, const Shape &s01, const Shape &s11,
+    int32_t fractionX, int32_t fractionZ, int32_t baseHeight, int32_t amplitude, int32_t &detailOut)
+{
+    const int32_t near = coarse00 + mulQ16(fractionX, coarse10 - coarse00);
+    const int32_t far = coarse01 + mulQ16(fractionX, coarse11 - coarse01);
+    const int32_t coarse = near + mulQ16(fractionZ, far - near);
+    const int32_t c3 = perlin2Q16(perm, finestX, finestZ);
+    const int32_t continental = mulQ16(coarse + (c3 >> 3), 34953); // / 1.875
+    const int32_t detail = detailQ16(perm, detailX, detailZ);
+    detailOut = detail;
+    return surfaceFromNoiseQ16(continental, detail, s00, s10, s01, s11, fractionX, fractionZ, baseHeight, amplitude);
 }
 } // namespace DsiHeightmap

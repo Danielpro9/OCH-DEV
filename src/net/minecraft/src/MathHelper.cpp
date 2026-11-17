@@ -134,6 +134,62 @@ const void *MathHelper::sinTableAddress()
 
 bool MathHelper::sinTableInitialized = MathHelper::initSinTable();
 
+#if PLATFORM_SIN_TABLE_BITS != 16
+namespace
+{
+	// Java's table holds (float)sin(i * 2pi / 65536) for i in [0, 65536). A
+	// quarter of it reproduces all of it by symmetry -- checked against the
+	// whole table: the only entry that does not follow is i = 32768, sin(pi),
+	// which is 1.2246e-16 there instead of -0.0, kept on its own.
+	float *g_javaSinQuarter = nullptr; // 16385 entries, i in [0, 16384]
+	float g_javaSinPi = 0.0f;
+	bool g_javaSinActive = false;
+
+	// Out of line and out of the ITCM: sin()/cos() live there and only pay a
+	// flag test for this (the ITCM had no room for three inlined copies).
+	__attribute__((noinline)) float javaSinAt(int_t index)
+	{
+		index &= 0xffff;
+		if (index == 0x8000)
+			return g_javaSinPi;
+		const int_t j = index & 0x3fff;
+		switch (index >> 14)
+		{
+		case 0: return g_javaSinQuarter[j];
+		case 1: return g_javaSinQuarter[0x4000 - j];
+		case 2: return -g_javaSinQuarter[j];
+		default: return -g_javaSinQuarter[0x4000 - j];
+		}
+	}
+}
+
+void MathHelper::prepareJavaSinTable()
+{
+	if (g_javaSinQuarter != nullptr)
+		return;
+	float *table = new float[0x4001];
+	for (int_t i = 0; i <= 0x4000; ++i)
+		table[i] = (float)JavaMath::sin(((double)i * 3.1415926535897931 * 2.0) / 65536.0);
+	g_javaSinPi = (float)JavaMath::sin(((double)0x8000 * 3.1415926535897931 * 2.0) / 65536.0);
+	g_javaSinQuarter = table;
+}
+
+void MathHelper::setJavaSinTable(bool on)
+{
+	if (on)
+		prepareJavaSinTable();
+	g_javaSinActive = on;
+}
+#else
+void MathHelper::prepareJavaSinTable()
+{
+}
+
+void MathHelper::setJavaSinTable(bool)
+{
+}
+#endif
+
 // DSi only: these four are tiny (a table lookup; a bit-hack-plus-two-
 // Newton-iterations sqrt), never inlined across translation units (every
 // other .cpp calls them through the exported MathHelper:: symbol, paying a
@@ -142,16 +198,32 @@ bool MathHelper::sinTableInitialized = MathHelper::initSinTable();
 // fixed-latency fetch instead of a main-RAM one on every one of those calls.
 PLATFORM_FAST_CODE float MathHelper::sin(float f)
 {
+#if PLATFORM_SIN_TABLE_BITS != 16
+	if (g_javaSinActive)
+		return javaSinAt(JavaArithmetic::floatToInt(f * 10430.378f));
+#endif
 	return SIN_TABLE[JavaArithmetic::floatToInt(f * SIN_TABLE_SCALE) & SIN_TABLE_MASK];
 }
 
 PLATFORM_FAST_CODE float MathHelper::cos(float f)
 {
+#if PLATFORM_SIN_TABLE_BITS != 16
+	if (g_javaSinActive)
+		return javaSinAt(JavaArithmetic::floatToInt(f * 10430.378f + 16384.0f));
+#endif
 	return SIN_TABLE[JavaArithmetic::floatToInt(f * SIN_TABLE_SCALE + SIN_TABLE_QUARTER) & SIN_TABLE_MASK];
 }
 
 PLATFORM_FAST_CODE void MathHelper::sinCos(float f, float &sine, float &cosine)
 {
+#if PLATFORM_SIN_TABLE_BITS != 16
+	if (g_javaSinActive)
+	{
+		sine = sin(f);
+		cosine = cos(f);
+		return;
+	}
+#endif
 	const float index = f * SIN_TABLE_SCALE;
 	sine = SIN_TABLE[JavaArithmetic::floatToInt(index) & SIN_TABLE_MASK];
 	cosine = SIN_TABLE[JavaArithmetic::floatToInt(index + SIN_TABLE_QUARTER) & SIN_TABLE_MASK];

@@ -3,15 +3,16 @@
 #include "IntCache.h"
 #include "java/Arithmetic.h"
 #include "platform/PlatformTuning.h"
+#include "WorldGenProfile.h"
 
 #include <algorithm>
 
 namespace
 {
 #if PLATFORM_FLOAT_BIOME_NOISE
-using VoronoiReal = float;
+using ProfileVoronoiReal = float;
 #else
-using VoronoiReal = double;
+using ProfileVoronoiReal = double;
 #endif
 }
 
@@ -35,64 +36,75 @@ GenLayer::IntArray &GenLayerVoronoiZoom::getInts(int_t x, int_t z, int_t width, 
     const int_t expandedHeight = JavaArithmetic::intShl(parentHeight, zoomBits);
     IntArray &expanded = IntCache::getIntCache(JavaArithmetic::intMul(expandedWidth, expandedHeight));
 
-    for (int_t parentRow = 0; parentRow < parentHeight - 1; ++parentRow)
+    // The jittered cell centres in Java's double, or in float where the build
+    // profile rounds biome noise in float -- except in Java 1.2.5 worlds
+    // (WorldGenProfile), whose biome edges must fall where Java puts them.
+    auto expand = [&](auto realTag)
     {
-        int_t topLeftBiome = source[parentRow * parentWidth];
-        int_t bottomLeftBiome = source[(parentRow + 1) * parentWidth];
-
-        for (int_t parentColumn = 0; parentColumn < parentWidth - 1; ++parentColumn)
+        using VoronoiReal = decltype(realTag);
+        for (int_t parentRow = 0; parentRow < parentHeight - 1; ++parentRow)
         {
-            constexpr VoronoiReal inverseJitterRange = static_cast<VoronoiReal>(1.0 / 1024.0);
-            constexpr VoronoiReal spread = static_cast<VoronoiReal>(zoom) * static_cast<VoronoiReal>(0.9);
+            int_t topLeftBiome = source[parentRow * parentWidth];
+            int_t bottomLeftBiome = source[(parentRow + 1) * parentWidth];
 
-            initChunkSeed(static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(parentColumn, parentX), zoomBits)),
-                          static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(parentRow, parentZ), zoomBits)));
-            const VoronoiReal topLeftX = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread;
-            const VoronoiReal topLeftZ = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread;
-
-            initChunkSeed(static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(JavaArithmetic::intAdd(parentColumn, parentX), 1), zoomBits)),
-                          static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(parentRow, parentZ), zoomBits)));
-            const VoronoiReal topRightX = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread + static_cast<VoronoiReal>(zoom);
-            const VoronoiReal topRightZ = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread;
-
-            initChunkSeed(static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(parentColumn, parentX), zoomBits)),
-                          static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(JavaArithmetic::intAdd(parentRow, parentZ), 1), zoomBits)));
-            const VoronoiReal bottomLeftX = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread;
-            const VoronoiReal bottomLeftZ = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread + static_cast<VoronoiReal>(zoom);
-
-            initChunkSeed(static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(JavaArithmetic::intAdd(parentColumn, parentX), 1), zoomBits)),
-                          static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(JavaArithmetic::intAdd(parentRow, parentZ), 1), zoomBits)));
-            const VoronoiReal bottomRightX = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread + static_cast<VoronoiReal>(zoom);
-            const VoronoiReal bottomRightZ = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread + static_cast<VoronoiReal>(zoom);
-
-            const int_t topRightBiome = source[parentColumn + 1 + parentRow * parentWidth];
-            const int_t bottomRightBiome = source[parentColumn + 1 + (parentRow + 1) * parentWidth];
-
-            for (int_t localZ = 0; localZ < zoom; ++localZ)
+            for (int_t parentColumn = 0; parentColumn < parentWidth - 1; ++parentColumn)
             {
-                int_t outputIndex = ((parentRow << zoomBits) + localZ) * expandedWidth + (parentColumn << zoomBits);
-                for (int_t localX = 0; localX < zoom; ++localX)
+                constexpr VoronoiReal inverseJitterRange = static_cast<VoronoiReal>(1.0 / 1024.0);
+                constexpr VoronoiReal spread = static_cast<VoronoiReal>(zoom) * static_cast<VoronoiReal>(0.9);
+
+                initChunkSeed(static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(parentColumn, parentX), zoomBits)),
+                              static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(parentRow, parentZ), zoomBits)));
+                const VoronoiReal topLeftX = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread;
+                const VoronoiReal topLeftZ = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread;
+
+                initChunkSeed(static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(JavaArithmetic::intAdd(parentColumn, parentX), 1), zoomBits)),
+                              static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(parentRow, parentZ), zoomBits)));
+                const VoronoiReal topRightX = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread + static_cast<VoronoiReal>(zoom);
+                const VoronoiReal topRightZ = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread;
+
+                initChunkSeed(static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(parentColumn, parentX), zoomBits)),
+                              static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(JavaArithmetic::intAdd(parentRow, parentZ), 1), zoomBits)));
+                const VoronoiReal bottomLeftX = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread;
+                const VoronoiReal bottomLeftZ = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread + static_cast<VoronoiReal>(zoom);
+
+                initChunkSeed(static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(JavaArithmetic::intAdd(parentColumn, parentX), 1), zoomBits)),
+                              static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(JavaArithmetic::intAdd(parentRow, parentZ), 1), zoomBits)));
+                const VoronoiReal bottomRightX = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread + static_cast<VoronoiReal>(zoom);
+                const VoronoiReal bottomRightZ = (static_cast<VoronoiReal>(nextInt(1024)) * inverseJitterRange - static_cast<VoronoiReal>(0.5)) * spread + static_cast<VoronoiReal>(zoom);
+
+                const int_t topRightBiome = source[parentColumn + 1 + parentRow * parentWidth];
+                const int_t bottomRightBiome = source[parentColumn + 1 + (parentRow + 1) * parentWidth];
+
+                for (int_t localZ = 0; localZ < zoom; ++localZ)
                 {
-                    const VoronoiReal dTopLeft = (localZ - topLeftZ) * (localZ - topLeftZ) + (localX - topLeftX) * (localX - topLeftX);
-                    const VoronoiReal dTopRight = (localZ - topRightZ) * (localZ - topRightZ) + (localX - topRightX) * (localX - topRightX);
-                    const VoronoiReal dBottomLeft = (localZ - bottomLeftZ) * (localZ - bottomLeftZ) + (localX - bottomLeftX) * (localX - bottomLeftX);
-                    const VoronoiReal dBottomRight = (localZ - bottomRightZ) * (localZ - bottomRightZ) + (localX - bottomRightX) * (localX - bottomRightX);
+                    int_t outputIndex = ((parentRow << zoomBits) + localZ) * expandedWidth + (parentColumn << zoomBits);
+                    for (int_t localX = 0; localX < zoom; ++localX)
+                    {
+                        const VoronoiReal dTopLeft = (localZ - topLeftZ) * (localZ - topLeftZ) + (localX - topLeftX) * (localX - topLeftX);
+                        const VoronoiReal dTopRight = (localZ - topRightZ) * (localZ - topRightZ) + (localX - topRightX) * (localX - topRightX);
+                        const VoronoiReal dBottomLeft = (localZ - bottomLeftZ) * (localZ - bottomLeftZ) + (localX - bottomLeftX) * (localX - bottomLeftX);
+                        const VoronoiReal dBottomRight = (localZ - bottomRightZ) * (localZ - bottomRightZ) + (localX - bottomRightX) * (localX - bottomRightX);
 
-                    if (dTopLeft < dTopRight && dTopLeft < dBottomLeft && dTopLeft < dBottomRight)
-                        expanded[outputIndex++] = topLeftBiome;
-                    else if (dTopRight < dTopLeft && dTopRight < dBottomLeft && dTopRight < dBottomRight)
-                        expanded[outputIndex++] = topRightBiome;
-                    else if (dBottomLeft < dTopLeft && dBottomLeft < dTopRight && dBottomLeft < dBottomRight)
-                        expanded[outputIndex++] = bottomLeftBiome;
-                    else
-                        expanded[outputIndex++] = bottomRightBiome;
+                        if (dTopLeft < dTopRight && dTopLeft < dBottomLeft && dTopLeft < dBottomRight)
+                            expanded[outputIndex++] = topLeftBiome;
+                        else if (dTopRight < dTopLeft && dTopRight < dBottomLeft && dTopRight < dBottomRight)
+                            expanded[outputIndex++] = topRightBiome;
+                        else if (dBottomLeft < dTopLeft && dBottomLeft < dTopRight && dBottomLeft < dBottomRight)
+                            expanded[outputIndex++] = bottomLeftBiome;
+                        else
+                            expanded[outputIndex++] = bottomRightBiome;
+                    }
                 }
-            }
 
-            topLeftBiome = topRightBiome;
-            bottomLeftBiome = bottomRightBiome;
+                topLeftBiome = topRightBiome;
+                bottomLeftBiome = bottomRightBiome;
+            }
         }
-    }
+    };
+    if (WorldGenProfile::javaTerrain())
+        expand(double{});
+    else
+        expand(ProfileVoronoiReal{});
 
     IntArray &result = IntCache::getIntCache(IntCache::checkedAreaSize(width, height));
     for (int_t row = 0; row < height; ++row)

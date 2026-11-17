@@ -14,6 +14,7 @@ WorldInfo::WorldInfo(NBTTagCompound *nbttagcompound)
 	mapFeaturesEnabled = nbttagcompound->hasKey("MapFeatures") ? nbttagcompound->getBoolean("MapFeatures") : true;
 	hardcore = nbttagcompound->getBoolean("hardcore");
 	limitedWorld = nbttagcompound->hasKey("limitedWorld") ? nbttagcompound->getBoolean("limitedWorld") : false;
+	terrainGenerator = nbttagcompound->hasKey("OptiCraftTerrainGen") ? nbttagcompound->getInteger("OptiCraftTerrainGen") : 0;
 	terrainType = WorldType::DEFAULT;
 	if (nbttagcompound->hasKey("generatorName"))
 	{
@@ -73,6 +74,7 @@ WorldInfo::WorldInfo(long_t l, const jstring &s)
 	thundering = false;
 	thunderTime = 0;
 	limitedWorld = false;
+	terrainGenerator = 0;
 }
 
 WorldInfo::WorldInfo(WorldSettings *settings, const jstring &s)
@@ -84,6 +86,7 @@ WorldInfo::WorldInfo(WorldSettings *settings, const jstring &s)
 	mapFeaturesEnabled = settings == nullptr || settings->isMapFeaturesEnabled();
 	hardcore = settings != nullptr && settings->getHardcoreEnabled();
 	limitedWorld = settings != nullptr && settings->isLimitedWorld();
+	terrainGenerator = settings != nullptr ? settings->getTerrainGenerator() : 0;
 	levelName = s;
 	spawnX = 0;
 	spawnY = 0;
@@ -108,6 +111,7 @@ WorldInfo::WorldInfo(WorldInfo *worldinfo)
 	mapFeaturesEnabled = worldinfo->mapFeaturesEnabled;
 	hardcore = worldinfo->hardcore;
 	limitedWorld = worldinfo->limitedWorld;
+	terrainGenerator = worldinfo->terrainGenerator;
 	spawnX = worldinfo->spawnX;
 	spawnY = worldinfo->spawnY;
 	spawnZ = worldinfo->spawnZ;
@@ -184,6 +188,7 @@ void WorldInfo::updateTagCompound(NBTTagCompound *nbttagcompound, NBTTagCompound
 	nbttagcompound->setBoolean("thundering", thundering);
 	nbttagcompound->setBoolean("hardcore", hardcore);
 	nbttagcompound->setBoolean("limitedWorld", limitedWorld);
+	nbttagcompound->setInteger("OptiCraftTerrainGen", terrainGenerator);
 	if (nbttagcompound1 != nullptr)
 	{
 		if (nbttagcompound1 == playerTag)
@@ -241,3 +246,5 @@ WorldType *WorldInfo::getTerrainType() { return terrainType; }
 void WorldInfo::setTerrainType(WorldType *type) { terrainType = type != nullptr ? type : WorldType::DEFAULT; }
 bool WorldInfo::isLimitedWorld() const { return limitedWorld; }
 void WorldInfo::setLimitedWorld(bool flag) { limitedWorld = flag; }
+int_t WorldInfo::getTerrainGenerator() const { return terrainGenerator; }
+void WorldInfo::setTerrainGenerator(int_t generator) { terrainGenerator = generator; }

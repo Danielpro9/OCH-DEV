@@ -32,6 +32,10 @@
 #include "platform/PlatformTuning.h"
 #include "platform/WorldLoadTrace.h"
 #include "platform/Diagnostics.h"
+#include "WorldGenProfile.h"
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+#include "dsi/world/DsiDensityField.h"
+#endif
 
 #if PLATFORM_PS2 && defined(PS2_RENDER_STATS)
 #include "java/System.h"
@@ -63,6 +67,7 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 	, mobSpawnerNoise(rand, 8)
 #endif
 	, worldObj(world)
+	, useJavaTerrain(WorldGenProfile::javaTerrain())
 	, isolatedWorldChunkManager(isolatedBiomeSource && world != nullptr
 		? std::make_unique<WorldChunkManager>(world) : nullptr)
 	, mapFeaturesEnabled(platformMapFeaturesEnabled(mapFeaturesEnabledValue))
@@ -72,6 +77,16 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 #endif
 	, biomesForGeneration()
 {
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+	// Java's noise generators draw from rand right after its seeding, as in
+	// Java's constructor, before anything else could use it.
+	if (useJavaTerrain)
+	{
+		javaNoise = std::make_unique<JavaNoise>(rand);
+		javaDensity = std::make_unique<DsiDensityField>();
+		DsiDensityField::clearColumnCache();
+	}
+#endif
 	stoneNoise.resize(256);
 	caveGenerator = new MapGenCaves();
 	ravineGenerator = new MapGenRavine();
@@ -223,6 +238,11 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 #if PLATFORM_USE_HEIGHTMAP_TERRAIN
 	// stoneNoise was already filled per column by generateTerrainHeightmap()
 	// from the detail octaves it samples anyway; see ChunkProviderGenerateLite.cpp.
+	// A Java world samples Java's own 4-octave stone noise instead.
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+	if (useJavaTerrain)
+		javaStoneNoise(chunkX, chunkZ);
+#endif
 	(void)chunkX;
 	(void)chunkZ;
 #elif PLATFORM_FLOAT_TERRAIN_NOISE
@@ -246,8 +266,11 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 #endif
 
 #if PLATFORM_FAST_SURFACE_PASS && PLATFORM_USE_HEIGHTMAP_TERRAIN
-	replaceBlocksForBiomeHeightmap(blocks, biomes);
-	return;
+	if (!useJavaTerrain)
+	{
+		replaceBlocksForBiomeHeightmap(blocks, biomes);
+		return;
+	}
 #endif
 
 	for (int_t localX = 0; localX < 16; ++localX)
@@ -283,7 +306,7 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 					continue;
 				}
 #if PLATFORM_USE_HEIGHTMAP_TERRAIN
-				if (y > (liteColumnTop[columnIndex] & 0xff))
+				if (!useJavaTerrain && y > (liteColumnTop[columnIndex] & 0xff))
 					continue;
 #endif
 
@@ -371,6 +394,13 @@ void ChunkProviderGenerate::generateBaseTerrainHeight(int_t chunkX, int_t chunkZ
 	WorldLoadTrace::step("terrain");
 	std::fill(blocks, blocks + 32768, static_cast<byte_t>(0));
 #if PLATFORM_USE_HEIGHTMAP_TERRAIN
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+	if (useJavaTerrain)
+	{
+		javaGenerateTerrain(chunkX, chunkZ, blocks);
+		return;
+	}
+#endif
 	generateTerrainHeightmap(chunkX, chunkZ, blocks);
 #else
 	generateTerrain(chunkX, chunkZ, blocks, nullptr, nullptr);
@@ -381,11 +411,12 @@ void ChunkProviderGenerate::generateBaseTerrainBiomeReplace(int_t chunkX, int_t 
 	byte_t biomeIds[256])
 {
 	WorldLoadTrace::step("biomes");
-#if !PLATFORM_USE_HEIGHTMAP_TERRAIN
-	generationWorldChunkManager()->loadBlockGeneratorData(
-		biomesForGeneration,
-		JavaArithmetic::intMul(chunkX, 16),
-		JavaArithmetic::intMul(chunkZ, 16), 16, 16);
+#if !PLATFORM_USE_HEIGHTMAP_TERRAIN || PLATFORM_RUNTIME_JAVA_TERRAIN
+	if (useJavaTerrain)
+		generationWorldChunkManager()->loadBlockGeneratorData(
+			biomesForGeneration,
+			JavaArithmetic::intMul(chunkX, 16),
+			JavaArithmetic::intMul(chunkZ, 16), 16, 16);
 #endif
 	replaceBlocksForBiome(chunkX, chunkZ, blocks, biomesForGeneration.data());
 
@@ -414,7 +445,10 @@ void ChunkProviderGenerate::generateCaves(int_t chunkX, int_t chunkZ, byte_t *bl
 
 void ChunkProviderGenerate::generateRavines(int_t chunkX, int_t chunkZ, byte_t *blocks)
 {
-#if !PLATFORM_SKIP_RAVINE_GENERATION
+#if !PLATFORM_SKIP_RAVINE_GENERATION || defined(DSI_JAVA_RAVINES)
+	// Simplified worlds on a build that skips ravines; Java worlds have them.
+	if (PLATFORM_SKIP_RAVINE_GENERATION && !useJavaTerrain)
+		return;
 	WorldLoadTrace::step("ravines");
 	ravineGenerator->generate(this, worldObj, chunkX, chunkZ, blocks);
 #else
@@ -452,7 +486,9 @@ bool ChunkProviderGenerate::generateCavesStep(int_t chunkX, int_t chunkZ, byte_t
 
 bool ChunkProviderGenerate::generateRavinesStep(int_t chunkX, int_t chunkZ, byte_t *blocks, int_t &cursor)
 {
-#if !PLATFORM_SKIP_RAVINE_GENERATION
+#if !PLATFORM_SKIP_RAVINE_GENERATION || defined(DSI_JAVA_RAVINES)
+	if (PLATFORM_SKIP_RAVINE_GENERATION && !useJavaTerrain)
+		return true;
 	WorldLoadTrace::step("ravines");
 	return ravineGenerator->generateRange(worldObj, chunkX, chunkZ, blocks, cursor,
 		PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP);
@@ -558,6 +594,7 @@ bool ChunkProviderGenerate::generateAsyncChunkData(int_t chunkX, int_t chunkZ, s
 
 	byte_t *blocks = data.data();
 	byte_t *biomeIds = data.data() + blockCount;
+	WorldGenProfile::GenerationScope generationScope;
 	generateBaseTerrain(chunkX, chunkZ, blocks, biomeIds);
 	generateCaves(chunkX, chunkZ, blocks);
 	generateRavines(chunkX, chunkZ, blocks);
@@ -573,12 +610,20 @@ Chunk *ChunkProviderGenerate::finishAsyncChunkData(int_t chunkX, int_t chunkZ, s
 
 	byte_t *blocks = data.data();
 	const byte_t *biomeIds = data.data() + blockCount;
+	WorldGenProfile::GenerationScope generationScope;
 	generateStructures(chunkX, chunkZ, blocks);
 	trimStructureStarts(chunkX, chunkZ);
 
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	// Synchronous path (not the incremental generation task): run the whole
-	// decorate stage to completion in one call rather than slicing it.
+	// decorate stage to completion in one call rather than slicing it. Java
+	// worlds decorate at populate, into the world, as Java does.
+	if (useJavaTerrain)
+	{
+		Chunk *javaChunk = buildGeneratedChunk(chunkX, chunkZ, biomeIds, blocks, blockCount);
+		finishGeneratedChunkLighting(javaChunk);
+		return javaChunk;
+	}
 	{
 		Random decorateRandom(0);
 		std::vector<StructureBoundingBox> decorateStructureBounds;
@@ -604,6 +649,7 @@ Chunk *ChunkProviderGenerate::provideChunk(int_t chunkX, int_t chunkZ)
 		MC_LOG_DEBUG("worldload", "provideChunk %d,%d\n", (int)chunkX, (int)chunkZ);
 
 	byte_t biomeIds[256] = {};
+	WorldGenProfile::GenerationScope generationScope;
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
 	if (generationTask.active)
 		generationSharedStateClobbered = true;
@@ -615,7 +661,15 @@ Chunk *ChunkProviderGenerate::provideChunk(int_t chunkX, int_t chunkZ)
 	trimStructureStarts(chunkX, chunkZ);
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	// Synchronous path (not the incremental generation task): run the whole
-	// decorate stage to completion in one call rather than slicing it.
+	// decorate stage to completion in one call rather than slicing it. Java
+	// worlds decorate at populate, into the world, as Java does.
+	if (useJavaTerrain)
+	{
+		Chunk *javaChunk = buildGeneratedChunk(
+			chunkX, chunkZ, biomeIds, blocksScratch.data(), blocksScratch.size());
+		finishGeneratedChunkLighting(javaChunk);
+		return javaChunk;
+	}
 	{
 		Random decorateRandom(0);
 		std::vector<StructureBoundingBox> decorateStructureBounds;
@@ -664,6 +718,7 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 	if (!generationTask.active || generationTask.stage == GenerationStage::Done)
 		return false;
 
+	WorldGenProfile::GenerationScope generationScope;
 	WORLD_LOAD_STAGE("provideChunkIncremental");
 	if (WorldLoadTrace::active())
 	{
@@ -680,6 +735,10 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 			|| generationTask.stage == GenerationStage::TerrainBlend
 			|| generationTask.stage == GenerationStage::TerrainColumns
 #endif
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+			|| generationTask.stage == GenerationStage::JavaDensity
+			|| generationTask.stage == GenerationStage::JavaFill
+#endif
 			)
 		{
 			generationTask.stage = GenerationStage::BaseTerrain;
@@ -691,6 +750,20 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 	switch (generationTask.stage)
 	{
 	case GenerationStage::BaseTerrain:
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+		if (useJavaTerrain)
+		{
+			// Java's biome blend and 2D height noise, then the 3D density a few
+			// octaves a step (JavaDensity), then the fill (JavaFill).
+			seedChunkGeneration(generationTask.chunkX, generationTask.chunkZ);
+			WorldLoadTrace::step("terrain");
+			std::fill(blocks, blocks + 32768, static_cast<byte_t>(0));
+			javaPrepareTerrain(generationTask.chunkX, generationTask.chunkZ);
+			generationTask.sourceCursor = 0;
+			generationTask.stage = GenerationStage::JavaDensity;
+			break;
+		}
+#endif
 #if PLATFORM_USE_HEIGHTMAP_TERRAIN
 		seedChunkGeneration(generationTask.chunkX, generationTask.chunkZ);
 		WorldLoadTrace::step("terrain");
@@ -715,6 +788,29 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		heightmapColumns(blocks, first, first + 4);
 		generationTask.sourceCursor = first + 4;
 		if (generationTask.sourceCursor >= 16)
+		{
+			generationTask.sourceCursor = 0;
+			generationTask.stage = GenerationStage::BiomeReplace;
+		}
+		break;
+	}
+#endif
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+	case GenerationStage::JavaDensity:
+		if (javaDensityStep(generationTask.chunkX, generationTask.chunkZ, generationTask.sourceCursor))
+		{
+			javaShapeDensity();
+			generationTask.sourceCursor = 0;
+			generationTask.stage = GenerationStage::JavaFill;
+		}
+		break;
+	case GenerationStage::JavaFill:
+	{
+		// One of the four rows of 4x16x4-block cells per step.
+		const int_t first = generationTask.sourceCursor;
+		javaFillCells(blocks, first, first + 1);
+		generationTask.sourceCursor = first + 1;
+		if (generationTask.sourceCursor >= 4)
 		{
 			generationTask.sourceCursor = 0;
 			generationTask.stage = GenerationStage::BiomeReplace;
@@ -749,7 +845,8 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		{
 			generationTask.sourceCursor = 0;
 #if PLATFORM_CHUNK_LOCAL_DECORATION
-			generationTask.stage = mapFeaturesEnabled ? GenerationStage::Structures : GenerationStage::Decorate;
+			generationTask.stage = mapFeaturesEnabled ? GenerationStage::Structures :
+				(useJavaTerrain ? GenerationStage::BuildChunk : GenerationStage::Decorate);
 #else
 			generationTask.stage = mapFeaturesEnabled ? GenerationStage::Structures : GenerationStage::BuildChunk;
 #endif
@@ -761,7 +858,8 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		{
 			generationTask.sourceCursor = 0;
 #if PLATFORM_CHUNK_LOCAL_DECORATION
-			generationTask.stage = GenerationStage::Decorate;
+			// Java worlds decorate at populate, into the world, as Java does.
+			generationTask.stage = useJavaTerrain ? GenerationStage::BuildChunk : GenerationStage::Decorate;
 #else
 			generationTask.stage = GenerationStage::BuildChunk;
 #endif
@@ -799,7 +897,7 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		const int_t end = first + 2 < Chunk::SECTION_COUNT ? first + 2 : Chunk::SECTION_COUNT;
 		generationTask.chunk->importGeneratedSections(blocks, generationTask.blocks.size(),
 #if PLATFORM_CHUNK_LOCAL_DECORATION
-			generationTask.metadata.data(),
+			useJavaTerrain ? nullptr : generationTask.metadata.data(),
 #else
 			nullptr,
 #endif
@@ -817,7 +915,7 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 			generationTask.chunkX, generationTask.chunkZ, generationTask.biomeIds,
 			blocks, generationTask.blocks.size()
 #if PLATFORM_CHUNK_LOCAL_DECORATION
-			, generationTask.metadata.data()
+			, useJavaTerrain ? nullptr : generationTask.metadata.data()
 #endif
 			);
 		generationTask.stage = GenerationStage::Skylight;
@@ -884,6 +982,10 @@ const char *ChunkProviderGenerate::generationTaskStageName() const
 #if PLATFORM_USE_HEIGHTMAP_TERRAIN
 	case GenerationStage::TerrainBlend:  return "TerrainBlend";
 	case GenerationStage::TerrainColumns: return "TerrainColumns";
+#endif
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+	case GenerationStage::JavaDensity:   return "JavaDensity";
+	case GenerationStage::JavaFill:      return "JavaFill";
 #endif
 	case GenerationStage::BiomeReplace:  return "BiomeReplace";
 	case GenerationStage::Caves:         return "Caves";

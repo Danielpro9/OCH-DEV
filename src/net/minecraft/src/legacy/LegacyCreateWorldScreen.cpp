@@ -21,6 +21,7 @@
 #include "net/minecraft/src/SoundManager.h"
 #include "net/minecraft/src/StringTranslate.h"
 #include "net/minecraft/src/WorldType.h"
+#include "net/minecraft/src/WorldGenProfile.h"
 #include "pc/lwjgl/Keyboard.h"
 #include "platform/Input.h"
 #include "platform/PlatformConfig.h"
@@ -35,7 +36,8 @@ enum LegacyCreateButtonId
     BUTTON_GENERATE_STRUCTURES = 4,
     BUTTON_WORLD_TYPE = 5,
     BUTTON_DIFFICULTY = 6,
-    BUTTON_WORLD_SIZE = 7
+    BUTTON_WORLD_SIZE = 7,
+    BUTTON_TERRAIN_GENERATOR = 8
 };
 
 constexpr int_t CREATE_SELECTION_COUNT = 6;
@@ -95,6 +97,12 @@ void LegacyCreateWorldScreen::initGui()
         tr->translateKey("selectWorld.mapFeatures")));
     controlList.push_back(worldTypeButton = new LegacyGuiButton(BUTTON_WORLD_TYPE, layout.contentX,
         layout.rowY(2), layout.contentWidth, layout.rowHeight, tr->translateKey("selectWorld.mapType")));
+    // "Terrain generation" shares row 3 with the world size: the size on the
+    // first page, the generator on More World Options.
+    terrainGeneratorButton = nullptr;
+    if (offersTerrainChoice())
+        controlList.push_back(terrainGeneratorButton = new LegacyGuiButton(BUTTON_TERRAIN_GENERATOR,
+            layout.contentX, layout.rowY(3), layout.contentWidth, layout.rowHeight, ""));
 
     delete textboxWorldName;
     textboxWorldName = new GuiTextField(fontRenderer, layout.contentX, layout.rowY(0), layout.contentWidth, textFieldHeight);
@@ -139,7 +147,9 @@ void LegacyCreateWorldScreen::updateControlVisibility()
     generateStructuresButton->enabled2 = moreOptions;
     worldTypeButton->enabled2 = moreOptions;
     if (worldSizeButton != nullptr)
-        worldSizeButton->enabled2 = true;
+        worldSizeButton->enabled2 = terrainGeneratorButton == nullptr || !moreOptions;
+    if (terrainGeneratorButton != nullptr)
+        terrainGeneratorButton->enabled2 = moreOptions;
 }
 
 void LegacyCreateWorldScreen::updateDifficultyControl()
@@ -159,7 +169,7 @@ GuiButton *LegacyCreateWorldScreen::buttonForSelection(int_t index) const
     {
     case 1: return moreOptions ? generateStructuresButton : gameModeButton;
     case 2: return moreOptions ? worldTypeButton : static_cast<GuiButton *>(difficultySlider);
-    case 3: return worldSizeButton;
+    case 3: return (moreOptions && terrainGeneratorButton != nullptr) ? terrainGeneratorButton : worldSizeButton;
     case 4: return moreWorldOptionsButton;
     case 5: return !controlList.empty() ? controlList[0] : nullptr;
     default: return nullptr;
@@ -174,7 +184,7 @@ int_t LegacyCreateWorldScreen::selectionForButton(const GuiButton *button) const
         return 1;
     if (button == difficultySlider || button == worldTypeButton)
         return 2;
-    if (button == worldSizeButton)
+    if (button == worldSizeButton || (button != nullptr && button == terrainGeneratorButton))
         return 3;
     if (button == moreWorldOptionsButton)
         return 4;
@@ -267,6 +277,14 @@ bool LegacyCreateWorldScreen::adjustSelection(int_t direction)
         return false;
     if (selectedControlIndex <= 0)
         return false;
+    if (selectedControlIndex == 3 && moreOptions && terrainGeneratorButton != nullptr)
+    {
+        terrainGenerator = terrainGenerator == WorldGenProfile::kJava
+            ? WorldGenProfile::kSimplified : WorldGenProfile::kJava;
+        updateButtonText();
+        mc->sndManager->playSoundFX("random.focus", 1.0f, 1.0f);
+        return true;
+    }
     if (selectedControlIndex == 3 && worldSizeButton != nullptr)
     {
         limitedWorld = !limitedWorld;
@@ -425,7 +443,7 @@ void LegacyCreateWorldScreen::actionPerformed(GuiButton *button)
         updateControlVisibility();
         selectControl(4);
     }
-    else if (id == BUTTON_WORLD_SIZE)
+    else if (id == BUTTON_WORLD_SIZE || id == BUTTON_TERRAIN_GENERATOR)
     {
         updateButtonText();
     }
