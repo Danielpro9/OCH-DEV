@@ -231,7 +231,7 @@ void LegacyPlayGameScreen::rebuildButtons()
         const int_t saveIndex = firstWorldIndex + i;
         controlList.push_back(new LegacyGuiButton(BUTTON_WORLD_BASE + saveIndex,
             layout.contentX, layout.rowY(row++), layout.contentWidth, layout.rowHeight,
-            getSaveName(saveIndex)));
+            saveIndex == 0 && saveList.size() > 1 ? getSaveName(saveIndex) + " (Reciente)" : getSaveName(saveIndex)));
     }
 
     if (controlList.empty())

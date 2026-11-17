@@ -2163,6 +2163,20 @@ bool ChunkProvider::populateDeferredBatch(int_t i, int_t j, int_t maxSteps, long
 	return complete;
 }
 
+#if PLATFORM_DSI
+bool ChunkProvider::dsiPopulateNow(int_t i, int_t j)
+{
+	for (int_t guard = 0; guard < 4096 && canPopulateChunk(i, j); ++guard)
+	{
+		int_t stepsRun = 0;
+		if (populateDeferredBatch(i, j, 64, 0, stepsRun))
+			break;
+	}
+	Chunk *c = getLoadedChunk(i, j);
+	return c != nullptr && c != blankChunk && c->isTerrainPopulated;
+}
+#endif
+
 bool ChunkProvider::populateDeferredStep(int_t i, int_t j)
 {
 	int_t stepsRun = 0;

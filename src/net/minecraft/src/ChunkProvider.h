@@ -133,6 +133,11 @@ public:
 #endif
 	std::uint32_t getChunkTopologyVersion() const override { return chunkTopologyVersion; }
 	bool isChunkPopulationPending(int_t i, int_t j) const override;
+#if PLATFORM_DSI && PLATFORM_DEFERRED_POPULATE
+	// Loading screen only: decorate chunk (i,j) to completion right now, if its
+	// +x/+z neighbours exist. Returns true when it ends up populated.
+	bool dsiPopulateNow(int_t i, int_t j);
+#endif
 	std::vector<Chunk *> getLoadedChunksSnapshot() const override { return chunkList; }
 	void    removeEntityFromLoadedChunks(Entity *entity) override;
 

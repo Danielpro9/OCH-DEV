@@ -99,6 +99,11 @@ int_t InventoryCrafting::getInventoryStackLimit()
 
 void InventoryCrafting::onInventoryChanged()
 {
+	// A slot emptied without setInventorySlotContents (shift-click moving the
+	// whole grid stack out goes through getStackInSlotOnClosing) must still
+	// refresh the result, or the old recipe stays craftable -- item dupe.
+	if (eventHandler != nullptr)
+		eventHandler->onCraftMatrixChanged(this);
 }
 
 bool InventoryCrafting::canInteractWith(EntityPlayer *entityplayer)

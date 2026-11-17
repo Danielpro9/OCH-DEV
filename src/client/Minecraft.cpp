@@ -3356,6 +3356,44 @@ void Minecraft::preloadWorld(const std::string &s)
         }
     }
 
+#if PLATFORM_DSI && PLATFORM_DEFERRED_POPULATE
+    // Java terrain: build and decorate a 4x4 area on this screen, so the world
+    // does not start empty and fill in while the player is already in it.
+    // Decorating 4x4 needs their +x/+z neighbours, so 5x5 columns are generated.
+    if (dsiJavaTerrain() && theWorld->worldProvider != nullptr && theWorld->worldProvider->worldType == 0)
+    {
+        ChunkProvider *cp = dynamic_cast<ChunkProvider *>(ichunkprovider);
+        if (cp != nullptr)
+        {
+            platformMemoryCheckpoint("preloadWorld java 4x4 begin");
+            const bool previousFinding = theWorld->findingSpawnPoint;
+            theWorld->findingSpawnPoint = true;
+            loadingScreen->displayLoadingString("Generating terrain");
+            const int_t baseX = (chunkcoordinates.x >> 4) - 2;
+            const int_t baseZ = (chunkcoordinates.z >> 4) - 2;
+            const int_t total = 25 + 16;
+            int_t done = 0;
+            for (int_t dx = 0; dx < 5; ++dx)
+                for (int_t dz = 0; dz < 5; ++dz)
+                {
+                    loadingScreen->setLoadingProgress((done++ * 100) / total);
+                    preloadColumn((baseX + dx) * 16 + 8, (baseZ + dz) * 16 + 8);
+                }
+            loadingScreen->displayLoadingString("Decorating terrain");
+            for (int_t dx = 0; dx < 4; ++dx)
+                for (int_t dz = 0; dz < 4; ++dz)
+                {
+                    loadingScreen->setLoadingProgress((done++ * 100) / total);
+                    cp->dsiPopulateNow(baseX + dx, baseZ + dz);
+                    dsiRepairDtcmTables("preload populate");
+                    while (theWorld->updatingLighting()) {}
+                }
+            theWorld->findingSpawnPoint = previousFinding;
+            platformMemoryCheckpoint("preloadWorld java 4x4 end");
+        }
+    }
+#endif
+
     // A dimension with a resident region (the End on consoles) gets the whole
     // region generated here, once, instead of streaming it under the dragon.
     // The chunk cache never evicts these (World::isChunkResident).

@@ -5,6 +5,7 @@
 #include "WorldType.h"
 #include "WorldSettings.h"
 #include "java/System.h"
+#include <ctime>
 
 WorldInfo::WorldInfo(NBTTagCompound *nbttagcompound)
 {
@@ -179,7 +180,17 @@ void WorldInfo::updateTagCompound(NBTTagCompound *nbttagcompound, NBTTagCompound
 	nbttagcompound->setInteger("SpawnZ", spawnZ);
 	nbttagcompound->setLong("Time", worldTime);
 	nbttagcompound->setLong("SizeOnDisk", sizeOnDisk);
+#if defined(DSI_PLATFORM)
+	// System::currentTimeMillis() is the boot-relative tick clock on DSi, so
+	// "last played" sorted the world list at random. The console RTC gives a
+	// real wall-clock time; fall back to the tick clock only if it is unset.
+	{
+		const std::time_t now = std::time(nullptr);
+		nbttagcompound->setLong("LastPlayed", now > 1000000000 ? static_cast<long_t>(now) * 1000 : System::currentTimeMillis());
+	}
+#else
 	nbttagcompound->setLong("LastPlayed", System::currentTimeMillis());
+#endif
 	nbttagcompound->setString("LevelName", levelName);
 	nbttagcompound->setInteger("version", saveVersion);
 	nbttagcompound->setInteger("rainTime", rainTime);
