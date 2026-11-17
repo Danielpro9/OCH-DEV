@@ -272,13 +272,26 @@ extern bool g_dsiDirtyFromWorldTick;
 // right before glFlush(), and after renderResetResources().
 void dsiCommitRenderEngineState();
 
-// The pixels RenderAPI_DSI.cpp keeps in RAM for an uploaded texture, as DS
-// ARGB1555 (row-major, width*height, bit 15 = opaque, red in the low bits), for CPU-side consumers such as the bottom-
+// A read-only view of the pixels RenderAPI_DSI.cpp keeps in RAM for an
+// uploaded texture: either DS ARGB1555 (argb, width*height, bit 15 = opaque,
+// red in the low bits) or, for a texture of at most 255 colours, 8-bit indices
+// into a palette of such colours (index 0 = transparent). at() reads either.
+struct DsiTexturePixels
+{
+	const std::uint16_t* argb = nullptr;
+	const std::uint8_t* index = nullptr;
+	const std::uint16_t* palette = nullptr;
+	int width = 0;
+	int height = 0;
+	std::uint16_t at(std::size_t i) const { return argb != nullptr ? argb[i] : palette[index[i]]; }
+};
+
+// The pixels of an uploaded texture (see DsiTexturePixels), for CPU-side consumers such as the bottom-
 // screen hotbar (DsiBottomHotbar.cpp), which draws item icons with the sub 2D
 // engine and so cannot sample the 3D engine's texture VRAM. false if the name
 // has no uploaded texture. The pointer is valid until that texture is
 // re-uploaded or deleted.
-bool dsiGetTextureRgba(int name, const std::uint16_t** rgba, int* width, int* height);
+bool dsiGetTexturePixels(int name, DsiTexturePixels* out);
 
 // The next texture upload (renderTextureBeginUpload() ... renderTextureImageRgba())
 // gets a median-cut 255-colour palette and a kept index image instead of the

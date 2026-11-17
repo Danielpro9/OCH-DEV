@@ -120,6 +120,28 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 			}
 		}
 	}
+	// Java worlds decorate into the world at populate (veins cross chunk
+	// edges): the same fixed-point vein, cells handed to the world one by one.
+	// Dirt and gravel veins were ~50 ms a chunk each on soft-float (log
+	// d3e25856, "decor: Dirt=1627698/356 Gravel=1464278/172" over 32 chunks).
+	if (minableBlockId > 0 && numberOfBlocks > 0 && numberOfBlocks <= DsiOreVein::kMaxBlocks)
+	{
+		const int_t baseX = JavaArithmetic::intAdd(i, 8);
+		const int_t baseZ = JavaArithmetic::intAdd(k, 8);
+		const float spreadX = (MathHelper::sin(f) * (float)numberOfBlocks) / 8.0f;
+		const float spreadZ = (MathHelper::cos(f) * (float)numberOfBlocks) / 8.0f;
+		struct Draws
+		{
+			Random &random;
+			uint32_t next26() { return static_cast<uint32_t>(random.next(26)); }
+			uint32_t next27() { return static_cast<uint32_t>(random.next(27)); }
+		} draws{random};
+		const int_t ore = minableBlockId;
+		if (DsiOreVein::carveAnywhere(draws, numberOfBlocks, spreadX, -spreadX, spreadZ, -spreadZ, d4Int, d5Int,
+				[](float v) { return MathHelper::sin(v); },
+				[&](int x, int y, int z) { world->replaceBlockForPopulation(baseX + x, y, baseZ + z, stoneId, ore); }))
+			return true;
+	}
 #endif
 #if PLATFORM_FLOAT_ORE_VEINS
 	const gen_real_t inverseBlockCount = GEN_R(1.0) / static_cast<gen_real_t>(numberOfBlocks);

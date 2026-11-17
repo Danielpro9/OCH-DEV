@@ -2,6 +2,7 @@
 #ifdef DSI_PLATFORM
 
 #include <cstdint>
+#include "dsi/DsiEarlyInit.h"
 
 class ItemStack;
 class RenderEngine;
@@ -14,7 +15,7 @@ class CachedTextureId;
 
 struct DsiIconAtlas
 {
-	const std::uint16_t *rgba = nullptr; // ARGB1555
+	DsiTexturePixels pixels; // ARGB1555 or palette (see DsiEarlyInit.h)
 	int width = 0;
 	int height = 0;
 	int tile = 0; // texels per tile (width / 16)

@@ -177,4 +177,72 @@ bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uin
     }
     return true;
 }
+// carve() for a vein written into the world instead of one chunk buffer (Java
+// worlds decorate at populate, across chunk edges). The same fixed-point steps,
+// draws and cell test; every cell inside the ellipsoid (y 0..127) is handed to
+// put(x, y, z) with x/z relative to the same origin as d..d3. put does the
+// "replace stone" check itself.
+template <class Rng, class SineFn, class Put>
+bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, float d3, int d4, int d5,
+                   SineFn sineOf, Put put)
+{
+    const SizeTables *tables = tablesFor(numberOfBlocks, sineOf);
+    if (tables == nullptr)
+        return false;
+
+    const int32_t X0 = toQ16(d), X1 = toQ16(d1);
+    const int32_t Z0 = toQ16(d2), Z1 = toQ16(d3);
+    const int32_t Y0 = d4 * 65536, Y1 = d5 * 65536;
+    const int32_t dX = X1 - X0, dY = Y1 - Y0, dZ = Z1 - Z0;
+
+    for (int l = 0; l <= numberOfBlocks; ++l)
+    {
+        const int32_t fraction = tables->fraction[l];
+        const int32_t c6 = X0 + static_cast<int32_t>((static_cast<int64_t>(dX) * fraction) >> 16);
+        const int32_t c7 = Y0 + static_cast<int32_t>((static_cast<int64_t>(dY) * fraction) >> 16);
+        const int32_t c8 = Z0 + static_cast<int32_t>((static_cast<int64_t>(dZ) * fraction) >> 16);
+
+        const uint32_t high = static_cast<uint32_t>(rng.next26());
+        (void)rng.next27();
+        const int32_t d9 = static_cast<int32_t>((static_cast<uint32_t>(high >> 10) * static_cast<uint32_t>(numberOfBlocks)) >> 4);
+        const int32_t d10 = static_cast<int32_t>(((static_cast<int64_t>(tables->sine[l]) + 65536) * d9) >> 16) + 65536;
+        const int32_t radius = d10 >> 1;
+        const int32_t inverse = static_cast<int32_t>(0xFFFFFFFFu / static_cast<uint32_t>(radius));
+
+        const int xFrom = (c6 - radius) >> 16, xTo = (c6 + radius) >> 16;
+        int yFrom = (c7 - radius) >> 16, yTo = (c7 + radius) >> 16;
+        const int zFrom = (c8 - radius) >> 16, zTo = (c8 + radius) >> 16;
+        if (xTo - xFrom >= 16 || yTo - yFrom >= 16 || zTo - zFrom >= 16)
+            continue; // not reachable for veins up to kMaxBlocks; stay safe
+        if (yFrom < 0) yFrom = 0;
+        if (yTo > 127) yTo = 127;
+        if (yFrom > yTo)
+            continue;
+
+        int32_t squareX[16], squareY[16], squareZ[16];
+        for (int a = xFrom; a <= xTo; ++a)
+            squareX[a - xFrom] = squareQ16(a, c6, inverse);
+        for (int a = yFrom; a <= yTo; ++a)
+            squareY[a - yFrom] = squareQ16(a, c7, inverse);
+        for (int a = zFrom; a <= zTo; ++a)
+            squareZ[a - zFrom] = squareQ16(a, c8, inverse);
+
+        for (int x = xFrom; x <= xTo; ++x)
+        {
+            const int32_t sx = squareX[x - xFrom];
+            if (sx >= 65536)
+                continue;
+            for (int y = yFrom; y <= yTo; ++y)
+            {
+                const int32_t sxy = sx + squareY[y - yFrom];
+                if (sxy >= 65536)
+                    continue;
+                for (int z = zFrom; z <= zTo; ++z)
+                    if (sxy + squareZ[z - zFrom] < 65536)
+                        put(x, y, z);
+            }
+        }
+    }
+    return true;
+}
 } // namespace DsiOreVein

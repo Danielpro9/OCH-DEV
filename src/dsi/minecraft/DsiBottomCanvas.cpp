@@ -98,7 +98,7 @@ Box unionBox(const Box &a, const Box &b)
 // transparent).
 struct SheetView
 {
-	const std::uint16_t *rgba = nullptr; // ARGB1555
+	DsiTexturePixels tex;                 // a texture's kept copy (tex.width > 0)
 	const std::uint8_t *idx = nullptr;
 	const std::uint16_t *pal = nullptr;
 	int w = 0, h = 0;
@@ -438,15 +438,14 @@ bool paletteImage(const BufferedImage &image, Sheet &sheet)
 // keeps, or a sheet prepareSheet() decoded earlier. Never decodes (see there).
 bool sheetView(Canvas &c, int texId, SheetView &view)
 {
-	const std::uint16_t *rgba = nullptr;
-	int w = 0, h = 0;
-	if (texId < 0x10000 && dsiGetTextureRgba(texId, &rgba, &w, &h))
+	DsiTexturePixels pixels;
+	if (texId < 0x10000 && dsiGetTexturePixels(texId, &pixels))
 	{
-		view.rgba = rgba;
+		view.tex = pixels;
 		view.idx = nullptr;
 		view.pal = nullptr;
-		view.w = w;
-		view.h = h;
+		view.w = pixels.width;
+		view.h = pixels.height;
 		return true;
 	}
 	const unsigned int epoch = RenderEngine::textureEpoch();
@@ -457,7 +456,7 @@ bool sheetView(Canvas &c, int texId, SheetView &view)
 			if (s.failed)
 				return false;
 			s.lastUse = c.clock;
-			view.rgba = nullptr;
+			view.tex = DsiTexturePixels{};
 			view.idx = s.idx.data();
 			view.pal = s.pal;
 			view.w = s.w;
@@ -476,9 +475,8 @@ bool sheetView(Canvas &c, int texId, SheetView &view)
 // ordinary texture-load path, which is the one depth known to fit.
 void prepareSheet(Canvas &c, int texId)
 {
-	const std::uint16_t *rgba = nullptr;
-	int w = 0, h = 0;
-	if (texId < 0x10000 && dsiGetTextureRgba(texId, &rgba, &w, &h))
+	DsiTexturePixels pixels;
+	if (texId < 0x10000 && dsiGetTexturePixels(texId, &pixels))
 		return;
 	const unsigned int epoch = RenderEngine::textureEpoch();
 	Sheet *free = nullptr;
@@ -727,7 +725,7 @@ void drawTex(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const B
 			for (int x = x0; x < x1; ++x, ++dst)
 			{
 				const int tx = clampi(column[x - x0], 0, maxX);
-				const std::uint16_t p = view.rgba[static_cast<std::size_t>(ty) * view.w + tx];
+				const std::uint16_t p = view.tex.at(static_cast<std::size_t>(ty) * view.w + tx);
 				if (!(p & 0x8000u))
 					continue;
 				int r = ((p & 31) << 3) | ((p & 31) >> 2);

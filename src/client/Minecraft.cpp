@@ -3357,31 +3357,32 @@ void Minecraft::preloadWorld(const std::string &s)
     }
 
 #if PLATFORM_DSI && PLATFORM_DEFERRED_POPULATE
-    // Java terrain: build and decorate a 4x4 area on this screen, so the world
-    // does not start empty and fill in while the player is already in it.
-    // Decorating 4x4 needs their +x/+z neighbours, so 5x5 columns are generated.
+    // Java terrain: build and decorate the 3x3 area around the player on this
+    // screen, so the world does not start empty and fill in while the player is
+    // already in it. Decorating 3x3 needs their +x/+z neighbours, so 4x4 columns
+    // are generated.
     if (dsiJavaTerrain() && theWorld->worldProvider != nullptr && theWorld->worldProvider->worldType == 0)
     {
         ChunkProvider *cp = dynamic_cast<ChunkProvider *>(ichunkprovider);
         if (cp != nullptr)
         {
-            platformMemoryCheckpoint("preloadWorld java 4x4 begin");
+            platformMemoryCheckpoint("preloadWorld java 3x3 begin");
             const bool previousFinding = theWorld->findingSpawnPoint;
             theWorld->findingSpawnPoint = true;
             loadingScreen->displayLoadingString("Generating terrain");
-            const int_t baseX = (chunkcoordinates.x >> 4) - 2;
-            const int_t baseZ = (chunkcoordinates.z >> 4) - 2;
-            const int_t total = 25 + 16;
+            const int_t baseX = (chunkcoordinates.x >> 4) - 1;
+            const int_t baseZ = (chunkcoordinates.z >> 4) - 1;
+            const int_t total = 16 + 9;
             int_t done = 0;
-            for (int_t dx = 0; dx < 5; ++dx)
-                for (int_t dz = 0; dz < 5; ++dz)
+            for (int_t dx = 0; dx < 4; ++dx)
+                for (int_t dz = 0; dz < 4; ++dz)
                 {
                     loadingScreen->setLoadingProgress((done++ * 100) / total);
                     preloadColumn((baseX + dx) * 16 + 8, (baseZ + dz) * 16 + 8);
                 }
             loadingScreen->displayLoadingString("Decorating terrain");
-            for (int_t dx = 0; dx < 4; ++dx)
-                for (int_t dz = 0; dz < 4; ++dz)
+            for (int_t dx = 0; dx < 3; ++dx)
+                for (int_t dz = 0; dz < 3; ++dz)
                 {
                     loadingScreen->setLoadingProgress((done++ * 100) / total);
                     cp->dsiPopulateNow(baseX + dx, baseZ + dz);
@@ -3389,7 +3390,7 @@ void Minecraft::preloadWorld(const std::string &s)
                     while (theWorld->updatingLighting()) {}
                 }
             theWorld->findingSpawnPoint = previousFinding;
-            platformMemoryCheckpoint("preloadWorld java 4x4 end");
+            platformMemoryCheckpoint("preloadWorld java 3x3 end");
         }
     }
 #endif

@@ -87,7 +87,7 @@ std::uint16_t sampleTile(const DsiIconAtlas &atlas, int index, int s, int t, int
 	const int ty = (t * atlas.tile) >> 8;
 	const int px = (index & 15) * atlas.tile + tx;
 	const int py = ((index >> 4) & 15) * atlas.tile + ty;
-	const std::uint16_t p = atlas.rgba[static_cast<std::size_t>(py) * atlas.width + px];
+	const std::uint16_t p = atlas.pixels.at(static_cast<std::size_t>(py) * atlas.width + px);
 	if (!(p & 0x8000u))
 		return 0;
 	const int r = ((((p & 31) << 3) | ((p & 31) >> 2)) * ((tint >> 16) & 0xff) / 255 * shade) >> 8;
@@ -136,8 +136,10 @@ void cubeIcon(std::uint16_t *icon, int size, const DsiIconAtlas &atlas, Block *b
 bool dsiLoadIconAtlas(RenderEngine *engine, CachedTextureId &cached, const char *path, DsiIconAtlas &out)
 {
 	const int id = static_cast<int>(cached.get(engine, path));
-	if (id <= 0 || !dsiGetTextureRgba(id, &out.rgba, &out.width, &out.height))
+	if (id <= 0 || !dsiGetTexturePixels(id, &out.pixels))
 		return false;
+	out.width = out.pixels.width;
+	out.height = out.pixels.height;
 	out.tile = out.width / 16;
 	return out.tile > 0 && out.height / 16 == out.tile;
 }
