@@ -14,7 +14,8 @@
 //  - noise5 (10 octaves, scale 1.121) is computed by Java and never read: not
 //    sampled here at all;
 //  - the 3D noises are summed in integers by dsi/world/DsiDensityField.h, the
-//    Nether's machinery, with every octave kept (fieldSkip = selectorSkip = 0):
+//    Nether's machinery, without the fields' two finest octaves (fieldSkip =
+//    2, a lone surface block at most; the selector keeps all eight):
 //    each field is only summed where the selector reads it (exact), lattice
 //    columns a neighbouring chunk already summed are copied (exact), and the
 //    top lattice layer is skipped (Java fades it to -10 with weight 1, exact);
@@ -70,13 +71,25 @@ void ChunkProviderGenerate::javaPrepareTerrain(int_t chunkX, int_t chunkZ)
 		kNoiseWidth + 5,
 		kNoiseDepth + 5);
 
+}
+
+// noise6 and the density setup, the step after the biome blend.
+void ChunkProviderGenerate::javaPrepareDepth(int_t chunkX, int_t chunkZ)
+{
+	const int_t noiseX = JavaArithmetic::intMul(chunkX, kCells);
+	const int_t noiseZ = JavaArithmetic::intMul(chunkZ, kCells);
+
 	// noise6: 16 octaves, 200 x 200, amplitude 0.5.
 	javaDepth = javaNoise->depth.getBiomeGenForCoordsFloat(javaDepth, noiseX, noiseZ,
 		kNoiseWidth, kNoiseDepth, 200.0f, 200.0f, 0.5f);
 
 	// The selector and the two fields, summed by javaDensityStep(). The top
 	// layer (y = 16) is faded to -10 with weight 1 by the shaping: not sampled.
-	javaDensity->begin(kNoiseWidth, kNoiseHeight, kNoiseDepth, static_cast<std::uint64_t>(1) << 16, 0, 0);
+	// The two finest of the fields' sixteen octaves are left out (fieldSkip
+	// 2): weights 1 and 2 of 65535, a density change of about 1/170 of a
+	// block's -- a lone surface block can differ, the shapes cannot -- for a
+	// sixth fewer field samples. The selector keeps all eight.
+	javaDensity->begin(kNoiseWidth, kNoiseHeight, kNoiseDepth, static_cast<std::uint64_t>(1) << 16, 2, 0);
 	javaDensity->useColumnCache(&javaNoise->low, noiseX, noiseZ);
 }
 
@@ -274,6 +287,7 @@ void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_
 void ChunkProviderGenerate::javaGenerateTerrain(int_t chunkX, int_t chunkZ, byte_t *blocks)
 {
 	javaPrepareTerrain(chunkX, chunkZ);
+	javaPrepareDepth(chunkX, chunkZ);
 	int_t cursor = 0;
 	while (!javaDensityStep(chunkX, chunkZ, cursor))
 	{

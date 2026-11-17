@@ -14,9 +14,8 @@ BiomeCacheBlock::BiomeCacheBlock(BiomeCache *cache, int_t chunkX, int_t chunkZ)
       biomeCache(cache)
 {
     WorldChunkManager *manager = biomeCache->getChunkManager();
-    manager->getTemperatures(temperatureValues, JavaArithmetic::intShl(chunkX, 4), JavaArithmetic::intShl(chunkZ, 4), 16, 16);
-    manager->getRainfall(rainfallValues, JavaArithmetic::intShl(chunkX, 4), JavaArithmetic::intShl(chunkZ, 4), 16, 16);
-    manager->getBiomeGenAt(biomes, JavaArithmetic::intShl(chunkX, 4), JavaArithmetic::intShl(chunkZ, 4), 16, 16, false);
+    manager->fillBiomeCacheBlock(temperatureValues, rainfallValues, biomes,
+                                 JavaArithmetic::intShl(chunkX, 4), JavaArithmetic::intShl(chunkZ, 4));
 }
 
 BiomeGenBase *BiomeCacheBlock::getBiomeGenAt(int_t x, int_t z) const

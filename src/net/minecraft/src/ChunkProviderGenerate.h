@@ -126,6 +126,7 @@ private:
 		NoiseGeneratorOctaves mobSpawner;
 	};
 	void javaPrepareTerrain(int_t chunkX, int_t chunkZ);
+	void javaPrepareDepth(int_t chunkX, int_t chunkZ);
 	bool javaDensityStep(int_t chunkX, int_t chunkZ, int_t &cursor);
 	void javaShapeDensity();
 	void javaFillCells(byte_t *blocks, int_t firstCellX, int_t endCellX);
@@ -265,8 +266,12 @@ private:
 #endif
 #if PLATFORM_RUNTIME_JAVA_TERRAIN
 		// Java worlds: the density octaves, then the block fill a cell row a step.
+		JavaDepth,
 		JavaDensity,
 		JavaFill,
+		// The 16x16 biome area, through the whole GenLayer chain, into the
+		// biome cache, a step ahead of the surface pass that reads it.
+		JavaBiomes,
 #endif
 		BiomeReplace,
 		Caves,

@@ -17,6 +17,7 @@
 #include "java/Random.h"
 
 #include <algorithm>
+#include <typeinfo>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -314,6 +315,49 @@ ChunkPosition *WorldChunkManager::findBiomePosition(int_t x, int_t z, int_t radi
         }
     }
     return position;
+}
+
+void WorldChunkManager::fillBiomeCacheBlock(BiomeNoiseBuffer &temperatures, BiomeNoiseBuffer &rainfall,
+                                            std::vector<BiomeGenBase *> &biomes, int_t x, int_t z)
+{
+    constexpr int_t kCount = 256;
+    // A subclass (the Nether's) answers the three with its own overrides.
+    if (typeid(*this) != typeid(WorldChunkManager) || !biomeIndexLayer)
+    {
+        getTemperatures(temperatures, x, z, 16, 16);
+        getRainfall(rainfall, x, z, 16, 16);
+        getBiomeGenAt(biomes, x, z, 16, 16, false);
+        return;
+    }
+
+    // The three used to walk the biome layers once each over the same area.
+    // The layers are deterministic per position, so one walk gives every
+    // value they gave -- in a Java 1.2.5 world, where the walk is the whole
+    // GenLayer chain down to the Voronoi zoom, that walk was most of a
+    // chunk's 115-125 ms "BiomeReplace" step (log bd981759).
+    IntCache::resetIntCache();
+    const std::vector<int_t> &ids = biomeIdArea(x, z, 16, 16);
+    requireLayerArea(ids, kCount);
+    if (temperatures.size() < static_cast<std::size_t>(kCount))
+        temperatures.resize(kCount);
+    if (rainfall.size() < static_cast<std::size_t>(kCount))
+        rainfall.resize(kCount);
+    if (biomes.size() < static_cast<std::size_t>(kCount))
+        biomes.resize(kCount);
+    constexpr biome_noise_real_t inverseBiomeFixedPoint = static_cast<biome_noise_real_t>(1.0f / 65536.0f);
+    for (int_t i = 0; i < kCount; ++i)
+    {
+        BiomeGenBase *biome = biomeFromId(ids[i]);
+        biome_noise_real_t temp = static_cast<biome_noise_real_t>(biome->getIntTemperature()) * inverseBiomeFixedPoint;
+        if (temp > 1.0f)
+            temp = 1.0f;
+        temperatures[i] = temp;
+        biome_noise_real_t rain = static_cast<biome_noise_real_t>(biome->getIntRainfall()) * inverseBiomeFixedPoint;
+        if (rain > 1.0f)
+            rain = 1.0f;
+        rainfall[i] = rain;
+        biomes[i] = biome;
+    }
 }
 
 std::size_t WorldChunkManager::biomeCacheBlockCount() const

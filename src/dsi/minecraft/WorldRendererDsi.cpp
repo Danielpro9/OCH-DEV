@@ -560,6 +560,7 @@ void WorldRenderer::dsiResetBuildState()
 	dsiWaitTopology = 0;
 	dsiBuildPass = 0;
 	dsiBuildCursor = 0;
+	dsiBuildWaterLayer = 0;
 	dsiBuildGreedyFace = 0;
 	dsiBuildGreedySlice = 0;
 	dsiBuildSlabStarted = false;
@@ -1361,13 +1362,30 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 #if PLATFORM_ENABLE_GREEDY_MESH
 			// The ice the loop above left out, merged in one go once the pass
 			// has walked every cell (dsi_greedy_mesh_ice()).
+			//
+			// The water tops go four layers a step with the deadline looked
+			// at in between: a section of open sea merged all sixteen in one
+			// go, 25-31 ms past a 5-7 ms step (log bd981759).
 			if (dsiBuildPass == 1 && dsiBuildHasIce && dsiAllowGreedyMesh && dsiBuildCursor >= totalBlocks)
 			{
-				stepDrew |= dsi_greedy_mesh_ice(chunkcache, (int)x0, (int)y0, (int)z0,
-					dsiHaveSectionView ? &dsiSectionView : nullptr);
-				stepDrew |= dsi_greedy_mesh_water(chunkcache, (int)x0, (int)y0, (int)z0,
-					dsiHaveSectionView ? &dsiSectionView : nullptr);
-				dsiDrainFastStream();
+				if (dsiBuildWaterLayer == 0)
+				{
+					stepDrew |= dsi_greedy_mesh_ice(chunkcache, (int)x0, (int)y0, (int)z0,
+						dsiHaveSectionView ? &dsiSectionView : nullptr);
+					dsiDrainFastStream();
+				}
+				while (dsiBuildWaterLayer < 16)
+				{
+					const int_t layerEnd = dsiBuildWaterLayer + 4;
+					stepDrew |= dsi_greedy_mesh_water(chunkcache, (int)x0, (int)y0, (int)z0,
+						dsiHaveSectionView ? &dsiSectionView : nullptr, (int)dsiBuildWaterLayer, (int)layerEnd);
+					dsiDrainFastStream();
+					dsiBuildWaterLayer = layerEnd;
+					if (dsiBuildWaterLayer < 16 && PLATFORM_CHUNK_BUILD_STEP_US > 0 &&
+						dsiMeshStepExpired(stepStartUs, PlatformCompat::getMonotonicMicros(),
+							(uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
+						break;
+				}
 			}
 #endif
 			}
@@ -1499,6 +1517,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 
 		if (dsiBuildCursor < totalBlocks)
 			return false;
+		if (dsiBuildPass == 1 && dsiBuildWaterLayer > 0 && dsiBuildWaterLayer < 16)
+			return false; // the water tops go on next step
 
 		// This pass's whole block loop is done: compile whatever it emitted
 		// into the DSi captured-mesh backend (RenderStaticMesh, generic --
@@ -1617,6 +1637,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// the next build starts.
 		dsiBuildPass++;
 		dsiBuildCursor = 0;
+		dsiBuildWaterLayer = 0;
 		if (processed >= blockBudget)
 			return false;
 		if (PLATFORM_CHUNK_BUILD_STEP_US > 0)

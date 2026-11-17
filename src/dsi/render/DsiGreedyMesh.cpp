@@ -1597,7 +1597,8 @@ bool dsi_water_top_mergeable(ChunkCache &cc, int x, int y, int z, const DsiGreed
 	return true;
 }
 
-bool dsi_greedy_mesh_water(ChunkCache &cc, int x0, int y0, int z0, const DsiGreedySectionView *view)
+bool dsi_greedy_mesh_water(ChunkCache &cc, int x0, int y0, int z0, const DsiGreedySectionView *view,
+	int layerBegin, int layerEnd)
 {
 	if (Block::waterStill == nullptr)
 		return false;
@@ -1626,7 +1627,7 @@ bool dsi_greedy_mesh_water(ChunkCache &cc, int x0, int y0, int z0, const DsiGree
 		top16 = (int_t)((1.0f - sum / (float)cnt) * 16.0f);
 	}
 	bool drew = false;
-	for (int_t ly = 0; ly < 16; ++ly)
+	for (int_t ly = layerBegin; ly < layerEnd && ly < 16; ++ly)
 	{
 		Cell cells[256];
 		std::uint32_t validRows[16];

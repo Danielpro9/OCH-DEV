@@ -143,7 +143,8 @@ bool dsi_greedy_mesh_ice(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedy
 // water was one quad per block (two chunks of sea filled the GPU's vertices).
 bool dsi_water_top_mergeable(ChunkCache& cc, int x, int y, int z, const DsiGreedySectionView* view,
 	int x0, int y0, int z0);
-bool dsi_greedy_mesh_water(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedySectionView* view);
+bool dsi_greedy_mesh_water(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedySectionView* view,
+	int layerBegin = 0, int layerEnd = 16);
 
 // Number of face directions dsi_greedy_mesh_face accepts.
 enum { DSI_GREEDY_FACE_COUNT = 6 };

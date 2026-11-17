@@ -53,6 +53,12 @@ public:
     virtual void cleanupCache();
     std::size_t biomeCacheBlockCount() const;
 
+    // A biome cache block's three arrays for the 16x16 area at (x, z): what
+    // getTemperatures(), getRainfall() and getBiomeGenAt(..., false) give,
+    // from one walk of the biome layers instead of three.
+    void fillBiomeCacheBlock(BiomeNoiseBuffer &temperatures, BiomeNoiseBuffer &rainfall,
+                             std::vector<BiomeGenBase *> &biomes, int_t x, int_t z);
+
     // Compatibility API used by Beta renderer color paths while those callers
     // are migrated to direct 1.2.5 biome temperature/rainfall lookups.
     virtual std::vector<BiomeGenBase *> &getBiomeBlock(int_t x, int_t z, int_t width, int_t height);

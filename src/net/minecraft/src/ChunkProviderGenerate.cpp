@@ -736,6 +736,7 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 			|| generationTask.stage == GenerationStage::TerrainColumns
 #endif
 #if PLATFORM_RUNTIME_JAVA_TERRAIN
+			|| generationTask.stage == GenerationStage::JavaDepth
 			|| generationTask.stage == GenerationStage::JavaDensity
 			|| generationTask.stage == GenerationStage::JavaFill
 #endif
@@ -760,7 +761,7 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 			std::fill(blocks, blocks + 32768, static_cast<byte_t>(0));
 			javaPrepareTerrain(generationTask.chunkX, generationTask.chunkZ);
 			generationTask.sourceCursor = 0;
-			generationTask.stage = GenerationStage::JavaDensity;
+			generationTask.stage = GenerationStage::JavaDepth;
 			break;
 		}
 #endif
@@ -796,6 +797,11 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 	}
 #endif
 #if PLATFORM_RUNTIME_JAVA_TERRAIN
+	case GenerationStage::JavaDepth:
+		javaPrepareDepth(generationTask.chunkX, generationTask.chunkZ);
+		generationTask.sourceCursor = 0;
+		generationTask.stage = GenerationStage::JavaDensity;
+		break;
 	case GenerationStage::JavaDensity:
 		if (javaDensityStep(generationTask.chunkX, generationTask.chunkZ, generationTask.sourceCursor))
 		{
@@ -813,8 +819,19 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		if (generationTask.sourceCursor >= 4)
 		{
 			generationTask.sourceCursor = 0;
-			generationTask.stage = GenerationStage::BiomeReplace;
+			generationTask.stage = GenerationStage::JavaBiomes;
 		}
+		break;
+	}
+	case GenerationStage::JavaBiomes:
+	{
+		// Fills the biome cache block; BiomeReplace then reads it back as a
+		// copy. A scratch vector: biomesForGeneration is shared state.
+		static std::vector<BiomeGenBase *> warm;
+		generationWorldChunkManager()->loadBlockGeneratorData(warm,
+			JavaArithmetic::intMul(generationTask.chunkX, 16),
+			JavaArithmetic::intMul(generationTask.chunkZ, 16), 16, 16);
+		generationTask.stage = GenerationStage::BiomeReplace;
 		break;
 	}
 #endif
@@ -984,7 +1001,9 @@ const char *ChunkProviderGenerate::generationTaskStageName() const
 	case GenerationStage::TerrainColumns: return "TerrainColumns";
 #endif
 #if PLATFORM_RUNTIME_JAVA_TERRAIN
+	case GenerationStage::JavaDepth:     return "JavaDepth";
 	case GenerationStage::JavaDensity:   return "JavaDensity";
+	case GenerationStage::JavaBiomes:    return "JavaBiomes";
 	case GenerationStage::JavaFill:      return "JavaFill";
 #endif
 	case GenerationStage::BiomeReplace:  return "BiomeReplace";

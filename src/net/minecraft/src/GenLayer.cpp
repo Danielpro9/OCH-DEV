@@ -1,5 +1,7 @@
 #include "GenLayer.h"
 
+#include <cstdint>
+
 #include "GenLayerAddIsland.h"
 #include "GenLayerAddMushroomIsland.h"
 #include "GenLayerAddSnow.h"
@@ -64,9 +66,42 @@ void GenLayer::initChunkSeed(long_t x, long_t z)
 int_t GenLayer::nextInt(int_t bound)
 {
     const long_t shifted = JavaArithmetic::longShr(chunkSeed, 24);
+#if defined(DSI_PLATFORM)
+    // Java's (int)(shifted % bound), made non-negative, is shifted mod bound.
+    // shifted is a 40-bit value; the 64-bit `%` was a library division on the
+    // ARM9 (no divide instruction) for every random number of every biome
+    // layer cell. A power of two is a mask; any other bound below 2^16 is
+    // reduced from the two 32-bit halves of |shifted| with 32-bit remainders.
+    int_t value;
+    if (bound > 0 && (bound & (bound - 1)) == 0)
+    {
+        value = static_cast<int_t>(static_cast<std::uint32_t>(static_cast<ulong_t>(shifted)) &
+                                   static_cast<std::uint32_t>(bound - 1));
+    }
+    else if (bound > 0 && bound < 65536)
+    {
+        const std::uint32_t b = static_cast<std::uint32_t>(bound);
+        const bool negative = shifted < 0;
+        const ulong_t magnitude = negative ? static_cast<ulong_t>(-shifted) : static_cast<ulong_t>(shifted);
+        const std::uint32_t hi = static_cast<std::uint32_t>(magnitude >> 32);
+        const std::uint32_t lo = static_cast<std::uint32_t>(magnitude);
+        // 2^32 mod b, as ((2^32 - 1) mod b + 1) mod b.
+        const std::uint32_t pow32 = (0xFFFFFFFFu % b + 1u) % b;
+        const std::uint32_t high = ((hi % b) * pow32) % b;
+        const std::uint32_t r = (high + lo % b) % b;
+        value = static_cast<int_t>(negative && r != 0u ? b - r : r);
+    }
+    else
+    {
+        value = static_cast<int_t>(shifted % static_cast<long_t>(bound));
+        if (value < 0)
+            value += bound;
+    }
+#else
     int_t value = static_cast<int_t>(shifted % static_cast<long_t>(bound));
     if (value < 0)
         value += bound;
+#endif
 
     chunkSeed = mixSeed(chunkSeed, worldGenSeed);
     return value;

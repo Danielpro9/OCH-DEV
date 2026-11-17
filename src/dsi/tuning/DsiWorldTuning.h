@@ -1926,6 +1926,11 @@ int dsiJavaTerrain(void);
 #define PLATFORM_POPULATE_GRAVEL_VEINS            DSI_WORLDGEN(10, PS2_POPULATE_GRAVEL_VEINS)
 #undef  PLATFORM_POPULATE_SNOW_PASS
 #define PLATFORM_POPULATE_SNOW_PASS               DSI_WORLDGEN(1, PS2_POPULATE_SNOW_PASS)
+// The snow pass (Java 1.2.5 worlds) ran all 256 columns in one step: about
+// 100 ms in a snowy chunk (log bd981759), each placement relighting. 16
+// columns a step, the same blocks in the same order.
+#undef  PLATFORM_POPULATE_SNOW_COLUMNS_PER_STEP
+#define PLATFORM_POPULATE_SNOW_COLUMNS_PER_STEP   16
 // These were #if switches; the generator reads them with if () on the DSi
 // (ChunkProviderGenerate*.cpp): lakes, the animals spawned with a chunk,
 // ravines, and decorating trees/ores into the generation buffer (simplified)

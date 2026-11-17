@@ -22,6 +22,7 @@
 #include "java/Arithmetic.h"
 #include "java/Random.h"
 #include "platform/PlatformTuning.h"
+#include "platform/PlatformCompat.h"
 #include "platform/WorkProfiler.h"
 #include "platform/ExtendedProfiler.h"
 
@@ -485,6 +486,36 @@ bool BiomeDecorator::advanceDecoration()
                 }
                 nextStage(DecorationStage::LavaSprings); break;
             case DecorationStage::LavaSprings:
+#if PLATFORM_DSI
+            {
+                // A lava spring that opens flows out through immediate block
+                // updates (WorldGenLiquids): one whole flow down a slope was a
+                // single 8.8 s step in a Java 1.2.5 world (log bd981759). The
+                // flow runs for kLavaSpringStepUs a step and the rest goes on
+                // in the following steps, before the next spring -- the
+                // Nether's springs do the same (ChunkProviderHell). The flow
+                // draws from the world's Random, not this decorator's, so the
+                // decoration itself is unchanged.
+                constexpr std::uint64_t kLavaSpringStepUs = 6000;
+                const std::uint64_t stepStartUs = PlatformCompat::getMonotonicMicros();
+                if (currentWorld->dsiHasPendingImmediateUpdates())
+                {
+                    currentWorld->dsiDrainImmediateUpdates(stepStartUs + kLavaSpringStepUs);
+                    return false;
+                }
+                if (generateLakes && decorationIndex < PLATFORM_POPULATE_LAVA_SPRINGS)
+                {
+                    const int_t x = JavaArithmetic::intAdd(JavaArithmetic::intAdd(chunk_X, randomGenerator->nextInt(16)), 8);
+                    const int_t y = randomGenerator->nextInt(randomGenerator->nextInt(randomGenerator->nextInt(112) + 8) + 8);
+                    const int_t z = JavaArithmetic::intAdd(JavaArithmetic::intAdd(chunk_Z, randomGenerator->nextInt(16)), 8);
+                    currentWorld->dsiImmediateDeadlineUs = stepStartUs + kLavaSpringStepUs;
+                    WorldGenLiquids(Block::lavaMoving->blockID).generate(currentWorld, *randomGenerator, x, y, z);
+                    currentWorld->dsiImmediateDeadlineUs = 0;
+                    ++decorationIndex; return false;
+                }
+                nextStage(DecorationStage::Done); break;
+            }
+#endif
                 if (generateLakes && decorationIndex < PLATFORM_POPULATE_LAVA_SPRINGS)
                 {
                     const int_t x = JavaArithmetic::intAdd(JavaArithmetic::intAdd(chunk_X, randomGenerator->nextInt(16)), 8);
