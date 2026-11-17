@@ -40,15 +40,23 @@ inline std::uint32_t hashPointer(const void *p)
 
 // A word that is the address an earlier BL/BLX would return to: the halfword
 // (Thumb, odd address) or word (ARM) just before it is a call instruction.
+extern "C" char __text_start[];
+extern "C" char __text_end[];
+extern "C" char __dtcm_top[];
+
 bool looksLikeReturnAddress(std::uint32_t w)
 {
-	if (w >= 0x02000000u && w < 0x02800000u)
+	const std::uint32_t lo = reinterpret_cast<std::uintptr_t>(__text_start) + 4u;
+	const std::uint32_t hi = reinterpret_cast<std::uintptr_t>(__text_end);
+	if (w >= lo && w < hi)
 	{
 		if (w & 1u)
 		{
 			const std::uint16_t before = *reinterpret_cast<const std::uint16_t *>(w - 3u);
 			return (before & 0xF800u) == 0xF800u || (before & 0xF800u) == 0xE800u || (before & 0xFF87u) == 0x4780u;
 		}
+		if (w & 3u)
+			return false;
 		const std::uint32_t before = *reinterpret_cast<const std::uint32_t *>(w - 4u);
 		return (before & 0x0F000000u) == 0x0B000000u || (before & 0x0FFFFFF0u) == 0x012FFF30u;
 	}
@@ -59,7 +67,15 @@ std::uint16_t siteFor(std::uint32_t first, const std::uint32_t *frame)
 {
 	std::uint32_t chain[3] = {first, 0, 0};
 	unsigned found = 1;
-	for (unsigned i = 0; i < kStackWords && found < 3; ++i)
+	// Never read past the top of the stack (DTCM ends right after it).
+	unsigned limit = kStackWords;
+	const std::uintptr_t top = reinterpret_cast<std::uintptr_t>(__dtcm_top);
+	const std::uintptr_t at = reinterpret_cast<std::uintptr_t>(frame);
+	if (at < top && (top - at) / 4u < limit)
+		limit = static_cast<unsigned>((top - at) / 4u);
+	else if (at >= top || at < top - 0x4000u)
+		limit = 0; // not on the DTCM stack: keep only the direct caller
+	for (unsigned i = 0; i < limit && found < 3; ++i)
 	{
 		const std::uint32_t w = frame[i];
 		if (w != first && looksLikeReturnAddress(w))
