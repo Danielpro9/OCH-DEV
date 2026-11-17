@@ -1575,7 +1575,7 @@ bool dsi_water_top_mergeable(ChunkCache &cc, int x, int y, int z, const DsiGreed
 {
 	const auto idAt = [&](int_t ax, int_t ay, int_t az) { return greedyIdAt(cc, view, x0, y0, z0, ax, ay, az); };
 	const auto isWater = [](int_t id) { return id == 8 || id == 9; };
-	if (!isWater(idAt(x, y, z)) || cc.getBlockMetadata(x, y, z) != 0)
+	if (!isWater(idAt(x, y, z)) || !cc.hasResidentChunkAtBlock(x, z) || cc.getBlockMetadata(x, y, z) != 0)
 		return false;
 	for (int_t dz = -1; dz <= 1; ++dz)
 		for (int_t dx = -1; dx <= 1; ++dx)
@@ -1583,7 +1583,8 @@ bool dsi_water_top_mergeable(ChunkCache &cc, int x, int y, int z, const DsiGreed
 			if (isWater(idAt(x + dx, y + 1, z + dz)))
 				return false;
 			if ((dx != 0 || dz != 0) &&
-				(!isWater(idAt(x + dx, y, z + dz)) || cc.getBlockMetadata(x + dx, y, z + dz) != 0))
+				(!isWater(idAt(x + dx, y, z + dz)) || !cc.hasResidentChunkAtBlock(x + dx, z + dz) ||
+				 cc.getBlockMetadata(x + dx, y, z + dz) != 0))
 				return false;
 		}
 	// No top face under ice (RenderBlocks::renderBlockFluids()).
@@ -1640,7 +1641,15 @@ bool dsi_greedy_mesh_water(ChunkCache &cc, int x0, int y0, int z0, const DsiGree
 				const int_t x = x0 + lx, y = y0 + ly, z = z0 + lz;
 				if (!dsi_water_top_mergeable(cc, x, y, z, view, x0, y0, z0))
 					continue;
-				Block *block = Block::blocksList[cc.getBlockId(x, y, z)];
+				// The section view can still say water where the cache no
+				// longer has the chunk (unloaded between build steps): such a
+				// cell has no block (crash log f4939ed4, a null vtable load).
+				if (!cc.hasResidentChunkAtBlock(x, z))
+					continue;
+				const int_t cachedId = cc.getBlockId(x, y, z);
+				if (cachedId < 0 || cachedId >= Block::BLOCK_REGISTRY_SIZE || Block::blocksList[cachedId] == nullptr)
+					continue;
+				Block *block = Block::blocksList[cachedId];
 				cells[lz * 16 + lx].brightness = block->getMixedBrightnessForBlock(&cc, x, y, z) & 0x00FFFFFF;
 				cells[lz * 16 + lx].color = CustomColorizer::getFluidColor(block, &cc, x, y, z) & 0xFFFFFF;
 				valid |= 1u << lx;

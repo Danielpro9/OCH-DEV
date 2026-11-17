@@ -300,11 +300,41 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 			// that is used (the sandstone depth below, or y = 4). Same draws,
 			// same order, same seed after.
 			int_t skippedBedrockDraws = 0;
+			// The air above the column's highest block changes nothing but the
+			// draw count (state stays "no surface yet"): found with a word scan
+			// from the top, counted in one go, and the loop starts at the block.
+			int_t startY = 127;
+			{
+				const std::uint32_t *columnWords = reinterpret_cast<const std::uint32_t *>(blocks + columnIndex * 128);
+				if ((reinterpret_cast<std::uintptr_t>(blocks) & 3u) == 0u)
+				{
+					int_t word = 31;
+					while (word >= 0 && columnWords[word] == 0u)
+						--word;
+					startY = word < 0 ? 0 : word * 4 + 3;
+					const int_t counted = startY >= 5 ? 127 - startY : 123;
+					skippedBedrockDraws = counted;
+					if (startY < 5)
+						startY = 4;
+				}
+			}
 #endif
-			for (int_t y = 127; y >= 0; --y)
+			for (int_t y = startY; y >= 0; --y)
 			{
 				const int_t index = columnIndex * 128 + y;
 #if PLATFORM_FLOAT_TERRAIN_NOISE
+				// Once the surface layer is done (remainingDepth 0), every block
+				// down to the next air one, or y < 5, changes nothing but the
+				// draw count: skipped in one tight loop.
+				if (remainingDepth == 0 && y >= 5 && blocks[index] != 0)
+				{
+					int_t next = y;
+					while (next >= 5 && blocks[columnIndex * 128 + next] != 0)
+						--next;
+					skippedBedrockDraws += y - next;
+					y = next + 1;
+					continue;
+				}
 				bool bedrock = false;
 				if (y >= 5)
 					++skippedBedrockDraws;

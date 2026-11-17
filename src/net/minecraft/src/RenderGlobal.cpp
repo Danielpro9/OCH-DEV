@@ -3088,10 +3088,16 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			// sides for that BFS, so nothing is hidden before what covers it
 			// has been built).
 			const bool hidden = DSI_CPU_SECTION_OCCLUSION && !renderer->dsiCpuVisible;
+			// The ground under the player is outside the view frustum while the
+			// camera looks ahead, so it used to sort behind every far section
+			// in view: the player stood over an unbuilt void (log f4939ed4).
+			// The player's chunk and the ring around it, two sections up and
+			// down, count as in view.
+			const bool nearPlayer = ring <= 1 && (dy < 0 ? -dy : dy) <= 32;
 			const std::uint32_t high =
 				(renderer->urgentRebuild ? 0u : 1u) << 31 |
 				(active ? 0u : 1u) << 30 |
-				(renderer->isInFrustum ? 0u : 1u) << 29 |
+				((renderer->isInFrustum || nearPlayer) ? 0u : 1u) << 29 |
 				(hidden ? 1u : 0u) << 28 |
 				(showsMesh ? 1u : 0u) << 27 |
 				ring << 23 |

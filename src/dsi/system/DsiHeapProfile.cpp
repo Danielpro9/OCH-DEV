@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 
 #include "platform/Log.h"
@@ -14,7 +15,7 @@ namespace
 {
 constexpr std::size_t kMinBytes = 512; // the blocks that hold the megabytes; small ones pay nothing
 constexpr std::uint32_t kTableSize = 8192;  // power of two
-constexpr std::uint32_t kSiteCount = 512;   // power of two
+constexpr std::uint32_t kSiteCount = 2048;  // power of two (512 filled up: log f4939ed4 dropped 6492 blocks, half the heap unseen)
 constexpr unsigned kStackWords = 96;
 
 struct Site
@@ -31,6 +32,7 @@ Site g_sites[kSiteCount];
 std::uint32_t g_liveBytes = 0;
 std::uint32_t g_liveCount = 0;
 std::uint32_t g_dropped = 0;
+std::uint32_t g_droppedSites = 0; // of those: no free call-site slot
 bool g_busy = false;
 
 inline std::uint32_t hashPointer(const void *p)
@@ -115,6 +117,8 @@ void record(void *p, std::size_t n, std::uint32_t lr, const std::uint32_t *frame
 	if (g_keys[i] != nullptr || site == 0xffffu)
 	{
 		++g_dropped;
+		if (site == 0xffffu)
+			++g_droppedSites;
 		g_busy = false;
 		return;
 	}
@@ -245,9 +249,12 @@ void operator delete[](void *p, std::size_t) noexcept
 
 void dsiHeapProfileReport()
 {
-	MC_LOG_INFO("dsi", "heapprof tracked=%uKB in %u blocks (>=%u B) untracked-blocks-dropped=%u\n",
-		(unsigned)(g_liveBytes / 1024u), (unsigned)g_liveCount, (unsigned)kMinBytes, (unsigned)g_dropped);
-	bool printed[kSiteCount] = {};
+	MC_LOG_INFO("dsi", "heapprof tracked=%uKB in %u blocks (>=%u B) untracked-blocks-dropped=%u (no site slot: %u)\n",
+		(unsigned)(g_liveBytes / 1024u), (unsigned)g_liveCount, (unsigned)kMinBytes, (unsigned)g_dropped,
+		(unsigned)g_droppedSites);
+	// Static: the 16 KB DTCM stack has no room for 2 KB of flags.
+	static bool printed[kSiteCount];
+	std::memset(printed, 0, sizeof(printed));
 	for (int rank = 0; rank < 16; ++rank)
 	{
 		int best = -1;
