@@ -178,23 +178,28 @@ void ChunkProviderGenerate::javaShapeDensity()
 			}
 			++biomeNoiseIndex;
 
+			// The column's centre and height do not depend on y: worked out once
+			// a column (same expressions, same order: the same floats) instead
+			// of once a lattice point. Divisions by powers of two are the
+			// multiplications by their exact reciprocals: bit-identical, and a
+			// soft-float multiply instead of a soft-float divide.
+			terrain_noise_real_t minHeight = static_cast<terrain_noise_real_t>(averageMinHeight);
+			const terrain_noise_real_t maxHeight = static_cast<terrain_noise_real_t>(averageMaxHeight);
+			minHeight += heightNoise * static_cast<terrain_noise_real_t>(0.2f);
+			minHeight = minHeight * static_cast<terrain_noise_real_t>(height) / static_cast<terrain_noise_real_t>(16.0f);
+			const terrain_noise_real_t center = static_cast<terrain_noise_real_t>(height) * static_cast<terrain_noise_real_t>(0.5f) +
+				minHeight * static_cast<terrain_noise_real_t>(4.0f);
 			for (int_t localY = 0; localY < height; ++localY)
 			{
-				terrain_noise_real_t minHeight = static_cast<terrain_noise_real_t>(averageMinHeight);
-				const terrain_noise_real_t maxHeight = static_cast<terrain_noise_real_t>(averageMaxHeight);
-				minHeight += heightNoise * static_cast<terrain_noise_real_t>(0.2f);
-				minHeight = minHeight * static_cast<terrain_noise_real_t>(height) / static_cast<terrain_noise_real_t>(16.0f);
-				const terrain_noise_real_t center = static_cast<terrain_noise_real_t>(height) / static_cast<terrain_noise_real_t>(2.0f) +
-					minHeight * static_cast<terrain_noise_real_t>(4.0f);
 				terrain_noise_real_t verticalOffset = (static_cast<terrain_noise_real_t>(localY) - center) *
 					static_cast<terrain_noise_real_t>(12.0f) / maxHeight;
 				if (verticalOffset < static_cast<terrain_noise_real_t>(0.0f))
 					verticalOffset *= static_cast<terrain_noise_real_t>(4.0f);
 
-				const terrain_noise_real_t low = javaLow[static_cast<std::size_t>(noiseIndex)] / static_cast<terrain_noise_real_t>(512.0f);
-				const terrain_noise_real_t high = javaHigh[static_cast<std::size_t>(noiseIndex)] / static_cast<terrain_noise_real_t>(512.0f);
+				const terrain_noise_real_t low = javaLow[static_cast<std::size_t>(noiseIndex)] * static_cast<terrain_noise_real_t>(1.0f / 512.0f);
+				const terrain_noise_real_t high = javaHigh[static_cast<std::size_t>(noiseIndex)] * static_cast<terrain_noise_real_t>(1.0f / 512.0f);
 				const terrain_noise_real_t blend = (javaSelector[static_cast<std::size_t>(noiseIndex)] / static_cast<terrain_noise_real_t>(10.0f) +
-					static_cast<terrain_noise_real_t>(1.0f)) / static_cast<terrain_noise_real_t>(2.0f);
+					static_cast<terrain_noise_real_t>(1.0f)) * static_cast<terrain_noise_real_t>(0.5f);
 				terrain_noise_real_t density;
 				if (blend < static_cast<terrain_noise_real_t>(0.0f))
 					density = low;

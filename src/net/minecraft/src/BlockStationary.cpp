@@ -3,6 +3,7 @@
 #include "World.h"
 #include "Block.h"
 #include "BlockFire.h"
+#include "platform/PlatformTuning.h"
 
 BlockStationary::BlockStationary(int_t i, Material *material) : BlockFluid(i, material)
 {
@@ -27,7 +28,10 @@ void BlockStationary::getLiquidMaterial(World *world, int_t i, int_t j, int_t k)
 	int_t l = world->getBlockMetadata(i, j, k);
 	world->editingBlocks = true;
 	world->setBlockAndMetadata(i, j, k, blockID - 1, l);
+#if !PLATFORM_DSI
+	// Still -> flowing at the same level draws the same (see BlockFlowing.cpp).
 	world->markBlocksDirty(i, j, k, i, j, k);
+#endif
 	world->scheduleBlockUpdate(i, j, k, blockID - 1, tickRate());
 	world->editingBlocks = false;
 }

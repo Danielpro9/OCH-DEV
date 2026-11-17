@@ -18,8 +18,13 @@ void BlockFlowing::getFlowDirection(World *world, int_t i, int_t j, int_t k)
 {
     int_t l = world->getBlockMetadata(i, j, k);
     world->setBlockAndMetadata(i, j, k, blockID + 1, l);
+#if !PLATFORM_DSI
+    // Flowing -> still at the same level draws the same: the DSi mesher treats
+    // 8/9 and 10/11 alike, so no section is rebuilt for it (these were most of
+    // the "tick" rebuilds, 63-67% of mesh time, log d3e25856).
     world->markBlocksDirty(i, j, k, i, j, k);
     world->markBlockNeedsUpdate(i, j, k);
+#endif
 }
 
 void BlockFlowing::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)

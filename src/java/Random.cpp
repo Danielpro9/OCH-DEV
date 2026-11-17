@@ -363,17 +363,32 @@ void Random::skipNextInt5(int_t count)
 {
 	// nextInt(5) rejects a draw u (31 bits) when u - u % 5 + 4 overflows,
 	// i.e. u >= 2^31 - 3, and draws again; otherwise one step. 
-	ulong_t s = static_cast<ulong_t>(seed);
+	// The 48-bit step on two 32-bit halves (one widening multiply, as next()
+	// does with PLATFORM_RANDOM_SPLIT_MULTIPLY): the 64 x 64 multiply per
+	// draw was most of the BiomeReplace stage's ~31k skipped bedrock draws a
+	// chunk. Same states, same rejections.
+	const ulong_t start = static_cast<ulong_t>(seed);
+	std::uint32_t sl = static_cast<std::uint32_t>(start);
+	std::uint32_t sh = static_cast<std::uint32_t>(start >> 32) & 0xffffu;
+	const std::uint32_t ml = static_cast<std::uint32_t>(RANDOM_MUL);
+	const std::uint32_t mh = static_cast<std::uint32_t>(RANDOM_MUL >> 32);
 	while (count-- > 0)
 	{
 		for (;;)
 		{
-			s = (s * RANDOM_MUL + RANDOM_ADD) & RANDOM_AND;
-			if (static_cast<std::uint32_t>(s >> 17) < 0x7FFFFFFDu)
+			const std::uint64_t low = static_cast<std::uint64_t>(sl) * ml;
+			std::uint32_t hi = static_cast<std::uint32_t>(low >> 32) + sh * ml + sl * mh;
+			const std::uint32_t lo = static_cast<std::uint32_t>(low) + static_cast<std::uint32_t>(RANDOM_ADD);
+			if (lo < static_cast<std::uint32_t>(low))
+				++hi;
+			sl = lo;
+			sh = hi & 0xffffu;
+			// s >> 17, the 31-bit draw.
+			if (((sh << 15) | (sl >> 17)) < 0x7FFFFFFDu)
 				break;
 		}
 	}
-	seed = static_cast<long_t>(s);
+	seed = static_cast<long_t>((static_cast<ulong_t>(sh) << 32) | sl);
 }
 
 int_t Random::nextIntDifference(int_t bound)
