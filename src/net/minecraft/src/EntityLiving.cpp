@@ -621,7 +621,17 @@ void EntityLiving::onEntityUpdate()
 {
 	prevSwingProgress = swingProgress;
 	Entity::onEntityUpdate();
+#if PLATFORM_DSI
+	// The ambient-sound roll drew from the entity's Random on every tick of
+	// every living mob, for a sound heard every few seconds. It is now rolled
+	// once in 8 ticks (staggered by entity id) with an eight times larger
+	// chance, 1/125 per point instead of 1/1000, so a mob talks about as often
+	// as before for an eighth of the draws.
+	const bool dsiAmbientRoll = ((livingSoundTime++ + entityId) & 7) == 0;
+	if (dsiAmbientRoll && isEntityAlive() && rand.nextInt(125) < livingSoundTime)
+#else
 	if (isEntityAlive() && rand.nextInt(1000) < livingSoundTime++)
+#endif
 	{
 		livingSoundTime = -getTalkInterval();
 		playLivingSound();
