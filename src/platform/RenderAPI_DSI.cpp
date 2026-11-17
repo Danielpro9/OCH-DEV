@@ -399,7 +399,8 @@ struct DsiTexture
 	std::vector<std::uint8_t> indexCache;
 	std::vector<std::uint8_t> nearestLut;
 	int dirtyX0 = 1, dirtyY0 = 1, dirtyX1 = 0, dirtyY1 = 0;
-	std::vector<std::uint8_t> rgba; // width*height*4, tightly packed RGBA8
+	std::vector<std::uint16_t> rgba; // width*height, DS ARGB1555 (bit 15 = opaque): half the RAM of RGBA8,
+	                                 // and all the hardware shows (5 bits a channel, 1-bit alpha)
 	// Established once by a genuine full-image upload (renderTextureImageRgba)
 	// and then REUSED, not rebuilt, by every later sub-image patch
 	// (renderTextureSubImageRgba) -- see the long comment on
@@ -558,6 +559,12 @@ void dsiApplyDrawState()
 // fully transparent -- there is no partial-coverage alpha in this texture
 // format (translucency for a whole polygon is a separate mechanism, see
 // renderColor4f/POLY_ALPHA below).
+// A 5-bit channel of the ARGB1555 copy back to 8 bits (for the dither bias).
+inline std::uint8_t dsiExpand5(unsigned v)
+{
+	return static_cast<std::uint8_t>((v << 3) | (v >> 2));
+}
+
 void convertRgba8ToDs(const std::uint8_t* src, std::uint16_t* dst, int pixelCount)
 {
 	for (int i = 0; i < pixelCount; ++i)
@@ -672,19 +679,18 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 	palette.push_back(0); // Index 0's actual colour is irrelevant -- GL_TEXTURE_COLOR0_TRANSPARENT hides it.
 	std::vector<std::uint8_t> indices(pixelCount);
 
-	const std::uint8_t* src = tex.rgba.data();
+	const std::uint16_t* src = tex.rgba.data();
 	for (std::size_t i = 0; i < pixelCount; ++i)
 	{
-		const std::uint8_t a = src[i * 4 + 3];
-		if (a < 128)
+		if (!(src[i] & 0x8000u))
 		{
 			indices[i] = 0;
 			continue;
 		}
 
-		std::uint8_t r8 = src[i * 4 + 0];
-		std::uint8_t g8 = src[i * 4 + 1];
-		std::uint8_t b8 = src[i * 4 + 2];
+		std::uint8_t r8 = dsiExpand5(src[i] & 31u);
+		std::uint8_t g8 = dsiExpand5((src[i] >> 5) & 31u);
+		std::uint8_t b8 = dsiExpand5((src[i] >> 10) & 31u);
 		if (ditherStep > 0)
 		{
 			const int x = static_cast<int>(i % static_cast<std::size_t>(tex.width));
@@ -824,19 +830,18 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 		colorToIndex[tex.stablePalette[i]] = static_cast<std::int16_t>(i);
 
 	std::vector<std::uint8_t> indices(pixelCount);
-	const std::uint8_t* src = tex.rgba.data();
+	const std::uint16_t* src = tex.rgba.data();
 	for (std::size_t i = 0; i < pixelCount; ++i)
 	{
-		const std::uint8_t a = src[i * 4 + 3];
-		if (a < 128)
+		if (!(src[i] & 0x8000u))
 		{
 			indices[i] = 0;
 			continue;
 		}
 
-		std::uint8_t r8 = src[i * 4 + 0];
-		std::uint8_t g8 = src[i * 4 + 1];
-		std::uint8_t b8 = src[i * 4 + 2];
+		std::uint8_t r8 = dsiExpand5(src[i] & 31u);
+		std::uint8_t g8 = dsiExpand5((src[i] >> 5) & 31u);
+		std::uint8_t b8 = dsiExpand5((src[i] >> 10) & 31u);
 		if (ditherStep > 0)
 		{
 			const int x = static_cast<int>(i % static_cast<std::size_t>(tex.width));
@@ -907,11 +912,10 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 	const int width = tex.width;
 	const int height = tex.height;
 	const std::size_t pixelCount = static_cast<std::size_t>(width) * height;
-	const std::uint8_t* src = tex.rgba.data();
+	const std::uint16_t* src = tex.rgba.data();
 	auto color15At = [&](std::size_t i) -> std::uint16_t
 	{
-		return static_cast<std::uint16_t>((src[i * 4 + 0] >> 3) | ((src[i * 4 + 1] >> 3) << 5) |
-			((src[i * 4 + 2] >> 3) << 10));
+		return static_cast<std::uint16_t>(src[i] & 0x7fffu);
 	};
 
 	const bool rebuild = forceRebuild || tex.stablePalette.empty() || tex.indexCache.size() != pixelCount;
@@ -920,7 +924,7 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 		std::vector<std::uint16_t> counts(32768, 0);
 		for (std::size_t i = 0; i < pixelCount; ++i)
 		{
-			if (src[i * 4 + 3] < 128)
+			if (!(src[i] & 0x8000u))
 				continue;
 			std::uint16_t& n = counts[color15At(i)];
 			if (n != 0xFFFF)
@@ -1026,7 +1030,7 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 		tex.stableQuantShift = 0; // exact entries/nearest mapping; see dsiAtlasPaletteIndex()
 		tex.indexCache.assign(pixelCount, 0);
 		for (std::size_t i = 0; i < pixelCount; ++i)
-			if (src[i * 4 + 3] >= 128)
+			if ((src[i] & 0x8000u))
 				tex.indexCache[i] = tex.nearestLut[color15At(i)];
 		MC_LOG_INFO("dsi", "median-cut palette: %dx%d, %u colours -> %u entries, id=%d\n",
 			width, height, (unsigned)entries.size(), (unsigned)tex.stablePalette.size(), name);
@@ -1038,7 +1042,7 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 			for (int x = tex.dirtyX0; x <= tex.dirtyX1 && x < width; ++x)
 			{
 				const std::size_t i = static_cast<std::size_t>(y) * width + x;
-				if (src[i * 4 + 3] < 128)
+				if (!(src[i] & 0x8000u))
 				{
 					tex.indexCache[i] = 0;
 					continue;
@@ -1191,11 +1195,9 @@ bool uploadTexture(int name, DsiTexture& tex, bool forceRebuildPalette)
 		return true;
 	}
 
-	std::vector<std::uint16_t> converted(static_cast<std::size_t>(tex.width) * tex.height);
-	convertRgba8ToDs(tex.rgba.data(), converted.data(), tex.width * tex.height);
 
 	glBindTexture(0, name);
-	const int uploaded = glTexImage2D(0, 0, GL_RGBA, tex.width, tex.height, 0, param, converted.data());
+	const int uploaded = glTexImage2D(0, 0, GL_RGBA, tex.width, tex.height, 0, param, tex.rgba.data());
 	if (uploaded)
 	{
 		glTexParameter(0, param); // wrap bits already set above; kept for parity with callers that only touch params later
@@ -1562,7 +1564,7 @@ std::uint32_t dsiTileChecksum(const DsiTexture& atlas, int tile, int tileSize)
 	const int x0 = (tile & 15) * tileSize, y0 = (tile >> 4) * tileSize;
 	std::uint32_t hash = 2166136261u;
 	for (int y = 0; y < tileSize; ++y)
-		hash = dsiFnv1a(hash, atlas.rgba.data() + ((std::size_t)(y0 + y) * atlas.width + x0) * 4, (std::size_t)tileSize * 4);
+		hash = dsiFnv1a(hash, atlas.rgba.data() + ((std::size_t)(y0 + y) * atlas.width + x0), (std::size_t)tileSize * 2);
 	return hash;
 }
 
@@ -1592,13 +1594,13 @@ void dsiResetTileCache(bool deleteTextures)
 // -- the atlas's palette is already in VRAM and a tile has none of its own.
 std::uint8_t dsiAtlasPaletteIndex(const DsiTexture& atlas, int x, int y)
 {
-	const std::uint8_t* src = atlas.rgba.data() + ((std::size_t)y * atlas.width + x) * 4;
-	if (src[3] < 128)
+	const std::uint16_t c = atlas.rgba[(std::size_t)y * atlas.width + x];
+	if (!(c & 0x8000u))
 		return 0;
 	const int quantShift = atlas.stableQuantShift;
 	const std::uint8_t channelMask = static_cast<std::uint8_t>(~((1u << quantShift) - 1u) & 0x1Fu);
 	const int ditherStep = quantShift > 0 ? (1 << (quantShift + 3)) : 0;
-	std::uint8_t r8 = src[0], g8 = src[1], b8 = src[2];
+	std::uint8_t r8 = dsiExpand5(c & 31u), g8 = dsiExpand5((c >> 5) & 31u), b8 = dsiExpand5((c >> 10) & 31u);
 	if (ditherStep > 0)
 	{
 		const int bias = (kBayer4x4[y & 3][x & 3] * ditherStep) / 16;
@@ -1646,7 +1648,7 @@ bool dsiCreateTerrainTile(const DsiTexture& atlas, int tile)
 	{
 		std::vector<std::uint16_t> texels((std::size_t)ts * ts);
 		for (int y = 0; y < ts; ++y)
-			convertRgba8ToDs(atlas.rgba.data() + ((std::size_t)(y0 + y) * atlas.width + x0) * 4, texels.data() + (std::size_t)y * ts, ts);
+			std::memcpy(texels.data() + (std::size_t)y * ts, atlas.rgba.data() + ((std::size_t)(y0 + y) * atlas.width + x0), (std::size_t)ts * 2);
 		uploaded = glTexImage2D(0, 0, GL_RGBA, ts, ts, 0, param, texels.data());
 	}
 	const std::uint32_t format = uploaded ? glGetTexParameter() : 0u;
@@ -1754,13 +1756,13 @@ void dsiReleaseTextureCpuCopy(int name)
 	// re-map patches (those are the dynamic atlases, which never get here).
 	if (tex == nullptr || !tex->allocated || tex->medianCutPalette || tex->pendingUploadFlush)
 		return;
-	std::vector<std::uint8_t>().swap(tex->rgba);
+	std::vector<std::uint16_t>().swap(tex->rgba);
 }
 
 // See dsi/DsiEarlyInit.h. Every DsiTexture keeps its RGBA8 copy for the
 // lifetime of the upload (sub-image patches are applied to it), so this is a
 // plain read of what is already in RAM -- no VRAM access.
-bool dsiGetTextureRgba(int name, const std::uint8_t** rgba, int* width, int* height)
+bool dsiGetTextureRgba(int name, const std::uint16_t** rgba, int* width, int* height)
 {
 	const DsiTexture* tex = textureSlot(name);
 	if (tex == nullptr || !tex->allocated || tex->rgba.empty() || tex->width <= 0 || tex->height <= 0)
@@ -4907,8 +4909,8 @@ void renderTextureSubImageRgba(int level, int x, int y, int width, int height, c
 	for (int row = 0; row < height; ++row)
 	{
 		const std::uint8_t* srcRow = static_cast<const std::uint8_t*>(pixels) + (std::size_t)row * width * 4;
-		std::uint8_t* dstRow = tex->rgba.data() + ((std::size_t)(y + row) * tex->width + x) * 4;
-		std::memcpy(dstRow, srcRow, (std::size_t)width * 4);
+		std::uint16_t* dstRow = tex->rgba.data() + ((std::size_t)(y + row) * tex->width + x);
+		convertRgba8ToDs(srcRow, dstRow, width);
 	}
 
 	if (tex->medianCutPalette)
@@ -4946,8 +4948,8 @@ void renderTextureImageRgba(int level, int width, int height, const void* pixels
 
 	tex->width = width;
 	tex->height = height;
-	tex->rgba.assign(static_cast<const std::uint8_t*>(pixels),
-	                  static_cast<const std::uint8_t*>(pixels) + (std::size_t)width * height * 4);
+	tex->rgba.resize((std::size_t)width * height);
+	convertRgba8ToDs(static_cast<const std::uint8_t*>(pixels), tex->rgba.data(), width * height);
 	// A genuine full reload always uploads immediately below, so any pending
 	// deferred patch upload (DsiTexture::pendingUploadFlush) this content
 	// replaces is moot -- clear it rather than leave a stale flag that would

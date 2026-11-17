@@ -69,8 +69,13 @@ private:
     // the integer bounds fit 16 bits (x/z relative to the source column).
     struct CaveNodeRecord
     {
-        MapGenCaveReal x, y, z;
-        MapGenCaveReal horizontalRadius;
+        // Float worlds (kSimplifiedLegacy): absolute x/y/z and the radius.
+        // Fixed-point worlds (fixedNodes): Q16 integers instead -- x/z
+        // relative to the source column's block origin, y absolute.
+        union { MapGenCaveReal x; std::int32_t xq; };
+        union { MapGenCaveReal y; std::int32_t yq; };
+        union { MapGenCaveReal z; std::int32_t zq; };
+        union { MapGenCaveReal horizontalRadius; std::int32_t radiusQ; };
         std::int16_t remaining; // endStep - step, for the reach test (< 128)
         // floor(x), floor(z) minus the source column's block origin, and
         // floor(2 * horizontalRadius): integer bounds that settle the reach
@@ -84,6 +89,8 @@ private:
     {
         float width;
         MapGenCaveReal verticalScale;
+        std::int32_t widthQ16;          // fixedNodes only
+        std::int32_t verticalScaleQ16;  // fixedNodes only
         bool largeNode;
         bool hasChildren;
         std::uint32_t firstNode;
@@ -92,6 +99,9 @@ private:
         // Where any node of the subtree could carve: x/z +- 2 * radius, plus
         // a margin, so a target outside it skips the whole subtree.
         int_t minX, maxX, minZ, maxZ;
+        // The same for this segment's own nodes only (fixedNodes: a target
+        // outside it skips the node loop and goes on to the children).
+        int_t ownMinX, ownMaxX, ownMinZ, ownMaxZ;
     };
     struct CaveSourceRecord
     {
@@ -158,6 +168,13 @@ private:
                                  MapGenCaveReal x, MapGenCaveReal y, MapGenCaveReal z,
                                  float width, float yaw, float pitch, int_t startStep,
                                  int_t endStep, MapGenCaveReal verticalScale);
+    // Java and new simplified worlds: the walk, the replay tests and the carve
+    // all in Q16 integers (no soft-float at all); legacy simplified worlds
+    // keep the float path so their old and new chunks still meet.
+    bool fixedNodes = false;
+    // carveCaveNode() in Q16: x/z relative to the target chunk's block origin.
+    bool carveCaveNodeQ16(int_t chunkX, int_t chunkZ, byte_t blocks[], std::int32_t x, std::int32_t y,
+                          std::int32_t z, std::int32_t horizontalRadius, std::int32_t verticalScale);
     // How a segment's replay ended: all its nodes went through (its children,
     // stored right after it, come next), it stopped early or was skipped (its
     // subtree is skipped), or the budget ran out after a node.

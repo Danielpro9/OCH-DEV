@@ -12,6 +12,8 @@
 #include <cstring>
 
 extern "C" int dsiJavaTerrain(void);
+// Java and new simplified worlds carve caves in fixed point (WorldGenProfile.cpp).
+extern "C" int dsiFixedCaves(void);
 #if PLATFORM_DSI
 #include "dsi/world/DsiExactFloat.h"
 #endif
@@ -47,57 +49,11 @@ static inline CaveReal caveReal(T value)
 }
 }
 
-MapGenCaves::MapGenCaves()
+// The water scan of a node's box (minY..maxY, its x/z sides read in full):
+// true when the box holds water, and the node carves nothing.
+static bool caveBoxHasWater(const byte_t blocks[], int_t minX, int_t maxX, int_t minY, int_t maxY,
+                            int_t minZ, int_t maxZ)
 {
-}
-
-// One node's carve into the target chunk: the water scan of its box, then the
-// ellipsoid. False when the box holds water (nothing carved), which the node
-// loops treat as `continue`.
-bool MapGenCaves::carveCaveNode(int_t chunkX, int_t chunkZ, byte_t blocks[], CaveReal x, CaveReal y,
-                                CaveReal z, CaveReal horizontalRadius, CaveReal verticalRadius)
-{
-    const int_t chunkBlockX = JavaArithmetic::intMul(chunkX, 16);
-    const int_t chunkBlockZ = JavaArithmetic::intMul(chunkZ, 16);
-#if PLATFORM_DSI
-    // The same six floors, settled from the exact real sums where they can be
-    // (DsiExactFloat::floorOfSum) instead of six soft-float sums per node.
-    const auto floorSum = [](CaveReal a, CaveReal b) -> int_t {
-        std::int32_t settled;
-        if (DsiExactFloat::floorOfSum(static_cast<float>(a), static_cast<float>(b), settled))
-            return settled;
-        return caveFloor(a + b);
-    };
-    int_t minX = JavaArithmetic::intSub(
-        JavaArithmetic::intSub(floorSum(x, -horizontalRadius), chunkBlockX), 1);
-    int_t maxX = JavaArithmetic::intAdd(
-        JavaArithmetic::intSub(floorSum(x, horizontalRadius), chunkBlockX), 1);
-    int_t minY = JavaArithmetic::intSub(floorSum(y, -verticalRadius), 1);
-    int_t maxY = JavaArithmetic::intAdd(floorSum(y, verticalRadius), 1);
-    int_t minZ = JavaArithmetic::intSub(
-        JavaArithmetic::intSub(floorSum(z, -horizontalRadius), chunkBlockZ), 1);
-    int_t maxZ = JavaArithmetic::intAdd(
-        JavaArithmetic::intSub(floorSum(z, horizontalRadius), chunkBlockZ), 1);
-#else
-    int_t minX = JavaArithmetic::intSub(
-        JavaArithmetic::intSub(caveFloor(x - horizontalRadius), chunkBlockX), 1);
-    int_t maxX = JavaArithmetic::intAdd(
-        JavaArithmetic::intSub(caveFloor(x + horizontalRadius), chunkBlockX), 1);
-    int_t minY = JavaArithmetic::intSub(caveFloor(y - verticalRadius), 1);
-    int_t maxY = JavaArithmetic::intAdd(caveFloor(y + verticalRadius), 1);
-    int_t minZ = JavaArithmetic::intSub(
-        JavaArithmetic::intSub(caveFloor(z - horizontalRadius), chunkBlockZ), 1);
-    int_t maxZ = JavaArithmetic::intAdd(
-        JavaArithmetic::intSub(caveFloor(z + horizontalRadius), chunkBlockZ), 1);
-#endif
-
-    if (minX < 0) minX = 0;
-    if (maxX > 16) maxX = 16;
-    if (minY < 1) minY = 1;
-    if (maxY > 120) maxY = 120;
-    if (minZ < 0) minZ = 0;
-    if (maxZ > 16) maxZ = 16;
-
     bool hitWater = false;
 #if PLATFORM_DSI
     // The water scan of the generic loop below reads, per column of the box,
@@ -178,7 +134,61 @@ bool MapGenCaves::carveCaveNode(int_t chunkX, int_t chunkZ, byte_t blocks[], Cav
         }
     }
 
-    if (hitWater)
+    return hitWater;
+}
+
+MapGenCaves::MapGenCaves()
+{
+}
+
+// One node's carve into the target chunk: the water scan of its box, then the
+// ellipsoid. False when the box holds water (nothing carved), which the node
+// loops treat as `continue`.
+bool MapGenCaves::carveCaveNode(int_t chunkX, int_t chunkZ, byte_t blocks[], CaveReal x, CaveReal y,
+                                CaveReal z, CaveReal horizontalRadius, CaveReal verticalRadius)
+{
+    const int_t chunkBlockX = JavaArithmetic::intMul(chunkX, 16);
+    const int_t chunkBlockZ = JavaArithmetic::intMul(chunkZ, 16);
+#if PLATFORM_DSI
+    // The same six floors, settled from the exact real sums where they can be
+    // (DsiExactFloat::floorOfSum) instead of six soft-float sums per node.
+    const auto floorSum = [](CaveReal a, CaveReal b) -> int_t {
+        std::int32_t settled;
+        if (DsiExactFloat::floorOfSum(static_cast<float>(a), static_cast<float>(b), settled))
+            return settled;
+        return caveFloor(a + b);
+    };
+    int_t minX = JavaArithmetic::intSub(
+        JavaArithmetic::intSub(floorSum(x, -horizontalRadius), chunkBlockX), 1);
+    int_t maxX = JavaArithmetic::intAdd(
+        JavaArithmetic::intSub(floorSum(x, horizontalRadius), chunkBlockX), 1);
+    int_t minY = JavaArithmetic::intSub(floorSum(y, -verticalRadius), 1);
+    int_t maxY = JavaArithmetic::intAdd(floorSum(y, verticalRadius), 1);
+    int_t minZ = JavaArithmetic::intSub(
+        JavaArithmetic::intSub(floorSum(z, -horizontalRadius), chunkBlockZ), 1);
+    int_t maxZ = JavaArithmetic::intAdd(
+        JavaArithmetic::intSub(floorSum(z, horizontalRadius), chunkBlockZ), 1);
+#else
+    int_t minX = JavaArithmetic::intSub(
+        JavaArithmetic::intSub(caveFloor(x - horizontalRadius), chunkBlockX), 1);
+    int_t maxX = JavaArithmetic::intAdd(
+        JavaArithmetic::intSub(caveFloor(x + horizontalRadius), chunkBlockX), 1);
+    int_t minY = JavaArithmetic::intSub(caveFloor(y - verticalRadius), 1);
+    int_t maxY = JavaArithmetic::intAdd(caveFloor(y + verticalRadius), 1);
+    int_t minZ = JavaArithmetic::intSub(
+        JavaArithmetic::intSub(caveFloor(z - horizontalRadius), chunkBlockZ), 1);
+    int_t maxZ = JavaArithmetic::intAdd(
+        JavaArithmetic::intSub(caveFloor(z + horizontalRadius), chunkBlockZ), 1);
+#endif
+
+    if (minX < 0) minX = 0;
+    if (maxX > 16) maxX = 16;
+    if (minY < 1) minY = 1;
+    if (maxY > 120) maxY = 120;
+    if (minZ < 0) minZ = 0;
+    if (maxZ > 16) maxZ = 16;
+
+    if (caveBoxHasWater(blocks, minX, maxX, minY, maxY, minZ, maxZ))
         return false;
 
 #if PLATFORM_DSI
@@ -681,6 +691,33 @@ inline int_t sineIndexOfQ16(std::int32_t angle)
     return static_cast<int_t>((static_cast<std::int64_t>(angle) * 683565253LL) >> 32);
 }
 
+// sin(index * 2pi / 65536) in Q16 from a 1 KB quarter-wave table, linearly
+// interpolated every 64 indices: within one Q16 unit of the sine everywhere
+// (the curvature error over a step is ~5e-6), a dozen integer instructions
+// instead of the float table's lookup and bit conversion.
+std::int32_t g_caveSine[258];
+bool g_caveSineReady = false;
+
+void prepareCaveSine()
+{
+    for (int i = 0; i < 258; ++i)
+        g_caveSine[i] = static_cast<std::int32_t>(std::sin(i * (3.14159265358979323846 / 512.0)) * 65536.0 + 0.5);
+    g_caveSineReady = true;
+}
+
+inline std::int32_t caveSinQ16(int_t index)
+{
+    index &= 0xffff;
+    const int_t quadrant = index >> 14;
+    int_t j = index & 0x3fff;
+    if (quadrant & 1)
+        j = 0x4000 - j;
+    const int_t i = j >> 6;
+    const std::int32_t a = g_caveSine[i];
+    const std::int32_t v = a + (((g_caveSine[i + 1] - a) * (j & 63)) >> 6);
+    return quadrant >= 2 ? -v : v;
+}
+
 inline std::int32_t mulQ16(std::int32_t a, std::int32_t b)
 {
     return static_cast<std::int32_t>((static_cast<std::int64_t>(a) * b) >> 16);
@@ -692,11 +729,110 @@ inline std::int32_t floatToQ16(float f)
 }
 } // namespace
 
+// carveCaveNode() for fixed-point worlds, all integer: positions and radius in
+// Q16, x/z relative to the target chunk's block origin. The same box, water
+// scan, ellipsoid test (|dy| < verticalScale * sqrt(r^2 - dx^2 - dz^2) per
+// column, above the flat floor at -0.7 * vertical radius) and block rules as
+// the float carve; only the rounding of the boundary differs.
+bool MapGenCaves::carveCaveNodeQ16(int_t chunkX, int_t chunkZ, byte_t blocks[], std::int32_t x,
+                                   std::int32_t y, std::int32_t z, std::int32_t horizontalRadius,
+                                   std::int32_t verticalScale)
+{
+    const std::int32_t verticalRadius = mulQ16(horizontalRadius, verticalScale);
+    int_t minX = ((x - horizontalRadius) >> 16) - 1;
+    int_t maxX = ((x + horizontalRadius) >> 16) + 1;
+    int_t minY = ((y - verticalRadius) >> 16) - 1;
+    int_t maxY = ((y + verticalRadius) >> 16) + 1;
+    int_t minZ = ((z - horizontalRadius) >> 16) - 1;
+    int_t maxZ = ((z + horizontalRadius) >> 16) + 1;
+    if (minX < 0) minX = 0;
+    if (maxX > 16) maxX = 16;
+    if (minY < 1) minY = 1;
+    if (maxY > 120) maxY = 120;
+    if (minZ < 0) minZ = 0;
+    if (maxZ > 16) maxZ = 16;
+    if (minX >= maxX || minZ >= maxZ || minY >= maxY)
+        return true;
+
+    if (caveBoxHasWater(blocks, minX, maxX, minY, maxY, minZ, maxZ))
+        return false;
+
+    const int_t chunkBlockX = JavaArithmetic::intMul(chunkX, 16);
+    const int_t chunkBlockZ = JavaArithmetic::intMul(chunkZ, 16);
+    // Squares in Q16 from Q8 distances: radii stay under 128 blocks.
+    const std::int32_t radius8 = horizontalRadius >> 8;
+    const std::int32_t radiusSquared = radius8 * radius8;
+    std::int32_t zSquared[16];
+    for (int_t localZ = minZ; localZ < maxZ; ++localZ)
+    {
+        const std::int32_t dz8 = ((localZ << 16) + 32768 - z) >> 8;
+        zSquared[localZ] = dz8 * dz8;
+    }
+    const int_t flatBottomY = (y - mulQ16(verticalRadius, 45875) - 32768) >> 16; // 0.7
+    const byte_t stoneId = static_cast<byte_t>(Block::stone->blockID);
+    const byte_t dirtId = static_cast<byte_t>(Block::dirt->blockID);
+    const byte_t grassId = static_cast<byte_t>(Block::grass->blockID);
+    const byte_t lavaId = static_cast<byte_t>(Block::lavaMoving->blockID);
+    for (int_t localX = minX; localX < maxX; ++localX)
+    {
+        const std::int32_t dx8 = ((localX << 16) + 32768 - x) >> 8;
+        const std::int32_t rowRemaining = radiusSquared - dx8 * dx8;
+        if (rowRemaining <= 0)
+            continue;
+        for (int_t localZ = minZ; localZ < maxZ; ++localZ)
+        {
+            const std::int32_t remaining = rowRemaining - zSquared[localZ];
+            if (remaining <= 0)
+                continue;
+            // sqrt(remaining / 2^16 blocks^2) in Q16.
+            const std::int32_t root = static_cast<std::int32_t>(
+                DsiExactFloat::isqrt64(static_cast<std::uint64_t>(remaining) << 16));
+            const std::int32_t extent = mulQ16(root, verticalScale);
+            int_t topY = (y + extent - 32768) >> 16;
+            const int_t lowY = (y - extent - 32768) >> 16;
+            int_t bottomY = (lowY > flatBottomY ? lowY : flatBottomY) + 1;
+            if (topY > maxY - 1)
+                topY = maxY - 1;
+            if (bottomY < minY)
+                bottomY = minY;
+            if (topY < bottomY)
+                continue;
+
+            // One block above the voxel tested, as the float carve (and Java).
+            int_t index = (localX * 16 + localZ) * 128 + topY + 1;
+            bool removedGrass = false;
+            for (int_t localY = topY; localY >= bottomY; --localY, --index)
+            {
+                const byte_t blockId = blocks[index];
+                if (blockId == grassId)
+                    removedGrass = true;
+                if (blockId != stoneId && blockId != dirtId && blockId != grassId)
+                    continue;
+                if (localY < 10)
+                {
+                    blocks[index] = lavaId;
+                    continue;
+                }
+                blocks[index] = 0;
+                if (removedGrass && blocks[index - 1] == dirtId)
+                {
+                    BiomeGenBase *biome = getWorldChunkManager()->getBiomeGenAt(
+                        JavaArithmetic::intAdd(localX, chunkBlockX),
+                        JavaArithmetic::intAdd(localZ, chunkBlockZ));
+                    blocks[index - 1] = biome != nullptr ? biome->topBlock : grassId;
+                }
+            }
+        }
+    }
+    return true;
+}
 std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t seed,
                                                std::int32_t x, std::int32_t y, std::int32_t z,
                                                float width, std::int32_t yaw, std::int32_t pitch,
                                                int_t startStep, int_t endStep, CaveReal verticalScale)
 {
+    if (!g_caveSineReady)
+        prepareCaveSine();
     std::int32_t yawVelocity = 0;
     std::int32_t pitchVelocity = 0;
     Random nodeRandom(seed);
@@ -721,6 +857,8 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
     CaveSegmentRecord segment{};
     segment.width = width;
     segment.verticalScale = verticalScale;
+    segment.widthQ16 = floatToQ16(width);
+    segment.verticalScaleQ16 = floatToQ16(verticalScale);
     segment.largeNode = isLargeNode;
     segment.hasChildren = false;
     segment.firstNode = static_cast<std::uint32_t>(record.nodes.size());
@@ -737,18 +875,14 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
     // the walk (ARM-emulated profile).
     const std::uint32_t radiusStepScale = endStep > 0 ? 0x80000000u / static_cast<std::uint32_t>(endStep) : 0u;
     const std::int32_t widthQ16 = floatToQ16(width);
-    const std::int64_t originX = static_cast<std::int64_t>(JavaArithmetic::intMul(record.sourceX, 16)) << 16;
-    const std::int64_t originZ = static_cast<std::int64_t>(JavaArithmetic::intMul(record.sourceZ, 16)) << 16;
-    const int_t originBlockX = JavaArithmetic::intMul(record.sourceX, 16);
-    const int_t originBlockZ = JavaArithmetic::intMul(record.sourceZ, 16);
     for (; startStep < endStep; ++startStep)
     {
         const int_t pitchIndex = sineIndexOfQ16(pitch);
         const int_t yawIndex = sineIndexOfQ16(yaw);
-        const std::int32_t sinPitch = MathHelper::sinIndexQ16(pitchIndex);
-        const std::int32_t cosPitch = MathHelper::sinIndexQ16(pitchIndex + 16384);
-        const std::int32_t sinYaw = MathHelper::sinIndexQ16(yawIndex);
-        const std::int32_t cosYaw = MathHelper::sinIndexQ16(yawIndex + 16384);
+        const std::int32_t sinPitch = caveSinQ16(pitchIndex);
+        const std::int32_t cosPitch = caveSinQ16(pitchIndex + 16384);
+        const std::int32_t sinYaw = caveSinQ16(yawIndex);
+        const std::int32_t cosYaw = caveSinQ16(yawIndex + 16384);
         x += mulQ16(cosYaw, cosPitch);
         y += sinPitch;
         z += mulQ16(sinYaw, cosPitch);
@@ -787,17 +921,19 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
             continue;
 
         // 1.5 + sin(step * pi / endStep) * width; pi is index 32768.
-        const std::int32_t sine = MathHelper::sinIndexQ16(
+        const std::int32_t sine = caveSinQ16(
             static_cast<int_t>((static_cast<std::uint64_t>(startStep) * radiusStepScale) >> 16));
         const std::int32_t radiusQ16 = 98304 + mulQ16(sine, widthQ16);
-        const CaveReal horizontalRadius = q16ToFloat(radiusQ16);
-        const CaveReal nodeX = q16ToFloat(originX + x);
-        const CaveReal nodeZ = q16ToFloat(originZ + z);
-        record.nodes.push_back(CaveNodeRecord{nodeX, q16ToFloat(y), nodeZ, horizontalRadius,
-                                              static_cast<std::int16_t>(JavaArithmetic::intSub(endStep, startStep)),
-                                              static_cast<std::int16_t>(JavaArithmetic::floorFloatBits(nodeX) - originBlockX),
-                                              static_cast<std::int16_t>(JavaArithmetic::floorFloatBits(nodeZ) - originBlockZ),
-                                              static_cast<std::int16_t>(radiusQ16 >> 15)});
+        record.nodes.emplace_back();
+        CaveNodeRecord &node = record.nodes.back();
+        node.xq = x; // relative to the source column's origin
+        node.yq = y;
+        node.zq = z;
+        node.radiusQ = radiusQ16;
+        node.remaining = static_cast<std::int16_t>(JavaArithmetic::intSub(endStep, startStep));
+        node.relBlockX = static_cast<std::int16_t>(x >> 16);
+        node.relBlockZ = static_cast<std::int16_t>(z >> 16);
+        node.twiceRadius = static_cast<std::int16_t>(radiusQ16 >> 15);
     }
 
     record.segments[index].nodeCount =
@@ -978,7 +1114,7 @@ bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudge
     while (record.nextRoot < record.plannedRoots.size())
     {
         const CaveJob &job = record.plannedRoots[record.nextRoot++];
-        if (dsiJavaTerrain())
+        if (fixedNodes)
         {
             const float relX = static_cast<float>(job.x) - static_cast<float>(JavaArithmetic::intMul(record.sourceX, 16));
             const float relZ = static_cast<float>(job.z) - static_cast<float>(JavaArithmetic::intMul(record.sourceZ, 16));
@@ -1020,6 +1156,10 @@ bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudge
             if (blockZ - reach < minZ) minZ = blockZ - reach;
             if (blockZ + 1 + reach > maxZ) maxZ = blockZ + 1 + reach;
         }
+        segment.ownMinX = minX;
+        segment.ownMaxX = maxX;
+        segment.ownMinZ = minZ;
+        segment.ownMaxZ = maxZ;
         if (segment.hasChildren)
         {
             const std::uint32_t children[2] = {static_cast<std::uint32_t>(i + 1),
@@ -1070,15 +1210,27 @@ MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
     if (segment.maxX < centerX - 16 || segment.minX > centerX + 16 ||
         segment.maxZ < centerZ - 16 || segment.minZ > centerZ + 16)
         return CaveSegmentReplay::Stopped;
+    // None of this segment's own nodes can carve here: with fixed-point
+    // records, skip straight to its children (they make their own tests).
+    if (fixedNodes &&
+        (segment.ownMaxX < centerX - 16 || segment.ownMinX > centerX + 16 ||
+         segment.ownMaxZ < centerZ - 16 || segment.ownMinZ > centerZ + 16))
+        return CaveSegmentReplay::Finished;
 
-    const CaveReal maxDistance = caveReal(segment.width + 2.0f + 16.0f);
+    const CaveReal maxDistance = fixedNodes ? caveReal(0.0) : caveReal(segment.width + 2.0f + 16.0f);
     // maxDistance is in [reachFloor, reachFloor + 1).
-    const int_t reachFloor = JavaArithmetic::floorFloatBits(maxDistance);
+    const int_t reachFloor = fixedNodes ? (segment.widthQ16 >> 16) + 18 : JavaArithmetic::floorFloatBits(maxDistance);
     const int_t reachLowSquared = reachFloor * reachFloor;
     const int_t reachHighSquared = (reachFloor + 1) * (reachFloor + 1);
     const int_t originX = JavaArithmetic::intMul(record.sourceX, 16);
     const int_t originZ = JavaArithmetic::intMul(record.sourceZ, 16);
     const CaveReal verticalScale = segment.verticalScale;
+    // Fixed-point records: node x/z relative to the source origin, moved to
+    // the target chunk's origin; the reach in Q16, squared in Q32.
+    const std::int32_t offsetX = (originX - chunkBlockX) << 16;
+    const std::int32_t offsetZ = (originZ - chunkBlockZ) << 16;
+    const std::int64_t maxDistanceQ16 = static_cast<std::int64_t>(segment.widthQ16) + (18 << 16);
+    const std::int64_t maxDistanceSquaredQ32 = fixedNodes ? maxDistanceQ16 * maxDistanceQ16 : 0;
     for (std::uint32_t n = firstNode; n < segment.nodeCount; ++n)
     {
         const CaveNodeRecord &rec = record.nodes[segment.firstNode + n];
@@ -1107,7 +1259,15 @@ MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
         const int_t distanceMax = adxMax * adxMax + adzMax * adzMax - remaining * remaining;
         if (distanceMin > reachHighSquared + 1)
             return CaveSegmentReplay::Stopped;
-        if (distanceMax >= reachLowSquared - 1)
+        if (distanceMax >= reachLowSquared - 1 && fixedNodes)
+        {
+            const std::int64_t dx = rec.xq + offsetX - (8 << 16);
+            const std::int64_t dz = rec.zq + offsetZ - (8 << 16);
+            const std::int64_t steps = static_cast<std::int64_t>(remaining) << 16;
+            if (dx * dx + dz * dz - steps * steps > maxDistanceSquaredQ32)
+                return CaveSegmentReplay::Stopped;
+        }
+        else if (distanceMax >= reachLowSquared - 1)
         {
             const CaveReal dx = x - chunkCenterX;
             const CaveReal dz = z - chunkCenterZ;
@@ -1126,15 +1286,26 @@ MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
         const bool inside =
             node.blockX - 1 >= centerX - 16 - radiusLow && node.blockZ - 1 >= centerZ - 16 - radiusLow &&
             node.blockX + 2 <= centerX + 16 + radiusLow && node.blockZ + 2 <= centerZ + 16 + radiusLow;
-        if (!inside &&
+        if (!inside && fixedNodes)
+        {
+            const std::int32_t lx = rec.xq + offsetX;
+            const std::int32_t lz = rec.zq + offsetZ;
+            const std::int32_t span = rec.radiusQ * 2;
+            if (lx < -(8 << 16) - span || lz < -(8 << 16) - span ||
+                lx > (24 << 16) + span || lz > (24 << 16) + span)
+                continue;
+        }
+        else if (!inside &&
             (x < chunkCenterX - caveReal(16.0) - horizontalRadius * caveReal(2.0) ||
              z < chunkCenterZ - caveReal(16.0) - horizontalRadius * caveReal(2.0) ||
              x > chunkCenterX + caveReal(16.0) + horizontalRadius * caveReal(2.0) ||
              z > chunkCenterZ + caveReal(16.0) + horizontalRadius * caveReal(2.0)))
             continue;
 
-        const bool carved =
-            carveCaveNode(chunkX, chunkZ, blocks, x, rec.y, z, horizontalRadius, horizontalRadius * verticalScale);
+        const bool carved = fixedNodes
+            ? carveCaveNodeQ16(chunkX, chunkZ, blocks, rec.xq + offsetX, rec.yq, rec.zq + offsetZ,
+                               rec.radiusQ, segment.verticalScaleQ16)
+            : carveCaveNode(chunkX, chunkZ, blocks, x, rec.y, z, horizontalRadius, horizontalRadius * verticalScale);
         if (carved && segment.largeNode)
             return CaveSegmentReplay::Stopped;
         if (overBudget())
@@ -1152,8 +1323,10 @@ bool MapGenCaves::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, b
                                      int_t &cursor, int_t sourceBudget, long long budgetUs)
 {
     const long_t worldSeed = prepareSourceSeeding(world);
-    if (!recordsSeedValid || recordsSeed != worldSeed)
+    const bool fixed = dsiFixedCaves() != 0;
+    if (!recordsSeedValid || recordsSeed != worldSeed || fixed != fixedNodes)
     {
+        fixedNodes = fixed;
         for (CaveSourceRecord &record : sourceRecords)
             freeRecord(record);
         cachedNodes = 0;

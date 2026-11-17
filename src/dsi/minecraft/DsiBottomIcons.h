@@ -14,7 +14,7 @@ class CachedTextureId;
 
 struct DsiIconAtlas
 {
-	const std::uint8_t *rgba = nullptr;
+	const std::uint16_t *rgba = nullptr; // ARGB1555
 	int width = 0;
 	int height = 0;
 	int tile = 0; // texels per tile (width / 16)

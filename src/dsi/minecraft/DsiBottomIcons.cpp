@@ -87,12 +87,12 @@ std::uint16_t sampleTile(const DsiIconAtlas &atlas, int index, int s, int t, int
 	const int ty = (t * atlas.tile) >> 8;
 	const int px = (index & 15) * atlas.tile + tx;
 	const int py = ((index >> 4) & 15) * atlas.tile + ty;
-	const std::uint8_t *p = atlas.rgba + (static_cast<std::size_t>(py) * atlas.width + px) * 4;
-	if (p[3] < 128)
+	const std::uint16_t p = atlas.rgba[static_cast<std::size_t>(py) * atlas.width + px];
+	if (!(p & 0x8000u))
 		return 0;
-	const int r = (p[0] * ((tint >> 16) & 0xff) / 255 * shade) >> 8;
-	const int g = (p[1] * ((tint >> 8) & 0xff) / 255 * shade) >> 8;
-	const int b = (p[2] * (tint & 0xff) / 255 * shade) >> 8;
+	const int r = ((((p & 31) << 3) | ((p & 31) >> 2)) * ((tint >> 16) & 0xff) / 255 * shade) >> 8;
+	const int g = (((((p >> 5) & 31) << 3) | (((p >> 5) & 31) >> 2)) * ((tint >> 8) & 0xff) / 255 * shade) >> 8;
+	const int b = (((((p >> 10) & 31) << 3) | (((p >> 10) & 31) >> 2)) * (tint & 0xff) / 255 * shade) >> 8;
 	return static_cast<std::uint16_t>(0x8000 | RGB15(r >> 3, g >> 3, b >> 3));
 }
 

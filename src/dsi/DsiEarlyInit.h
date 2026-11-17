@@ -272,13 +272,13 @@ extern bool g_dsiDirtyFromWorldTick;
 // right before glFlush(), and after renderResetResources().
 void dsiCommitRenderEngineState();
 
-// The RGBA8 pixels RenderAPI_DSI.cpp keeps in RAM for an uploaded texture
-// (row-major, width*height*4), for CPU-side consumers such as the bottom-
+// The pixels RenderAPI_DSI.cpp keeps in RAM for an uploaded texture, as DS
+// ARGB1555 (row-major, width*height, bit 15 = opaque, red in the low bits), for CPU-side consumers such as the bottom-
 // screen hotbar (DsiBottomHotbar.cpp), which draws item icons with the sub 2D
 // engine and so cannot sample the 3D engine's texture VRAM. false if the name
 // has no uploaded texture. The pointer is valid until that texture is
 // re-uploaded or deleted.
-bool dsiGetTextureRgba(int name, const std::uint8_t** rgba, int* width, int* height);
+bool dsiGetTextureRgba(int name, const std::uint16_t** rgba, int* width, int* height);
 
 // The next texture upload (renderTextureBeginUpload() ... renderTextureImageRgba())
 // gets a median-cut 255-colour palette and a kept index image instead of the

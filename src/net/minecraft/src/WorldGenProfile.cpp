@@ -75,4 +75,11 @@ extern "C" int dsiJavaTerrain(void)
 {
 	return g_terrainGenerator == WorldGenProfile::kJava ? 1 : 0;
 }
+
+// MapGenCaves: every world but the legacy simplified ones carves its caves in
+// fixed point (faster, a block off Java's float shapes here and there).
+extern "C" int dsiFixedCaves(void)
+{
+	return g_terrainGenerator != WorldGenProfile::kSimplifiedLegacy ? 1 : 0;
+}
 #endif

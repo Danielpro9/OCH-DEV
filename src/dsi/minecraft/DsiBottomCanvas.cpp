@@ -98,7 +98,7 @@ Box unionBox(const Box &a, const Box &b)
 // transparent).
 struct SheetView
 {
-	const std::uint8_t *rgba = nullptr;
+	const std::uint16_t *rgba = nullptr; // ARGB1555
 	const std::uint8_t *idx = nullptr;
 	const std::uint16_t *pal = nullptr;
 	int w = 0, h = 0;
@@ -438,7 +438,7 @@ bool paletteImage(const BufferedImage &image, Sheet &sheet)
 // keeps, or a sheet prepareSheet() decoded earlier. Never decodes (see there).
 bool sheetView(Canvas &c, int texId, SheetView &view)
 {
-	const std::uint8_t *rgba = nullptr;
+	const std::uint16_t *rgba = nullptr;
 	int w = 0, h = 0;
 	if (texId < 0x10000 && dsiGetTextureRgba(texId, &rgba, &w, &h))
 	{
@@ -476,7 +476,7 @@ bool sheetView(Canvas &c, int texId, SheetView &view)
 // ordinary texture-load path, which is the one depth known to fit.
 void prepareSheet(Canvas &c, int texId)
 {
-	const std::uint8_t *rgba = nullptr;
+	const std::uint16_t *rgba = nullptr;
 	int w = 0, h = 0;
 	if (texId < 0x10000 && dsiGetTextureRgba(texId, &rgba, &w, &h))
 		return;
@@ -727,10 +727,12 @@ void drawTex(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const B
 			for (int x = x0; x < x1; ++x, ++dst)
 			{
 				const int tx = clampi(column[x - x0], 0, maxX);
-				const std::uint8_t *p = view.rgba + (static_cast<std::size_t>(ty) * view.w + tx) * 4;
-				if (p[3] < 128)
+				const std::uint16_t p = view.rgba[static_cast<std::size_t>(ty) * view.w + tx];
+				if (!(p & 0x8000u))
 					continue;
-				int r = p[0], g = p[1], bl = p[2];
+				int r = ((p & 31) << 3) | ((p & 31) >> 2);
+				int g = (((p >> 5) & 31) << 3) | (((p >> 5) & 31) >> 2);
+				int bl = (((p >> 10) & 31) << 3) | (((p >> 10) & 31) >> 2);
 				if (glyph)
 				{
 					r = r * tintR / 255;
