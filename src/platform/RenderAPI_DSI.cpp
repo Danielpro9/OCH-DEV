@@ -63,8 +63,12 @@ static_assert(PLATFORM_TESSELLATOR_CONVERT_QUADS == 0,
 // "Lighting" (video options): sky and torch light on the terrain. Off, no
 // lightmap table is set and every compiled vertex keeps its own colour.
 static bool g_dsiLighting = true;
-bool dsiGetLighting() { return g_dsiLighting; }
-void dsiSetLighting(bool enabled) { g_dsiLighting = enabled; }
+// The world's light (day/night, torches, caves) is always on: there is no
+// option for it any more, and options.txt's old "dsiLighting:false" is
+// ignored -- players who turned it off, or never found it, played a
+// fullbright world.
+bool dsiGetLighting() { return true; }
+void dsiSetLighting(bool enabled) { (void)enabled; g_dsiLighting = true; }
 // "Entity Shadows" (video options, off by default): the cheap blob shadow
 // Render::doRenderShadowAndFire() draws on DSi.
 static bool g_dsiShadows = false;

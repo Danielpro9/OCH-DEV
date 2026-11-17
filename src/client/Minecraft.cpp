@@ -3454,9 +3454,11 @@ bool Minecraft::isFancyGraphicsEnabled()
 bool Minecraft::isAmbientOcclusionEnabled()
 {
 #if defined(DSI_PLATFORM) && PLATFORM_ENABLE_GREEDY_MESH
-    // DSi: Smooth Lighting is always on, as in Java -- there is no option for
-    // it any more. The light is worked out per corner inside the greedy pass.
-    return true;
+    // DSi: Smooth Lighting is a real option (off by default). With it on the
+    // greedy mesher steps aside for ordinary cubes (dsi_is_greedy_cube()) and
+    // the light is worked out per corner inside the greedy pass.
+    return theMinecraft != nullptr && theMinecraft->gameSettings != nullptr &&
+           theMinecraft->gameSettings->ambientOcclusion;
 #elif defined(DSI_PLATFORM)
     // DSi without the greedy mesher: smooth lighting is only built into the
     // greedy pass, so the option cannot take effect.

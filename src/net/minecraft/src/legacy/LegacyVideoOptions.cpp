@@ -50,8 +50,6 @@ void LegacyVideoOptions::initGui()
     const int_t rowCount = 7;
 #elif PLATFORM_PS2
     const int_t rowCount = 6;
-#elif PLATFORM_DSI
-    const int_t rowCount = 7; // Smooth Lighting is always on: no row for it
 #else
     const int_t rowCount = 8;
 #endif
@@ -65,14 +63,8 @@ void LegacyVideoOptions::initGui()
 
     graphicsCheckbox = new LegacyOptionCheckbox(BUTTON_GRAPHICS, x, legacyLayout.rowY(row++), w, h,
         "Fancy Graphics", settings->fancyGraphics);
-#if PLATFORM_DSI
-    // Smooth Lighting is always on on the DSi, as in Java (players never found
-    // the option, and played the port without it).
-    smoothLightingCheckbox = nullptr;
-#else
     smoothLightingCheckbox = new LegacyOptionCheckbox(BUTTON_SMOOTH_LIGHTING, x, legacyLayout.rowY(row++), w, h,
         "Smooth Lighting", legacySmoothLightingChecked(settings->ofAoLevel));
-#endif
     viewBobbingCheckbox = new LegacyOptionCheckbox(BUTTON_VIEW_BOBBING, x, legacyLayout.rowY(row++), w, h,
         "View Bobbing", settings->viewBobbing);
 
@@ -84,11 +76,10 @@ void LegacyVideoOptions::initGui()
 #if PLATFORM_DSI
     // Clouds are never drawn on DSi; their row holds Lighting and Entity
     // Shadows, side by side.
-    lightingCheckbox = new LegacyOptionCheckbox(BUTTON_LIGHTING, x, legacyLayout.rowY(row), w / 2 - 2, h,
-        "Lighting", dsiGetLighting());
-    shadowsCheckbox = new LegacyOptionCheckbox(BUTTON_SHADOWS, x + w / 2 + 2, legacyLayout.rowY(row++), w - (w / 2 + 2), h,
+    // Lighting is always on (no option); Entity Shadows takes the row.
+    lightingCheckbox = nullptr;
+    shadowsCheckbox = new LegacyOptionCheckbox(BUTTON_SHADOWS, x, legacyLayout.rowY(row++), w, h,
         "Shadows", dsiGetShadows());
-    controlList.push_back(lightingCheckbox);
     controlList.push_back(shadowsCheckbox);
     cloudsCheckbox = nullptr;
     // Fog and the bottom-screen minimap share a row, like Lighting/Shadows.
