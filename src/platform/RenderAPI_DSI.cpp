@@ -5507,7 +5507,7 @@ static void renderTextureFinishFullLoad(DsiTexture* tex, int width, int height)
 	}
 	if (g_boundTexture == g_tileCache.atlasName)
 		dsiRevalidateTileCache(*tex);
-#if defined(DSI_NTR_BUILD)
+#if defined(DSI_NTR_BUILD) && !defined(DSI_EMU_NOVRAM)
 	dsiMoveIndexImageToVram(g_boundTexture, *tex);
 #endif
 }

@@ -976,6 +976,65 @@ static inline bool dsiPostPortalTrace(int &n)
 }
 #endif
 
+#if defined(DSI_EMU_VRAMTEST)
+#include "dsi/minecraft/DsiBottomIcons.h"
+// Emulator test builds only: the terrain/item atlases as the bottom screen reads
+// them (icons, whole-atlas sample) and an animation-style patch read back.
+static void dsiEmuVramTest(Minecraft *mc)
+{
+	CachedTextureId t, it;
+	DsiIconAtlas terrain, items;
+	const bool ht = dsiLoadIconAtlas(mc->renderEngine, t, "/terrain.png", terrain);
+	const bool hi = dsiLoadIconAtlas(mc->renderEngine, it, "/gui/items.png", items);
+	MC_LOG_INFO("dsi", "vramtest: terrain=%d vram=%d items=%d vram=%d\n", ht ? 1 : 0, terrain.pixels.vramName, hi ? 1 : 0, items.pixels.vramName);
+	static const int kIds[] = {1, 2, 3, 4, 5, 12, 17, 18, 20, 45, 54, 58, 61, 89, 256, 264, 276, 280, 325, 331, 345, 347};
+	std::uint32_t h = 2166136261u;
+	for (int id : kIds)
+	{
+		ItemStack st(id, 1, 0);
+		std::uint16_t icon[24 * 24];
+		dsiBuildItemIcon(icon, 24, &st, ht ? &terrain : nullptr, hi ? &items : nullptr);
+		for (std::uint16_t c : icon)
+			h = (h ^ c) * 16777619u;
+	}
+	MC_LOG_INFO("dsi", "vramtest: icon hash %08x\n", (unsigned)h);
+	std::uint32_t th = 2166136261u, ih = 2166136261u;
+	if (ht)
+		for (int i = 0; i < terrain.width * terrain.height; i += 3)
+			th = (th ^ terrain.pixels.at(static_cast<std::size_t>(i))) * 16777619u;
+	if (hi)
+		for (int i = 0; i < items.width * items.height; i += 3)
+			ih = (ih ^ items.pixels.at(static_cast<std::size_t>(i))) * 16777619u;
+	MC_LOG_INFO("dsi", "vramtest: terrain hash %08x items hash %08x\n", (unsigned)th, (unsigned)ih);
+	if (ht)
+	{
+		const int tid = t.get(mc->renderEngine, "/terrain.png");
+		std::uint8_t px[16 * 16 * 4];
+		for (int y = 0; y < 16; ++y)
+			for (int x = 0; x < 16; ++x)
+			{
+				std::uint8_t *p = &px[(y * 16 + x) * 4];
+				const bool on = ((x ^ y) & 1) != 0;
+				p[0] = on ? 255 : 0; p[1] = 0; p[2] = 0; p[3] = on ? 255 : 0;
+			}
+		renderBindTexture(tid);
+		renderTextureSubImageRgba(0, 240, 240, 16, 16, px);
+		dsiLoadIconAtlas(mc->renderEngine, t, "/terrain.png", terrain);
+		int clear = 0, red = 0, other = 0;
+		for (int y = 0; y < 16; ++y)
+			for (int x = 0; x < 16; ++x)
+			{
+				const std::uint16_t c = terrain.pixels.at(static_cast<std::size_t>(240 + y) * terrain.width + 240 + x);
+				const bool on = ((x ^ y) & 1) != 0;
+				if (!on && !(c & 0x8000u)) ++clear;
+				else if (on && (c & 0x8000u) && (c & 31) >= 24 && ((c >> 5) & 31) <= 6 && ((c >> 10) & 31) <= 6) ++red;
+				else ++other;
+			}
+		MC_LOG_INFO("dsi", "vramtest: patch readback clear=%d red=%d other=%d (expect 128/128/0)\n", clear, red, other);
+	}
+}
+#endif
+
 void Minecraft::run()
 {
     running = true;
@@ -1042,6 +1101,61 @@ void Minecraft::run()
                     timer->updateTimer();
                 }
 
+#if defined(DSI_EMU_AUTOPLAY)
+                // Emulator test builds only (EXTRA_DEFINES=-DDSI_EMU_AUTOPLAY): walk
+                // the game through world creation, the inventory and back to the
+                // title with no input, so a run can be checked from its log alone.
+                {
+                    static int s_autoFrame = 0;
+                    static int s_autoStep = 0;
+                    ++s_autoFrame;
+                    if (s_autoStep == 0 && theWorld == nullptr && currentScreen != nullptr && s_autoFrame > 240)
+                    {
+#if defined(DSI_EMU_VRAMTEST)
+                        dsiEmuVramTest(this);
+#endif
+                        s_autoStep = 1;
+                        s_autoFrame = 0;
+                        MC_LOG_INFO("dsi", "emu autoplay: creating world\n");
+                        startWorld("emuworld", "emuworld", 12345LL);
+                    }
+                    else if (s_autoStep == 1 && theWorld != nullptr && thePlayer != nullptr && s_autoFrame > 900)
+                    {
+                        s_autoStep = 2;
+                        s_autoFrame = 0;
+                        MC_LOG_INFO("dsi", "emu autoplay: opening inventory\n");
+                        displayGuiScreen(new GuiInventory(thePlayer));
+                    }
+                    else if (s_autoStep == 2 && s_autoFrame > 300)
+                    {
+                        s_autoStep = 3;
+                        s_autoFrame = 0;
+                        MC_LOG_INFO("dsi", "emu autoplay: opening creative inventory\n");
+                        displayGuiScreen(new GuiContainerCreative(thePlayer));
+                    }
+                    else if (s_autoStep == 3 && s_autoFrame > 300)
+                    {
+                        s_autoStep = 4;
+                        s_autoFrame = 0;
+                        MC_LOG_INFO("dsi", "emu autoplay: closing inventory\n");
+                        displayGuiScreen(nullptr);
+                    }
+                    else if (s_autoStep == 4 && s_autoFrame > 900)
+                    {
+                        s_autoStep = 5;
+                        s_autoFrame = 0;
+                        MC_LOG_INFO("dsi", "emu autoplay: back to the title\n");
+                        changeWorld1(nullptr);
+                        displayGuiScreen(new GuiMainMenu());
+                    }
+                    else if (s_autoStep == 5 && s_autoFrame > 600)
+                    {
+                        s_autoStep = 0;
+                        s_autoFrame = 0;
+                        MC_LOG_INFO("dsi", "emu autoplay: second round\n");
+                    }
+                }
+#endif
 #if PLATFORM_DSI
                 // Open to LAN: the radio link (frames in/out, retransmits) is
                 // serviced every rendered frame, not just once per 20 Hz tick.
