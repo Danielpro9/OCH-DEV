@@ -22,6 +22,9 @@ void GuiDownloadTerrain::initGui()
 
 void GuiDownloadTerrain::updateScreen()
 {
+#if defined(DSI_NTR_BUILD)
+	return; // no multiplayer on the plain DS
+#endif
 	updateCounter++;
 	if (updateCounter % 20 == 0)
 	{

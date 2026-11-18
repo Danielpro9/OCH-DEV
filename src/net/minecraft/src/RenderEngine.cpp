@@ -900,7 +900,9 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 		// now leaves room for it.
 #if defined(DSI_NTR_BUILD)
 		// Already decoded at 128x128 on the plain DS (see readTextureImage()).
-		if (image && image->getWidth() <= 128 && (normalizedPath == "/terrain.png" || normalizedPath == "/gui/items.png"))
+		if (image && image->getWidth() <= 128 &&
+			(normalizedPath == "/terrain.png" || normalizedPath == "/gui/items.png" ||
+			 dsiIsDownscalableGuiBackground(normalizedPath) || dsiIsDownscalableWorldTexture(normalizedPath)))
 			halveThisImage = false;
 #endif
 		bool terrainMedianCut = false;
@@ -3020,7 +3022,8 @@ std::unique_ptr<BufferedImage> RenderEngine::readTextureImage(std::istream *inpu
 			// palette tables) on a heap that has ~430 KB free at world entry
 			// (log 1aaa77fd: terminate() right after the world was built).
 			if (scaleFor != nullptr && wantWidth == 0 && sourceWidth == 256 && sourceHeight == 256 &&
-				(*scaleFor == "/terrain.png" || *scaleFor == "/gui/items.png"))
+				(*scaleFor == "/terrain.png" || *scaleFor == "/gui/items.png" ||
+				 dsiIsDownscalableGuiBackground(*scaleFor) || dsiIsDownscalableWorldTexture(*scaleFor)))
 			{
 				wantWidth = 128;
 				wantHeight = 128;

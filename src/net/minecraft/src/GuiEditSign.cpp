@@ -59,6 +59,7 @@ void GuiEditSign::onGuiClosed()
 	if (textInput != nullptr)
 		textInput->setFocused(false);
 #endif
+#if !defined(DSI_NTR_BUILD)
 	if (mc->theWorld->multiplayerWorld)
 	{
 		Packet130UpdateSign *pkt = new Packet130UpdateSign();
@@ -68,6 +69,7 @@ void GuiEditSign::onGuiClosed()
 		for (int i = 0; i < 4; i++) pkt->signLines[i] = entitySign->signText[i];
 		mc->getSendQueue()->addToSendQueue(pkt);
 	}
+#endif
 	entitySign->setEditable(true);
 }
 

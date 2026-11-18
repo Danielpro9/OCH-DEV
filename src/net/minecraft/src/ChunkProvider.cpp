@@ -299,6 +299,25 @@ void ChunkProvider::dsiUpdateNetherWindow(int_t blockX, int_t blockZ)
 }
 #endif
 
+#if defined(DSI_NTR_BUILD)
+void ChunkProvider::dsiUpdateNtrEdgeWindow(int_t blockX, int_t blockZ)
+{
+	int_t ex = 0, ez = 0;
+	if (!dsiNtrFull())
+	{
+		const int_t lx = blockX & 15, lz = blockZ & 15;
+		ex = lx < 2 ? -1 : (lx >= 14 ? 1 : 0);
+		ez = lz < 2 ? -1 : (lz >= 14 ? 1 : 0);
+	}
+	if (ex != ntrEdgeX || ez != ntrEdgeZ)
+	{
+		ntrEdgeX = ex;
+		ntrEdgeZ = ez;
+		++windowEpoch;
+	}
+}
+#endif
+
 void ChunkProvider::setCurrentChunkOver(int_t i, int_t j)
 {
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
@@ -447,6 +466,10 @@ bool ChunkProvider::canChunkExist(int_t i, int_t j) const
 #endif
 	if (i >= minX && j >= minZ && i <= maxX && j <= maxZ)
 		return true;
+#if defined(DSI_NTR_BUILD)
+	if (isNtrEdgeChunk(i, j))
+		return true;
+#endif
 #if PLATFORM_DSI
 	if (!dsiWindowTrimmed() && isDsiLookaheadChunk(i, j))
 		return true;
@@ -470,6 +493,10 @@ bool ChunkProvider::isOutsideUnloadRadius(int_t i, int_t j) const
 {
 	if (worldObj != nullptr && worldObj->isChunkResident(i, j))
 		return false;
+#if defined(DSI_NTR_BUILD)
+	if (isNtrEdgeChunk(i, j))
+		return false;
+#endif
 #if PLATFORM_ENTITY_CHUNK_RETENTION
 	if (worldObj != nullptr && worldObj->isChunkRetainedByEntity(i, j))
 		return false;

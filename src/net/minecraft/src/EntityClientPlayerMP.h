@@ -55,3 +55,11 @@ private:
 	int_t field_12242_bI;
 	bool motionUpdatesSentSinceWorldTick;
 };
+
+// Plain DS has no multiplayer: the cast is a constant null there, so the code
+// behind it is dead and no network type is referenced (see Makefile.game).
+#if defined(DSI_NTR_BUILD)
+#define MP_PLAYER_CAST(x) (static_cast<EntityClientPlayerMP *>(nullptr))
+#else
+#define MP_PLAYER_CAST(x) (dynamic_cast<EntityClientPlayerMP *>(x))
+#endif

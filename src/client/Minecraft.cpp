@@ -750,9 +750,11 @@ void Minecraft::startGame()
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " IngameGUI ready\n");
 
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " displayGuiScreen begin\n");
+#if !defined(DSI_NTR_BUILD)
     if (!serverName.empty())
         displayGuiScreen(new GuiConnecting(this, serverName, serverPort));
     else
+#endif
         displayGuiScreen(new GuiMainMenu());
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " startGame end currentScreen=%p\n", (void*)currentScreen);
     platformMemoryCheckpoint("startGame end");
@@ -1041,7 +1043,9 @@ void Minecraft::run()
                     DsiLocalLink::tick();
                 }
                 // Online: read, parse and flush the socket every frame (not per tick).
+#if !defined(DSI_NTR_BUILD)
                 NetworkManager::dsiFramePump();
+#endif
                 {
                     int traceN = 0;
                     if (dsiPostPortalTrace(traceN))
@@ -1890,11 +1894,13 @@ void Minecraft::flushDeferredWorldDeletes()
             // WorldClient only borrows NetClientHandler. Once its old world is gone,
             // the multiplayer controller can release the handler, join its network
             // threads, and finally destroy the native socket at this safe point.
+#if !defined(DSI_NTR_BUILD)
             if (dynamic_cast<PlayerControllerMP *>(playerController) != nullptr)
             {
                 delete playerController;
                 playerController = nullptr;
             }
+#endif
         }
     }
 }

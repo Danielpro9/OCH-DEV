@@ -57,6 +57,27 @@ public:
 	void serviceAsyncChunkStreaming();
 #endif
 	bool canChunkExist(int_t i, int_t j) const;
+#if defined(DSI_NTR_BUILD)
+	// Plain DS, one-chunk mode (render distance "DS"): the window is the chunk
+	// the player stands in, plus the chunk(s) across an edge the player is within
+	// two blocks of -- otherwise the neighbour is never loaded, the edge acts as
+	// a wall and the player can never leave the chunk. Called once a frame with
+	// the player's block position.
+	void dsiUpdateNtrEdgeWindow(int_t blockX, int_t blockZ);
+	bool isNtrEdgeChunk(int_t i, int_t j) const
+	{
+		if (ntrEdgeX == 0 && ntrEdgeZ == 0)
+			return false;
+		const int_t dx = i - curChunkX;
+		const int_t dz = j - curChunkZ;
+		if (dx == ntrEdgeX && dz == 0 && ntrEdgeX != 0)
+			return true;
+		if (dz == ntrEdgeZ && dx == 0 && ntrEdgeZ != 0)
+			return true;
+		return dx == ntrEdgeX && dz == ntrEdgeZ && ntrEdgeX != 0 && ntrEdgeZ != 0;
+	}
+	int_t ntrEdgeX = 0, ntrEdgeZ = 0;
+#endif
 #if PLATFORM_DSI
 	// Direction of travel (-1/0/1 per axis, at most one non-zero) for the
 	// look-ahead row: the chunks one step past the load window straight

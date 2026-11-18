@@ -197,7 +197,7 @@ void GuiChat::completePlayerName()
         std::string typed = String::substringUtf16(
             messageField->getText(), wordStart, String::utf16Length(messageField->getText()));
         std::string lower = String::toLowerCaseJava(typed);
-        EntityClientPlayerMP *player = dynamic_cast<EntityClientPlayerMP *>(mc->thePlayer);
+        EntityClientPlayerMP *player = MP_PLAYER_CAST(mc->thePlayer);
         if (player == nullptr || player->sendQueue == nullptr)
             return;
 

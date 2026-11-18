@@ -615,7 +615,7 @@ void GuiIngame::renderDebugOverlay(FontRenderer *fontRenderer, int_t screenWidth
 			(unsigned long)multiplayerWorld->getDeferredChunkBudgetOverflows());
 		drawString(fontRenderer, multiplayerLine, 2, 106, 0xe0e0e0);
 
-		EntityClientPlayerMP *multiplayerPlayer = dynamic_cast<EntityClientPlayerMP *>(mc->thePlayer);
+		EntityClientPlayerMP *multiplayerPlayer = MP_PLAYER_CAST(mc->thePlayer);
 		NetClientHandler *handler = multiplayerPlayer != nullptr ? multiplayerPlayer->sendQueue : nullptr;
 		NetworkManager *networkManager = handler != nullptr ? handler->getNetworkManager() : nullptr;
 		if (handler != nullptr && networkManager != nullptr)
@@ -1487,7 +1487,7 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	}
 	renderPopMatrix();
 
-	EntityClientPlayerMP *clientPlayer = dynamic_cast<EntityClientPlayerMP *>(mc->thePlayer);
+	EntityClientPlayerMP *clientPlayer = MP_PLAYER_CAST(mc->thePlayer);
 	if (clientPlayer != nullptr && mc->gameSettings->keyBindPlayerList->pressed && clientPlayer->sendQueue != nullptr)
 	{
 		NetClientHandler *handler = clientPlayer->sendQueue;

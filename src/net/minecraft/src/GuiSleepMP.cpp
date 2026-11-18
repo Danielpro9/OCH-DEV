@@ -66,7 +66,7 @@ void GuiSleepMP::actionPerformed(GuiButton *button)
 
 void GuiSleepMP::stopSleeping()
 {
-	EntityClientPlayerMP *mp = dynamic_cast<EntityClientPlayerMP *>(mc->thePlayer);
+	EntityClientPlayerMP *mp = MP_PLAYER_CAST(mc->thePlayer);
 	if (mp != nullptr)
 	{
 		mp->sendQueue->addToSendQueue(new Packet19EntityAction(mc->thePlayer, 3));

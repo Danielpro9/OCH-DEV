@@ -201,8 +201,10 @@ void RenderManager::registerRenderers() {
     DSI_LAZY_RENDERER(EntityDragon, new RenderDragon());
     DSI_LAZY_RENDERER(EntityPlayer, new RenderPlayer());
     DSI_LAZY_RENDERER(EntityPlayerSP, m->materialize(std::type_index(typeid(EntityPlayer))));
+#if !defined(DSI_NTR_BUILD)
     DSI_LAZY_RENDERER(EntityClientPlayerMP, m->materialize(std::type_index(typeid(EntityPlayer))));
     DSI_LAZY_RENDERER(EntityOtherPlayerMP, m->materialize(std::type_index(typeid(EntityPlayer))));
+#endif
     DSI_LAZY_RENDERER(EntityGiantZombie, new RenderGiantZombie(new ModelZombie(), 0.5f, 6.0f));
     DSI_LAZY_RENDERER(EntityGhast, new RenderGhast());
     DSI_LAZY_RENDERER(EntitySquid, new RenderSquid(new ModelSquid(), 0.7f));
@@ -302,8 +304,10 @@ void RenderManager::registerRenderers() {
     RenderPlayer *renderPlayer = new RenderPlayer();
     entityRenderMap[std::type_index(typeid(EntityPlayer))]         = renderPlayer;
     entityRenderMap[std::type_index(typeid(EntityPlayerSP))]       = renderPlayer;
+#if !defined(DSI_NTR_BUILD)
     entityRenderMap[std::type_index(typeid(EntityClientPlayerMP))] = renderPlayer;
     entityRenderMap[std::type_index(typeid(EntityOtherPlayerMP))]  = renderPlayer;
+#endif
     entityRenderMap[std::type_index(typeid(EntityGiantZombie))] = new RenderGiantZombie(new ModelZombie(), 0.5f, 6.0f);
     entityRenderMap[std::type_index(typeid(EntityGhast))] = new RenderGhast();
     entityRenderMap[std::type_index(typeid(EntitySquid))] = new RenderSquid(new ModelSquid(), 0.7f);

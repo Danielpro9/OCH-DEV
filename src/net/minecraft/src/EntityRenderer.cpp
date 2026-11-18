@@ -1804,6 +1804,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_DSI
         chunkProviderMap->dsiUpdateNetherWindow(MathHelper::floor_double(renderPosX), MathHelper::floor_double(renderPosZ));
 #endif
+#if defined(DSI_NTR_BUILD)
+        chunkProviderMap->dsiUpdateNtrEdgeWindow(MathHelper::floor_double(renderPosX), MathHelper::floor_double(renderPosZ));
+#endif
         chunkProviderMap->setCurrentChunkOver(chunkX, chunkZ);
 #if PLATFORM_ASYNC_CHUNK_GENERATION
         chunkProviderMap->serviceAsyncChunkStreaming();
