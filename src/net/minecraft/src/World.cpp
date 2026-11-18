@@ -1504,6 +1504,7 @@ bool World::batchPopulationLightingUpdate(EnumSkyBlock *type, int_t minX, int_t 
                 if (!batch.valid)
                 {
                     batch.valid = true;
+                    ++populationLightingBatches[0].pending;
                     batch.minX = clippedMinX;
                     batch.minY = clippedMinY;
                     batch.minZ = clippedMinZ;
@@ -1541,6 +1542,8 @@ void World::flushPopulationLightingBatches()
 #if PLATFORM_BATCH_POPULATION_LIGHTING
     constexpr int_t batchesPerType =
         POPULATION_LIGHTING_CHUNK_COUNT * WorldHeight::SECTION_COUNT;
+    if (populationLightingBatches[0].pending == 0)
+        return;
     for (int_t typeIndex = 0; typeIndex < POPULATION_LIGHTING_TYPE_COUNT; ++typeIndex)
     {
         EnumSkyBlock *type = typeIndex == 0 ? EnumSkyBlock::Sky : EnumSkyBlock::Block;
@@ -1548,6 +1551,8 @@ void World::flushPopulationLightingBatches()
         const int_t lastBatch = firstBatch + batchesPerType;
         for (int_t batchIndex = firstBatch; batchIndex < lastBatch; ++batchIndex)
         {
+            if (populationLightingBatches[0].pending == 0)
+                return;
             PopulationLightingBatch &batch = populationLightingBatches[batchIndex];
             if (!batch.valid)
                 continue;
@@ -1559,9 +1564,28 @@ void World::flushPopulationLightingBatches()
             const int_t maxY = batch.maxY;
             const int_t maxZ = batch.maxZ;
             batch.valid = false;
+            --populationLightingBatches[0].pending;
 
             // Each batch is clipped to one 16x16x16 chunk section, keeping the
             // flood-fill volume well below MetadataChunkBlock's 32768-cell cap.
+#if PLATFORM_DSI
+            // The batch's chunk is one of the four being populated: it exists
+            // and is not the empty chunk, so the two hash lookups
+            // (blockExists + getChunkFromBlockCoords) that scheduleLightingUpdate_do
+            // does per job -- ~13 data-cache misses each -- are skipped.
+            const Chunk *known = populationFastChunks[(batchIndex - firstBatch) / WorldHeight::SECTION_COUNT];
+            if (known != nullptr && !(worldProvider->hasNoSky && type == EnumSkyBlock::Sky))
+            {
+#if PLATFORM_CONSOLE_LOW && PLATFORM_FORCE_FULLBRIGHT_TERRAIN
+                continue;
+#endif
+                lightingUpdatesScheduled++;
+                if (lightingUpdatesScheduled != 50)
+                    queueLightingJob(type, minX, minY, minZ, maxX, maxY, maxZ, true);
+                --lightingUpdatesScheduled;
+                continue;
+            }
+#endif
             scheduleLightingUpdate_do(type, minX, minY, minZ, maxX, maxY, maxZ, true);
         }
     }
@@ -6066,6 +6090,11 @@ void World::scheduleLightingUpdate_do(EnumSkyBlock* enumSkyBlock, int minX, int 
             return;
         }
         
+        queueLightingJob(enumSkyBlock, minX, minY, minZ, maxX, maxY, maxZ, flag);
+}
+
+void World::queueLightingJob(EnumSkyBlock* enumSkyBlock, int minX, int minY, int minZ, int maxX, int maxY, int maxZ, bool flag)
+{
         const int size = (int)lightingToUpdate.size();
 
         // A single cell is the common case (neighbour propagation) and is

@@ -462,6 +462,7 @@ public:
 #endif
 	void scheduleLightingUpdate(EnumSkyBlock *enumskyblock, int_t i, int_t j, int_t k, int_t l, int_t i1, int_t j1);
 	void scheduleLightingUpdate_do(EnumSkyBlock *enumskyblock, int_t i, int_t j, int_t k, int_t l, int_t i1, int_t j1, bool flag);
+	void queueLightingJob(EnumSkyBlock *enumskyblock, int i, int j, int k, int l, int i1, int j1, bool flag);
 	void calculateInitialSkylight();
 	void setAllowedMobSpawns(bool flag, bool flag1);
 	void setNaturalMobSpawningEnabled(bool enabled);
@@ -801,6 +802,12 @@ private:
 	struct PopulationLightingBatch
 	{
 		bool valid = false;
+		// Lives in the padding after `valid` (same struct size). Only the first
+		// batch's copy is used: how many batches are valid, so that
+		// flushPopulationLightingBatches() -- called once per decoration batch,
+		// hundreds of times a chunk -- returns without walking (and missing the
+		// data cache on) all 128 28-byte slots when none is pending.
+		std::uint16_t pending = 0;
 		int_t minX = 0;
 		int_t minY = 0;
 		int_t minZ = 0;

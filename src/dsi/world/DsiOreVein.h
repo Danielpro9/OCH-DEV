@@ -195,6 +195,18 @@ bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, fl
     const int32_t Y0 = d4 * 65536, Y1 = d5 * 65536;
     const int32_t dX = X1 - X0, dY = Y1 - Y0, dZ = Z1 - Z0;
 
+    // Consecutive steps overlap heavily (a cell is inside 2-4 of the vein's
+    // spheres), and every repeat of put() fails: the cell is ore by then, or it
+    // was never stone. Cells already offered are remembered in one 16-bit y mask
+    // per x/z column (x, z within +-12 of the origin; y within 16 of the lowest
+    // end point) and not offered again; the same blocks change, in the same order
+    // of first visit. Anything outside that window is simply offered every time.
+    constexpr int kWin = 12, kSide = 2 * kWin + 1;
+    uint16_t seen[kSide * kSide];
+    for (int i = 0; i < kSide * kSide; ++i)
+        seen[i] = 0;
+    const int yBase = (d4 < d5 ? d4 : d5) - 4;
+
     for (int l = 0; l <= numberOfBlocks; ++l)
     {
         const int32_t fraction = tables->fraction[l];
@@ -237,9 +249,22 @@ bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, fl
                 const int32_t sxy = sx + squareY[y - yFrom];
                 if (sxy >= 65536)
                     continue;
+                const int yBit = y - yBase;
+                const bool yIn = static_cast<unsigned>(yBit) < 16u && static_cast<unsigned>(x + kWin) < static_cast<unsigned>(kSide);
                 for (int z = zFrom; z <= zTo; ++z)
-                    if (sxy + squareZ[z - zFrom] < 65536)
-                        put(x, y, z);
+                {
+                    if (sxy + squareZ[z - zFrom] >= 65536)
+                        continue;
+                    if (yIn && static_cast<unsigned>(z + kWin) < static_cast<unsigned>(kSide))
+                    {
+                        uint16_t &column = seen[(x + kWin) * kSide + (z + kWin)];
+                        const uint16_t bit = static_cast<uint16_t>(1u << yBit);
+                        if (column & bit)
+                            continue;
+                        column |= bit;
+                    }
+                    put(x, y, z);
+                }
             }
         }
     }
