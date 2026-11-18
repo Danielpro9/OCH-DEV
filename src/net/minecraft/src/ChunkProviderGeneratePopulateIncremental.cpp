@@ -376,10 +376,18 @@ bool ChunkProviderGenerate::advancePopulateTask()
 bool ChunkProviderGenerate::populateStep(IChunkProvider *ichunkprovider, int_t i, int_t j)
 {
     (void)ichunkprovider;
+    if (populateTask.active && (populateTask.chunkX != i || populateTask.chunkZ != j))
+    {
+        // Another chunk is asked for only once the part-way one has left the
+        // queue (a neighbour unloaded as the player walked on). Refusing every
+        // other chunk until that one finished stopped all decoration for the
+        // rest of the session (log 667aca79: none after the spawn area). It is
+        // dropped instead and decorated again from its start when it is
+        // queued again; the draws repeat, so the same blocks are written.
+        finishPopulateTask();
+    }
     if (!populateTask.active)
         beginPopulateTask(i, j);
-    else if (populateTask.chunkX != i || populateTask.chunkZ != j)
-        return false;
 
     return advancePopulateTask();
 }

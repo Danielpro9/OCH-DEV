@@ -2276,6 +2276,7 @@ void ChunkProvider::drainPendingPopulate(int_t budget)
 		if (!canPopulateChunk(coord.first, coord.second))
 		{
 			populateQueued.erase(key);
+			populateMidChunk = false; // the part-way chunk is always the front one
 			continue;
 		}
 

@@ -74,6 +74,10 @@ DsiArm7CompressResult dsiArm7PollCompress(std::size_t &compressedLengthOut);
 // next dsiArm7BeginCompress() call (which reuses this same buffer).
 const void *dsiArm7CompressedData();
 
+// Frees the input copy and output buffer once the caller has copied the
+// result out (no-op while a request is still in flight).
+void dsiArm7ReleaseCompressBuffers();
+
 // Monotonic microseconds since the current request was sent -- callers
 // use this to decide when to stop waiting and fall back to their own ARM9
 // path instead (see McRegionChunkLoader.cpp's own timeout constant and

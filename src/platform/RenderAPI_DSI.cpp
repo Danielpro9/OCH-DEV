@@ -2046,7 +2046,10 @@ void dsiAdvanceMeshRepack(DsiMeshRepackState &state, RenderStaticMesh &live, boo
 	if (dsiRepackCapturedMeshStep(state.staging.captured, dsiGetBoundTexture(), 0, state.stage, state.cursor, state.retryCount))
 	{
 		// Fully repacked: this is now what every later frame actually draws.
-		live.captured = state.staging.captured;
+		// Moved, not copied: the copy left a second raw + command list per
+		// model part in staging for good (~150 KB once night mobs appear).
+		live.captured = std::move(state.staging.captured);
+		state.staging.captured = RenderCapturedMesh();
 	}
 }
 

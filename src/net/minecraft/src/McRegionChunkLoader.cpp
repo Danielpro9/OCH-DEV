@@ -455,6 +455,7 @@ bool McRegionChunkLoader::continueSlicedSave(long_t budgetUs)
             {
                 const byte_t *bytes = reinterpret_cast<const byte_t *>(dsiArm7CompressedData());
                 slicedSave.compressedOut.assign(bytes, bytes + compressedLength);
+                dsiArm7ReleaseCompressBuffers();
                 slicedSave.viaArm7 = false;
             }
             else

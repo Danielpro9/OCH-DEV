@@ -688,8 +688,9 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
             {
                 const byte_t *bytes = reinterpret_cast<const byte_t *>(dsiArm7CompressedData());
                 slicedSave.compressedOut.assign(bytes, bytes + compressedLength);
+                dsiArm7ReleaseCompressBuffers();
             }
-            else if (!startSlicedArm9Deflate())
+            else if (dsiArm7ReleaseCompressBuffers(), !startSlicedArm9Deflate())
             {
                 slicedSave.finished = true;
                 return true;

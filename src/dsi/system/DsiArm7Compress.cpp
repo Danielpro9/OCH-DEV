@@ -164,6 +164,19 @@ const void *dsiArm7CompressedData()
     return g_outputPtr;
 }
 
+void dsiArm7ReleaseCompressBuffers()
+{
+    // Both buffers are ~one chunk's NBT (~80 KB each) and sat on the heap for
+    // the rest of the session after the first save. Never while the ARM7 may
+    // still be reading/writing them.
+    if (g_requestPending)
+        return;
+    std::vector<std::uint8_t>().swap(g_inputBuf);
+    std::vector<std::uint8_t>().swap(g_outputStore);
+    g_outputPtr = nullptr;
+    g_outputCap = 0;
+}
+
 std::uint64_t dsiArm7CompressElapsedUs()
 {
     return PlatformCompat::getMonotonicMicros() - g_requestStartUs;
