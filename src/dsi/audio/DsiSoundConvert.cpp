@@ -6,7 +6,9 @@
 #include <cstring>
 #include <sys/stat.h>
 
+#ifndef DSI_NTR_BUILD
 #include "dsi/audio/tremor/ivorbisfile.h"
+#endif
 
 #ifndef DSI_SOUND_STANDALONE_TEST
 #include "platform/Resources.h"
@@ -91,6 +93,7 @@ void makeParentDirs(const std::string &path)
 	}
 }
 
+#ifndef DSI_NTR_BUILD
 // Tremor reads through these: a loose file, or one entry of assets.pak read
 // in place (pak entries are stored uncompressed -- see VorbisAssetOpen.h).
 struct OggSource
@@ -166,6 +169,8 @@ bool openSource(const std::string &url, OggSource &src)
 	src.base = 0;
 	return src.size > 0;
 }
+
+#endif // !DSI_NTR_BUILD
 
 // One IMA-ADPCM nibble for `sample`, advancing predictor/index.
 int encodeNibble(int sample, int &predictor, int &index)
@@ -403,6 +408,7 @@ bool dsiLoadSoundFile(const std::string &path, DsiSoundData &out)
 	return out.data.size() > 4;
 }
 
+#ifndef DSI_NTR_BUILD
 struct DsiSoundConverter::Impl
 {
 	OggSource source;
@@ -697,3 +703,13 @@ void DsiSoundConverter::abort()
 	std::remove(s->tmpPath.c_str());
 	delete s;
 }
+#else
+// Plain DS: the sounds are WAVs in the ROM already; no Ogg decoder in the 4 MB.
+DsiSoundConverter::DsiSoundConverter() : impl(nullptr) {}
+DsiSoundConverter::~DsiSoundConverter() {}
+bool DsiSoundConverter::begin(const std::string &, const std::string &, int) { return false; }
+DsiSoundConverter::Status DsiSoundConverter::step(long long, unsigned long long (*)()) { return Status::Failed; }
+float DsiSoundConverter::progress() const { return -1.0f; }
+bool DsiSoundConverter::finish(bool) { return false; }
+void DsiSoundConverter::abort() {}
+#endif

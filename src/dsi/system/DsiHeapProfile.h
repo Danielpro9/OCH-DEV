@@ -16,9 +16,14 @@
 //
 // 0 removes it completely (no operator new replacement, nothing to link).
 #ifndef DSI_HEAP_PROFILE
-// Off on the plain DS: its tables are 120 KB of the 4 MB.
+// Plain DS: small tables (~45 KB) and small blocks tracked too, to see where
+// the first megabyte goes (log ee3b3c29: the menu alone took 815 of 1038 KB).
+// Set DSI_NTR_HEAPDIAG to 0 for the release build.
 #if defined(DSI_NTR_BUILD)
-#define DSI_HEAP_PROFILE 0
+#ifndef DSI_NTR_HEAPDIAG
+#define DSI_NTR_HEAPDIAG 1
+#endif
+#define DSI_HEAP_PROFILE DSI_NTR_HEAPDIAG
 #else
 #define DSI_HEAP_PROFILE 1
 #endif

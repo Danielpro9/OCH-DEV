@@ -5,6 +5,8 @@
 #include "platform/Log.h"
 #include "platform/PlatformCompat.h"
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/system/DsiHeapProfile.h"
+#include <cstring>
 
 // No last-bad-alloc capture exists yet for DSi (WiiHeap.h's equivalent tracks
 // the source line of the allocation that returned null); nothing calls
@@ -33,6 +35,10 @@ void platformMemoryCheckpoint(const char* tag)
 	            (unsigned)(dsiGetHeapInUse() / 1024u),
 	            (unsigned)(dsiGetHeapFreeInside() / 1024u),
 	            (unsigned)dsiGetHeapFreeBlocks());
+#if defined(DSI_NTR_BUILD)
+	if (tag != nullptr && (std::strcmp(tag, "startGame RenderEngine") == 0 || std::strcmp(tag, "startGame end") == 0))
+		dsiHeapProfileReport();
+#endif
 }
 
 void platformHardwareCheckpoint(const char* tag)
@@ -50,6 +56,9 @@ long platformHeapFreeKb()
 void platformCaptureBadAlloc()
 {
 	// See platformOomDiagnosticLine() above -- nothing to capture into yet.
+#if defined(DSI_NTR_BUILD)
+	dsiHeapProfileReport();
+#endif
 }
 
 #endif // DSI_PLATFORM

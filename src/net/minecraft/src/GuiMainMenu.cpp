@@ -908,7 +908,9 @@ void GuiMainMenu::actionPerformed(GuiButton *button)
 #if PLATFORM_DSI
     // Local (DS-to-DS wireless) or online (server list); either one switches its
     // Wi-Fi mode on only when chosen.
+#if !defined(DSI_NTR_BUILD)
     if (button->id == 2) mc->displayGuiScreen(new GuiDsiMultiplayerChoice(this));
+#endif
 #else
     if (button->id == 2) mc->displayGuiScreen(new GuiMultiplayer(this));
 #endif

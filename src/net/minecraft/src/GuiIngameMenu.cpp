@@ -250,7 +250,7 @@ void GuiIngameMenu::actionPerformed(GuiButton *button)
 	{
 		mc->displayGuiScreen(new GuiStats(this, mc->statFileWriter));
 	}
-#if PLATFORM_DSI
+#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
 	if (button->id == 7)
 	{
 		mc->displayGuiScreen(new GuiDsiLanHost(this));

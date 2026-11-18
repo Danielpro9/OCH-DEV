@@ -13,9 +13,17 @@
 
 namespace
 {
+#if defined(DSI_NTR_BUILD)
+constexpr std::size_t kMinBytes = 48;
+constexpr std::uint32_t kTableSize = 4096;
+constexpr std::uint32_t kSiteCount = 1024;
+constexpr int kReportRanks = 40;
+#else
 constexpr std::size_t kMinBytes = 512; // the blocks that hold the megabytes; small ones pay nothing
 constexpr std::uint32_t kTableSize = 8192;  // power of two
 constexpr std::uint32_t kSiteCount = 2048;  // power of two (512 filled up: log f4939ed4 dropped 6492 blocks, half the heap unseen)
+constexpr int kReportRanks = 16;
+#endif
 constexpr unsigned kStackWords = 96;
 
 struct Site
@@ -255,7 +263,7 @@ void dsiHeapProfileReport()
 	// Static: the 16 KB DTCM stack has no room for 2 KB of flags.
 	static bool printed[kSiteCount];
 	std::memset(printed, 0, sizeof(printed));
-	for (int rank = 0; rank < 16; ++rank)
+	for (int rank = 0; rank < kReportRanks; ++rank)
 	{
 		int best = -1;
 		for (std::uint32_t i = 0; i < kSiteCount; ++i)

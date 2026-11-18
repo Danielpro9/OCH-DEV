@@ -179,6 +179,16 @@ SOURCES_CPP	:= $(shell echo "$(_ALL_CPP)" | tr ' ' '\n' \
 		     | grep -Ev '/(StorageBackend|InputBackend|LegacyControlPromptBackend|Resources|Diagnostics|GameSettingsBackend|PlatformUserSettings|Profiler|ClientProfilerBackend|ClientPlatformPolicy|ScreenshotBackend|RenderLightingProfile|TextureResidencyPolicy)_(PC|WII|PS2)\.cpp$$' \
 		     | grep -Ev '/(StatsSyncher|ThreadStatSyncherReceive|ThreadStatSyncherSend|MD5String|J_[A-Za-z0-9_]*)\.cpp$$')
 
+# Plain DS (NTR_COMPAT=1): 4 MB in all, so the code the build cannot use stays
+# out of the image -- the Wi-Fi/LAN stack (the menus are built without it, see
+# DSI_NTR_BUILD) and the Ogg decoder + sound converter (the sounds are WAVs in
+# the ROM's own file system). ~400 KB of the heap.
+ifeq ($(NTR_COMPAT),1)
+SOURCES_CPP	:= $(shell echo "$(SOURCES_CPP)" | tr ' ' '\n' \
+		     | grep -Ev '^(\./)?net/(Dsi|GuiDsi)')
+SOURCES_C	:= $(shell echo "$(SOURCES_C)" | tr ' ' '\n' | grep -Ev '(^|/)audio/(ogg|tremor)/')
+endif
+
 # main_dsi.cpp sits directly in src/dsi/ ("." relative to this Makefile,
 # i.e. not under any of SOURCEDIRS above, which deliberately excludes "."
 # so it does not also sweep up tools/ and probe/ next to it).
