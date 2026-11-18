@@ -1230,7 +1230,15 @@ bool tryUploadPaletted(int name, DsiTexture& tex, int param, bool forceRebuild)
 
 	tex.stablePalette.clear();
 	tex.stableQuantShift = -1;
-	for (int quantShift = 0; quantShift <= 4; ++quantShift)
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: a big texture starts at half the colour levels per channel, so
+	// it fits 255 colours (the 8-bit copy: half the bytes of the 16-bit one) and
+	// the heap, not just VRAM, gets the saving. Smaller textures keep full colour.
+	const int firstShift = tex.width * tex.height >= 128 * 128 ? 1 : 0;
+#else
+	const int firstShift = 0;
+#endif
+	for (int quantShift = firstShift; quantShift <= 4; ++quantShift)
 	{
 		std::size_t colorCount = 0;
 		std::vector<std::uint16_t> palette;
