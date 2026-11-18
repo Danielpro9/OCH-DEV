@@ -4629,7 +4629,7 @@ std::string World::getChunkProviderStats()
 #if PLATFORM_DSI
 void World::formatMemDiag(char *out, std::size_t size) const
 {
-    char providerDiag[224] = "";
+    char providerDiag[300] = "";
     if (const ChunkProvider *provider = dynamic_cast<const ChunkProvider *>(chunkProvider))
         provider->formatMemDiag(providerDiag, sizeof(providerDiag));
     const WorldChunkManager *biomes = worldProvider != nullptr ? worldProvider->worldChunkMgr : nullptr;

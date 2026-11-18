@@ -1720,6 +1720,7 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 	// Bytes the loaded chunks' sections hold, by array: what a RAM cut on
 	// chunk storage has to go after.
 	std::size_t sections = 0, idBytes = 0, metaBytes = 0, blockLightBytes = 0, skyLightBytes = 0, uniformArrays = 0;
+	std::size_t uniformIds = 0, smallPalette = 0, plainIds = 0;
 	for (const Chunk *chunk : chunkList)
 	{
 		if (chunk == nullptr)
@@ -1731,6 +1732,27 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 				continue;
 			++sections;
 			idBytes += section->func_48692_g().capacity();
+			if (const byte_t *ids = section->plainBlockIds())
+			{
+				// What compressing the id array could win: sections of one id, and
+				// of at most 16 ids (a 4-bit palette halves them).
+				++plainIds;
+				std::uint32_t seen[8] = {};
+				unsigned distinct = 0;
+				for (int_t i = 0; i < ExtendedBlockStorage::BLOCK_COUNT && distinct <= 16; ++i)
+				{
+					const unsigned id = ids[i];
+					if (!(seen[id >> 5] & (1u << (id & 31))))
+					{
+						seen[id >> 5] |= 1u << (id & 31);
+						++distinct;
+					}
+				}
+				if (distinct == 1)
+					++uniformIds;
+				else if (distinct <= 16)
+					++smallPalette;
+			}
 			const NibbleArray &meta = section->func_48697_j();
 			const NibbleArray &blockLight = section->getBlocklightArray();
 			const NibbleArray &skyLight = section->getSkylightArray();
@@ -1740,12 +1762,12 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 			uniformArrays += (meta.isUniform() ? 1u : 0u) + (blockLight.isUniform() ? 1u : 0u) + (skyLight.isUniform() ? 1u : 0u);
 		}
 	}
-	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u sections=%u ids=%uKB meta=%uKB blight=%uKB sky=%uKB uniform=%u",
+	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u sections=%u ids=%uKB meta=%uKB blight=%uKB sky=%uKB uniform=%u idUniform=%u idPal16=%u idPlain=%u",
 		(unsigned)chunkMap.size(), (unsigned)chunkList.size(), (unsigned)pendingSaveQueue.size(),
 		(unsigned)loadQueue.size(), (unsigned)populateQueue.size(), (unsigned)generationQueue.size(),
 		(unsigned)droppedChunksSet.size(), (unsigned)sections, (unsigned)(idBytes / 1024u),
 		(unsigned)(metaBytes / 1024u), (unsigned)(blockLightBytes / 1024u), (unsigned)(skyLightBytes / 1024u),
-		(unsigned)uniformArrays);
+		(unsigned)uniformArrays, (unsigned)uniformIds, (unsigned)smallPalette, (unsigned)plainIds);
 }
 
 // Writes out at most `budget` queued chunks (same 1/tick this platform
