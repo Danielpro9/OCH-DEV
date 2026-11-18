@@ -10,6 +10,7 @@
 #include "IThreadedFileIO.h"
 #include "platform/PlatformConfig.h"
 #if PLATFORM_DSI
+#include <cstdio>
 #include <zlib.h>
 #include "DsiSlicedChunkSaver.h"
 #endif
@@ -85,6 +86,10 @@ private:
         std::vector<byte_t> rawNbt;
         std::vector<byte_t> compressedOut;
         z_stream zs{};
+        // Plain-DS build: the NBT goes to its own file uncompressed, a few KB
+        // a slice (AnvilChunkLoader.cpp, ntrChunkPath()).
+        std::FILE *ntrFile = nullptr;
+        std::size_t ntrWritten = 0;
     };
     SlicedSaveTask slicedSave;
 

@@ -165,6 +165,9 @@ public:
 	unsigned dsiDecorationCheckFrame = 0;
 	bool dsiDecorationSettled = false;
 	uint64_t dsiLastSoftMarkUs = 0;
+	// Outside the vertical band around the player's feet (RenderGlobal.cpp,
+	// dsiOutsideYBand()): not drawn. Kept with hysteresis.
+	bool dsiYBandHidden = false;
 #endif
 #if PLATFORM_PS2 && MC_LOG_LEVEL >= 2
 	// Times an active (partial) build was discarded; the urgent-lane log reads

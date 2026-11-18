@@ -1854,6 +1854,52 @@ bool dsi_greedy_mesh_ice(ChunkCache &cc, int x0, int y0, int z0, const DsiGreedy
 	return drew;
 }
 
+bool dsi_fast_snow_layer(ChunkCache &cc, int x, int y, int z, const DsiGreedySectionView *view,
+	int x0, int y0, int z0)
+{
+	// RenderBlocks' float path was ~290 us a layer, and a snowy biome has one
+	// on nearly every surface column (log 9025c4b6: 59 a section, 17 ms).
+	// Same faces, shades and brightness as renderStandardBlock() without AO.
+	if (g_dsiGreedySmooth || Block::snow == nullptr)
+		return false;
+	Block *snow = Block::snow;
+	const int_t texture = snow->getBlockTextureFromSideAndMetadata(1, 0);
+	TileUvT16 uv;
+	if (!tileUvT16(ConnectedTextures::peekTerrainTextureId(), texture, uv))
+		return false;
+	const int_t ownLayers = cc.getBlockMetadata(x, y, z) & 7;
+	const int_t h = (ownLayers + 1) * 2;
+	const auto idAt = [&](int_t ax, int_t ay, int_t az) { return greedyIdAt(cc, view, x0, y0, z0, ax, ay, az); };
+	const bool lighting = dsiGetLighting();
+	static const unsigned char kShade[6] = {127, 255, 204, 204, 153, 153};
+	Tessellator &t = Tessellator::instance;
+	t.setBrightness(lighting ? snow->getMixedBrightnessForBlock(&cc, x, y, z) & 0x00FFFFFF : 0x00F000F0);
+	t.setColorOpaque(255, 255, 255);
+	if (!t.addAxisAlignedFaceSixteenthsDsi(1, x * 16, y * 16 + h - 16, z * 16, 16, 16, uv.u0, uv.u1, uv.v0, uv.v1))
+		return false;
+	const std::int32_t sideV0 = uv.v1 - ((uv.v1 - uv.v0) * h) / 16;
+	for (int_t face = 0; face < 6; ++face)
+	{
+		if (face == 1)
+			continue;
+		const int_t nx = x + (face == 4 ? -1 : (face == 5 ? 1 : 0));
+		const int_t ny = y + (face == 0 ? -1 : 0);
+		const int_t nz = z + (face == 2 ? -1 : (face == 3 ? 1 : 0));
+		const int_t n = idAt(nx, ny, nz);
+		if (n == kNotResident || isOpaqueBlockId(n))
+			continue;
+		if (face != 0 && n == snow->blockID && (cc.getBlockMetadata(nx, ny, nz) & 7) >= ownLayers)
+			continue;
+		t.setBrightness(lighting ? snow->getMixedBrightnessForBlock(&cc, nx, ny, nz) & 0x00FFFFFF : 0x00F000F0);
+		t.setColorOpaque(kShade[face], kShade[face], kShade[face]);
+		if (face == 0)
+			t.addAxisAlignedFaceSixteenthsDsi(0, x * 16, y * 16, z * 16, 16, 16, uv.u0, uv.u1, uv.v0, uv.v1);
+		else
+			t.addAxisAlignedFaceSixteenthsDsi(face, x * 16, y * 16, z * 16, 16, h, uv.u0, uv.u1, sideV0, uv.v1);
+	}
+	return true;
+}
+
 void dsi_set_greedy_max_merge_override(int maxMergeOrNonPositiveForDefault)
 {
 	g_dsiGreedyMaxMergeOverride = maxMergeOrNonPositiveForDefault;

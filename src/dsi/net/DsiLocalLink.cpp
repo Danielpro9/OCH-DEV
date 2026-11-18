@@ -69,7 +69,11 @@ int s_hostCount = 0;
 // Frames received by the packet handlers, queued here for pumpStream(). The
 // handlers run when Wifi_Update() does, which is on the main thread (see
 // drainRadio()).
+#if defined(DSI_NTR_BUILD)
+constexpr int kRingSlots = 8; // plain DS: no LAN menu (NO_NETWORK), 15 KB back
+#else
 constexpr int kRingSlots = 64; // ~17 KB; a console busy generating terrain can go half a second between pumps
+#endif
 struct RxSlot
 {
     std::uint16_t len;

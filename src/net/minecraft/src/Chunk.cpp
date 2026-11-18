@@ -1175,6 +1175,12 @@ bool Chunk::setBlockIDWithMetadata(int_t i, int_t j, int_t k, int_t l, int_t i1)
 		return false;
 
 	section->setExtBlockMetadata(i, j & 15, k, i1);
+	// Same opacity and same emission: the height map and both light fields are
+	// what they were (stone to ore, dirt to sand, water to ice, air to a snow
+	// layer). The relight and two queued light updates per block were most of
+	// what populate's ore veins, sand disks and snow pass cost.
+	const bool lightUnchanged = !createdAboveHeight && validBlockId(oldId) &&
+		Block::lightOpacity[oldId] == Block::lightOpacity[l] && Block::lightValue[oldId] == Block::lightValue[l];
 	if (createdAboveHeight)
 	{
 		// Deferred to endPopulationFastPath() when this write is part of the
@@ -1184,7 +1190,7 @@ bool Chunk::setBlockIDWithMetadata(int_t i, int_t j, int_t k, int_t l, int_t i1)
 		else
 			generateSkylightMap();
 	}
-	else
+	else if (!lightUnchanged)
 	{
 		if (Block::lightOpacity[l] > 0)
 		{
@@ -1198,7 +1204,7 @@ bool Chunk::setBlockIDWithMetadata(int_t i, int_t j, int_t k, int_t l, int_t i1)
 		propagateSkylightOcclusion(i, k);
 	}
 
-	if (worldObj != nullptr)
+	if (worldObj != nullptr && !lightUnchanged)
 	{
 		worldObj->scheduleLightingUpdate(EnumSkyBlock::Block, worldX, j, worldZ, worldX, j, worldZ);
 		if (!worldObj->worldProvider->hasNoSky)

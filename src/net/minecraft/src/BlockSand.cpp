@@ -13,6 +13,12 @@ BlockSand::BlockSand(int_t i, int_t j) : Block(i, j, Material::sand)
 
 void BlockSand::onBlockAdded(World *world, int_t i, int_t j, int_t k)
 {
+    // Resting on something it cannot fall into, its tick would do nothing, and a
+    // later change under it schedules one (onNeighborBlockChange). Every gravel
+    // and sand cell of a populate vein or disk was a tick-list insert
+    // (log 9025c4b6: gravel veins 5x the cost of dirt veins of the same shape).
+    if (!canFallBelow(world, i, j - 1, k))
+        return;
     world->scheduleBlockUpdate(i, j, k, blockID, tickRate());
 }
 

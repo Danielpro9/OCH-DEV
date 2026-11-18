@@ -1337,6 +1337,13 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						const int_t dsiType = block->getRenderType();
 						const int dsiSlot = dsiType >= 0 && dsiType <= 6 ? (int)dsiType : 7;
 						const std::uint64_t dsiTypeStartUs = PlatformCompat::getMonotonicMicros();
+#if PLATFORM_ENABLE_GREEDY_MESH
+						if (id == 78 && dsiAllowGreedyMesh &&
+							dsi_fast_snow_layer(chunkcache, (int)x, (int)y, (int)z,
+								dsiHaveSectionView ? &dsiSectionView : nullptr, (int)x0, (int)y0, (int)z0))
+							stepDrew = true;
+						else
+#endif
 						stepDrew |= renderblocks.renderBlockByRenderType(block, x, y, z);
 						dsiDrainFastStream();
 						const std::uint64_t dsiTypeEndUs = PlatformCompat::getMonotonicMicros();

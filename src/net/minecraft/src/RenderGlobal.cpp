@@ -221,6 +221,60 @@ inline bool dsiNetherBeyondView(World *world, WorldRenderer *renderer, double ey
 	return dx * dx + dz * dz > limit * limit;
 }
 
+// Vertical band (the plain-DS fork's Y band, user request): a section of the
+// window wholly below the player's feet by this many blocks or more -- or
+// above the head -- is not drawn, and is not built either once it is further
+// still. 0: off. Render distance 2 sees about half as far down as before,
+// 1.5 about two thirds; radius 1 is unchanged. The plain-DS build always has
+// it, whatever the distance.
+inline int_t dsiYBandBlocks()
+{
+#if defined(DSI_NTR_BUILD)
+	return 4;
+#else
+	const int edge = dsiViewEdgeBlocks();
+	return edge >= 32 ? 4 : (edge >= 24 ? 8 : 0);
+#endif
+}
+
+inline int_t dsiYBandDistance(const WorldRenderer *renderer, int_t feetY)
+{
+	const int_t top = renderer->posY + 16;
+	if (feetY >= top)
+		return feetY - top;
+	if (feetY + 2 <= renderer->posY)
+		return renderer->posY - (feetY + 2);
+	return 0;
+}
+
+// Two blocks of hysteresis: a jump or a step does not make the section below
+// blink in and out.
+inline bool dsiOutsideYBand(WorldRenderer *renderer, int_t feetY)
+{
+	const int_t band = dsiYBandBlocks();
+	if (band <= 0)
+		return renderer->dsiYBandHidden = false;
+	const int_t distance = dsiYBandDistance(renderer, feetY);
+	if (renderer->dsiYBandHidden)
+	{
+		if (distance < band)
+			renderer->dsiYBandHidden = false;
+	}
+	else if (distance >= band + 2)
+	{
+		renderer->dsiYBandHidden = true;
+	}
+	return renderer->dsiYBandHidden;
+}
+
+// Built only once within eight blocks of being drawn, so stepping down into
+// it finds it ready.
+inline bool dsiYBandParked(const WorldRenderer *renderer, int_t feetY)
+{
+	const int_t band = dsiYBandBlocks();
+	return band > 0 && dsiYBandDistance(renderer, feetY) >= band + 8;
+}
+
 unsigned g_dsiUndergroundFrame = 0;
 
 // A section already on screen is rebuilt once its chunk's blocks are final,
@@ -1802,6 +1856,7 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 	float dsiFogEyeX = 0.0f;
 	float dsiFogEyeY = 0.0f;
 	float dsiFogEyeZ = 0.0f;
+	int_t dsiFeetY = 0;
 	if (k == 0)
 		++g_dsiUndergroundFrame;
 	if ((k == 0 || k == 1) && mc != nullptr && mc->renderViewEntity != nullptr &&
@@ -1809,6 +1864,7 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 	{
 		EntityLiving *dsiFogViewEntity = mc->renderViewEntity;
 		dsiCullTerrainByFog = true;
+		dsiFeetY = MathHelper::floor_double(dsiFogViewEntity->boundingBox->minY);
 		// With fog on, fogEnd is PLATFORM_VISIBLE_CHUNK_RADIUS*16 from the eye
 		// (EntityRenderer.cpp), so a section entirely past that is fully fogged
 		// and dropping it changes nothing. With fog off that reasoning (and the
@@ -1900,6 +1956,8 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 		if (dsiCullTerrainByFog &&
 			dsiUndergroundBeyondNear(mc->theWorld, sortedRenderer, MathHelper::floor_float(dsiFogEyeX) >> 4,
 				MathHelper::floor_float(dsiFogEyeZ) >> 4, dsiFogEyeY))
+			continue;
+		if (dsiCullTerrainByFog && dsiOutsideYBand(sortedRenderer, dsiFeetY))
 			continue;
 #endif
 
@@ -2895,6 +2953,7 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 #ifdef DSI_PLATFORM
 	const int_t dsiPlayerChunkX = MathHelper::floor_double(entityliving->posX) >> 4;
 	const int_t dsiPlayerChunkZ = MathHelper::floor_double(entityliving->posZ) >> 4;
+	const int_t dsiPlayerFeetY = MathHelper::floor_double(entityliving->boundingBox->minY);
 	dsiParkedCount = 0;
 	const std::uint32_t dsiTopology = worldObj != nullptr ? worldObj->getChunkTopologyVersion() : 0u;
 #endif
@@ -2923,7 +2982,8 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			// The ring around the player is still built (only not drawn while
 			// on the surface), so going down into a cave shows it at once.
 			(dsiUndergroundBeyondNear(worldObj, candidate, dsiPlayerChunkX, dsiPlayerChunkZ, -1.0e9f) ||
-			 dsiNetherBeyondView(worldObj, candidate, entityliving->posX, entityliving->posZ)))
+			 dsiNetherBeyondView(worldObj, candidate, entityliving->posX, entityliving->posZ) ||
+			 dsiYBandParked(candidate, dsiPlayerFeetY)))
 		{
 			++dsiParkedCount;
 			continue;

@@ -39,8 +39,68 @@
 #include "java/System.h"
 #endif
 
+#if defined(DSI_NTR_BUILD)
+#include "platform/Storage.h"
+#endif
+
 namespace
 {
+#if defined(DSI_NTR_BUILD)
+// Plain-DS saves, as the OptiCraft DS fork keeps them: one file per chunk
+// under ntr_chunks/, the chunk's NBT uncompressed. No zlib state, no region
+// header tables, no append buffers in the 4 MB; written to .tmp and renamed,
+// so a power cut mid-write leaves the previous file (or the .tmp) whole.
+// Region files of a world copied over from the DSi are still read.
+std::string ntrChunkPath(const std::string &worldDir, int_t x, int_t z)
+{
+    return PlatformStorage::join(PlatformStorage::join(worldDir, "ntr_chunks"),
+        "c." + std::to_string(x) + "." + std::to_string(z));
+}
+
+bool ntrRegionExists(const std::string &worldDir, int_t x, int_t z)
+{
+    return PlatformStorage::exists(worldDir + "/region/r." + std::to_string(JavaArithmetic::intShr(x, 5)) + "." +
+        std::to_string(JavaArithmetic::intShr(z, 5)) + ".mca");
+}
+
+bool ntrReadChunk(const std::string &worldDir, int_t x, int_t z, std::vector<byte_t> &out)
+{
+    const std::string path = ntrChunkPath(worldDir, x, z);
+    std::FILE *file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr)
+        file = std::fopen((path + ".tmp").c_str(), "rb");
+    if (file == nullptr)
+        return false;
+    bool ok = std::fseek(file, 0, SEEK_END) == 0;
+    const long size = ok ? std::ftell(file) : -1;
+    ok = ok && size > 0 && std::fseek(file, 0, SEEK_SET) == 0;
+    if (ok)
+    {
+        out.resize(static_cast<std::size_t>(size));
+        ok = std::fread(out.data(), 1, out.size(), file) == out.size();
+    }
+    std::fclose(file);
+    return ok;
+}
+
+void ntrCommitChunk(const std::string &worldDir, int_t x, int_t z)
+{
+    const std::string path = ntrChunkPath(worldDir, x, z);
+    PlatformStorage::removeFile(path);
+    if (!PlatformStorage::renameFile(path + ".tmp", path))
+        MC_LOG_WARN("chunk", "ntr save: rename failed for %d,%d\n", (int)x, (int)z);
+}
+
+void ntrWriteChunk(const std::string &worldDir, int_t x, int_t z, const byte_t *data, std::size_t size)
+{
+    PlatformStorage::mkdirs(PlatformStorage::join(worldDir, "ntr_chunks"));
+    if (PlatformStorage::writeFile(ntrChunkPath(worldDir, x, z) + ".tmp", data, size))
+        ntrCommitChunk(worldDir, x, z);
+    else
+        MC_LOG_WARN("chunk", "ntr save: write failed for %d,%d\n", (int)x, (int)z);
+}
+#endif
+
 static bool isStorageDisabledPath(const std::string &path)
 {
 #ifdef PS2_PLATFORM
@@ -379,6 +439,17 @@ Chunk *AnvilChunkLoader::loadChunk(World *world, int_t x, int_t z, ChunkLoadStat
         if (storageDisabled)
             return nullptr;
 
+#if defined(DSI_NTR_BUILD)
+        if (ntrReadChunk(worldDir, x, z, readScratch))
+        {
+            VectorInputStream stream(readScratch);
+            std::unique_ptr<NBTTagCompound> root(CompressedStreamTools::readCompound(stream));
+            std::vector<byte_t>().swap(readScratch);
+            return loadChunkFromCompound(world, x, z, root.get(), status);
+        }
+        if (!ntrRegionExists(worldDir, x, z))
+            return nullptr;
+#endif
         std::shared_ptr<RegionFile> region = RegionFileCache::acquireRegionFile(
             worldDir, x, z, RegionFileCache::Format::Anvil, readOnly);
         RegionFile::ReadStatus readStatus = RegionFile::ReadStatus::Missing;
@@ -429,6 +500,15 @@ bool AnvilChunkLoader::isChunkSaved(int_t x, int_t z)
     if (storageDisabled)
         return false;
 
+#if defined(DSI_NTR_BUILD)
+    {
+        const std::string path = ntrChunkPath(worldDir, x, z);
+        if (PlatformStorage::exists(path) || PlatformStorage::exists(path + ".tmp"))
+            return true;
+        if (!ntrRegionExists(worldDir, x, z))
+            return false;
+    }
+#endif
     // Same acquisition as loadChunk(), so this reads the header of the
     // RegionFile the writer updates rather than a second, stale instance.
     std::shared_ptr<RegionFile> region = RegionFileCache::acquireRegionFile(
@@ -599,6 +679,21 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
         slicedSave.world = world;
         slicedSave.active = true;
 
+#if defined(DSI_NTR_BUILD)
+        PlatformStorage::mkdirs(PlatformStorage::join(worldDir, "ntr_chunks"));
+        slicedSave.ntrWritten = 0;
+        slicedSave.ntrFile = std::fopen(
+            (ntrChunkPath(worldDir, chunk->xPosition, chunk->zPosition) + ".tmp").c_str(), "wb");
+        if (slicedSave.ntrFile == nullptr)
+        {
+            slicedSave.active = false;
+            slicedSave.chunk = nullptr;
+            slicedSave.world = nullptr;
+            return false;
+        }
+        return true;
+#endif
+
         // The ARM7 compressor first, so the deflate leaves the ARM9 entirely;
         // it declines (false) while busy or if its link never came up, and the
         // sliced ARM9 deflate below takes the chunk instead.
@@ -666,6 +761,36 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
 
     try
     {
+#if defined(DSI_NTR_BUILD)
+        if (slicedSave.ntrFile != nullptr)
+        {
+            // 8 KB a write, the budget looked at between them.
+            const long_t startNs = System::nanoTime();
+            bool failed = false;
+            while (slicedSave.ntrWritten < slicedSave.rawNbt.size())
+            {
+                const std::size_t piece = std::min<std::size_t>(8192, slicedSave.rawNbt.size() - slicedSave.ntrWritten);
+                if (std::fwrite(slicedSave.rawNbt.data() + slicedSave.ntrWritten, 1, piece, slicedSave.ntrFile) != piece)
+                {
+                    failed = true;
+                    break;
+                }
+                slicedSave.ntrWritten += piece;
+                if (budgetUs > 0 && slicedSave.ntrWritten < slicedSave.rawNbt.size() &&
+                    (System::nanoTime() - startNs) / 1000 >= budgetUs)
+                    return false;
+            }
+            const bool closed = std::fclose(slicedSave.ntrFile) == 0;
+            slicedSave.ntrFile = nullptr;
+            if (!failed && closed)
+                ntrCommitChunk(worldDir, slicedSave.chunk->xPosition, slicedSave.chunk->zPosition);
+            else
+                MC_LOG_WARN("chunk", "ntr save: write failed for %d,%d\n",
+                    (int)slicedSave.chunk->xPosition, (int)slicedSave.chunk->zPosition);
+            slicedSave.finished = true;
+            return true;
+        }
+#endif
         if (slicedSave.viaArm7)
         {
             // Same 4 s ceiling as McRegionChunkLoader: past it the ARM7 is
@@ -746,6 +871,15 @@ void AnvilChunkLoader::cancelSlicedSave()
     if (!slicedSave.active)
         return;
     endSlicedDeflateStream();
+#if defined(DSI_NTR_BUILD)
+    if (slicedSave.ntrFile != nullptr)
+    {
+        std::fclose(slicedSave.ntrFile);
+        slicedSave.ntrFile = nullptr;
+        if (slicedSave.chunk != nullptr)
+            PlatformStorage::removeFile(ntrChunkPath(worldDir, slicedSave.chunk->xPosition, slicedSave.chunk->zPosition) + ".tmp");
+    }
+#endif
     slicedSave.active = false;
     slicedSave.finished = false;
     slicedSave.viaArm7 = false;
@@ -1122,6 +1256,11 @@ void AnvilChunkLoader::writePendingChunk(AnvilChunkLoaderPending *pending)
     if (pending == nullptr || pending->serializedData.empty() || storageDisabled || readOnly)
         return;
 
+#if defined(DSI_NTR_BUILD)
+    ntrWriteChunk(worldDir, pending->chunkPosition.chunkXPos, pending->chunkPosition.chunkZPos,
+        pending->serializedData.data(), pending->serializedData.size());
+    return;
+#endif
     std::shared_ptr<RegionFile> region = RegionFileCache::acquireRegionFile(
         worldDir, pending->chunkPosition.chunkXPos, pending->chunkPosition.chunkZPos,
         RegionFileCache::Format::Anvil);

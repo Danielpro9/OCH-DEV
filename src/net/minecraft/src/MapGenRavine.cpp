@@ -152,15 +152,31 @@ void MapGenRavine::generateRavine(long_t seed, int_t chunkX, int_t chunkZ, byte_
         if (hitWater)
             continue;
 
+        // The vertical term depends on y only, the z one on z only: worked out
+        // once a step instead of once per cell or column (a soft-float divide
+        // each; ravine steps of 70-163 ms in log 9025c4b6). Same operations,
+        // same results.
+        RavineReal verticalTerm[128];
+        for (int_t localY = minY; localY < maxY; ++localY)
+        {
+            const RavineReal normalizedY = (ravineReal(localY) + ravineReal(0.5) - y) / verticalRadius;
+            verticalTerm[localY] = normalizedY * normalizedY / ravineReal(6.0);
+        }
+        RavineReal zSquared[16];
+        for (int_t localZ = minZ; localZ < maxZ; ++localZ)
+        {
+            const RavineReal normalizedZ = (ravineReal(JavaArithmetic::intAdd(localZ, chunkBlockZ)) + ravineReal(0.5) - z) / horizontalRadius;
+            zSquared[localZ] = normalizedZ * normalizedZ;
+        }
+
         for (int_t localX = minX; localX < maxX; ++localX)
         {
             const RavineReal normalizedX = (ravineReal(JavaArithmetic::intAdd(localX, chunkBlockX)) + ravineReal(0.5) - x) / horizontalRadius;
             const RavineReal normalizedXSquared = normalizedX * normalizedX;
             for (int_t localZ = minZ; localZ < maxZ; ++localZ)
             {
-                const RavineReal normalizedZ = (ravineReal(JavaArithmetic::intAdd(localZ, chunkBlockZ)) + ravineReal(0.5) - z) / horizontalRadius;
                 const RavineReal horizontalDistanceSquared =
-                    normalizedXSquared + normalizedZ * normalizedZ;
+                    normalizedXSquared + zSquared[localZ];
                 int_t index = (localX * 16 + localZ) * 128 + maxY;
                 bool removedGrass = false;
 
@@ -169,9 +185,8 @@ void MapGenRavine::generateRavine(long_t seed, int_t chunkX, int_t chunkZ, byte_
 
                 for (int_t localY = maxY - 1; localY >= minY; --localY)
                 {
-                    const RavineReal normalizedY = (ravineReal(localY) + ravineReal(0.5) - y) / verticalRadius;
                     if (horizontalDistanceSquared * ravineReal(ravineShape[localY]) +
-                        normalizedY * normalizedY / ravineReal(6.0) < ravineReal(1.0))
+                        verticalTerm[localY] < ravineReal(1.0))
                     {
                         const byte_t block = blocks[index];
                         if (block == static_cast<byte_t>(Block::grass->blockID))

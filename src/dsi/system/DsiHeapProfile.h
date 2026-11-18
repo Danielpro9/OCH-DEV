@@ -16,7 +16,12 @@
 //
 // 0 removes it completely (no operator new replacement, nothing to link).
 #ifndef DSI_HEAP_PROFILE
+// Off on the plain DS: its tables are 120 KB of the 4 MB.
+#if defined(DSI_NTR_BUILD)
+#define DSI_HEAP_PROFILE 0
+#else
 #define DSI_HEAP_PROFILE 1
+#endif
 #endif
 
 #if DSI_HEAP_PROFILE

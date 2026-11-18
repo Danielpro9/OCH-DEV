@@ -146,6 +146,11 @@ bool dsi_water_top_mergeable(ChunkCache& cc, int x, int y, int z, const DsiGreed
 bool dsi_greedy_mesh_water(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedySectionView* view,
 	int layerBegin = 0, int layerEnd = 16);
 
+// A snow layer drawn on integer sixteenths (flat lighting only). False: not
+// drawn, take RenderBlocks' path.
+bool dsi_fast_snow_layer(ChunkCache& cc, int x, int y, int z, const DsiGreedySectionView* view,
+	int x0, int y0, int z0);
+
 // Number of face directions dsi_greedy_mesh_face accepts.
 enum { DSI_GREEDY_FACE_COUNT = 6 };
 

@@ -50,7 +50,13 @@ constexpr int kMusicChannel = 15;
 // Decoded effects held in RAM; least recently used ones go first (never one
 // still playing). Converted effects average ~6KB, so this holds well over a
 // hundred of them.
+#if defined(DSI_NTR_BUILD)
+// Plain DS: 4 MB in all. An evicted effect is read again from the ROM's own
+// file system (~6 KB, a few ms through the card).
+constexpr std::size_t kSfxCacheBudget = 64 * 1024;
+#else
 constexpr std::size_t kSfxCacheBudget = 256 * 1024;
+#endif
 // Background conversion slice per frame while something is queued.
 constexpr long long kBackgroundConvertUs = 1500;
 

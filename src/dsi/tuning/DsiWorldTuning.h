@@ -1946,20 +1946,21 @@ int dsiJavaTerrain(void);
 // taken from its DsOriginalTuning.h and raised again one step at a time once a
 // log of this build says how much heap is left.
 //
-// ONE chunk column resident (the player's), 16x16 renderer footprint, nothing
-// preloaded or prefetched: a 3x3 area is ~0.7 MB of chunk data alone.
-#undef  PLATFORM_VISIBLE_CHUNK_DIAMETER
-#define PLATFORM_VISIBLE_CHUNK_DIAMETER           1
+// 3x3 chunks around the player, as on the DSi at radius 1 (user request: the
+// chunk count is the last thing to cut). The memory comes from elsewhere:
+// uncompressed per-chunk saves (no zlib, no region files), a 64 KB sound
+// cache, sections below the vertical band left unbuilt. Unloaded one ring out,
+// so walking back and forth over a chunk edge does not reload it.
 #undef  PLATFORM_CHUNK_CACHE_RADIUS
-#define PLATFORM_CHUNK_CACHE_RADIUS               0
+#define PLATFORM_CHUNK_CACHE_RADIUS               1
 #undef  PLATFORM_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_CHUNK_UNLOAD_RADIUS              0
+#define PLATFORM_CHUNK_UNLOAD_RADIUS              2
 #undef  PLATFORM_CHUNK_MAP_RESERVE
-#define PLATFORM_CHUNK_MAP_RESERVE                2
+#define PLATFORM_CHUNK_MAP_RESERVE                16
 #undef  PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS
-#define PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS     0
+#define PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS     1
 #undef  PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS    0
+#define PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS    2
 #undef  PLATFORM_RANDOM_TICK_CHUNK_RADIUS
 #define PLATFORM_RANDOM_TICK_CHUNK_RADIUS         0
 #undef  PLATFORM_MOB_SPAWN_CHUNK_RADIUS
