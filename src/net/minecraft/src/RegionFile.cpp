@@ -674,9 +674,30 @@ void RegionFile::write(int_t x, int_t z, const byte_t *rawData, int_t rawLength)
 #else
         const int compressionLevel = Z_DEFAULT_COMPRESSION;
 #endif
+#if defined(DSI_NTR_BUILD)
+        // 4 KB window / memLevel 6: ~50 KB of deflate state instead of ~270 KB.
+        int status;
+        {
+            z_stream zs;
+            std::memset(&zs, 0, sizeof(zs));
+            status = deflateInit2(&zs, compressionLevel, Z_DEFLATED, 12, 6, Z_DEFAULT_STRATEGY);
+            if (status == Z_OK)
+            {
+                zs.next_in = reinterpret_cast<Bytef *>(const_cast<byte_t *>(rawData));
+                zs.avail_in = (uInt)rawLength;
+                zs.next_out = reinterpret_cast<Bytef *>(ioScratch.data());
+                zs.avail_out = (uInt)compLen;
+                status = deflate(&zs, Z_FINISH);
+                compLen = zs.total_out;
+                deflateEnd(&zs);
+                status = status == Z_STREAM_END ? Z_OK : Z_BUF_ERROR;
+            }
+        }
+#else
         int status = compress2(reinterpret_cast<Bytef *>(ioScratch.data()), &compLen,
                                reinterpret_cast<const Bytef *>(rawData),
                                (uLong)rawLength, compressionLevel);
+#endif
         if (status != Z_OK)
             return;
 

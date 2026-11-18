@@ -238,7 +238,11 @@ bool Tessellator::appendFastPreconverted(std::vector<std::int32_t> &raw, int_t &
     fastPreconvertedSize = 0;
     fastPreconvertedVertexCount = 0;
     // Keep the grown array for the next step, but not an outsized one.
+#if defined(DSI_NTR_BUILD)
+    if (fastPreconvertedCapacity > 8192) // plain DS: 4 MB; 32 KB, not 128 KB, stays resident
+#else
     if (fastPreconvertedCapacity > 32768)
+#endif
     {
         fastPreconvertedData.reset();
         fastPreconvertedCapacity = 0;
@@ -258,7 +262,11 @@ bool Tessellator::compileFastPreconverted(RenderCapturedMesh &acc, bool cullable
     vertexCount += fastPreconvertedVertexCount;
     fastPreconvertedSize = 0;
     fastPreconvertedVertexCount = 0;
+#if defined(DSI_NTR_BUILD)
+    if (fastPreconvertedCapacity > 8192) // plain DS: 4 MB; 32 KB, not 128 KB, stays resident
+#else
     if (fastPreconvertedCapacity > 32768)
+#endif
     {
         fastPreconvertedData.reset();
         fastPreconvertedCapacity = 0;

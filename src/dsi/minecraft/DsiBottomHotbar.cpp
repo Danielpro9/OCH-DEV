@@ -99,9 +99,6 @@ int g_bg = -1;
 int g_framesSinceHud = 0;
 
 std::uint8_t g_pixels[kHeight][kWidth];
-// Tile-ordered copy of g_pixels, staged in RAM so VRAM only ever sees 32-bit
-// writes (VRAM ignores 8-bit stores).
-std::uint32_t g_tiles[kTileCols * kTileRows * 16];
 
 std::uint16_t g_palette[256];
 int g_paletteCount = kFirstDynamic;
@@ -304,20 +301,24 @@ void drawSlot(int slot, ItemStack *stack, int x0, int y0)
 
 void upload()
 {
-	// g_pixels -> 8x8 tiles in map order (tile n = row n/32, column n%32).
-	std::uint8_t *dst = reinterpret_cast<std::uint8_t *>(g_tiles);
+	// g_pixels -> 8x8 tiles in map order (tile n = row n/32, column n%32), one tile
+	// at a time through a 64-byte stage so VRAM only ever sees 32-bit writes (VRAM
+	// ignores 8-bit stores) without a second full-size copy of the strip in RAM.
+	// Tile 0 stays blank for the rest of the 32x32 map; strip tiles are 1..128.
+	volatile std::uint32_t *vram = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + 16;
+	std::uint32_t stage[16];
 	for (int ty = 0; ty < kTileRows; ++ty)
 		for (int tx = 0; tx < kTileCols; ++tx)
+		{
+			std::uint8_t *dst = reinterpret_cast<std::uint8_t *>(stage);
 			for (int y = 0; y < 8; ++y)
 			{
 				std::memcpy(dst, &g_pixels[ty * 8 + y][tx * 8], 8);
 				dst += 8;
 			}
-
-	// Tile 0 stays blank for the rest of the 32x32 map; strip tiles are 1..128.
-	volatile std::uint32_t *vram = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + 16;
-	for (std::size_t i = 0; i < sizeof(g_tiles) / 4; ++i)
-		vram[i] = g_tiles[i];
+			for (int i = 0; i < 16; ++i)
+				*vram++ = stage[i];
+		}
 	for (int i = 0; i < 256; ++i)
 		BG_PALETTE_SUB[i] = g_palette[i];
 }

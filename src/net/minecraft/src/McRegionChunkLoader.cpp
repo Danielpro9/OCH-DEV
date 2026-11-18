@@ -17,6 +17,17 @@
 #include <memory>
 #if PLATFORM_DSI
 #include "dsi/system/DsiArm7Compress.h"
+
+// Plain DS (4 MB): zlib's default deflate state (32 KB window, memLevel 8) is
+// ~270 KB; 4 KB window / memLevel 6 is ~50 KB and still a standard zlib stream.
+#if defined(DSI_NTR_BUILD)
+#define DSI_DEFLATE_WBITS 12
+#define DSI_DEFLATE_MEMLEVEL 6
+#else
+#define DSI_DEFLATE_WBITS MAX_WBITS
+#define DSI_DEFLATE_MEMLEVEL 8
+#endif
+
 #endif
 
 namespace
@@ -349,8 +360,8 @@ bool McRegionChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
 #else
         const int compressionLevel = Z_DEFAULT_COMPRESSION;
 #endif
-        if (deflateInit2(&slicedSave.zs, compressionLevel, Z_DEFLATED, MAX_WBITS,
-                          8, Z_DEFAULT_STRATEGY) != Z_OK)
+        if (deflateInit2(&slicedSave.zs, compressionLevel, Z_DEFLATED, DSI_DEFLATE_WBITS,
+                          DSI_DEFLATE_MEMLEVEL, Z_DEFAULT_STRATEGY) != Z_OK)
         {
             slicedSave.active = false;
             slicedSave.chunk = nullptr;
@@ -474,8 +485,8 @@ bool McRegionChunkLoader::continueSlicedSave(long_t budgetUs)
 #else
                 const int compressionLevel = Z_DEFAULT_COMPRESSION;
 #endif
-                if (deflateInit2(&slicedSave.zs, compressionLevel, Z_DEFLATED, MAX_WBITS,
-                                  8, Z_DEFAULT_STRATEGY) != Z_OK)
+                if (deflateInit2(&slicedSave.zs, compressionLevel, Z_DEFLATED, DSI_DEFLATE_WBITS,
+                          DSI_DEFLATE_MEMLEVEL, Z_DEFAULT_STRATEGY) != Z_OK)
                 {
                     slicedSave.finished = true;
                     return true;
