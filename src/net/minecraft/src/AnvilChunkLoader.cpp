@@ -241,13 +241,22 @@ struct DirectNbt
     void end() { u8(0); }
 };
 
-void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out)
+// part < 0: the whole chunk. Otherwise (plain DS: the save streams the NBT to its file a piece
+// at a time instead of holding ~100 KB of it): 0 = everything up to the Sections list head,
+// 1..SECTION_COUNT = that section (nothing if it has none), SECTION_COUNT + 1 = the tail.
+// Each call replaces the contents of `out`.
+void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out, int part = -1)
 {
     // Constructed first: VectorOutputBuffer clears the vector it is given.
     // It has no put area of its own (every write lands in `out` at once), so
     // its writes and DirectNbt's interleave in order.
     VectorOutputStream stream(out);
     DirectNbt w{out};
+    const bool wantHeader = part < 0 || part == 0;
+    const bool wantTail = part < 0 || part == Chunk::SECTION_COUNT + 1;
+    ExtendedBlockStorage **storage = chunk->getBlockStorageArray();
+    if (wantHeader)
+    {
     w.head(10, "");      // root compound, unnamed
     w.head(10, "Level");
     w.tagInt("xPos", chunk->xPosition);
@@ -271,7 +280,6 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out)
     if (!chunk->editBits.empty())
         w.tagBytes("LanEdits", chunk->editBits);
 
-    ExtendedBlockStorage **storage = chunk->getBlockStorageArray();
     int sectionCount = 0;
     for (int_t i = 0; i < Chunk::SECTION_COUNT; ++i)
         if (storage[i] != nullptr && storage[i]->func_48700_f() != 0)
@@ -279,8 +287,11 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out)
     w.head(9, "Sections");
     w.u8(sectionCount > 0 ? 10 : 1);
     w.u32((std::uint32_t)sectionCount);
+    }
     for (int_t i = 0; i < Chunk::SECTION_COUNT; ++i)
     {
+        if (part >= 0 && part != (int)i + 1)
+            continue;
         ExtendedBlockStorage *section = storage[i];
         if (section == nullptr || section->func_48700_f() == 0)
             continue;
@@ -295,6 +306,8 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out)
         w.tagBytes("BlockLight", section->blocklightNibbles().bytes(s_nibbleScratch));
         w.end();
     }
+    if (wantTail)
+    {
     w.tagBytes("Biomes", chunk->getBiomeArray());
 
     // Entities: the same checks as writeChunkToLevel(), each one's own NBT
@@ -400,6 +413,7 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out)
     }
     w.end(); // Level
     w.end(); // root
+    }
     if (!stream.good())
         throw std::runtime_error("Failed to serialize Anvil chunk");
 }
@@ -671,10 +685,22 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
         // writer's stream clears it.)
         // A 1.2.5 chunk's NBT is ~85 KB: one block of the right size instead
         // of 64 KB doubled to 128 KB.
+#if defined(DSI_NTR_BUILD)
+        // Plain DS: the NBT is written to its file piece by piece (header, then one
+        // section at a time, then the tail) from continueSlicedSave(), so a save holds
+        // ~12 KB instead of ~100 KB in one block -- on a 4 MB machine the big block was
+        // often not there (log 54c99fef: 13 chunks in a row "Failed to queue ... bad_alloc"
+        // and never saved). The bytes written are the same NBT.
+        slicedSave.rawNbt.reserve(12 * 1024);
+        writeChunkNbtDirect(chunk, world, slicedSave.rawNbt, 0);
+        if (slicedSave.rawNbt.empty())
+            return false;
+#else
         slicedSave.rawNbt.reserve(96 * 1024);
         writeChunkNbtDirect(chunk, world, slicedSave.rawNbt);
         if (slicedSave.rawNbt.empty())
             return false;
+#endif
         // Only this part still runs in one piece (it builds the whole NBT
         // tree). Logged when it would be a visible hitch on its own, so the
         // next real-hardware log says whether it needs slicing as well.
@@ -693,6 +719,7 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
 #if defined(DSI_NTR_BUILD)
         PlatformStorage::mkdirs(PlatformStorage::join(worldDir, "ntr_chunks"));
         slicedSave.ntrWritten = 0;
+        slicedSave.ntrPart = 0;
         slicedSave.ntrFile = std::fopen(
             (ntrChunkPath(worldDir, chunk->xPosition, chunk->zPosition) + ".tmp").c_str(), "wb");
         if (slicedSave.ntrFile == nullptr)
@@ -775,21 +802,32 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
 #if defined(DSI_NTR_BUILD)
         if (slicedSave.ntrFile != nullptr)
         {
-            // 8 KB a write, the budget looked at between them.
+            // One piece of the NBT a step: written out, then the next one serialized
+            // (the part count is SECTION_COUNT + 2: header, sections, tail).
             const long_t startNs = System::nanoTime();
             bool failed = false;
-            while (slicedSave.ntrWritten < slicedSave.rawNbt.size())
+            const int kParts = Chunk::SECTION_COUNT + 2;
+            for (;;)
             {
-                const std::size_t piece = std::min<std::size_t>(8192, slicedSave.rawNbt.size() - slicedSave.ntrWritten);
-                if (std::fwrite(slicedSave.rawNbt.data() + slicedSave.ntrWritten, 1, piece, slicedSave.ntrFile) != piece)
+                if (!slicedSave.rawNbt.empty())
                 {
-                    failed = true;
-                    break;
+                    if (std::fwrite(slicedSave.rawNbt.data(), 1, slicedSave.rawNbt.size(), slicedSave.ntrFile) !=
+                        slicedSave.rawNbt.size())
+                    {
+                        failed = true;
+                        break;
+                    }
+                    slicedSave.rawNbt.clear();
                 }
-                slicedSave.ntrWritten += piece;
-                if (budgetUs > 0 && slicedSave.ntrWritten < slicedSave.rawNbt.size() &&
-                    (System::nanoTime() - startNs) / 1000 >= budgetUs)
+                ++slicedSave.ntrPart;
+                if (slicedSave.ntrPart >= kParts)
+                    break;
+                writeChunkNbtDirect(slicedSave.chunk, slicedSave.world, slicedSave.rawNbt, slicedSave.ntrPart);
+                if (budgetUs > 0 && (System::nanoTime() - startNs) / 1000 >= budgetUs)
+                {
+                    // Keep what was serialized for the next call to write.
                     return false;
+                }
             }
             const bool closed = std::fclose(slicedSave.ntrFile) == 0;
             slicedSave.ntrFile = nullptr;

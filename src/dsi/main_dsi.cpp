@@ -11,6 +11,7 @@
 #include "dsi/DsiEarlyInit.h"
 
 #include <exception>
+#include <typeinfo>
 #include <nds.h>
 
 namespace
@@ -22,6 +23,24 @@ namespace
 // known, then stay up so the screen shows the freeze instead of a blank.
 [[noreturn]] void dsiTerminated()
 {
+	// What was thrown (log 54c99fef: a terminate() with 523 KB free and no out-of-memory line).
+	if (std::exception_ptr current = std::current_exception())
+	{
+		try
+		{
+			std::rethrow_exception(current);
+		}
+		catch (const std::exception &e)
+		{
+			MC_LOG_ERROR("dsi", "terminate(): %s\n", e.what());
+		}
+		catch (...)
+		{
+			MC_LOG_ERROR("dsi", "terminate(): exception of an unknown type\n");
+		}
+	}
+	else
+		MC_LOG_ERROR("dsi", "terminate(): no active exception (a noexcept function threw, or terminate() was called)\n");
 	MC_LOG_ERROR("dsi", "terminate(): uncaught exception; heap inUse=%u KB freeInside=%u KB committed=%u KB / %u KB\n",
 		(unsigned)(dsiGetHeapInUse() / 1024u), (unsigned)(dsiGetHeapFreeInside() / 1024u),
 		(unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u));

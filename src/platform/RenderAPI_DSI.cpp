@@ -3696,6 +3696,18 @@ inline void dsiCompileSizeGroups(RenderCapturedMesh& mesh, DsiGroups& table)
 		running += words;
 	}
 	mesh.compiledCommands.clear();
+#if defined(DSI_NTR_BUILD)
+	if (!dsiHeapCanTake(static_cast<std::size_t>(running) * sizeof(std::uint32_t) + 256u))
+	{
+		// No block for the final list (log 03064703: new(68104) with 213 KB free in
+		// pieces): leave this mesh empty and have the section built again later.
+		std::memset(table.endWord, 0, sizeof(table.endWord));
+		std::memset(table.quadCount, 0, sizeof(table.quadCount));
+		table.aborted = true;
+		table.droppedTiles = true;
+		return;
+	}
+#endif
 	mesh.compiledCommands.resize(running);
 }
 
@@ -3807,11 +3819,14 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 		if (meta != kDsiQuadDropped)
 		{
 			const std::uint32_t words = meta & 0xFFu;
-			std::uint32_t* dest = out + table.endWord[meta >> 8];
-			for (std::uint32_t w = 0; w < words; ++w)
-				dest[w] = record[w];
+			if (!table.aborted)
+			{
+				std::uint32_t* dest = out + table.endWord[meta >> 8];
+				for (std::uint32_t w = 0; w < words; ++w)
+					dest[w] = record[w];
+				table.endWord[meta >> 8] += words;
+			}
 			record += words;
-			table.endWord[meta >> 8] += words;
 		}
 		if (outOfTime(v >> 2))
 		{

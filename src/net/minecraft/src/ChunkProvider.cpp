@@ -1810,17 +1810,11 @@ void ChunkProvider::drainPendingSaves(int_t budget)
 		pendingSaveQueue.pop_front();
 #if defined(DSI_NTR_BUILD)
 		{
-			// A save needs ~100 KB (the NBT), ~45 KB (its compressed form) and ~50 KB (the
-			// deflate state) in pieces. With the heap this tight they are sometimes not
-			// there (log 6ddb8d86: "Failed to queue Anvil chunk ... bad_alloc"), and the
-			// chunk was then dropped without being saved. Ask first; if they are not
-			// there, put the chunk back and try again later (up to 8 waiting).
-			void *a = std::malloc(100u * 1024u);
-			void *b = a != nullptr ? std::malloc(48u * 1024u) : nullptr;
-			void *c = b != nullptr ? std::malloc(52u * 1024u) : nullptr;
-			const bool roomForSave = c != nullptr;
-			std::free(c);
-			std::free(b);
+			// A save writes its NBT piece by piece (AnvilChunkLoader::beginSlicedSave): it
+			// needs ~12-20 KB in one block. If even that is not there, put the chunk back and
+			// try again later (up to 8 waiting) instead of losing it.
+			void *a = std::malloc(20u * 1024u);
+			const bool roomForSave = a != nullptr;
 			std::free(a);
 			if (!roomForSave && pendingSaveQueue.size() < 8)
 			{

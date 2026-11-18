@@ -90,6 +90,8 @@ private:
         // a slice (AnvilChunkLoader.cpp, ntrChunkPath()).
         std::FILE *ntrFile = nullptr;
         std::size_t ntrWritten = 0;
+        // Next piece of the chunk's NBT to serialize and write (writeChunkNbtDirect's `part`).
+        int ntrPart = 0;
     };
     SlicedSaveTask slicedSave;
 

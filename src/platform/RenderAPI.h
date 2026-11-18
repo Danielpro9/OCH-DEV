@@ -243,6 +243,9 @@ struct DsiCompiledGroups
     bool droppedTiles;
     // false: grouped only to keep the tile part separate -- never cull.
     bool cullable;
+    // Plain DS: the final command list could not be allocated (heap fragmented): the groups
+    // are left empty, the write sweep copies nothing, and droppedTiles asks for a rebuild.
+    bool aborted;
 };
 #endif
 
