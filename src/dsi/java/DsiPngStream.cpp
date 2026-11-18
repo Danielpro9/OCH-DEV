@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <new>
 #include <vector>
 
 namespace
@@ -516,7 +517,14 @@ static bool decodeImpl(std::istream &in, int targetWidth, int targetHeight,
 		std::vector<unsigned char> prev(rowBytes, 0);
 		std::vector<unsigned char> rgbaRow(static_cast<std::size_t>(hdr.width) * 4u);
 		if (sink == nullptr)
-			result.reset(new unsigned char[static_cast<std::size_t>(dstW) * dstH * 4u]);
+		{
+			// nothrow: this build has no exceptions, so a failed 64-256 KB block must
+			// become "no image" (a checkerboard / blank sheet), not terminate() (log
+			// 72ce6664: the inventory opened with 150 KB free and froze here).
+			result.reset(new (std::nothrow) unsigned char[static_cast<std::size_t>(dstW) * dstH * 4u]);
+			if (!result)
+				break;
+		}
 		if (scaled)
 			std::memset(result.get(), 0, static_cast<std::size_t>(dstW) * dstH * 4u);
 		BoxScaler *scaler = scaled ? new BoxScaler(hdr.width, hdr.height, dstW, dstH, result.get()) : nullptr;

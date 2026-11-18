@@ -1961,6 +1961,10 @@ int dsiJavaTerrain(void);
 // 1.3 MB of heap, the menu alone using ~0.8 MB and a world needing a 256 KB
 // texture-decode peak, a 3x3 area (~0.4 MB of chunk data) does not fit. Raised
 // again, one step at a time, once a log of this build shows the headroom.
+// Terrain and item atlases at their real 16x16 tiles (256x256, 8-bit median-cut palette as
+// on the DSi) instead of the 8x8 halving. Costs about +90 KB of RAM once loaded and a ~500 KB
+// peak while terrain.png loads. 0 = halved 128x128 atlases.
+#define DSI_NTR_FULL_ATLAS                        1
 #undef  PLATFORM_VISIBLE_CHUNK_DIAMETER
 #define PLATFORM_VISIBLE_CHUNK_DIAMETER           (dsiNtrFull() ? 3 : 1)
 #undef  PLATFORM_CHUNK_CACHE_RADIUS

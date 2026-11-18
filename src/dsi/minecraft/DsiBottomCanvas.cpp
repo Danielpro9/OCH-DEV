@@ -512,10 +512,10 @@ bool quantRow(void *user, int y, const unsigned char *rgba, int w, int h)
 // paletteImage() tries; false means "use the full-image path".
 bool paletteImageRows(Canvas &c, int texId, Sheet &sheet)
 {
-	// The last mask keeps 3/3/2 bits: at most 256 colours, so it fits in nearly every
+	// The last masks keep 3/3/2 and 2/3/2 bits: at most 256 and 128 colours, so it fits in nearly every
 	// sheet and the 256 KB full-image path below never runs on 4 MB (log de29605b: its
 	// operator new(262144) froze the console when the survival inventory opened).
-	static const std::uint16_t kMasks[4] = {0x7fff, 0x7bde, 0x739c, 0x639c};
+	static const std::uint16_t kMasks[5] = {0x7fff, 0x7bde, 0x739c, 0x639c, 0x6398};
 	static std::uint16_t key[1024];
 	static std::uint8_t val[1024];
 	for (std::uint16_t mask : kMasks)

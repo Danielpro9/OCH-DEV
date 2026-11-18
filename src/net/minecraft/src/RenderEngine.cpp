@@ -3021,8 +3021,11 @@ std::unique_ptr<BufferedImage> RenderEngine::readTextureImage(std::istream *inpu
 			// full-size load needs ~450 KB at once (image + 16-bit copy +
 			// palette tables) on a heap that has ~430 KB free at world entry
 			// (log 1aaa77fd: terminate() right after the world was built).
+			// DSI_NTR_FULL_ATLAS (DsiWorldTuning.h): terrain.png and items.png keep their
+			// real 16x16 tiles (an 8-bit median-cut texture, as on the DSi); the other
+			// 256x256 sheets are still decoded at 128x128.
 			if (scaleFor != nullptr && wantWidth == 0 && sourceWidth == 256 && sourceHeight == 256 &&
-				(*scaleFor == "/terrain.png" || *scaleFor == "/gui/items.png" ||
+				((!DSI_NTR_FULL_ATLAS && (*scaleFor == "/terrain.png" || *scaleFor == "/gui/items.png")) ||
 				 dsiIsDownscalableGuiBackground(*scaleFor) || dsiIsDownscalableWorldTexture(*scaleFor)))
 			{
 				wantWidth = 128;

@@ -19,9 +19,9 @@ namespace
 // before). The big consumers are what is hunted here, and every KB of the heap
 // counts; the out-of-memory report with the caller stays.
 constexpr std::size_t kMinBytes = 1024;
-constexpr std::uint32_t kTableSize = 512;
-constexpr std::uint32_t kSiteCount = 128;
-constexpr int kReportRanks = 24;
+constexpr std::uint32_t kTableSize = 1024;
+constexpr std::uint32_t kSiteCount = 512;
+constexpr int kReportRanks = 40;
 #else
 constexpr std::size_t kMinBytes = 512; // the blocks that hold the megabytes; small ones pay nothing
 constexpr std::uint32_t kTableSize = 8192;  // power of two

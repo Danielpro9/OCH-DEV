@@ -493,6 +493,9 @@ struct DsiTexture
 	// of the patches since the last upload (x0 > x1 = none).
 	std::vector<std::uint8_t> indexCache;
 	std::vector<std::uint8_t> nearestLut;
+	// Plain DS: the 32 KB nearestLut above is replaced by a 1024-entry direct-mapped memo
+	// (4 KB) once the palette is built -- see medianCutResolve().
+	std::vector<std::uint32_t> nearestMemo;
 	int dirtyX0 = 1, dirtyY0 = 1, dirtyX1 = 0, dirtyY1 = 0;
 	// Median-cut textures after their first upload: rgba holds the index
 	// image the GPU has (rgba.index) and the palette mirrored with the opaque
@@ -995,6 +998,58 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 	return true;
 }
 
+// The palette index a patched texel maps to. DSi: nearestLut (32 KB a texture, every
+// colour memoized). Plain DS: a 1024-entry direct-mapped memo instead (an animated tile
+// uses few colours); a miss looks for the exact entry, then a free slot, then the nearest.
+// `mirror` also appends a new colour to rgba.palette (the quantized copy's palette).
+static std::uint8_t medianCutResolve(DsiTexture& tex, std::uint16_t color, bool mirror)
+{
+	const bool memoMode = tex.nearestLut.size() != 32768;
+	unsigned slot = 0;
+	if (memoMode)
+	{
+		if (tex.nearestMemo.size() != 1024)
+			tex.nearestMemo.assign(1024, 0);
+		slot = (static_cast<unsigned>(color) * 2654435761u) >> 22;
+		const std::uint32_t e = tex.nearestMemo[slot];
+		if ((e & 0x80000000u) && ((e >> 8) & 0x7fffu) == color)
+			return static_cast<std::uint8_t>(e & 0xffu);
+	}
+	else
+	{
+		const std::uint8_t known = tex.nearestLut[color];
+		if (known != 0)
+			return known;
+	}
+	std::uint8_t index = 0;
+	if (memoMode)
+	{
+		for (std::size_t i = 1; i < tex.stablePalette.size(); ++i)
+			if (tex.stablePalette[i] == color)
+			{
+				index = static_cast<std::uint8_t>(i);
+				break;
+			}
+	}
+	if (index == 0)
+	{
+		if (tex.stablePalette.size() < 256)
+		{
+			index = static_cast<std::uint8_t>(tex.stablePalette.size());
+			tex.stablePalette.push_back(color); // a free slot: exact
+			if (mirror)
+				tex.rgba.palette.push_back(static_cast<std::uint16_t>(color | 0x8000u));
+		}
+		else
+			index = static_cast<std::uint8_t>(nearestPaletteIndex(tex.stablePalette, color));
+	}
+	if (memoMode)
+		tex.nearestMemo[slot] = 0x80000000u | (static_cast<std::uint32_t>(color) << 8) | index;
+	else
+		tex.nearestLut[color] = index;
+	return index;
+}
+
 // Median-cut palette for the full-size terrain atlas (see
 // DsiTexture::medianCutPalette). Index 0 is the reserved transparent entry
 // (GL_TEXTURE_COLOR0_TRANSPARENT), so there are 255 real colours.
@@ -1040,14 +1095,23 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 		counts.clear();
 		counts.shrink_to_fit();
 
+#if defined(DSI_NTR_BUILD)
+		std::vector<std::uint8_t> nearestLutLocal(32768, 0); // freed after the index image is built
+		std::vector<std::uint8_t>& lut = nearestLutLocal;
+		tex.nearestLut.clear();
+		std::vector<std::uint8_t>().swap(tex.nearestLut);
+		tex.nearestMemo.clear();
+#else
 		tex.nearestLut.assign(32768, 0);
+		std::vector<std::uint8_t>& lut = tex.nearestLut;
+#endif
 		std::vector<std::uint16_t> palette;
 		palette.push_back(0);
 		if (entries.size() <= 255)
 		{
 			for (const Entry& e : entries)
 			{
-				tex.nearestLut[e.color] = static_cast<std::uint8_t>(palette.size());
+				lut[e.color] = static_cast<std::uint8_t>(palette.size());
 				palette.push_back(e.color);
 			}
 		}
@@ -1125,7 +1189,7 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 					mean = static_cast<std::uint16_t>(mean | (((sum[ch] + total / 2) / total) << (5 * ch)));
 				palette.push_back(mean);
 				for (std::size_t k = box.begin; k < box.end; ++k)
-					tex.nearestLut[entries[k].color] = index;
+					lut[entries[k].color] = index;
 			}
 		}
 		tex.stablePalette = std::move(palette);
@@ -1133,7 +1197,7 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 		tex.indexCache.assign(pixelCount, 0);
 		for (std::size_t i = 0; i < pixelCount; ++i)
 			if ((src[i] & 0x8000u))
-				tex.indexCache[i] = tex.nearestLut[color15At(i)];
+				tex.indexCache[i] = lut[color15At(i)];
 		MC_LOG_INFO("dsi", "median-cut palette: %dx%d, %u colours -> %u entries, id=%d\n",
 			width, height, (unsigned)entries.size(), (unsigned)tex.stablePalette.size(), name);
 	}
@@ -1149,21 +1213,7 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 					tex.indexCache[i] = 0;
 					continue;
 				}
-				const std::uint16_t color = color15At(i);
-				std::uint8_t index = tex.nearestLut[color];
-				if (index == 0)
-				{
-					if (tex.stablePalette.size() < 256)
-					{
-						index = static_cast<std::uint8_t>(tex.stablePalette.size());
-						tex.stablePalette.push_back(color); // a free slot: exact
-					}
-					else
-					{
-						index = static_cast<std::uint8_t>(nearestPaletteIndex(tex.stablePalette, color));
-					}
-					tex.nearestLut[color] = index;
-				}
+				const std::uint8_t index = medianCutResolve(tex, color15At(i), false);
 				tex.indexCache[i] = index;
 			}
 		}
@@ -5037,23 +5087,7 @@ static std::uint8_t dsiQuantizedIndex(DsiTexture& tex, std::uint16_t c)
 {
 	if (!(c & 0x8000u))
 		return 0;
-	const std::uint16_t color = static_cast<std::uint16_t>(c & 0x7fffu);
-	std::uint8_t index = tex.nearestLut.size() == 32768 ? tex.nearestLut[color] : 0;
-	if (index != 0)
-		return index;
-	if (tex.stablePalette.size() < 256)
-	{
-		index = static_cast<std::uint8_t>(tex.stablePalette.size());
-		tex.stablePalette.push_back(color); // a free slot: exact
-		tex.rgba.palette.push_back(static_cast<std::uint16_t>(color | 0x8000u));
-	}
-	else
-	{
-		index = static_cast<std::uint8_t>(nearestPaletteIndex(tex.stablePalette, color));
-	}
-	if (tex.nearestLut.size() == 32768)
-		tex.nearestLut[color] = index;
-	return index;
+	return medianCutResolve(tex, static_cast<std::uint16_t>(c & 0x7fffu), true);
 }
 
 void renderTextureSubImageRgba(int level, int x, int y, int width, int height, const void* pixels)
@@ -5256,6 +5290,7 @@ bool renderTextureBeginUpload(int texture, int width, int height, int, bool blur
 	g_dsiNextUploadMedianCut = false;
 	tex->indexCache.clear();
 	tex->nearestLut.clear();
+	tex->nearestMemo.clear();
 	tex->stablePalette.clear();
 	tex->stableQuantShift = -1;
 	tex->quantizedCopy = false;
