@@ -79,7 +79,11 @@ public:
     static void initItems();
     static void cleanup();
 
-#if defined(PS2_PLATFORM) || defined(WII_PLATFORM) || defined(DSI_PLATFORM)
+#if defined(DSI_NTR_BUILD)
+    // Plain DS: the highest 1.2.5 item id is 2267; four tables of this size (items and
+    // three stat arrays) go from 64 KB to 36 KB.
+    static constexpr int ITEM_LIST_SIZE = 2304;
+#elif defined(PS2_PLATFORM) || defined(WII_PLATFORM) || defined(DSI_PLATFORM)
     static constexpr int ITEM_LIST_SIZE = 4096;
 #else
     static constexpr int ITEM_LIST_SIZE = 32000;

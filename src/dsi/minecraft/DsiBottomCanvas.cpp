@@ -9,6 +9,7 @@
 #include <nds.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <new>
@@ -460,6 +461,12 @@ bool quantRow(void *user, int y, const unsigned char *rgba, int w, int h)
 	{
 		if (w <= 0 || h <= 0 || w > 512 || h > 512)
 			return false;
+		// vector::assign would abort (no exceptions on this build) when the block is
+		// not there; probe first and decline instead.
+		void *probe = std::malloc(static_cast<std::size_t>(w) * h);
+		if (probe == nullptr)
+			return false;
+		std::free(probe);
 		q.sheet->idx.assign(static_cast<std::size_t>(w) * h, 0);
 		q.sheet->w = w;
 		q.sheet->h = h;
@@ -505,7 +512,10 @@ bool quantRow(void *user, int y, const unsigned char *rgba, int w, int h)
 // paletteImage() tries; false means "use the full-image path".
 bool paletteImageRows(Canvas &c, int texId, Sheet &sheet)
 {
-	static const std::uint16_t kMasks[3] = {0x7fff, 0x7bde, 0x739c};
+	// The last mask keeps 3/3/2 bits: at most 256 colours, so it fits in nearly every
+	// sheet and the 256 KB full-image path below never runs on 4 MB (log de29605b: its
+	// operator new(262144) froze the console when the survival inventory opened).
+	static const std::uint16_t kMasks[4] = {0x7fff, 0x7bde, 0x739c, 0x639c};
 	static std::uint16_t key[1024];
 	static std::uint8_t val[1024];
 	for (std::uint16_t mask : kMasks)
@@ -598,6 +608,12 @@ void prepareSheet(Canvas &c, int texId)
 		MC_LOG_INFO("dsi", "bottom canvas: decoded texture %d (%dx%d) by rows\n", texId, free->w, free->h);
 		return;
 	}
+#endif
+#if defined(DSI_NTR_BUILD) && !defined(DSI_CANVAS_TEST)
+	// No full-image fallback on plain DS: a sheet the rows path cannot hold stays
+	// blank instead of asking a fragmented 4 MB heap for 256 KB (which aborts).
+	MC_LOG_WARN("dsi", "bottom canvas: texture %d skipped (rows path failed)\n", texId);
+	return;
 #endif
 #ifdef DSI_CANVAS_TEST
 	std::unique_ptr<BufferedImage> image = dsi_canvas_test::decode != nullptr ? dsi_canvas_test::decode(texId) : nullptr;
