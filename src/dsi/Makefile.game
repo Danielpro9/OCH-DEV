@@ -76,6 +76,12 @@ SOURCEDIRS	:= ../client ../java ../net ../util ../platform ../external system lw
 # src/external/stb_image.cpp needs stb_image.h. Neither has a DSi-specific
 # replacement: it is the same zlib deflate/inflate code every platform uses.
 INCLUDEDIRS	:= compat .. ../../external/zlib ../../external/stb build/$(NAME)/zconf audio/ogg/include
+# Plain DS (NTR_COMPAT=1): ntr_std/ first, so <istream>/<sstream>/<fstream>/<iomanip>/<locale>
+# resolve to the small locale-free streams in ntr_std/ntr_iostream.h instead of libstdc++'s
+# (about 300 KB less ARM9 image on a 4 MB machine). The DSi build keeps the real library.
+ifeq ($(NTR_COMPAT),1)
+INCLUDEDIRS	:= ntr_std $(INCLUDEDIRS)
+endif
 
 DEFINES		:= -DDSI_PLATFORM=1
 
