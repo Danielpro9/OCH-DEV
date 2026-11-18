@@ -236,7 +236,11 @@ static int dsiMusicGapTicks(Random &random)
 
 // ---- music / record stream --------------------------------------------------
 
+#if defined(DSI_NTR_BUILD)
+constexpr int kRingSamples = 16384; // ~1s at 16 kHz, 32KB: the plain DS has ~1.5 MB for everything
+#else
 constexpr int kRingSamples = 32768; // ~2s at 16 kHz, 64KB
+#endif
 // How far ahead of the play position the ring is kept full; the rest of the
 // ring is what protects the part being played from being overwritten.
 constexpr int kRefillLead = kRingSamples - 4096;

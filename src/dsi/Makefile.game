@@ -300,6 +300,15 @@ ASFLAGS		+= -x assembler-with-cpp $(INCLUDEFLAGS) $(DEFINES) \
 # alone, nothing else new) with its own real-hardware confirmation before
 # it goes back in next to anything else.
 LTOFLAGS	:=
+# Plain DS: link-time optimisation. Merging and inlining across the whole tree
+# drops ~170 KB of code from the 4 MB image (heap 1421 -> 1626 KB in the log of
+# the first ROM that had it). The ITCM placement below renames sections with
+# objcopy, which cannot touch LTO objects, so it is skipped for them: functions
+# marked ITCM_CODE in the source keep their section attribute, the ones only
+# listed in itcm_hot.txt run from main RAM.
+ifeq ($(NTR_COMPAT),1)
+LTOFLAGS	:= -flto=auto -fno-fat-lto-objects
+endif
 
 CFLAGS		+= $(WARNFLAGS) $(INCLUDEFLAGS) $(DEFINES) \
 		   $(ARCH) $(OPT) -ffunction-sections -fdata-sections $(LTOFLAGS) \
@@ -492,6 +501,6 @@ $(BUILDDIR)/%.cpp.o : %.cpp $(ITCM_ARGS)
 	@echo "  CXX     $<"
 	@$(MKDIR) -p $(@D)
 	$(V)$(CXX) $(CXXFLAGS) -MMD -MP -c -o $@ $<
-	$(V)$(OBJCOPY) @$(ITCM_ARGS) $@
+	$(if $(findstring flto,$(LTOFLAGS)),,$(V)$(OBJCOPY) @$(ITCM_ARGS) $@)
 
 -include $(DEPS)

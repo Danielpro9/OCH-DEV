@@ -15,10 +15,13 @@
 namespace
 {
 #if defined(DSI_NTR_BUILD)
-constexpr std::size_t kMinBytes = 48;
-constexpr std::uint32_t kTableSize = 4096;
-constexpr std::uint32_t kSiteCount = 1024;
-constexpr int kReportRanks = 40;
+// Plain DS: only blocks of 1 KB and up, small tables (~8 KB of .bss against 60 KB
+// before). The big consumers are what is hunted here, and every KB of the heap
+// counts; the out-of-memory report with the caller stays.
+constexpr std::size_t kMinBytes = 1024;
+constexpr std::uint32_t kTableSize = 512;
+constexpr std::uint32_t kSiteCount = 128;
+constexpr int kReportRanks = 24;
 #else
 constexpr std::size_t kMinBytes = 512; // the blocks that hold the megabytes; small ones pay nothing
 constexpr std::uint32_t kTableSize = 8192;  // power of two
