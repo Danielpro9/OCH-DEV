@@ -41,6 +41,7 @@
 
 #if defined(DSI_NTR_BUILD)
 #include "platform/Storage.h"
+#endif
 
 // Plain DS (4 MB): zlib's default deflate state (32 KB window, memLevel 8) is
 // ~270 KB; 4 KB window / memLevel 6 is ~50 KB and still a standard zlib stream.
@@ -50,8 +51,6 @@
 #else
 #define DSI_DEFLATE_WBITS MAX_WBITS
 #define DSI_DEFLATE_MEMLEVEL 8
-#endif
-
 #endif
 
 namespace
