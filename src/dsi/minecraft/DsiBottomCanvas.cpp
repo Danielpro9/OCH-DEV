@@ -438,6 +438,92 @@ bool paletteImage(const BufferedImage &image, Sheet &sheet)
 	return popularityPalette(src, w, h, sheet);
 }
 
+#if defined(DSI_NTR_BUILD) && !defined(DSI_CANVAS_TEST)
+// Plain DS: the GUI sheet straight from the PNG's scanlines to palette indices.
+// paletteImage() above needs the whole decoded image first -- 256 KB for a
+// 256x256 sheet, on a heap that has ~40 KB free once the title screen is up
+// (log 96583440: "operator new(65536) failed" with that decode alive).
+struct RowQuant
+{
+	Sheet *sheet;
+	std::uint16_t mask;
+	std::uint16_t *key;
+	std::uint8_t *val;
+	int count;
+	bool overflow;
+};
+
+bool quantRow(void *user, int y, const unsigned char *rgba, int w, int h)
+{
+	RowQuant &q = *static_cast<RowQuant *>(user);
+	if (y == 0)
+	{
+		if (w <= 0 || h <= 0 || w > 512 || h > 512)
+			return false;
+		q.sheet->idx.assign(static_cast<std::size_t>(w) * h, 0);
+		q.sheet->w = w;
+		q.sheet->h = h;
+	}
+	std::uint8_t *dst = q.sheet->idx.data() + static_cast<std::size_t>(y) * w;
+	for (int x = 0; x < w; ++x)
+	{
+		const unsigned char *p = rgba + x * 4;
+		if (p[3] < 128)
+		{
+			dst[x] = 0;
+			continue;
+		}
+		const std::uint16_t c15 = static_cast<std::uint16_t>(RGB15(p[0] >> 3, p[1] >> 3, p[2] >> 3)) & q.mask;
+		unsigned int slot = (c15 * 2654435761u) >> 22;
+		for (;;)
+		{
+			if (q.key[slot] == 0)
+			{
+				if (q.count >= 256)
+				{
+					q.overflow = true;
+					return false;
+				}
+				q.key[slot] = static_cast<std::uint16_t>(c15 + 1);
+				q.val[slot] = static_cast<std::uint8_t>(q.count);
+				q.sheet->pal[q.count] = c15;
+				dst[x] = static_cast<std::uint8_t>(q.count++);
+				break;
+			}
+			if (q.key[slot] == c15 + 1)
+			{
+				dst[x] = q.val[slot];
+				break;
+			}
+			slot = (slot + 1) & 1023u;
+		}
+	}
+	return true;
+}
+
+// True when the sheet fit in 255 colours at one of the three precisions
+// paletteImage() tries; false means "use the full-image path".
+bool paletteImageRows(Canvas &c, int texId, Sheet &sheet)
+{
+	static const std::uint16_t kMasks[3] = {0x7fff, 0x7bde, 0x739c};
+	static std::uint16_t key[1024];
+	static std::uint8_t val[1024];
+	for (std::uint16_t mask : kMasks)
+	{
+		std::memset(key, 0, sizeof(key));
+		RowQuant q{&sheet, mask, key, val, 1, false};
+		if (c.mc->renderEngine->dsiDecodeTextureRowsById(texId, quantRow, &q))
+		{
+			sheet.pal[0] = 0;
+			return true;
+		}
+		if (!q.overflow)
+			return false;
+	}
+	return false;
+}
+#endif
+
 // The sheet behind `texId` as the rasteriser samples it: the RGBA copy RenderAPI
 // keeps, or a sheet prepareSheet() decoded earlier. Never decodes (see there).
 bool sheetView(Canvas &c, int texId, SheetView &view)
@@ -505,6 +591,14 @@ void prepareSheet(Canvas &c, int texId)
 	std::vector<std::uint8_t>().swap(free->idx);
 	if (c.mc == nullptr || c.mc->renderEngine == nullptr)
 		return;
+#if defined(DSI_NTR_BUILD) && !defined(DSI_CANVAS_TEST)
+	if (paletteImageRows(c, texId, *free))
+	{
+		free->failed = false;
+		MC_LOG_INFO("dsi", "bottom canvas: decoded texture %d (%dx%d) by rows\n", texId, free->w, free->h);
+		return;
+	}
+#endif
 #ifdef DSI_CANVAS_TEST
 	std::unique_ptr<BufferedImage> image = dsi_canvas_test::decode != nullptr ? dsi_canvas_test::decode(texId) : nullptr;
 #else

@@ -1,5 +1,6 @@
 #include "platform/WorkProfiler.h"
 #include "platform/ExtendedProfiler.h"
+#include "platform/Diagnostics.h"
 #include "RenderEngine.h"
 #include <cctype>
 #include <unordered_set>
@@ -1466,6 +1467,10 @@ void RenderEngine::setupTexture(BufferedImage *bufferedimage, int_t texture, boo
 	int_t width = bufferedimage->getWidth();
 	int_t height = bufferedimage->getHeight();
 	textureDimensions[texture] = std::make_pair(width, height);
+#if defined(DSI_NTR_BUILD)
+	if (width * height >= 128 * 128)
+		platformMemoryCheckpoint("setupTexture begin");
+#endif
 	if (highPrecision)
 		textureHighPrecision[texture] = true;
 	else
@@ -1626,6 +1631,10 @@ void RenderEngine::setupTexture(BufferedImage *bufferedimage, int_t texture, boo
 			previousHeight = mipHeight;
 		}
 	}
+#if defined(DSI_NTR_BUILD)
+	if (width * height >= 128 * 128)
+		platformMemoryCheckpoint("setupTexture end");
+#endif
 }
 
 void RenderEngine::updateTextureSubImage(const std::vector<int_t> &ai, int_t width, int_t height, int_t texture)
@@ -2851,6 +2860,38 @@ std::unique_ptr<BufferedImage> RenderEngine::dsiDecodeTextureById(int_t texture)
 		return readTextureImage(getResourceAsStream(entry.first), &entry.first);
 	}
 	return nullptr;
+}
+#endif
+
+#if PLATFORM_DSI
+bool RenderEngine::dsiDecodeTextureRowsById(int_t texture, bool (*sink)(void *, int, const unsigned char *, int, int), void *user)
+{
+	std::unique_ptr<std::istream> stream;
+	if (isDsiCanvasSheet(texture))
+	{
+		const std::size_t index = static_cast<std::size_t>(texture - kDsiCanvasSheetBase);
+		if (index >= g_dsiCanvasSheets.size())
+			return false;
+		stream.reset(getResourceAsStream(g_dsiCanvasSheets[index]));
+	}
+	else
+	{
+		for (const auto &entry : textureMap)
+		{
+			if (entry.second != texture)
+				continue;
+			if (entry.first.empty() || entry.first[0] != '/')
+				return false;
+			stream.reset(getResourceAsStream(entry.first));
+			break;
+		}
+	}
+	if (stream == nullptr || !*stream)
+		return false;
+	int w = 0, h = 0;
+	if (!dsiPngPeekSize(*stream, w, h) || w <= 0 || h <= 0 || w > 256 || h > 256)
+		return false;
+	return dsiPngDecodeRows(*stream, sink, user);
 }
 #endif
 

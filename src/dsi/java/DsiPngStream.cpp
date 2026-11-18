@@ -397,8 +397,9 @@ bool dsiPngPeekSize(std::istream &in, int &width, int &height)
 	return true;
 }
 
-bool dsiPngDecodeRgba(std::istream &in, int targetWidth, int targetHeight,
-                      std::unique_ptr<unsigned char[]> &out, int &outWidth, int &outHeight)
+static bool decodeImpl(std::istream &in, int targetWidth, int targetHeight,
+                       std::unique_ptr<unsigned char[]> &out, int &outWidth, int &outHeight,
+                       DsiPngRowSink sink, void *sinkUser)
 {
 	const std::istream::pos_type start = in.tellg();
 	if (start == std::istream::pos_type(-1))
@@ -432,7 +433,12 @@ bool dsiPngDecodeRgba(std::istream &in, int targetWidth, int targetHeight,
 			dstW = static_cast<std::uint32_t>(targetWidth);
 			dstH = static_cast<std::uint32_t>(targetHeight);
 		}
-		const bool scaled = dstW != hdr.width || dstH != hdr.height;
+		if (sink != nullptr)
+		{
+			dstW = hdr.width;
+			dstH = hdr.height;
+		}
+		const bool scaled = sink == nullptr && (dstW != hdr.width || dstH != hdr.height);
 
 		const std::size_t bitsPerPixel = static_cast<std::size_t>(channels) * static_cast<std::size_t>(hdr.depth);
 		const std::size_t rowBytes = (hdr.width * bitsPerPixel + 7u) / 8u;
@@ -509,7 +515,8 @@ bool dsiPngDecodeRgba(std::istream &in, int targetWidth, int targetHeight,
 		std::vector<unsigned char> line(rowBytes + 1u);
 		std::vector<unsigned char> prev(rowBytes, 0);
 		std::vector<unsigned char> rgbaRow(static_cast<std::size_t>(hdr.width) * 4u);
-		result.reset(new unsigned char[static_cast<std::size_t>(dstW) * dstH * 4u]);
+		if (sink == nullptr)
+			result.reset(new unsigned char[static_cast<std::size_t>(dstW) * dstH * 4u]);
 		if (scaled)
 			std::memset(result.get(), 0, static_cast<std::size_t>(dstW) * dstH * 4u);
 		BoxScaler *scaler = scaled ? new BoxScaler(hdr.width, hdr.height, dstW, dstH, result.get()) : nullptr;
@@ -552,9 +559,14 @@ bool dsiPngDecodeRgba(std::istream &in, int targetWidth, int targetHeight,
 				rowsOk = false;
 				break;
 			}
-			unsigned char *dst = scaled ? rgbaRow.data()
+			unsigned char *dst = (scaled || sink != nullptr) ? rgbaRow.data()
 				: result.get() + static_cast<std::size_t>(y) * hdr.width * 4u;
 			rowToRgba(line.data() + 1, hdr.width, hdr.colorType, hdr.depth, palette, trns, dst);
+			if (sink != nullptr && !sink(sinkUser, static_cast<int>(y), dst, static_cast<int>(hdr.width), static_cast<int>(hdr.height)))
+			{
+				rowsOk = false;
+				break;
+			}
 			if (scaled)
 				scaler->addRow(y, rgbaRow.data(), hdr.width);
 			std::memcpy(prev.data(), line.data() + 1, rowBytes);
@@ -581,6 +593,19 @@ bool dsiPngDecodeRgba(std::istream &in, int targetWidth, int targetHeight,
 	outWidth = static_cast<int>(dstW);
 	outHeight = static_cast<int>(dstH);
 	return true;
+}
+
+bool dsiPngDecodeRgba(std::istream &in, int targetWidth, int targetHeight,
+                      std::unique_ptr<unsigned char[]> &out, int &outWidth, int &outHeight)
+{
+	return decodeImpl(in, targetWidth, targetHeight, out, outWidth, outHeight, nullptr, nullptr);
+}
+
+bool dsiPngDecodeRows(std::istream &in, DsiPngRowSink sink, void *user)
+{
+	std::unique_ptr<unsigned char[]> none;
+	int w = 0, h = 0;
+	return sink != nullptr && decodeImpl(in, 0, 0, none, w, h, sink, user);
 }
 
 #endif // DSI_PLATFORM

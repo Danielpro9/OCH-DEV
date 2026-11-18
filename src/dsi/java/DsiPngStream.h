@@ -30,3 +30,12 @@ bool dsiPngPeekSize(std::istream &in, int &width, int &height);
 // (interlaced, malformed, not a PNG): the caller then falls back to stb_image.
 bool dsiPngDecodeRgba(std::istream &in, int targetWidth, int targetHeight,
                       std::unique_ptr<unsigned char[]> &out, int &outWidth, int &outHeight);
+
+// Row sink for dsiPngDecodeRows(): called once per scanline, top to bottom, with
+// the row as RGBA8 (valid only during the call). Return false to abort.
+typedef bool (*DsiPngRowSink)(void *user, int y, const unsigned char *rgba, int width, int height);
+
+// Decodes the PNG at the stream's current position scanline by scanline into
+// `sink`, never holding the image: the peak is a few kilobytes of rows and the
+// inflate state. Same limits and stream restoring as dsiPngDecodeRgba().
+bool dsiPngDecodeRows(std::istream &in, DsiPngRowSink sink, void *user);

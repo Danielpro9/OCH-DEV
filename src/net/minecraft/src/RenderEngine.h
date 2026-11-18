@@ -90,6 +90,11 @@ public:
 	// the resource pack (null if it cannot be). For the bottom-screen canvas
 	// (DsiBottomCanvas.cpp): GUI sheets keep no CPU copy once uploaded.
 	std::unique_ptr<BufferedImage> dsiDecodeTextureById(int_t texture);
+	// The same resource, decoded scanline by scanline into `sink` (see
+	// dsiPngDecodeRows) without ever holding the image. False if it is not a PNG
+	// the streaming decoder handles, is larger than 256x256, or has no plain
+	// resource path; the caller then uses dsiDecodeTextureById().
+	bool dsiDecodeTextureRowsById(int_t texture, bool (*sink)(void *, int, const unsigned char *, int, int), void *user);
 
 	// Sheet ids for the bottom-screen canvas. While a container screen records
 	// into the canvas, getTexture("/gui/...") for a sheet that is not already

@@ -8,12 +8,34 @@
 #include "client/Minecraft.h"
 #include "java/String.h"
 #include "dsi/system/DsiBootstrap.h"
+#include "dsi/DsiEarlyInit.h"
+
+#include <exception>
+#include <nds.h>
+
+namespace
+{
+// An exception that nothing can catch ends here (on the plain DS most of the
+// game is built without unwind tables, so a bad_alloc or runtime_error thrown
+// from it cannot reach a handler). Without this the console simply powers off
+// and the log stops mid-sentence (log 27e5ebef / 96583440). Write what is
+// known, then stay up so the screen shows the freeze instead of a blank.
+[[noreturn]] void dsiTerminated()
+{
+	MC_LOG_ERROR("dsi", "terminate(): uncaught exception; heap inUse=%u KB freeInside=%u KB committed=%u KB / %u KB\n",
+		(unsigned)(dsiGetHeapInUse() / 1024u), (unsigned)(dsiGetHeapFreeInside() / 1024u),
+		(unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u));
+	for (;;)
+		swiWaitForVBlank();
+}
+}
 
 int main(int argc, char** argv)
 {
 	(void)argc;
 	(void)argv;
 
+	std::set_terminate(dsiTerminated);
 	if (!DsiBootstrap::initialize())
 		return 1;
 

@@ -85,6 +85,34 @@
 #include "platform/Input.h"
 #endif
 
+#include <cstdio>
+#include "FontRenderer.h"
+#if defined(DSI_NTR_BUILD)
+#include "dsi/DsiEarlyInit.h"
+namespace
+{
+// Top-left: in use / ceiling, what is left, and the highest in-use so far.
+void dsiDrawRamCounter(Minecraft *mc)
+{
+    if (mc == nullptr || mc->fontRenderer == nullptr)
+        return;
+    // Walking the heap is not free: re-read it every 15 frames.
+    static unsigned peakKb = 0, inUseKb = 0, ceilingKb = 0, frame = 0;
+    static char text[48] = "";
+    if (frame++ % 15u == 0u)
+    {
+        inUseKb = dsiGetHeapInUse() / 1024u;
+        ceilingKb = dsiGetHeapCeiling() / 1024u;
+        if (inUseKb > peakKb)
+            peakKb = inUseKb;
+        const unsigned freeKb = ceilingKb > inUseKb ? ceilingKb - inUseKb : 0u;
+        std::snprintf(text, sizeof(text), "RAM %u/%uK free %uK pk %uK", inUseKb, ceilingKb, freeKb, peakKb);
+    }
+    mc->fontRenderer->drawStringWithShadow(text, 2, 2, 0xFFFF55);
+}
+}
+#endif
+
 #if defined(PS2_PLATFORM)
 namespace
 {
@@ -1683,6 +1711,10 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         platformProfileDrawCategory(PlatformDrawCategory::Gui, screenDrawStart);
 #endif
     }
+#if defined(DSI_NTR_BUILD)
+    // Live heap readout for the RAM work on the plain DS; remove once settled.
+    dsiDrawRamCounter(mc);
+#endif
 }
 
 namespace
