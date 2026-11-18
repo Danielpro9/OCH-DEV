@@ -152,6 +152,20 @@ void platformGameSettingsUpdateRenderDistanceFromFine(int_t fine, int_t&)
 {
 #if defined(DSI_NTR_BUILD)
 	g_dsiNtrFull = fine >= 12;
+	// The 3x3 window needs about 700 KB more than the one-chunk one (log 926a5193:
+	// out of memory and terminate() within a minute). With less than that free
+	// it stays one chunk instead of freezing the console.
+	if (g_dsiNtrFull)
+	{
+		const unsigned ceilingKb = dsiGetHeapCeiling() / 1024u;
+		const unsigned inUseKb = dsiGetHeapInUse() / 1024u;
+		if (ceilingKb < inUseKb + 700u)
+		{
+			MC_LOG_WARN("dsi", "3x3 chunks need ~700 KB free, only %u KB: staying at one chunk\n",
+				ceilingKb > inUseKb ? ceilingKb - inUseKb : 0u);
+			g_dsiNtrFull = false;
+		}
+	}
 	return;
 #endif
 	g_dsiViewHalf = fine >= 20 && fine < 28;
@@ -187,7 +201,14 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 	}
 	if (key == "dsiNtrFull")
 	{
+#if defined(DSI_NTR_BUILD)
+		// Not restored at boot: the 3x3 window does not fit yet (see
+		// platformGameSettingsUpdateRenderDistanceFromFine()).
+		(void)value;
+		g_dsiNtrFull = false;
+#else
 		g_dsiNtrFull = value == "true";
+#endif
 		return true;
 	}
 	if (key == "dsiViewHalf")

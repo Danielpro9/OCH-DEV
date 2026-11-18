@@ -782,7 +782,11 @@ public:
 
 private:
 	Chunk *getPopulationFastChunk(int_t x, int_t y, int_t z) const;
-#if PLATFORM_DSI
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: a flood fits in ~5000 entries, so 8192 is enough; the writes are
+	// bounds-checked (World.cpp), a longer flood only drops its far cells.
+	std::array<int_t, 8192> lightUpdateBlockList{};
+#elif PLATFORM_DSI
 	// A flood reaches at most 15 cells out (~5000 cells in its diamond): half
 	// of vanilla's 32768 entries is still three times that, 64 KB less.
 	std::array<int_t, 16384> lightUpdateBlockList{};
