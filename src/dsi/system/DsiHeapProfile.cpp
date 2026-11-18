@@ -54,6 +54,45 @@ std::uint32_t g_dropped = 0;
 std::uint32_t g_droppedSites = 0; // of those: no free call-site slot
 bool g_busy = false;
 
+#if defined(DSI_NTR_BUILD)
+// The boot-code page pool (see dsiReclaimBootCode()).
+constexpr std::size_t kPoolPage = 4096;
+constexpr unsigned kPoolMaxPages = 64;
+unsigned char *g_poolBase = nullptr;
+unsigned g_poolPages = 0;
+std::uint32_t g_poolFree[kPoolMaxPages / 32] = {};
+unsigned g_poolUsed = 0;
+unsigned g_poolPeak = 0;
+
+inline bool inPool(const void *p)
+{
+	const unsigned char *c = static_cast<const unsigned char *>(p);
+	return g_poolPages != 0 && c >= g_poolBase && c < g_poolBase + g_poolPages * kPoolPage;
+}
+
+void *poolTake()
+{
+	for (unsigned w = 0; w < (g_poolPages + 31u) / 32u; ++w)
+	{
+		if (g_poolFree[w] == 0)
+			continue;
+		const unsigned bit = static_cast<unsigned>(__builtin_ctz(g_poolFree[w]));
+		g_poolFree[w] &= ~(1u << bit);
+		if (++g_poolUsed > g_poolPeak)
+			g_poolPeak = g_poolUsed;
+		return g_poolBase + (w * 32u + bit) * kPoolPage;
+	}
+	return nullptr;
+}
+
+void poolGive(void *p)
+{
+	const unsigned page = static_cast<unsigned>((static_cast<unsigned char *>(p) - g_poolBase) / kPoolPage);
+	g_poolFree[page / 32u] |= 1u << (page % 32u);
+	--g_poolUsed;
+}
+#endif
+
 inline std::uint32_t hashPointer(const void *p)
 {
 	return (static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(p)) >> 3) * 2654435761u >> 18;
@@ -197,6 +236,16 @@ void forget(void *p)
 
 inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std::uint32_t *frame)
 {
+#if defined(DSI_NTR_BUILD)
+	// 2-4 KB blocks (chunk section ids are exactly 4 KB) from the boot-code pool first:
+	// memory nothing else could use, and they stay out of the main heap's holes.
+	if (n > 2048u && n <= kPoolPage && g_poolPages != 0)
+		if (void *page = poolTake())
+		{
+			record(page, n, lr, frame, 1u);
+			return page;
+		}
+#endif
 	void *p = std::malloc(n != 0 ? n : 1);
 	if (p == nullptr)
 	{
@@ -275,8 +324,39 @@ void operator delete(void *p) noexcept
 	if (p == nullptr)
 		return;
 	forget(p);
+#if defined(DSI_NTR_BUILD)
+	if (inPool(p))
+	{
+		poolGive(p);
+		return;
+	}
+#endif
 	std::free(p);
 }
+
+#if defined(DSI_NTR_BUILD)
+extern "C" char __start_dsiboot[] __attribute__((weak));
+extern "C" char __stop_dsiboot[] __attribute__((weak));
+
+void dsiReclaimBootCode()
+{
+	if (g_poolPages != 0 || __start_dsiboot == nullptr || __stop_dsiboot == nullptr)
+		return;
+	std::uintptr_t begin = reinterpret_cast<std::uintptr_t>(__start_dsiboot);
+	const std::uintptr_t end = reinterpret_cast<std::uintptr_t>(__stop_dsiboot);
+	const std::size_t codeBytes = end > begin ? end - begin : 0;
+	begin = (begin + 31u) & ~static_cast<std::uintptr_t>(31u);
+	unsigned pages = end > begin ? static_cast<unsigned>((end - begin) / kPoolPage) : 0u;
+	if (pages > kPoolMaxPages)
+		pages = kPoolMaxPages;
+	g_poolBase = reinterpret_cast<unsigned char *>(begin);
+	for (unsigned i = 0; i < pages; ++i)
+		g_poolFree[i / 32u] |= 1u << (i % 32u);
+	g_poolPages = pages;
+	MC_LOG_INFO("dsi", "boot code reclaimed: %u KB of start-up code -> %u pages of 4 KB (%u KB) for chunk sections\n",
+		(unsigned)(codeBytes / 1024u), pages, (unsigned)(pages * kPoolPage / 1024u));
+}
+#endif
 
 void operator delete[](void *p) noexcept
 {
@@ -309,6 +389,10 @@ void dsiHeapProfileReport()
 		(unsigned)(g_liveBytes / 1024u), (unsigned)g_liveCount, (unsigned)kMinBytes, (unsigned)kSampleMin,
 		(unsigned)kMinBytes, (unsigned)kSampleWeight, (unsigned)g_dropped,
 		(unsigned)g_droppedSites);
+#if defined(DSI_NTR_BUILD)
+	if (g_poolPages != 0)
+		MC_LOG_INFO("dsi", "bootpool %u/%u pages in use (peak %u)\n", g_poolUsed, g_poolPages, g_poolPeak);
+#endif
 	// Static: the 16 KB DTCM stack has no room for 2 KB of flags.
 	static bool printed[kSiteCount];
 	std::memset(printed, 0, sizeof(printed));

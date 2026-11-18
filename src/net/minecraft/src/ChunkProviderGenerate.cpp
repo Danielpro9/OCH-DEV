@@ -71,9 +71,17 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 	, isolatedWorldChunkManager(isolatedBiomeSource && world != nullptr
 		? std::make_unique<WorldChunkManager>(world) : nullptr)
 	, mapFeaturesEnabled(platformMapFeaturesEnabled(mapFeaturesEnabledValue))
+#if defined(DSI_NTR_BUILD) && PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	// Plain DS: no resident 64 KB of synchronous-path scratch; see ntrSyncScratch().
+	, blocksScratch()
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+	, metadataScratch()
+#endif
+#else
 	, blocksScratch(32768, 0)
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	, metadataScratch(32768, 0)
+#endif
 #endif
 	, biomesForGeneration()
 {
@@ -662,6 +670,10 @@ Chunk *ChunkProviderGenerate::finishAsyncChunkData(int_t chunkX, int_t chunkZ, s
 	byte_t *blocks = data.data();
 	const byte_t *biomeIds = data.data() + blockCount;
 	WorldGenProfile::GenerationScope generationScope;
+#if defined(DSI_NTR_BUILD) && PLATFORM_INCREMENTAL_CHUNK_GENERATION && PLATFORM_CHUNK_LOCAL_DECORATION
+	if (metadataScratch.size() != 32768)
+		metadataScratch.assign(32768, 0);
+#endif
 	generateStructures(chunkX, chunkZ, blocks);
 	trimStructureStarts(chunkX, chunkZ);
 
@@ -693,6 +705,37 @@ Chunk *ChunkProviderGenerate::finishAsyncChunkData(int_t chunkX, int_t chunkZ, s
 	return chunk;
 }
 
+#if defined(DSI_NTR_BUILD) && PLATFORM_INCREMENTAL_CHUNK_GENERATION
+// Plain DS: the synchronous paths (provideChunk(), finishAsyncChunkData()) borrow the
+// incremental task's 2 x 32 KB buffers when no task is running (the common case: world
+// load, spawn) and otherwise get their own for the call, released by ntrReleaseSyncScratch().
+// Before, both sets were resident all the time: 64 KB of the 2 MB heap (log 8b287ddc).
+void ChunkProviderGenerate::ntrSyncScratch(byte_t *&blocks, byte_t *&metadata)
+{
+	std::vector<byte_t> &b = generationTask.active ? blocksScratch : generationTask.blocks;
+	if (b.size() != 32768)
+		b.assign(32768, 0);
+	blocks = b.data();
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+	std::vector<byte_t> &m = generationTask.active ? metadataScratch : generationTask.metadata;
+	if (m.size() != 32768)
+		m.resize(32768);
+	std::memset(m.data(), 0, m.size());
+	metadata = m.data();
+#else
+	metadata = nullptr;
+#endif
+}
+
+void ChunkProviderGenerate::ntrReleaseSyncScratch()
+{
+	std::vector<byte_t>().swap(blocksScratch);
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+	std::vector<byte_t>().swap(metadataScratch);
+#endif
+}
+#endif
+
 Chunk *ChunkProviderGenerate::provideChunk(int_t chunkX, int_t chunkZ)
 {
 	WORLD_LOAD_STAGE("provideChunk");
@@ -705,10 +748,22 @@ Chunk *ChunkProviderGenerate::provideChunk(int_t chunkX, int_t chunkZ)
 	if (generationTask.active)
 		generationSharedStateClobbered = true;
 #endif
-	generateBaseTerrain(chunkX, chunkZ, blocksScratch.data(), biomeIds);
-	generateCaves(chunkX, chunkZ, blocksScratch.data());
-	generateRavines(chunkX, chunkZ, blocksScratch.data());
-	generateStructures(chunkX, chunkZ, blocksScratch.data());
+#if defined(DSI_NTR_BUILD) && PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	byte_t *scratchBlocks = nullptr;
+	byte_t *scratchMeta = nullptr;
+	ntrSyncScratch(scratchBlocks, scratchMeta);
+	const std::size_t scratchSize = 32768;
+#else
+	byte_t *scratchBlocks = blocksScratch.data();
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+	byte_t *scratchMeta = metadataScratch.data();
+#endif
+	const std::size_t scratchSize = blocksScratch.size();
+#endif
+	generateBaseTerrain(chunkX, chunkZ, scratchBlocks, biomeIds);
+	generateCaves(chunkX, chunkZ, scratchBlocks);
+	generateRavines(chunkX, chunkZ, scratchBlocks);
+	generateStructures(chunkX, chunkZ, scratchBlocks);
 	trimStructureStarts(chunkX, chunkZ);
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	// Synchronous path (not the incremental generation task): run the whole
@@ -717,26 +772,32 @@ Chunk *ChunkProviderGenerate::provideChunk(int_t chunkX, int_t chunkZ)
 	if (useJavaTerrain)
 	{
 		Chunk *javaChunk = buildGeneratedChunk(
-			chunkX, chunkZ, biomeIds, blocksScratch.data(), blocksScratch.size());
+			chunkX, chunkZ, biomeIds, scratchBlocks, scratchSize);
 		finishGeneratedChunkLighting(javaChunk);
+#if defined(DSI_NTR_BUILD) && PLATFORM_INCREMENTAL_CHUNK_GENERATION
+		ntrReleaseSyncScratch();
+#endif
 		return javaChunk;
 	}
 	{
 		Random decorateRandom(0);
 		std::vector<StructureBoundingBox> decorateStructureBounds;
 		bool decorateVegetationActive = false;
-		while (!decorateChunkLocalStep(chunkX, chunkZ, blocksScratch.data(), metadataScratch.data(),
+		while (!decorateChunkLocalStep(chunkX, chunkZ, scratchBlocks, scratchMeta,
 				biomeIds, decorateRandom, decorateStructureBounds, decorateVegetationActive, INT32_MAX))
 		{
 		}
 	}
 	Chunk *chunk = buildGeneratedChunk(
-		chunkX, chunkZ, biomeIds, blocksScratch.data(), blocksScratch.size(), metadataScratch.data());
+		chunkX, chunkZ, biomeIds, scratchBlocks, scratchSize, scratchMeta);
 #else
 	Chunk *chunk = buildGeneratedChunk(
-		chunkX, chunkZ, biomeIds, blocksScratch.data(), blocksScratch.size());
+		chunkX, chunkZ, biomeIds, scratchBlocks, scratchSize);
 #endif
 	finishGeneratedChunkLighting(chunk);
+#if defined(DSI_NTR_BUILD) && PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	ntrReleaseSyncScratch();
+#endif
 	return chunk;
 }
 

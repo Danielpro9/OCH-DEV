@@ -1,4 +1,5 @@
 #include "platform/Log.h"
+#include "platform/BootCode.h"
 #include "CraftingManager.h"
 
 #include <algorithm>
@@ -46,7 +47,7 @@ static ItemStack *argToStack(const RecipeArg &arg)
 	}
 }
 
-CraftingManager::CraftingManager()
+DSI_BOOT_CODE CraftingManager::CraftingManager()
 {
 	RecipesTools().addRecipes(this);
 	RecipesWeapons().addRecipes(this);

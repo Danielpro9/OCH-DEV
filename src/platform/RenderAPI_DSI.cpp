@@ -3655,6 +3655,9 @@ inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, DsiGroups& table, const 
 			const std::size_t grown = mesh.compileRecords.size() + mesh.compileRecords.size() / 2u + kDsiMaxQuadRecordWords;
 			if (!dsiHeapCanTake(grown * sizeof(std::uint32_t) + 256u))
 				return;
+			// reserve() first: resize() alone grows the capacity to at least twice the old
+			// size, more than was just checked for (log 8b287ddc: new(24024) still failed).
+			mesh.compileRecords.reserve(grown);
 			mesh.compileRecords.resize(grown);
 #else
 			mesh.compileRecords.resize(mesh.compileRecords.size() * 2u + kDsiMaxQuadRecordWords);

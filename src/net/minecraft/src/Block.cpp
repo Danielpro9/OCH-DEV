@@ -1,4 +1,5 @@
 #include "Block.h"
+#include "platform/BootCode.h"
 #include <cstring>
 
 #include "AxisAlignedBB.h"
@@ -875,7 +876,7 @@ int_t Block::getMobilityFlag()
 	return blockMaterial->getMaterialMobility();
 }
 
-void Block::initialize()
+DSI_BOOT_CODE void Block::initialize()
 {
 	soundPowderFootstep = new StepSound("stone", 1.0f, 1.0f);
 	soundWoodFootstep = new StepSound("wood", 1.0f, 1.0f);

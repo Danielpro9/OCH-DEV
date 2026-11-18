@@ -1,4 +1,5 @@
 #include "Material.h"
+#include "platform/BootCode.h"
 
 #include "MapColor.h"
 #include "MaterialTransparent.h"
@@ -203,7 +204,7 @@ Material *Material::piston = nullptr;
 Material *Material::pistonBase = nullptr;
 Material *Material::pistonSticky = nullptr;
 
-void Material::initialize()
+DSI_BOOT_CODE void Material::initialize()
 {
 	air = new MaterialTransparent(MapColor::airColor);
 	grassMaterial = new Material(MapColor::grassColor);

@@ -1,4 +1,5 @@
 #include "BiomeGenBase.h"
+#include "platform/BootCode.h"
 #include "platform/PlatformTuning.h"
 
 #include "BiomeDecorator.h"
@@ -367,7 +368,7 @@ int_t BiomeGenBase::getBiomeFoliageColor() const
 #endif
 }
 
-void BiomeGenBase::initialize()
+DSI_BOOT_CODE void BiomeGenBase::initialize()
 {
     if (ocean != nullptr)
         return;

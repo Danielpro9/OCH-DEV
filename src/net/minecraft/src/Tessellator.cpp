@@ -421,11 +421,20 @@ void Tessellator::reset()
 		static int_t s_batches = 0;
 		if (rawBufferIndex > s_peakInts)
 			s_peakInts = rawBufferIndex;
-		if (++s_batches >= 600)
+#if defined(DSI_NTR_BUILD)
+		// Plain DS: back to the 12 KB start size sooner (a GUI gradient left it at 32 KB
+		// for the rest of the session, log 8b287ddc).
+		constexpr int_t kShrinkBatches = 120;
+		constexpr int_t kShrinkFloor = PLATFORM_TESSELLATOR_BUFFER_INTS;
+#else
+		constexpr int_t kShrinkBatches = 600;
+		constexpr int_t kShrinkFloor = 8192;
+#endif
+		if (++s_batches >= kShrinkBatches)
 		{
-			if (bufferSize > 8192 && s_peakInts * 4 < bufferSize && !isDrawing)
+			if (bufferSize > kShrinkFloor && s_peakInts * 4 < bufferSize && !isDrawing)
 			{
-				int_t newSize = 8192;
+				int_t newSize = kShrinkFloor;
 				while (newSize < s_peakInts * 2)
 					newSize *= 2;
 				delete[] rawBuffer;

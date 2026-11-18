@@ -36,4 +36,13 @@ void dsiHeapProfileReport();
 inline void dsiHeapProfileReport() {}
 #endif
 
+#if DSI_HEAP_PROFILE && defined(DSI_NTR_BUILD)
+// Plain DS: once the code in the "dsiboot" section (platform/BootCode.h) has run for the
+// last time, turns its memory into a pool of 4 KB pages that 2-4 KB allocations (chunk
+// section block ids) take first. Logs what it got. Call once, after startGame().
+void dsiReclaimBootCode();
+#else
+inline void dsiReclaimBootCode() {}
+#endif
+
 #endif // DSI_PLATFORM

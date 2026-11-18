@@ -1,5 +1,6 @@
 ﻿#include "EntityList.h"
 #include "platform/Log.h"
+#include "platform/BootCode.h"
 #include <stdexcept>
 
 #include <iostream>
@@ -167,10 +168,8 @@ const EntityEggInfo *EntityList::getEggInfo(int_t id)
     return it != entityEggs.end() ? &it->second : nullptr;
 }
 
-static struct EntityListInit
+DSI_BOOT_CODE static void registerEntityMappings()
 {
-    EntityListInit()
-    {
         EntityList::addMapping<EntityArrow>("Arrow", 10);
         EntityList::addMapping<EntitySnowball>("Snowball", 11);
         EntityList::addMapping<EntityFireball>("Fireball", 12);
@@ -244,6 +243,13 @@ static struct EntityListInit
         SPAWN_REG(EntityMob);
         SPAWN_REG(EntityLiving);
 #undef SPAWN_REG
+}
+
+static struct EntityListInit
+{
+    EntityListInit()
+    {
+        registerEntityMappings();
     }
 } entityListInit;
 

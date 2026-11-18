@@ -1,4 +1,5 @@
 #include "platform/Log.h"
+#include "platform/BootCode.h"
 #include "AchievementList.h"
 
 #include "Achievement.h"
@@ -41,7 +42,7 @@ Achievement *AchievementList::enchantments = nullptr;
 Achievement *AchievementList::overkill = nullptr;
 Achievement *AchievementList::bookcase = nullptr;
 
-void AchievementList::initialize()
+DSI_BOOT_CODE void AchievementList::initialize()
 {
     openInventory        = (new Achievement(0,  "openInventory",      0,  0,  Item::book,             nullptr))->setIndependent()->registerAchievement();
     mineWood             = (new Achievement(1,  "mineWood",           2,  1,  Block::wood,             openInventory))->registerAchievement();

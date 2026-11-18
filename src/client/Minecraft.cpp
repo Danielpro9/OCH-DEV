@@ -1,5 +1,6 @@
 #ifdef DSI_PLATFORM
 #include "net/minecraft/src/NetworkManager.h"
+#include "platform/BootCode.h"
 #endif
 #include "net/minecraft/src/WorldSettings.h"
 #include "net/minecraft/src/legacy/LegacySceneLayout.h"
@@ -21,6 +22,7 @@
 #include "dsi/net/DsiLanSync.h"
 #include "dsi/net/DsiLocalLink.h"
 #include "dsi/system/DsiHeapProfile.h"
+#include "net/minecraft/src/CraftingManager.h"
 #include "dsi/system/DsiSampleProfiler.h"
 #include "dsi/net/DsiNetworkSocket.h"
 #include "net/minecraft/src/RegionFileCache.h"
@@ -553,7 +555,7 @@ File *Minecraft::getAppDir(const std::string & /*s*/)
 
 // ─── startGame ───────────────────────────────────────────────────────────────
 
-void Minecraft::startGame()
+DSI_BOOT_CODE void Minecraft::startGame()
 {
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " startGame begin\n");
     if (fullscreen)
@@ -983,6 +985,12 @@ void Minecraft::run()
     try
     {
         startGame();
+#if defined(DSI_NTR_BUILD)
+        // The recipe table is built on first use; build it now, while its constructor
+        // is still there, then give the start-up code's memory to the page pool.
+        CraftingManager::getInstance();
+        dsiReclaimBootCode();
+#endif
     }
     catch (const std::exception &e)
     {

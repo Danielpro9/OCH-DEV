@@ -1,4 +1,5 @@
 #include "platform/Log.h"
+#include "platform/BootCode.h"
 #include "Item.h"
 #include "ItemStack.h"
 #include "ItemSpade.h"
@@ -468,7 +469,7 @@ MovingObjectPosition* Item::getMovingObjectPositionFromPlayer(World* world, Enti
     return world->rayTraceBlocks(start, end, includeLiquids, !includeLiquids);
 }
 
-void Item::initItems() {
+DSI_BOOT_CODE void Item::initItems() {
     Potion::initPotions();
     Enchantment::initEnchantments();
     shovelSteel = (new ItemSpade(0, EnumToolMaterial::IRON))->setIconCoord(2, 5)->setItemName("shovelIron");

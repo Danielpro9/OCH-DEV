@@ -311,6 +311,10 @@ private:
 	};
 
 	GenerationTask generationTask;
+#if defined(DSI_NTR_BUILD) && PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	void ntrSyncScratch(byte_t *&blocks, byte_t *&metadata);
+	void ntrReleaseSyncScratch();
+#endif
 	// Set by the synchronous provideChunk() while a generation task is in
 	// flight: it reuses the members the first stages of a task keep their
 	// results in (biomes, temperatures, stone noise, terrain height, the
