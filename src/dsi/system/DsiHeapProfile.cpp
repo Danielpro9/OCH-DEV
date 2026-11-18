@@ -195,13 +195,13 @@ inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std:
 			// translation units there are built without unwind tables, so it
 			// ends in abort() and the console powers off (log 27e5ebef). Leave
 			// the evidence in the log first.
-			static bool reported = false;
-			if (!reported)
+			static unsigned reports = 0;
+			if (reports < 16u)
 			{
-				reported = true;
 				MC_LOG_ERROR("dsi", "out of memory: operator new(%u) failed, heap inUse=%u KB freeInside=%u KB\n",
 					(unsigned)n, (unsigned)(dsiGetHeapInUse() / 1024u), (unsigned)(dsiGetHeapFreeInside() / 1024u));
-				dsiHeapProfileReport();
+				if (reports++ == 0u)
+					dsiHeapProfileReport();
 			}
 			throw std::bad_alloc();
 		}

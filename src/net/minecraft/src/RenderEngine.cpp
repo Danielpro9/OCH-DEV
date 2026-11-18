@@ -833,6 +833,11 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 		// See DSI_TERRAIN_FULL_RES (DsiWorldTuning.h): real 16x16 tiles, as an
 		// 8-bit median-cut paletted texture (64KB), when the VRAM resident right
 		// now leaves room for it.
+#if defined(DSI_NTR_BUILD)
+		// Already decoded at 128x128 on the plain DS (see readTextureImage()).
+		if (image && image->getWidth() <= 128 && (normalizedPath == "/terrain.png" || normalizedPath == "/gui/items.png"))
+			halveThisImage = false;
+#endif
 		bool terrainMedianCut = false;
 #if DSI_TERRAIN_FULL_RES
 		if (normalizedPath == "/terrain.png" && image && image->getWidth() == 256 && image->getHeight() == 256 &&
@@ -2939,6 +2944,20 @@ std::unique_ptr<BufferedImage> RenderEngine::readTextureImage(std::istream *inpu
 					}
 				}
 			}
+#if defined(DSI_NTR_BUILD)
+			// Plain DS: the two big atlases are used at 128x128 anyway (the
+			// halved path below), so they are decoded at that size by the
+			// scanline box filter and the 256 KB RGBA image never exists. The
+			// full-size load needs ~450 KB at once (image + 16-bit copy +
+			// palette tables) on a heap that has ~430 KB free at world entry
+			// (log 1aaa77fd: terminate() right after the world was built).
+			if (scaleFor != nullptr && wantWidth == 0 && sourceWidth == 256 && sourceHeight == 256 &&
+				(*scaleFor == "/terrain.png" || *scaleFor == "/gui/items.png"))
+			{
+				wantWidth = 128;
+				wantHeight = 128;
+			}
+#endif
 			if (scaleFor != nullptr)
 			{
 				int_t tw = 0, th = 0;
