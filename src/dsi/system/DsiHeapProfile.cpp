@@ -19,14 +19,21 @@ namespace
 // before). The big consumers are what is hunted here, and every KB of the heap
 // counts; the out-of-memory report with the caller stays.
 constexpr std::size_t kMinBytes = 1024;
-constexpr std::uint32_t kTableSize = 1024;
-constexpr std::uint32_t kSiteCount = 512;
-constexpr int kReportRanks = 32;
+// Blocks from kSampleMin up to kMinBytes are sampled: one in eight is tracked and counts
+// for eight (the object registries -- blocks, items, recipes, strings, maps -- are
+// thousands of small blocks no exact table could hold on a 4 MB machine).
+constexpr std::size_t kSampleMin = 48;
+constexpr std::uint32_t kSampleWeight = 8;
+constexpr std::uint32_t kTableSize = 2048;
+constexpr std::uint32_t kSiteCount = 1024;
+constexpr int kReportRanks = 48;
 #else
 constexpr std::size_t kMinBytes = 512; // the blocks that hold the megabytes; small ones pay nothing
 constexpr std::uint32_t kTableSize = 8192;  // power of two
 constexpr std::uint32_t kSiteCount = 2048;  // power of two (512 filled up: log f4939ed4 dropped 6492 blocks, half the heap unseen)
 constexpr int kReportRanks = 16;
+constexpr std::size_t kSampleMin = 0;
+constexpr std::uint32_t kSampleWeight = 1;
 #endif
 constexpr unsigned kStackWords = 96;
 
@@ -113,7 +120,7 @@ std::uint16_t siteFor(std::uint32_t first, const std::uint32_t *frame)
 	return 0xffffu;
 }
 
-void record(void *p, std::size_t n, std::uint32_t lr, const std::uint32_t *frame)
+void record(void *p, std::size_t n, std::uint32_t lr, const std::uint32_t *frame, std::uint32_t weight)
 {
 	if (g_busy)
 		return;
@@ -136,11 +143,11 @@ void record(void *p, std::size_t n, std::uint32_t lr, const std::uint32_t *frame
 	}
 	g_keys[i] = p;
 	g_sizes[i] = static_cast<std::uint32_t>(n);
-	g_siteOf[i] = site;
-	g_sites[site].bytes += static_cast<std::uint32_t>(n);
-	++g_sites[site].count;
-	g_liveBytes += static_cast<std::uint32_t>(n);
-	++g_liveCount;
+	g_siteOf[i] = static_cast<std::uint16_t>(site | (weight > 1u ? 0x8000u : 0u));
+	g_sites[site].bytes += static_cast<std::uint32_t>(n) * weight;
+	g_sites[site].count += weight;
+	g_liveBytes += static_cast<std::uint32_t>(n) * weight;
+	g_liveCount += weight;
 	g_busy = false;
 }
 
@@ -161,11 +168,12 @@ void forget(void *p)
 	}
 	if (!found)
 		return;
-	Site &s = g_sites[g_siteOf[i]];
-	s.bytes -= g_sizes[i];
-	--s.count;
-	g_liveBytes -= g_sizes[i];
-	--g_liveCount;
+	const std::uint32_t weight = (g_siteOf[i] & 0x8000u) ? kSampleWeight : 1u;
+	Site &s = g_sites[g_siteOf[i] & 0x7fffu];
+	s.bytes -= g_sizes[i] * weight;
+	s.count -= weight;
+	g_liveBytes -= g_sizes[i] * weight;
+	g_liveCount -= weight;
 	// Backward-shift deletion keeps every probe chain unbroken.
 	std::uint32_t hole = i;
 	std::uint32_t j = i;
@@ -231,7 +239,9 @@ inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std:
 		return nullptr;
 	}
 	if (n >= kMinBytes)
-		record(p, n, lr, frame);
+		record(p, n, lr, frame, 1u);
+	else if (kSampleMin != 0 && n >= kSampleMin && (hashPointer(p) & 7u) == 0u)
+		record(p, n, lr, frame, kSampleWeight);
 	return p;
 }
 } // namespace
@@ -295,8 +305,9 @@ void operator delete[](void *p, std::size_t) noexcept
 
 void dsiHeapProfileReport()
 {
-	MC_LOG_INFO("dsi", "heapprof tracked=%uKB in %u blocks (>=%u B) untracked-blocks-dropped=%u (no site slot: %u)\n",
-		(unsigned)(g_liveBytes / 1024u), (unsigned)g_liveCount, (unsigned)kMinBytes, (unsigned)g_dropped,
+	MC_LOG_INFO("dsi", "heapprof tracked=%uKB in %u blocks (>=%u B exact, %u..%u B sampled x%u) untracked-blocks-dropped=%u (no site slot: %u)\n",
+		(unsigned)(g_liveBytes / 1024u), (unsigned)g_liveCount, (unsigned)kMinBytes, (unsigned)kSampleMin,
+		(unsigned)kMinBytes, (unsigned)kSampleWeight, (unsigned)g_dropped,
 		(unsigned)g_droppedSites);
 	// Static: the 16 KB DTCM stack has no room for 2 KB of flags.
 	static bool printed[kSiteCount];
