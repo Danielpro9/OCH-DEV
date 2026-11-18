@@ -34,6 +34,10 @@ float_t legacySmoothLightingToggleValue(float_t aoLevel)
 
 std::string legacyRenderDistanceLabel(int_t fineDistanceBlocks)
 {
+#if defined(DSI_NTR_BUILD)
+    if (fineDistanceBlocks < 12)
+        return "Render Distance: DS"; // one chunk, as in the DS fork
+#endif
     const int_t chunks = std::max<int_t>(1, fineDistanceBlocks / 16);
     if (fineDistanceBlocks % 16 == 8)
         return "Render Distance: " + std::to_string(chunks) + ".5"; // DSi "1.5"

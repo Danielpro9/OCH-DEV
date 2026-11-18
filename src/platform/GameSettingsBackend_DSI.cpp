@@ -77,6 +77,8 @@ bool g_dsiNetherView = false;
 bool g_dsiFogOff = false;
 // "1.5": radius 2 loaded, drawn to 24 blocks (dsiViewEdgeBlocks()).
 bool g_dsiViewHalf = false;
+// Plain DS: the "1" stop (3x3 chunks) instead of the default "DS" (one chunk).
+bool g_dsiNtrFull = false;
 // options.txt still carried the button map (builds before controls.txt).
 bool g_dsiLegacyButtonLine = false;
 int clampViewRadius(int radius)
@@ -87,6 +89,11 @@ int clampViewRadius(int radius)
 
 // The render distance in chunks (DsiWorldTuning.h): every PLATFORM_*_RADIUS
 // the renderer grid, the chunk window and the fog read goes through this.
+extern "C" int dsiNtrFull(void)
+{
+	return g_dsiNtrFull ? 1 : 0;
+}
+
 extern "C" int dsiViewRadius(void)
 {
 #if defined(DSI_NTR_BUILD)
@@ -132,6 +139,9 @@ extern "C" int dsiViewEdgeBlocks(void)
 // Fine distance in blocks: 16 (1 chunk), 24 (1.5), 32 (2), 48 (3).
 int_t platformGameSettingsClampFineRenderDistance(int_t value)
 {
+#if defined(DSI_NTR_BUILD)
+	return value >= 12 ? 16 : 8;
+#endif
 	if (value >= 20 && value < 28)
 		return 24;
 	const int radius = clampViewRadius((int)((value + 8) / 16));
@@ -140,12 +150,19 @@ int_t platformGameSettingsClampFineRenderDistance(int_t value)
 
 void platformGameSettingsUpdateRenderDistanceFromFine(int_t fine, int_t&)
 {
+#if defined(DSI_NTR_BUILD)
+	g_dsiNtrFull = fine >= 12;
+	return;
+#endif
 	g_dsiViewHalf = fine >= 20 && fine < 28;
 	g_dsiViewRadius = g_dsiViewHalf ? 2 : clampViewRadius((int)(fine / 16));
 }
 
 static int_t dsiViewFineBlocks()
 {
+#if defined(DSI_NTR_BUILD)
+	return g_dsiNtrFull ? 16 : 8;
+#endif
 	return g_dsiViewHalf && g_dsiViewRadius == 2 ? 24 : g_dsiViewRadius * 16;
 }
 
@@ -166,6 +183,11 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 	if (key == "dsiViewRadius")
 	{
 		g_dsiViewRadius = clampViewRadius(std::atoi(value.c_str()));
+		return true;
+	}
+	if (key == "dsiNtrFull")
+	{
+		g_dsiNtrFull = value == "true";
 		return true;
 	}
 	if (key == "dsiViewHalf")
@@ -311,6 +333,7 @@ void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys)
 	keys.insert("dsiLighting");
 	keys.insert("dsiViewRadius");
 	keys.insert("dsiViewHalf");
+	keys.insert("dsiNtrFull");
 	keys.insert("dsiShadows");
 	keys.insert("dsiMinimap");
 	keys.insert("dsiButtons"); // moved to controls.txt: dropped on save
@@ -319,6 +342,7 @@ void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 {
 	out << "dsiUnlock60:" << (dsiGetFrameUnlock60() ? "true" : "false") << "\n";
 	out << "dsiViewRadius:" << g_dsiViewRadius << "\n"; // the setting, not the Nether's cap
+	out << "dsiNtrFull:" << (g_dsiNtrFull ? "true" : "false") << "\n";
 	out << "dsiViewHalf:" << (g_dsiViewHalf && g_dsiViewRadius == 2 ? "true" : "false") << "\n";
 	out << "dsiLighting:" << (dsiGetLighting() ? "true" : "false") << "\n";
 	out << "dsiShadows:" << (dsiGetShadows() ? "true" : "false") << "\n";

@@ -198,8 +198,28 @@ inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std:
 			static unsigned reports = 0;
 			if (reports < 16u)
 			{
-				MC_LOG_ERROR("dsi", "out of memory: operator new(%u) failed, heap inUse=%u KB freeInside=%u KB\n",
-					(unsigned)n, (unsigned)(dsiGetHeapInUse() / 1024u), (unsigned)(dsiGetHeapFreeInside() / 1024u));
+				// Who asked: the direct caller and up to two more return addresses
+				// found on the stack (same scheme as siteFor()), for the ROM's symbols.
+				std::uint32_t chain[3] = {lr, 0, 0};
+				unsigned found = 1;
+				{
+					unsigned limit = kStackWords;
+					const std::uintptr_t top = reinterpret_cast<std::uintptr_t>(__dtcm_top);
+					const std::uintptr_t at = reinterpret_cast<std::uintptr_t>(frame);
+					if (at < top && (top - at) / 4u < limit)
+						limit = static_cast<unsigned>((top - at) / 4u);
+					else if (at >= top || at < top - 0x4000u)
+						limit = 0;
+					for (unsigned i = 0; i < limit && found < 3; ++i)
+					{
+						const std::uint32_t w = frame[i];
+						if (w != lr && looksLikeReturnAddress(w))
+							chain[found++] = w;
+					}
+				}
+				MC_LOG_ERROR("dsi", "out of memory: operator new(%u) failed, heap inUse=%u KB freeInside=%u KB, caller %08x %08x %08x\n",
+					(unsigned)n, (unsigned)(dsiGetHeapInUse() / 1024u), (unsigned)(dsiGetHeapFreeInside() / 1024u),
+					(unsigned)chain[0], (unsigned)chain[1], (unsigned)chain[2]);
 				if (reports++ == 0u)
 					dsiHeapProfileReport();
 			}

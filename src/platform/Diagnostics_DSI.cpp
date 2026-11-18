@@ -36,7 +36,8 @@ void platformMemoryCheckpoint(const char* tag)
 	            (unsigned)(dsiGetHeapFreeInside() / 1024u),
 	            (unsigned)dsiGetHeapFreeBlocks());
 #if defined(DSI_NTR_BUILD)
-	if (tag != nullptr && (std::strcmp(tag, "startGame RenderEngine") == 0 || std::strcmp(tag, "startGame end") == 0))
+	if (tag != nullptr && (std::strcmp(tag, "startGame RenderEngine") == 0 || std::strcmp(tag, "startGame end") == 0 ||
+		 std::strcmp(tag, "worldload end") == 0))
 		dsiHeapProfileReport();
 #endif
 }

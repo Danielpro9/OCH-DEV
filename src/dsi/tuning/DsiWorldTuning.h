@@ -77,8 +77,19 @@ int dsiViewEdgeBlocks(void);
 #define DSI_MAX_VIEW_RADIUS                      2
 #define DSI_DEFAULT_VIEW_RADIUS                  1 // first boot; 2-3 by hand (log 55ef4fc6)
 // The render distance slider's stops, in blocks: 1, 1.5, 2 and 3 chunks.
+#if defined(DSI_NTR_BUILD)
+// Plain DS: "DS" (8 = one chunk drawn and kept, as in the DS fork) and "1"
+// (16 = the 3x3 chunks of radius 1). GameSettingsBackend_DSI.cpp.
+#define DSI_VIEW_STOP_COUNT                      2
+static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {8, 16};
+#ifdef __cplusplus
+extern "C"
+#endif
+int dsiNtrFull(void); // 1 at the "1" stop (3x3 chunks), 0 at "DS" (one chunk)
+#else
 #define DSI_VIEW_STOP_COUNT                      3
 static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
+#endif
 #undef  PLATFORM_VISIBLE_CHUNK_RADIUS
 #define PLATFORM_VISIBLE_CHUNK_RADIUS            (dsiViewRadius())
 #undef  PLATFORM_VERTICAL_CHUNK_COUNT
@@ -1951,21 +1962,21 @@ int dsiJavaTerrain(void);
 // texture-decode peak, a 3x3 area (~0.4 MB of chunk data) does not fit. Raised
 // again, one step at a time, once a log of this build shows the headroom.
 #undef  PLATFORM_VISIBLE_CHUNK_DIAMETER
-#define PLATFORM_VISIBLE_CHUNK_DIAMETER           1
+#define PLATFORM_VISIBLE_CHUNK_DIAMETER           (dsiNtrFull() ? 3 : 1)
 #undef  PLATFORM_CHUNK_CACHE_RADIUS
-#define PLATFORM_CHUNK_CACHE_RADIUS               0
+#define PLATFORM_CHUNK_CACHE_RADIUS               (dsiNtrFull() ? 1 : 0)
 #undef  PLATFORM_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_CHUNK_UNLOAD_RADIUS              0
+#define PLATFORM_CHUNK_UNLOAD_RADIUS              (dsiNtrFull() ? 2 : 0)
 #undef  PLATFORM_CHUNK_MAP_RESERVE
-#define PLATFORM_CHUNK_MAP_RESERVE                2
+#define PLATFORM_CHUNK_MAP_RESERVE                (dsiNtrFull() ? 12 : 2)
 #undef  PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS
-#define PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS     0
+#define PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS     (dsiNtrFull() ? 1 : 0)
 #undef  PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS    0
+#define PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS    (dsiNtrFull() ? 2 : 0)
 #undef  PLATFORM_RANDOM_TICK_CHUNK_RADIUS
-#define PLATFORM_RANDOM_TICK_CHUNK_RADIUS         0
+#define PLATFORM_RANDOM_TICK_CHUNK_RADIUS         (dsiNtrFull() ? 1 : 0)
 #undef  PLATFORM_MOB_SPAWN_CHUNK_RADIUS
-#define PLATFORM_MOB_SPAWN_CHUNK_RADIUS           0
+#define PLATFORM_MOB_SPAWN_CHUNK_RADIUS           (dsiNtrFull() ? 1 : 0)
 #undef  PLATFORM_PRELOAD_RADIUS_BLOCKS
 #define PLATFORM_PRELOAD_RADIUS_BLOCKS            0
 #undef  PLATFORM_ENABLE_CHUNK_PREFETCH
