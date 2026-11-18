@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -274,6 +275,19 @@ struct PolyFormatState
 };
 
 PolyFormatState g_poly;
+
+// A block of `bytes` can be had right now. Probed before a mesh buffer grows: this build
+// has no exceptions, so a vector::resize that cannot get its block does not throw, it ends
+// the program (log 6ddb8d86: 54888 bytes asked, 135 KB free in pieces, frozen console).
+// The caller drops the quad / keeps a small buffer instead.
+static bool dsiHeapCanTake(std::size_t bytes)
+{
+	void* p = std::malloc(bytes);
+	if (p == nullptr)
+		return false;
+	std::free(p);
+	return true;
+}
 
 // Consumed by the next renderTextureBeginUpload(): see dsiRequestMedianCutPaletteForNextUpload().
 bool g_dsiNextUploadMedianCut = false;
@@ -2787,6 +2801,10 @@ bool renderCaptureInterleaved(const RenderInterleavedMesh& mesh, RenderCapturedM
 	const std::size_t bytes = (std::size_t)mesh.count * mesh.stride;
 	const std::size_t words = (bytes + sizeof(std::int32_t) - 1) / sizeof(std::int32_t);
 	const std::size_t oldSize = out.raw.size();
+#if defined(DSI_NTR_BUILD)
+	if (!dsiHeapCanTake((oldSize + words) * sizeof(std::int32_t) + 256u))
+		return false;
+#endif
 	out.raw.resize(oldSize + words);
 	std::memcpy(out.raw.data() + oldSize,
 	            static_cast<const std::uint8_t*>(mesh.data) + (std::size_t)mesh.first * mesh.stride,
@@ -3617,6 +3635,7 @@ std::uint32_t dsiTileSwitch(DsiGroups& table, const DsiQuadInfo& info)
 // be kept apart, the table is dropped -- a plain undivided run, as before.
 constexpr std::uint16_t kDsiQuadDropped = 0xFFFFu;
 
+
 // One quad of the first sweep: classified, its record written to
 // compileRecords (or marked dropped) and its group sized. Shared by the
 // compile's own first sweep and dsiFastCompileQuad(), which runs it as each
@@ -3630,7 +3649,17 @@ inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, DsiGroups& table, const 
 	if (!info.drop)
 	{
 		if (mesh.compileRecords.size() < (std::size_t)mesh.compileRecordEnd + kDsiMaxQuadRecordWords)
+		{
+#if defined(DSI_NTR_BUILD)
+			// +50% (not x2) and only if the block exists: otherwise this quad is left out.
+			const std::size_t grown = mesh.compileRecords.size() + mesh.compileRecords.size() / 2u + kDsiMaxQuadRecordWords;
+			if (!dsiHeapCanTake(grown * sizeof(std::uint32_t) + 256u))
+				return;
+			mesh.compileRecords.resize(grown);
+#else
 			mesh.compileRecords.resize(mesh.compileRecords.size() * 2u + kDsiMaxQuadRecordWords);
+#endif
+		}
 		const std::uint32_t words = dsiEmitCompactQuad<kFast>(mesh, quad, dsiTileSwitch(table, info),
 			mesh.compileRecords.data() + mesh.compileRecordEnd);
 		mesh.compileRecordEnd += words;
@@ -3721,7 +3750,16 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 		// writes straight into this and grows it only when a run of dearer
 		// quads outgrows the guess.
 		mesh.compileRecords.clear();
+#if defined(DSI_NTR_BUILD)
+		{
+			std::size_t want = (std::size_t)(vertexCount >> 2) * 13u + kDsiMaxQuadRecordWords;
+			if (!dsiHeapCanTake(want * sizeof(std::uint32_t) + 256u))
+				want = kDsiMaxQuadRecordWords * 8u; // grows (or drops quads) as it fills
+			mesh.compileRecords.resize(want);
+		}
+#else
 		mesh.compileRecords.resize((std::size_t)(vertexCount >> 2) * 13u + kDsiMaxQuadRecordWords);
+#endif
 		mesh.compileQuadMeta.reserve((std::size_t)(vertexCount >> 2));
 		dsiCompileInitTable(mesh, cullable);
 	}
@@ -3816,7 +3854,16 @@ void dsiFastCompileBegin(RenderCapturedMesh& acc, bool cullable, int expectedVer
 	acc.dsiPrecompiled = true;
 	acc.dsiLightGen = g_lightmapGeneration;
 	const std::size_t quads = expectedVertices > 0 ? (std::size_t)(expectedVertices >> 2) : 64u;
+#if defined(DSI_NTR_BUILD)
+	{
+		std::size_t want = quads * 13u + kDsiMaxQuadRecordWords;
+		if (!dsiHeapCanTake(want * sizeof(std::uint32_t) + 256u))
+			want = kDsiMaxQuadRecordWords * 8u;
+		acc.compileRecords.resize(want);
+	}
+#else
 	acc.compileRecords.resize(quads * 13u + kDsiMaxQuadRecordWords);
+#endif
 	acc.compileQuadMeta.reserve(quads);
 	dsiCompileInitTable(acc, cullable);
 }
