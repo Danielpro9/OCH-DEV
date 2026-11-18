@@ -503,6 +503,12 @@ void renderGenerateTextures(int count, int *textures);
 void renderDeleteTextures(int count, const int *textures);
 void renderTextureSubImageRgba(int level, int x, int y, int width, int height, const void *pixels);
 void renderTextureImageRgba(int level, int width, int height, const void *pixels);
+#if defined(DSI_PLATFORM)
+// DS/DSi: load level 0 scanline by scanline (see RenderAPI_DSI.cpp).
+void renderTextureImageBeginRows(int width, int height);
+void renderTextureImageRow(int y, const void *rgbaRow, int width);
+void renderTextureImageEndRows(int width, int height);
+#endif
 void renderTextureParameters(bool blur, bool mipmaps, bool clamp);
 #if PLATFORM_TEXTURE_QUALITY_CONTROLS
 void renderApplyTextureQuality(bool blur, int mipmapLevel, bool mipmapLinear, int anisotropy);

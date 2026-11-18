@@ -5103,21 +5103,10 @@ void renderTextureSubImageRgba(int level, int x, int y, int width, int height, c
 	tex->pendingUploadFlush = true;
 }
 
-void renderTextureImageRgba(int level, int width, int height, const void* pixels)
+// The part of a full (re)load after the pixels are in tex->rgba.argb: upload,
+// compact the CPU copy, keep the tile cache valid.
+static void renderTextureFinishFullLoad(DsiTexture* tex, int width, int height)
 {
-	if (level != 0)
-		return; // See the mip-level note above.
-
-	DsiTexture* tex = textureSlot(g_boundTexture);
-	if (!tex)
-		return;
-
-	tex->width = width;
-	tex->height = height;
-	tex->rgba.clear();
-	tex->quantizedCopy = false;
-	tex->rgba.argb.resize((std::size_t)width * height);
-	convertRgba8ToDs(static_cast<const std::uint8_t*>(pixels), tex->rgba.argb.data(), width * height);
 	// A genuine full reload always uploads immediately below, so any pending
 	// deferred patch upload (DsiTexture::pendingUploadFlush) this content
 	// replaces is moot -- clear it rather than leave a stale flag that would
@@ -5146,6 +5135,55 @@ void renderTextureImageRgba(int level, int width, int height, const void* pixels
 	}
 	if (g_boundTexture == g_tileCache.atlasName)
 		dsiRevalidateTileCache(*tex);
+}
+
+void renderTextureImageRgba(int level, int width, int height, const void* pixels)
+{
+	if (level != 0)
+		return; // See the mip-level note above.
+
+	DsiTexture* tex = textureSlot(g_boundTexture);
+	if (!tex)
+		return;
+
+	tex->width = width;
+	tex->height = height;
+	tex->rgba.clear();
+	tex->quantizedCopy = false;
+	tex->rgba.argb.resize((std::size_t)width * height);
+	convertRgba8ToDs(static_cast<const std::uint8_t*>(pixels), tex->rgba.argb.data(), width * height);
+	renderTextureFinishFullLoad(tex, width, height);
+}
+
+// Streaming load of a texture whose RGBA image is never held: the caller feeds
+// scanlines and they are converted straight into the 16-bit CPU copy (128 KB for
+// a 256x256 sheet, against 256 KB for the image and then another 128 KB).
+void renderTextureImageBeginRows(int width, int height)
+{
+	DsiTexture* tex = textureSlot(g_boundTexture);
+	if (!tex)
+		return;
+	tex->width = width;
+	tex->height = height;
+	tex->rgba.clear();
+	tex->quantizedCopy = false;
+	tex->rgba.argb.resize((std::size_t)width * height);
+}
+
+void renderTextureImageRow(int y, const void* rgbaRow, int width)
+{
+	DsiTexture* tex = textureSlot(g_boundTexture);
+	if (!tex || y < 0 || y >= tex->height || width != tex->width)
+		return;
+	convertRgba8ToDs(static_cast<const std::uint8_t*>(rgbaRow), tex->rgba.argb.data() + (std::size_t)y * width, width);
+}
+
+void renderTextureImageEndRows(int width, int height)
+{
+	DsiTexture* tex = textureSlot(g_boundTexture);
+	if (!tex)
+		return;
+	renderTextureFinishFullLoad(tex, width, height);
 }
 
 // Real-hardware symptom this fixes: once the panorama texture upload above

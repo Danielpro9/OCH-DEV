@@ -687,8 +687,73 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 	bool loaded = false;
 	try
 	{
-		std::unique_ptr<BufferedImage> image;
 		const std::string normalizedPath = normalizedTexturePath(s);
+#if PLATFORM_DSI && defined(DSI_NTR_BUILD)
+		// Plain DS: the HUD's two 256x256 sheets go from the PNG's scanlines
+		// straight into the texture's 16-bit CPU copy (128 KB). The general path
+		// holds the RGBA image (256 KB) and then that copy besides: ~384 KB at
+		// once, with ~250 KB free in a running world (log 57598e8e: the first
+		// frame died decoding /gui/gui.png).
+		if (inputstream != nullptr && *inputstream && s.rfind("%", 0) != 0 && s.rfind("##", 0) != 0 &&
+			(normalizedPath == "/gui/gui.png" || normalizedPath == "/gui/icons.png") &&
+			Config::getMipmapLevel() <= 0 && !isTerrainAlphaFixResource(s))
+		{
+			int rowW = 0, rowH = 0;
+			if (dsiPngPeekSize(*inputstream, rowW, rowH) && rowW > 0 && rowH > 0 && rowW <= 256 && rowH <= 256)
+			{
+				struct RowCtx
+				{
+					int width, height;
+				} ctx = {rowW, rowH};
+				renderBindTexture(texture);
+				textureDimensions[texture] = std::make_pair(rowW, rowH);
+				const bool highPrecisionRows = isTileAtlasResource(s) || dsiNeedsRealAlphaTransparency(s);
+				if (highPrecisionRows)
+					textureHighPrecision[texture] = true;
+				else
+					textureHighPrecision.erase(texture);
+				const bool ready = renderTextureBeginUpload(texture, rowW, rowH, 0, false, false,
+					isTileAtlasResource(s), highPrecisionRows);
+				bool rowsOk = true;
+				if (ready)
+				{
+					renderTextureParameters(false, false, false);
+					rowsOk = dsiPngDecodeRows(*inputstream,
+						[](void *user, int y, const unsigned char *rgba, int w, int h) -> bool
+						{
+							RowCtx &c = *static_cast<RowCtx *>(user);
+							if (w != c.width || h != c.height)
+								return false;
+							if (y == 0)
+								renderTextureImageBeginRows(w, h);
+							// A fully transparent texel keeps whatever RGB its PNG
+							// stored: black here, as setupTexture() does for a
+							// texture that is not the terrain atlas.
+							unsigned char *row = const_cast<unsigned char *>(rgba);
+							for (int x = 0; x < w; ++x)
+								if (row[x * 4 + 3] == 0)
+									row[x * 4 + 0] = row[x * 4 + 1] = row[x * 4 + 2] = 0;
+							renderTextureImageRow(y, rgba, w);
+							return true;
+						}, &ctx);
+					if (rowsOk)
+						renderTextureImageEndRows(rowW, rowH);
+				}
+				if (ready && rowsOk)
+				{
+					delete inputstream;
+					inputstream = nullptr;
+					loaded = true;
+					g_dsiLastDecodedWidth = rowW;
+					g_dsiLastDecodedHeight = rowH;
+					goto textureStreamedByRows;
+				}
+				// Not handled (interlaced, 16-bit...) or the upload could not start:
+				// the stream is back where it was, so the general path takes over.
+			}
+		}
+#endif
+		std::unique_ptr<BufferedImage> image;
 		if (s.rfind("##", 0) == 0)
 		{
 			image = unwrapImageByColumns(readTextureImage(inputstream).get());
@@ -983,6 +1048,9 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 		loaded = false;
 	}
 
+#if PLATFORM_DSI && defined(DSI_NTR_BUILD)
+textureStreamedByRows:
+#endif
 	if (applyResidencyPolicy)
 		TextureResidencyPolicy::afterNamedTextureUpload(texture, isDynamicTextureResource(s));
 
