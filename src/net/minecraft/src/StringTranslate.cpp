@@ -1,3 +1,4 @@
+#include <cstring>
 #include "StringTranslate.h"
 
 #include "GameResources.h"
@@ -282,7 +283,24 @@ bool StringTranslate::loadLanguageFile(const std::string &path)
         std::size_t equals = line.find('=');
         if (equals == std::string::npos)
             continue;
-        translateTable[trim(line.substr(0, equals))] = trim(line.substr(equals + 1));
+        std::string key = trim(line.substr(0, equals));
+#if defined(DSI_NTR_BUILD)
+        // Plain DS: a third of the keys belong to screens this build does not
+        // have (achievements, statistics, servers, demo) or to rarely seen text;
+        // each costs ~100 bytes of the 4 MB.
+        static const char *const kSkipped[] = {"achievement.", "stat.", "enchantment.", "demo.", "multiplayer.",
+            "selectServer.", "addServer.", "disconnect.", "potion."};
+        bool skipped = false;
+        for (const char *prefix : kSkipped)
+            if (key.compare(0, std::strlen(prefix), prefix) == 0)
+            {
+                skipped = true;
+                break;
+            }
+        if (skipped)
+            continue;
+#endif
+        translateTable[key] = trim(line.substr(equals + 1));
     }
     return true;
 }

@@ -1946,21 +1946,22 @@ int dsiJavaTerrain(void);
 // taken from its DsOriginalTuning.h and raised again one step at a time once a
 // log of this build says how much heap is left.
 //
-// 3x3 chunks around the player, as on the DSi at radius 1 (user request: the
-// chunk count is the last thing to cut). The memory comes from elsewhere:
-// uncompressed per-chunk saves (no zlib, no region files), a 64 KB sound
-// cache, sections below the vertical band left unbuilt. Unloaded one ring out,
-// so walking back and forth over a chunk edge does not reload it.
+// ONE chunk column resident (the player's), as in the OptiCraft DS fork: with
+// 1.3 MB of heap, the menu alone using ~0.8 MB and a world needing a 256 KB
+// texture-decode peak, a 3x3 area (~0.4 MB of chunk data) does not fit. Raised
+// again, one step at a time, once a log of this build shows the headroom.
+#undef  PLATFORM_VISIBLE_CHUNK_DIAMETER
+#define PLATFORM_VISIBLE_CHUNK_DIAMETER           1
 #undef  PLATFORM_CHUNK_CACHE_RADIUS
-#define PLATFORM_CHUNK_CACHE_RADIUS               1
+#define PLATFORM_CHUNK_CACHE_RADIUS               0
 #undef  PLATFORM_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_CHUNK_UNLOAD_RADIUS              2
+#define PLATFORM_CHUNK_UNLOAD_RADIUS              0
 #undef  PLATFORM_CHUNK_MAP_RESERVE
-#define PLATFORM_CHUNK_MAP_RESERVE                16
+#define PLATFORM_CHUNK_MAP_RESERVE                2
 #undef  PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS
-#define PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS     1
+#define PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS     0
 #undef  PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS    2
+#define PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS    0
 #undef  PLATFORM_RANDOM_TICK_CHUNK_RADIUS
 #define PLATFORM_RANDOM_TICK_CHUNK_RADIUS         0
 #undef  PLATFORM_MOB_SPAWN_CHUNK_RADIUS

@@ -77,10 +77,12 @@ void StatList::initStats()
 	fishCaughtStat      = (new StatBasic(2025, StatCollector::translateToLocal("stat.fishCaught")))->registerStat();
 
 	// mineBlockStatArray = func_25153_a("stat.mineBlock", 0x1000000)
+#if !defined(DSI_NTR_BUILD)
 	StatBase **arr = initMineBlockStats("stat.mineBlock", 0x1000000);
 	for (int_t i = 0; i < 256; i++)
 		mineBlockStatArray[i] = arr[i];
 	delete[] arr;
+#endif
 
 	// Java static {} block:
 	minutesPlayedStat     = (new StatBasic(1100, StatCollector::translateToLocal("stat.playOneMinute"), StatBase::timeStatType))->setIndependent()->registerStat();
@@ -100,6 +102,12 @@ void StatList::initStats()
 void StatList::initBlockStats()
 {
 	initStats();
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: the per-block/item/recipe counters (~1000 objects, ~100 KB of
+	// the 4 MB) feed only the Statistics screen, which stays empty.
+	blockStatsInitialized = true;
+	return;
+#endif
 	initUseItemStats(useItemStatArray, "stat.useItem", 0x1020000, 0, 256);
 	initBreakItemStats(breakItemStatArray, "stat.breakItem", 0x1030000, 0, 256);
 	blockStatsInitialized = true;
@@ -110,6 +118,10 @@ void StatList::initBlockStats()
 void StatList::initItemStats()
 {
 	initStats();
+#if defined(DSI_NTR_BUILD)
+	itemStatsInitialized = true;
+	return;
+#endif
 	initUseItemStats(useItemStatArray, "stat.useItem", 0x1020000, 256, Item::ITEM_LIST_SIZE);
 	initBreakItemStats(breakItemStatArray, "stat.breakItem", 0x1030000, 256, Item::ITEM_LIST_SIZE);
 	itemStatsInitialized = true;

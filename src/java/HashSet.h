@@ -1,4 +1,5 @@
 #pragma once
+#include "java/Throw.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -50,7 +51,7 @@ public:
         else
         {
             if (entries_.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-                throw std::length_error("JavaHashSet entry index overflow");
+                MC_THROW(std::length_error("JavaHashSet entry index overflow"));
             newIndex = static_cast<int>(entries_.size());
             entries_.push_back({hash, value, oldHead});
         }

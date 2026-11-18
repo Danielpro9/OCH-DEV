@@ -292,7 +292,7 @@ bool McLog::openSessionFile(const char* directory)
 
 #if PLATFORM_WII
     wiiPlatformLogWrite(opened);
-#else
+#elif !defined(DSI_NTR_BUILD)
     std::fputs(opened, stdout);
     std::fflush(stdout);
 #endif
@@ -374,6 +374,10 @@ void McLog::write(Level level, const char* category, const char* fmt, ...)
 
 #if PLATFORM_WII
     wiiPlatformLogWrite(line);
+#elif defined(DSI_NTR_BUILD)
+    // Plain DS: stdout is the boot console, whose text map sits inside the
+    // bottom screen's bitmap once the game takes that screen over -- a warning
+    // printed later wrote tile numbers over its last rows (photo of 2026-11-18).
 #else
     if (shouldWriteConsole(level, safeCategory))
     {

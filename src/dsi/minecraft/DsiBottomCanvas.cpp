@@ -53,7 +53,11 @@ constexpr int kOverlayColours = 24;
 constexpr int kOverlayMemo = 256;
 // Icons are cached for up to 16x16 pixels: a GUI item is 16 logical pixels.
 constexpr int kMaxIcon = 16;
+#if defined(DSI_NTR_BUILD)
+constexpr int kIconCacheSize = 32; // plain DS: 4 MB (~530 bytes an entry)
+#else
 constexpr int kIconCacheSize = 96;
+#endif
 
 enum CommandType : std::uint8_t
 {
@@ -1008,7 +1012,11 @@ bool dsiBottomCanvasBegin(Minecraft *mc, int guiWidth, int guiHeight)
 			MC_LOG_WARN("dsi", "bottom canvas: out of memory\n");
 			return false;
 		}
+#if defined(DSI_NTR_BUILD)
+		g_c->cmds.reserve(192); // 40 bytes a command; grows if a screen needs more
+#else
 		g_c->cmds.reserve(768);
+#endif
 		resetPalette(*g_c);
 		MC_LOG_INFO("dsi", "bottom canvas: on (%dx%d gui)\n", guiWidth, guiHeight);
 		McLog::flush(); // a hang while a screen is open would otherwise lose the last 255 lines

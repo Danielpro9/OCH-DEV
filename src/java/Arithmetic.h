@@ -1,4 +1,5 @@
 #pragma once
+#include "java/Throw.h"
 
 #include "java/Type.h"
 
@@ -66,7 +67,7 @@ inline int_t intMul(int_t lhs, int_t rhs)
 inline int_t intDiv(int_t lhs, int_t rhs)
 {
 	if (rhs == 0)
-		throw std::domain_error("Java int division by zero");
+		MC_THROW(std::domain_error("Java int division by zero"));
 	if (lhs == std::numeric_limits<int_t>::min() && rhs == -1)
 		return std::numeric_limits<int_t>::min();
 	return lhs / rhs;

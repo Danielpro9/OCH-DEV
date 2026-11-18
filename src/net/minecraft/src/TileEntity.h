@@ -1,4 +1,5 @@
 #pragma once
+#include "java/Throw.h"
 
 #include <functional>
 #include <map>
@@ -28,7 +29,7 @@ public:
 	static void addMapping(const std::string &name)
 	{
 		if (nameToClassMap.find(name) != nameToClassMap.end())
-			throw std::invalid_argument("Duplicate id: " + name);
+			MC_THROW(std::invalid_argument("Duplicate id: " + name));
 		nameToClassMap[name] = []() -> TileEntity * { return new T(); };
 		classToNameMap[typeid(T).name()] = name;
 	}

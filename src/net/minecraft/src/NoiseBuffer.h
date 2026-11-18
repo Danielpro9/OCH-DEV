@@ -1,4 +1,5 @@
 #pragma once
+#include "java/Throw.h"
 
 #include <vector>
 #include <cstddef>
@@ -35,7 +36,7 @@ using BiomeNoiseBuffer = std::vector<biome_noise_real_t>;
 inline std::size_t checkedNoiseVolumeSize(int_t sizeX, int_t sizeY, int_t sizeZ)
 {
 	if (sizeX < 0 || sizeY < 0 || sizeZ < 0)
-		throw std::length_error("Negative noise volume dimension");
+		MC_THROW(std::length_error("Negative noise volume dimension"));
 
 	const std::uint64_t x = static_cast<std::uint64_t>(sizeX);
 	const std::uint64_t y = static_cast<std::uint64_t>(sizeY);
@@ -43,6 +44,6 @@ inline std::size_t checkedNoiseVolumeSize(int_t sizeX, int_t sizeY, int_t sizeZ)
 	const std::uint64_t volume = x * y * z;
 	if (volume > static_cast<std::uint64_t>(std::numeric_limits<int_t>::max()) ||
 		volume > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()))
-		throw std::length_error("Noise volume exceeds Java array range");
+		MC_THROW(std::length_error("Noise volume exceeds Java array range"));
 	return static_cast<std::size_t>(volume);
 }

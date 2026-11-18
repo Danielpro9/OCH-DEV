@@ -187,6 +187,17 @@ ifeq ($(NTR_COMPAT),1)
 SOURCES_CPP	:= $(shell echo "$(SOURCES_CPP)" | tr ' ' '\n' \
 		     | grep -Ev '^(\./)?net/(Dsi|GuiDsi)')
 SOURCES_C	:= $(shell echo "$(SOURCES_C)" | tr ' ' '\n' | grep -Ev '(^|/)audio/(ogg|tremor)/')
+
+# Exceptions: the unwind tables and cleanup paths of C++ code that never
+# throws or catches are ~300 KB of this image. Every source with no try/catch/
+# throw of its own is built with -fno-exceptions (java/Throw.h turns the throws
+# of the shared headers into traps there). The one price: an exception that
+# passes through such a file (an out-of-memory, a corrupt save the loader
+# would have skipped) ends in std::terminate -- the crash screen -- instead of
+# a handler.
+NOEH_CPP	:= $(shell grep -L -E '(^|[^A-Za-z_])(try|catch|throw)([^A-Za-z_]|$$)' $(SOURCES_CPP) 2>/dev/null)
+$(addsuffix .o,$(addprefix $(BUILDDIR)/,$(NOEH_CPP))) : CXXFLAGS += -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables
+CXXFLAGS	+= -fno-threadsafe-statics
 endif
 
 # main_dsi.cpp sits directly in src/dsi/ ("." relative to this Makefile,

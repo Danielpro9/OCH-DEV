@@ -39,7 +39,9 @@ private:
 		if (!watchedObject.has_value())
 			return;
 
+#if defined(__cpp_exceptions)
 		try
+#endif
 		{
 			if (objectType == 5 && watchedObject.type() == typeid(ItemStack*))
 			{
@@ -50,11 +52,13 @@ private:
 				delete std::any_cast<ChunkCoordinates*>(watchedObject);
 			}
 		}
+#if defined(__cpp_exceptions)
 		catch (const std::bad_any_cast&)
 		{
 			// Keep destructor noexcept-like. A malformed watcher should not crash
 			// while cleaning up a packet/entity during shutdown.
 		}
+#endif
 
 		watchedObject.reset();
 	}

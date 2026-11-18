@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "java/Throw.h"
 
 #include <stdexcept>
 
@@ -27,7 +28,7 @@ public:
 		{
 			int_t x = 0, z = 0;
 			if (!String::tryParseInt(xs, x, 36) || !String::tryParseInt(zs, z, 36))
-				throw std::invalid_argument("Invalid Java base36 chunk coordinate");
+				MC_THROW(std::invalid_argument("Invalid Java base36 chunk coordinate"));
 			field_22325_b = x;
 			field_22327_c = z;
 		}
