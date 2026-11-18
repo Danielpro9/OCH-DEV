@@ -10,6 +10,7 @@
 #include <new>
 
 #include "platform/Log.h"
+#include "dsi/DsiEarlyInit.h"
 
 namespace
 {
@@ -189,7 +190,21 @@ inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std:
 	if (p == nullptr)
 	{
 		if (mayThrow)
+		{
+			// The throw usually cannot be caught on the plain DS: most
+			// translation units there are built without unwind tables, so it
+			// ends in abort() and the console powers off (log 27e5ebef). Leave
+			// the evidence in the log first.
+			static bool reported = false;
+			if (!reported)
+			{
+				reported = true;
+				MC_LOG_ERROR("dsi", "out of memory: operator new(%u) failed, heap inUse=%u KB freeInside=%u KB\n",
+					(unsigned)n, (unsigned)(dsiGetHeapInUse() / 1024u), (unsigned)(dsiGetHeapFreeInside() / 1024u));
+				dsiHeapProfileReport();
+			}
 			throw std::bad_alloc();
+		}
 		return nullptr;
 	}
 	if (n >= kMinBytes)

@@ -175,9 +175,19 @@ BufferedImage BufferedImage::ImageIO_read(std::istream &in)
 	// Keep all size arithmetic in size_t so malformed image dimensions cannot
 	// wrap into an undersized allocation.
 	const std::size_t byteCount = checkedRgbaByteCount(w, h);
+#if defined(DSI_PLATFORM)
+	// DS/DSi: operator new[] / delete[] are malloc / free, and stb_image's
+	// buffer is malloc'd, so the image adopts it. The copy below is a second
+	// full-size buffer (256 KB for terrain.png) while the heap of the plain DS
+	// has ~280 KB free at world load (log 27e5ebef).
+	(void)byteCount;
+	std::unique_ptr<unsigned char[]> data(raw_data);
+	return BufferedImage(w, h, std::move(data));
+#else
 	std::unique_ptr<unsigned char[]> data = Util::make_unique<unsigned char[]>(byteCount);
 	std::memcpy(data.get(), raw_data, byteCount);
 	stbi_image_free(raw_data);
 
 	return BufferedImage(w, h, std::move(data));
+#endif
 }

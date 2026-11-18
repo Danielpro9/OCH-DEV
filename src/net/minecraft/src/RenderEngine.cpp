@@ -1471,8 +1471,18 @@ void RenderEngine::setupTexture(BufferedImage *bufferedimage, int_t texture, boo
 	else
 		textureHighPrecision.erase(texture);
 	const std::size_t pixelCount = BufferedImage::checkedPixelCount(width, height);
+#if defined(DSI_NTR_BUILD)
+	// Plain DS (4 MB for everything): the source image and a second RGBA copy of
+	// it would be 2 x 256 KB for terrain.png alone, more than is free when a world
+	// loads (log 27e5ebef). The texel fix-ups below read all four channels of a
+	// texel before writing it, so they run in place over the source image.
+	unsigned char *const pixelData = const_cast<unsigned char *>(bufferedimage->getRawPixels());
+	const unsigned char *raw = pixelData;
+#else
 	std::vector<unsigned char> pixels(BufferedImage::checkedRgbaByteCount(width, height));
+	unsigned char *const pixelData = pixels.data();
 	const unsigned char *raw = bufferedimage->getRawPixels();
+#endif
 
 	// Only computed for terrain.png/ctm.png with mipmapping on -- this is the
 	// per-tile background color a fully transparent texel gets recolored to
@@ -1531,10 +1541,10 @@ void RenderEngine::setupTexture(BufferedImage *bufferedimage, int_t texture, boo
 				b = 0;
 			}
 		}
-		pixels[i * 4u + 0] = (unsigned char)r;
-		pixels[i * 4u + 1] = (unsigned char)g;
-		pixels[i * 4u + 2] = (unsigned char)b;
-		pixels[i * 4u + 3] = (unsigned char)a;
+		pixelData[i * 4u + 0] = (unsigned char)r;
+		pixelData[i * 4u + 1] = (unsigned char)g;
+		pixelData[i * 4u + 2] = (unsigned char)b;
+		pixelData[i * 4u + 3] = (unsigned char)a;
 	}
 
 	// The INTERNAL format -- the third argument -- is the one that decides what
@@ -1566,12 +1576,12 @@ void RenderEngine::setupTexture(BufferedImage *bufferedimage, int_t texture, boo
 #if PLATFORM_TEXTURE_QUALITY_CONTROLS
 		renderApplyTextureQuality(blurTexture, nativeMaxLevel, Config::isMipmapLinear(), Config::getAnisotropicFilterLevel());
 #endif
-		renderTextureImageRgba(0, width, height, pixels.data());
+		renderTextureImageRgba(0, width, height, pixelData);
 	}
 
 	if (useMipmaps)
 	{
-		std::vector<byte_t> previous(pixels.begin(), pixels.end());
+		std::vector<byte_t> previous(pixelData, pixelData + pixelCount * 4u);
 		int_t previousWidth = width;
 		int_t previousHeight = height;
 		// Bound by the resolved level (nativeMaxLevel), not the raw config value:
