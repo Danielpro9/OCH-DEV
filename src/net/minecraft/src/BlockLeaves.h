@@ -34,5 +34,5 @@ protected:
 private:
 	void removeLeaves(World *world, int_t i, int_t j, int_t k);
 	int_t baseIndexInPNG;
-	int_t *adjacentTreeBlocks;
+	signed char *adjacentTreeBlocks; // holds -2..4 only
 };

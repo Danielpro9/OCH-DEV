@@ -83,6 +83,17 @@ void MapGenStronghold::ensureStructureCoords()
 
 bool MapGenStronghold::canSpawnStructureAtCoords(int_t chunkX, int_t chunkZ)
 {
+	// Every stronghold lands at least ~29 chunks from the origin: the ring
+	// starts at round((1.25 + [0,1)) * 32) >= 39.3 chunks and
+	// findBiomePosition() moves it at most 112 blocks (7 chunks) per axis.
+	// Answering "no" closer in skips the three 225x225-block biome searches
+	// (~2.3 s on the DSi at world creation) until a chunk near one is made.
+	if (!ranBiomeCheck)
+	{
+		const long_t dx = chunkX, dz = chunkZ;
+		if (dx * dx + dz * dz < 28LL * 28LL)
+			return false;
+	}
 	ensureStructureCoords();
 	for (ChunkCoordIntPair *coord : structureCoords)
 	{

@@ -167,6 +167,18 @@ public:
 	bool setBlockAndMetadataForPopulation(int_t x, int_t y, int_t z, int_t blockId, int_t metadata);
 	bool replaceBlockForPopulation(int_t x, int_t y, int_t z,
 	                               int_t expectedId, int_t newId);
+	// replaceBlockForPopulation()'s direct-write test for one id pair, taken
+	// once for a run of cells (an ore vein): when true, a cell in a footprint
+	// chunk (populationFastChunkAt()) may be written with
+	// Chunk::replaceBlockIDForPopulation(), then onBlockAdded() if falling.
+	bool populationDirectReplace(int_t expectedId, int_t newId, bool &falling) const;
+	Chunk *populationFastChunkAt(int_t x, int_t z) const
+	{
+		const int_t dx = (x >> 4) - populationFastBaseX;
+		const int_t dz = (z >> 4) - populationFastBaseZ;
+		return populationFastPathActive && dx >= 0 && dx < 2 && dz >= 0 && dz < 2
+			? populationFastChunks[dz * 2 + dx] : nullptr;
+	}
 	// Chunk-local decoration (PLATFORM_CHUNK_LOCAL_DECORATION): while bound,
 	// block reads and writes are answered from the generator's buffer for the
 	// chunk being generated and never reach the chunk provider. See
@@ -766,7 +778,13 @@ public:
 
 private:
 	Chunk *getPopulationFastChunk(int_t x, int_t y, int_t z) const;
+#if PLATFORM_DSI
+	// A flood reaches at most 15 cells out (~5000 cells in its diamond): half
+	// of vanilla's 32768 entries is still three times that, 64 KB less.
+	std::array<int_t, 16384> lightUpdateBlockList{};
+#else
 	std::array<int_t, 32768> lightUpdateBlockList{};
+#endif
 	std::vector<TileEntity *> tileEntitiesToAdd;
 	std::vector<TileEntity *> tileEntitiesToRemove;
 	bool populationFastPathActive = false;

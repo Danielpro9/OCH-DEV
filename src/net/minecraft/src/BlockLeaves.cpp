@@ -98,7 +98,7 @@ void BlockLeaves::updateTick(World *world, int_t i, int_t j, int_t k, Random &ra
 		int_t k1 = byte1 / 2;
 		if (adjacentTreeBlocks == nullptr)
 		{
-			adjacentTreeBlocks = new int_t[byte1 * byte1 * byte1]();
+			adjacentTreeBlocks = new signed char[byte1 * byte1 * byte1]();
 		}
 		if (world->checkChunksExist(JavaArithmetic::intSub(i, i1), JavaArithmetic::intSub(j, i1), JavaArithmetic::intSub(k, i1), JavaArithmetic::intAdd(i, i1), JavaArithmetic::intAdd(j, i1), JavaArithmetic::intAdd(k, i1)))
 		{

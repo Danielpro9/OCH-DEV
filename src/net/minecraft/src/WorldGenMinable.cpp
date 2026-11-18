@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "Block.h"
+#include "Chunk.h"
 #include "MathHelper.h"
 #include "World.h"
 #include "java/Arithmetic.h"
@@ -137,9 +138,29 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 			uint32_t next27() { return static_cast<uint32_t>(random.next(27)); }
 		} draws{random};
 		const int_t ore = minableBlockId;
+		// The direct-write test is the same for every cell of the vein: taken
+		// once here instead of per cell (the per-cell call was a fifth of
+		// populating a Java chunk, ARM-emulated profile). Cells carved by
+		// several of the vein's spheres are tried again and fail on the id.
+		bool falling = false;
+		const bool direct = world->populationDirectReplace(stoneId, ore, falling);
+		Block *const oreBlock = Block::blocksList[ore];
 		if (DsiOreVein::carveAnywhere(draws, numberOfBlocks, spreadX, -spreadX, spreadZ, -spreadZ, d4Int, d5Int,
 				[](float v) { return MathHelper::sin(v); },
-				[&](int x, int y, int z) { world->replaceBlockForPopulation(baseX + x, y, baseZ + z, stoneId, ore); }))
+				[&](int x, int y, int z) {
+					const int_t wx = baseX + x, wz = baseZ + z;
+					if (direct)
+					{
+						if (Chunk *chunk = world->populationFastChunkAt(wx, wz))
+						{
+							if (chunk->replaceBlockIDForPopulation(wx & 15, y, wz & 15, stoneId, ore) && falling &&
+								oreBlock != nullptr)
+								oreBlock->onBlockAdded(world, wx, y, wz);
+							return;
+						}
+					}
+					world->replaceBlockForPopulation(wx, y, wz, stoneId, ore);
+				}))
 			return true;
 	}
 #endif

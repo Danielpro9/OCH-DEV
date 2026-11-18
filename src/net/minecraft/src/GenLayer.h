@@ -35,4 +35,6 @@ private:
     long_t worldGenSeed;
     long_t chunkSeed;
     long_t baseSeed;
+    // mixSeed(worldGenSeed, 0): initChunkSeed()'s first step minus its x.
+    long_t chunkSeedBase = 0;
 };

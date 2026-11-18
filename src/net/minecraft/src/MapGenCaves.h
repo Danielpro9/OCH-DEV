@@ -102,6 +102,12 @@ private:
         // The same for this segment's own nodes only (fixedNodes: a target
         // outside it skips the node loop and goes on to the children).
         int_t ownMinX, ownMaxX, ownMinZ, ownMaxZ;
+        // fixedNodes: the walk's inputs. Its nodes are not stored but walked
+        // again from these when a target reaches the segment (the walk is
+        // integer and reads only its own Random, so it repeats exactly).
+        long_t seed;
+        std::int32_t startX, startY, startZ, startYaw, startPitch;
+        std::int16_t startStep, endStep;
     };
     struct CaveSourceRecord
     {
@@ -126,18 +132,27 @@ private:
         std::uint16_t source;
         std::uint32_t root;
     };
-    static constexpr int kCaveSourceRecords = 64;
+    static constexpr int kCaveSourceRecords = 96;
     // Nodes kept over all records at most (24 bytes each): past it, the least
     // recently used records not needed by the batch being replayed are freed.
+    // A fixed-point segment (~100 bytes, no nodes) counts as kSegmentWeight.
+    // A Java sweep needs ~25000 nodes: at this cap node records were freed
+    // and walked again for nearly every chunk (half of all Java generation
+    // instructions, ARM-emulated profile).
     static constexpr std::size_t kCaveMaxCachedNodes = 16384;
+    static constexpr std::size_t kSegmentWeight = 8;
     std::size_t cachedNodes = 0;
+    std::size_t recordWeight(const CaveSourceRecord &record) const
+    {
+        return fixedNodes ? record.segments.size() * kSegmentWeight : record.nodes.size();
+    }
     void freeRecord(CaveSourceRecord &record);
-    static constexpr int kRecordIndexSize = 128;
+    static constexpr int kRecordIndexSize = 256;
     std::int8_t recordIndex[kRecordIndexSize] = {};
     bool recordIndexValid = false;
     static std::uint32_t recordHash(int_t x, int_t z)
     {
-        return (static_cast<std::uint32_t>(x) * 0x9E3779B1u ^ static_cast<std::uint32_t>(z) * 0x85EBCA77u) >> 25;
+        return (static_cast<std::uint32_t>(x) * 0x9E3779B1u ^ static_cast<std::uint32_t>(z) * 0x85EBCA77u) >> 24;
     }
     int findRecordSlot(int_t sourceX, int_t sourceZ) const;
     void rebuildRecordIndex();
@@ -164,6 +179,20 @@ private:
                                       std::int32_t x, std::int32_t y, std::int32_t z,
                                       float width, std::int32_t yaw, std::int32_t pitch,
                                       int_t startStep, int_t endStep, MapGenCaveReal verticalScale);
+    // The walk itself: emit(node) for each non-skipped node; on reaching the
+    // branch step it fills branch and returns true (children are not walked).
+    struct CaveFixedBranch
+    {
+        long_t leftSeed, rightSeed;
+        float leftWidth, rightWidth;
+        std::int32_t x, y, z, yaw, pitch;
+        int_t step, endStep;
+    };
+    template <class Emit>
+    bool walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t y, std::int32_t z, float width,
+                              std::int32_t yaw, std::int32_t pitch, int_t startStep, int_t endStep,
+                              bool &isLargeNode, CaveFixedBranch &branch, const Emit &emit);
+    std::vector<CaveNodeRecord> walkScratch;
     std::uint32_t recordCaveNode(CaveSourceRecord &record, long_t seed,
                                  MapGenCaveReal x, MapGenCaveReal y, MapGenCaveReal z,
                                  float width, float yaw, float pitch, int_t startStep,

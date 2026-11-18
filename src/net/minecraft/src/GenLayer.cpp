@@ -52,12 +52,14 @@ void GenLayer::initWorldGenSeed(long_t worldSeedValue)
     worldGenSeed = mixSeed(worldGenSeed, baseSeed);
     worldGenSeed = mixSeed(worldGenSeed, baseSeed);
     worldGenSeed = mixSeed(worldGenSeed, baseSeed);
+    chunkSeedBase = mixSeed(worldGenSeed, 0);
 }
 
 void GenLayer::initChunkSeed(long_t x, long_t z)
 {
-    chunkSeed = worldGenSeed;
-    chunkSeed = mixSeed(chunkSeed, x);
+    // mixSeed(worldGenSeed, x) == mixSeed(worldGenSeed, 0) + x: its products
+    // depend on the layer's seed only, so they are taken once per world.
+    chunkSeed = JavaArithmetic::longAdd(chunkSeedBase, x);
     chunkSeed = mixSeed(chunkSeed, z);
     chunkSeed = mixSeed(chunkSeed, x);
     chunkSeed = mixSeed(chunkSeed, z);
@@ -78,17 +80,24 @@ int_t GenLayer::nextInt(int_t bound)
         value = static_cast<int_t>(static_cast<std::uint32_t>(static_cast<ulong_t>(shifted)) &
                                    static_cast<std::uint32_t>(bound - 1));
     }
-    else if (bound > 0 && bound < 65536)
+    else if (bound > 0 && bound < (1 << 24))
     {
         const std::uint32_t b = static_cast<std::uint32_t>(bound);
         const bool negative = shifted < 0;
         const ulong_t magnitude = negative ? static_cast<ulong_t>(-shifted) : static_cast<ulong_t>(shifted);
+        // shifted is chunkSeed >> 24: |shifted| <= 2^39, so hi <= 128 and
+        // hi * (2^32 mod b) + (lo mod b) < 2^32 for any b below 2^24 -- two
+        // 32-bit remainders (was five), with 2^32 mod b kept per bound.
         const std::uint32_t hi = static_cast<std::uint32_t>(magnitude >> 32);
         const std::uint32_t lo = static_cast<std::uint32_t>(magnitude);
-        // 2^32 mod b, as ((2^32 - 1) mod b + 1) mod b.
-        const std::uint32_t pow32 = (0xFFFFFFFFu % b + 1u) % b;
-        const std::uint32_t high = ((hi % b) * pow32) % b;
-        const std::uint32_t r = (high + lo % b) % b;
+        static std::uint32_t cachedBound = 0, cachedPow32 = 0;
+        if (b != cachedBound)
+        {
+            // 2^32 mod b, as ((2^32 - 1) mod b + 1) mod b.
+            cachedPow32 = (0xFFFFFFFFu % b + 1u) % b;
+            cachedBound = b;
+        }
+        const std::uint32_t r = hi != 0u ? (hi * cachedPow32 + lo % b) % b : lo % b;
         value = static_cast<int_t>(negative && r != 0u ? b - r : r);
     }
     else

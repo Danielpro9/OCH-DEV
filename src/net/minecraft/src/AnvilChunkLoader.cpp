@@ -395,6 +395,12 @@ Chunk *AnvilChunkLoader::loadChunk(World *world, int_t x, int_t z, ChunkLoadStat
             PlatformLoadWorkScope nbtWork(PlatformLoadWork::Nbt);
             root.reset(CompressedStreamTools::readCompound(stream));
         }
+#if PLATFORM_DSI
+        // A chunk's NBT is ~85 KB; one odd chunk grew this to 256 KB and the
+        // capacity stayed for the session (heap profile, log 7ea88ee8).
+        if (readScratch.capacity() > 128u * 1024u)
+            std::vector<byte_t>().swap(readScratch);
+#endif
         return loadChunkFromCompound(world, x, z, root.get(), status);
     }
     catch (const std::exception &e)

@@ -59,16 +59,29 @@ bool WorldGenLakes::generate(World *world, Random &random, int_t i, int_t j, int
 		LakeGenReal d3 = nextLakeReal() * (LAKE_R(16.0) - d - LAKE_R(2.0)) + LAKE_R(1.0) + d / LAKE_R(2.0);
 		LakeGenReal d4 = nextLakeReal() * (LAKE_R(8.0) - d1 - LAKE_R(4.0)) + LAKE_R(2.0) + d1 / LAKE_R(2.0);
 		LakeGenReal d5 = nextLakeReal() * (LAKE_R(16.0) - d2 - LAKE_R(2.0)) + LAKE_R(1.0) + d2 / LAKE_R(2.0);
+		// Each squared term depends on one axis only: the same divisions and
+		// products, taken once per axis value instead of per cell (1176 cells
+		// a sphere, all soft-float), then summed in the original order.
+		LakeGenReal sqX[15], sqY[7], sqZ[15];
+		for (int_t a = 1; a < 15; a++)
+		{
+			const LakeGenReal d6 = (static_cast<LakeGenReal>(a) - d3) / (d / LAKE_R(2.0));
+			const LakeGenReal d8 = (static_cast<LakeGenReal>(a) - d5) / (d2 / LAKE_R(2.0));
+			sqX[a] = d6 * d6;
+			sqZ[a] = d8 * d8;
+		}
+		for (int_t a = 1; a < 7; a++)
+		{
+			const LakeGenReal d7 = (static_cast<LakeGenReal>(a) - d4) / (d1 / LAKE_R(2.0));
+			sqY[a] = d7 * d7;
+		}
 		for (int_t j4 = 1; j4 < 15; j4++)
 		{
 			for (int_t k4 = 1; k4 < 15; k4++)
 			{
 				for (int_t l4 = 1; l4 < 7; l4++)
 				{
-					LakeGenReal d6 = (static_cast<LakeGenReal>(j4) - d3) / (d / LAKE_R(2.0));
-					LakeGenReal d7 = (static_cast<LakeGenReal>(l4) - d4) / (d1 / LAKE_R(2.0));
-					LakeGenReal d8 = (static_cast<LakeGenReal>(k4) - d5) / (d2 / LAKE_R(2.0));
-					LakeGenReal d9 = d6 * d6 + d7 * d7 + d8 * d8;
+					LakeGenReal d9 = sqX[j4] + sqY[l4] + sqZ[k4];
 					if (d9 < LAKE_R(1.0))
 						aflag[(j4 * 16 + k4) * 8 + l4] = true;
 				}

@@ -1571,6 +1571,35 @@ void World::flushPopulationLightingBatches()
 #endif
 }
 
+bool World::populationDirectReplace(int_t expectedId, int_t newId, bool &falling) const
+{
+    falling = false;
+    if (!populationFastPathActive || expectedId < 0 || expectedId >= Block::BLOCK_REGISTRY_SIZE ||
+        newId < 0 || newId >= Block::BLOCK_REGISTRY_SIZE || expectedId == newId)
+        return false;
+    // Valid only when neither the light field nor tile-entity ownership can
+    // change. All other cases retain vanilla setBlock semantics.
+    const bool lightEquivalent =
+        Block::lightOpacity[expectedId] == Block::lightOpacity[newId] &&
+        Block::lightValue[expectedId] == Block::lightValue[newId];
+    const bool simpleBlocks =
+        !Block::isBlockContainer[expectedId] && !Block::isBlockContainer[newId];
+    const bool callbackFreeReplacement =
+        (expectedId == Block::stone->blockID &&
+         (newId == Block::dirt->blockID || newId == Block::oreCoal->blockID ||
+          newId == Block::oreIron->blockID || newId == Block::oreGold->blockID ||
+          newId == Block::oreRedstone->blockID || newId == Block::oreDiamond->blockID ||
+          newId == Block::oreLapis->blockID)) ||
+        (expectedId == Block::sand->blockID && newId == Block::blockClay->blockID) ||
+        (expectedId == Block::dirt->blockID && newId == Block::blockClay->blockID);
+    const bool fallingBlockReplacement =
+        (expectedId == Block::stone->blockID && newId == Block::gravel->blockID) ||
+        ((expectedId == Block::dirt->blockID || expectedId == Block::grass->blockID) &&
+         (newId == Block::sand->blockID || newId == Block::gravel->blockID));
+    falling = fallingBlockReplacement;
+    return lightEquivalent && simpleBlocks && (callbackFreeReplacement || fallingBlockReplacement);
+}
+
 bool World::replaceBlockForPopulation(int_t x, int_t y, int_t z,
 	                                  int_t expectedId, int_t newId)
 {
@@ -1585,44 +1614,15 @@ bool World::replaceBlockForPopulation(int_t x, int_t y, int_t z,
         return chunkLocalDecoration.setBlock(x, y, z, newId, 0);
     }
 
-    // This shortcut is valid only when neither the light field nor tile-entity
-    // ownership can change. All other cases retain vanilla setBlock semantics.
-    const bool lightEquivalent =
-        Block::lightOpacity[expectedId] == Block::lightOpacity[newId] &&
-        Block::lightValue[expectedId] == Block::lightValue[newId];
-    const bool simpleBlocks =
-        !Block::isBlockContainer[expectedId] && !Block::isBlockContainer[newId];
-	const bool callbackFreeReplacement =
-		(expectedId == Block::stone->blockID &&
-		 (newId == Block::dirt->blockID || newId == Block::oreCoal->blockID ||
-		  newId == Block::oreIron->blockID || newId == Block::oreGold->blockID ||
-		  newId == Block::oreRedstone->blockID || newId == Block::oreDiamond->blockID ||
-		  newId == Block::oreLapis->blockID)) ||
-		(expectedId == Block::sand->blockID && newId == Block::blockClay->blockID) ||
-		(expectedId == Block::dirt->blockID && newId == Block::blockClay->blockID);
-	const bool fallingBlockReplacement =
-		(expectedId == Block::stone->blockID && newId == Block::gravel->blockID) ||
-		((expectedId == Block::dirt->blockID || expectedId == Block::grass->blockID) &&
-		 (newId == Block::sand->blockID || newId == Block::gravel->blockID));
-	const bool directReplacement = callbackFreeReplacement || fallingBlockReplacement;
-
-    if (populationFastPathActive && lightEquivalent && simpleBlocks && directReplacement)
+    bool falling = false;
+    if (populationDirectReplace(expectedId, newId, falling))
     {
-        const int_t cx = JavaArithmetic::intShr(x, 4);
-        const int_t cz = JavaArithmetic::intShr(z, 4);
-        const int_t dx = cx - populationFastBaseX;
-        const int_t dz = cz - populationFastBaseZ;
-        if (dx >= 0 && dx < 2 && dz >= 0 && dz < 2)
+        if (Chunk *chunk = populationFastChunkAt(x, z))
         {
-            Chunk *chunk = populationFastChunks[dz * 2 + dx];
-            if (chunk != nullptr)
-            {
-                const bool changed = chunk->replaceBlockIDForPopulation(
-                    x & 0xf, y, z & 0xf, expectedId, newId);
-                if (changed && fallingBlockReplacement && Block::blocksList[newId] != nullptr)
-                    Block::blocksList[newId]->onBlockAdded(this, x, y, z);
-                return changed;
-            }
+            const bool changed = chunk->replaceBlockIDForPopulation(x & 0xf, y, z & 0xf, expectedId, newId);
+            if (changed && falling && Block::blocksList[newId] != nullptr)
+                Block::blocksList[newId]->onBlockAdded(this, x, y, z);
+            return changed;
         }
     }
 
@@ -1768,6 +1768,13 @@ unsigned short World::dsiTickMarkIds[256];
 void World::markBlockNeedsUpdate(int x, int y, int z)
 {
 #if PLATFORM_DSI
+    // Inside a populate step, a block of a footprint chunk is marked again
+    // when the step ends: every section whose revision changed, with the same
+    // one-block margin (ChunkProvider::populateDeferredBatch()). Marking each
+    // block as well cost the 27-renderer walk per block for nothing.
+    if (populationFastPathActive && populationFastChunkAt(x, z) != nullptr &&
+        !isMarkingFromLighting() && !isMarkingFromPlayerEdit())
+        return;
     if (dsiMarkReason == 0 && !isMarkingFromLighting() && !isMarkingFromPlayerEdit())
     {
         unsigned short &count = dsiTickMarkIds[getBlockId(x, y, z) & 255];

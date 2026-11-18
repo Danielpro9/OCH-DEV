@@ -3753,7 +3753,6 @@ void RenderGlobal::markRenderersInRange(int_t i, int_t j, int_t k, int_t l, int_
 				// ordinary terrain streaming exactly like the PS2 problem this
 				// mechanism itself exists to solve ("used to take about a second
 				// to show", Ps2MeshTuning.h).
-				enqueueRendererUpdatePriority(worldrenderer);
 				// Ported from upstream OptiCraftHeritageEdition (commit
 				// 017255c, "fix(ps2) dynamic mesh rebuilds"): a light-only
 				// mark already coalesced instead of restarting an active
@@ -3765,6 +3764,19 @@ void RenderGlobal::markRenderersInRange(int_t i, int_t j, int_t k, int_t l, int_
 				// coalescing branch to every non-player-edit mark; player
 				// edits keep the immediate restart + urgent lane below.
 				const bool playerEdit = worldObj != nullptr && worldObj->isMarkingFromPlayerEdit();
+#if PLATFORM_DSI
+				// The DSi scheduler sorts its candidates by its own key, so
+				// queue order means nothing here; moving a section to the
+				// front was a linear find plus two vector shifts for each of
+				// the 27 sections around every block a populate or tick set
+				// (~0.5 ms a column in the snow pass, log 7ea88ee8).
+				if (playerEdit)
+					enqueueRendererUpdatePriority(worldrenderer);
+				else
+					enqueueRendererUpdate(worldrenderer);
+#else
+				enqueueRendererUpdatePriority(worldrenderer);
+#endif
 #if PLATFORM_DSI
 				if (worldObj != nullptr)
 					worldrenderer->dsiDirtyReasons |= worldObj->isMarkingFromLighting() ? World::DsiMarkLight

@@ -826,10 +826,10 @@ bool MapGenCaves::carveCaveNodeQ16(int_t chunkX, int_t chunkZ, byte_t blocks[], 
     }
     return true;
 }
-std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t seed,
-                                               std::int32_t x, std::int32_t y, std::int32_t z,
-                                               float width, std::int32_t yaw, std::int32_t pitch,
-                                               int_t startStep, int_t endStep, CaveReal verticalScale)
+template <class Emit>
+bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t y, std::int32_t z, float width,
+                                       std::int32_t yaw, std::int32_t pitch, int_t startStep, int_t endStep,
+                                       bool &isLargeNode, CaveFixedBranch &branch, const Emit &emit)
 {
     if (!g_caveSineReady)
         prepareCaveSine();
@@ -843,7 +843,7 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
         endStep = JavaArithmetic::intSub(maxSteps, nodeRandom.nextInt(maxSteps / 4));
     }
 
-    bool isLargeNode = false;
+    isLargeNode = false;
     if (startStep == -1)
     {
         startStep = endStep / 2;
@@ -853,22 +853,6 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
     const int_t branchStep = nodeRandom.nextInt(endStep / 2) + endStep / 4;
     const bool gentlePitch = nodeRandom.nextInt(6) == 0;
 
-    const std::uint32_t index = static_cast<std::uint32_t>(record.segments.size());
-    CaveSegmentRecord segment{};
-    segment.width = width;
-    segment.verticalScale = verticalScale;
-    segment.widthQ16 = floatToQ16(width);
-    segment.verticalScaleQ16 = floatToQ16(verticalScale);
-    segment.largeNode = isLargeNode;
-    segment.hasChildren = false;
-    segment.firstNode = static_cast<std::uint32_t>(record.nodes.size());
-    record.segments.push_back(segment);
-
-    bool branched = false;
-    long_t leftSeed = 0;
-    long_t rightSeed = 0;
-    float leftWidth = 0.0f;
-    float rightWidth = 0.0f;
     const std::int32_t pitchDecay = gentlePitch ? 60293 : 45875; // 0.92, 0.7
     // step * 32768 / endStep (the radius sine's index) as a multiply by a
     // reciprocal taken once: the division per recorded node was a tenth of
@@ -909,12 +893,18 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
 
         if (!isLargeNode && startStep == branchStep && width > 1.0f && endStep > 0)
         {
-            leftSeed = nodeRandom.nextLong();
-            leftWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
-            rightSeed = nodeRandom.nextLong();
-            rightWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
-            branched = true;
-            break;
+            branch.leftSeed = nodeRandom.nextLong();
+            branch.leftWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
+            branch.rightSeed = nodeRandom.nextLong();
+            branch.rightWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
+            branch.x = x;
+            branch.y = y;
+            branch.z = z;
+            branch.yaw = yaw;
+            branch.pitch = pitch;
+            branch.step = startStep;
+            branch.endStep = endStep;
+            return true;
         }
 
         if (!isLargeNode && nodeRandom.nextInt(4) == 0)
@@ -924,8 +914,7 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
         const std::int32_t sine = caveSinQ16(
             static_cast<int_t>((static_cast<std::uint64_t>(startStep) * radiusStepScale) >> 16));
         const std::int32_t radiusQ16 = 98304 + mulQ16(sine, widthQ16);
-        record.nodes.emplace_back();
-        CaveNodeRecord &node = record.nodes.back();
+        CaveNodeRecord node;
         node.xq = x; // relative to the source column's origin
         node.yq = y;
         node.zq = z;
@@ -934,17 +923,72 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
         node.relBlockX = static_cast<std::int16_t>(x >> 16);
         node.relBlockZ = static_cast<std::int16_t>(z >> 16);
         node.twiceRadius = static_cast<std::int16_t>(radiusQ16 >> 15);
+        emit(node);
     }
+    return false;
+}
 
-    record.segments[index].nodeCount =
-        static_cast<std::uint32_t>(record.nodes.size()) - record.segments[index].firstNode;
+std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t seed,
+                                               std::int32_t x, std::int32_t y, std::int32_t z,
+                                               float width, std::int32_t yaw, std::int32_t pitch,
+                                               int_t startStep, int_t endStep, CaveReal verticalScale)
+{
+    const std::uint32_t index = static_cast<std::uint32_t>(record.segments.size());
+    CaveSegmentRecord segment{};
+    segment.width = width;
+    segment.verticalScale = verticalScale;
+    segment.widthQ16 = floatToQ16(width);
+    segment.verticalScaleQ16 = floatToQ16(verticalScale);
+    segment.hasChildren = false;
+    segment.firstNode = 0;
+    segment.seed = seed;
+    segment.startX = x;
+    segment.startY = y;
+    segment.startZ = z;
+    segment.startYaw = yaw;
+    segment.startPitch = pitch;
+    segment.startStep = static_cast<std::int16_t>(startStep);
+    segment.endStep = static_cast<std::int16_t>(endStep);
+
+    // The nodes are walked here only for their count and the segment's own
+    // bounds (the same integer box continueSourceRecord() used to take from
+    // stored nodes): x lies in [blockX, blockX + 1) and 2 * radius in
+    // [twiceRadius, twiceRadius + 1], plus an 8-block margin.
+    const int_t originX = JavaArithmetic::intMul(record.sourceX, 16);
+    const int_t originZ = JavaArithmetic::intMul(record.sourceZ, 16);
+    int_t minX = std::numeric_limits<int_t>::max();
+    int_t maxX = std::numeric_limits<int_t>::min();
+    int_t minZ = std::numeric_limits<int_t>::max();
+    int_t maxZ = std::numeric_limits<int_t>::min();
+    std::uint32_t nodeCount = 0;
+    bool isLargeNode = false;
+    CaveFixedBranch branch{};
+    const bool branched = walkCaveSegmentFixed(seed, x, y, z, width, yaw, pitch, startStep, endStep, isLargeNode,
+        branch, [&](const CaveNodeRecord &node) {
+            ++nodeCount;
+            const int_t reach = node.twiceRadius + 1 + 8;
+            const int_t blockX = originX + node.relBlockX;
+            const int_t blockZ = originZ + node.relBlockZ;
+            if (blockX - reach < minX) minX = blockX - reach;
+            if (blockX + 1 + reach > maxX) maxX = blockX + 1 + reach;
+            if (blockZ - reach < minZ) minZ = blockZ - reach;
+            if (blockZ + 1 + reach > maxZ) maxZ = blockZ + 1 + reach;
+        });
+    segment.largeNode = isLargeNode;
+    segment.nodeCount = nodeCount;
+    segment.ownMinX = minX;
+    segment.ownMaxX = maxX;
+    segment.ownMinZ = minZ;
+    segment.ownMaxZ = maxZ;
+    record.segments.push_back(segment);
+
     if (branched)
     {
         record.segments[index].hasChildren = true;
-        recordCaveNodeFixed(record, leftSeed, x, y, z, leftWidth, yaw - 102944, pitch / 3,
-                            startStep, endStep, caveReal(1.0));
-        recordCaveNodeFixed(record, rightSeed, x, y, z, rightWidth, yaw + 102944, pitch / 3,
-                            startStep, endStep, caveReal(1.0));
+        recordCaveNodeFixed(record, branch.leftSeed, branch.x, branch.y, branch.z, branch.leftWidth,
+                            branch.yaw - 102944, branch.pitch / 3, branch.step, branch.endStep, caveReal(1.0));
+        recordCaveNodeFixed(record, branch.rightSeed, branch.x, branch.y, branch.z, branch.rightWidth,
+                            branch.yaw + 102944, branch.pitch / 3, branch.step, branch.endStep, caveReal(1.0));
     }
     record.segments[index].subtreeEnd = static_cast<std::uint32_t>(record.segments.size());
     return index;
@@ -1076,7 +1120,7 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
 
 void MapGenCaves::freeRecord(CaveSourceRecord &record)
 {
-    cachedNodes -= std::min(cachedNodes, record.nodes.size());
+    cachedNodes -= std::min(cachedNodes, recordWeight(record));
     std::vector<CaveSegmentRecord>().swap(record.segments);
     std::vector<CaveNodeRecord>().swap(record.nodes);
     std::vector<std::uint32_t>().swap(record.roots);
@@ -1095,7 +1139,7 @@ void MapGenCaves::trimRecords(const CaveSourceRecord *keep)
         for (int i = 0; i < kCaveSourceRecords; ++i)
         {
             const CaveSourceRecord &record = sourceRecords[i];
-            if (!record.valid || &record == keep || record.sweep == sweepId || record.nodes.empty())
+            if (!record.valid || &record == keep || record.sweep == sweepId || recordWeight(record) == 0)
                 continue;
             if (victim < 0 || record.lastUse < sourceRecords[victim].lastUse)
                 victim = i;
@@ -1145,7 +1189,14 @@ bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudge
         int_t maxZ = std::numeric_limits<int_t>::min();
         const int_t originX = JavaArithmetic::intMul(record.sourceX, 16);
         const int_t originZ = JavaArithmetic::intMul(record.sourceZ, 16);
-        for (std::uint32_t n = 0; n < segment.nodeCount; ++n)
+        if (fixedNodes)
+        {
+            minX = segment.ownMinX;
+            maxX = segment.ownMaxX;
+            minZ = segment.ownMinZ;
+            maxZ = segment.ownMaxZ;
+        }
+        for (std::uint32_t n = 0; !fixedNodes && n < segment.nodeCount; ++n)
         {
             const CaveNodeRecord &node = record.nodes[segment.firstNode + n];
             const int_t reach = node.twiceRadius + 1 + 8;
@@ -1183,7 +1234,7 @@ bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudge
     record.nodes.shrink_to_fit();
     record.roots.shrink_to_fit();
     record.complete = true;
-    cachedNodes += record.nodes.size();
+    cachedNodes += recordWeight(record);
     trimRecords(&record);
     return true;
 }
@@ -1231,9 +1282,24 @@ MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
     const std::int32_t offsetZ = (originZ - chunkBlockZ) << 16;
     const std::int64_t maxDistanceQ16 = static_cast<std::int64_t>(segment.widthQ16) + (18 << 16);
     const std::int64_t maxDistanceSquaredQ32 = fixedNodes ? maxDistanceQ16 * maxDistanceQ16 : 0;
+    const CaveNodeRecord *nodes = nullptr;
+    if (fixedNodes)
+    {
+        walkScratch.clear();
+        bool isLargeNode = false;
+        CaveFixedBranch branch;
+        walkCaveSegmentFixed(segment.seed, segment.startX, segment.startY, segment.startZ, segment.width,
+            segment.startYaw, segment.startPitch, segment.startStep, segment.endStep, isLargeNode, branch,
+            [this](const CaveNodeRecord &node) { walkScratch.push_back(node); });
+        nodes = walkScratch.data();
+    }
+    else
+    {
+        nodes = record.nodes.data() + segment.firstNode;
+    }
     for (std::uint32_t n = firstNode; n < segment.nodeCount; ++n)
     {
-        const CaveNodeRecord &rec = record.nodes[segment.firstNode + n];
+        const CaveNodeRecord &rec = nodes[n];
         struct
         {
             int_t blockX, blockZ, twiceRadius, remaining;
