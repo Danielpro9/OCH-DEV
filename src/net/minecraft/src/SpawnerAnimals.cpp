@@ -1,5 +1,6 @@
 #if defined(DSI_PLATFORM)
 #include "dsi/net/DsiLanHooks.h"
+#include "platform/BootCode.h"
 #endif
 #include "SpawnerAnimals.h"
 #include "java/Arithmetic.h"
@@ -81,7 +82,7 @@ static std::map<std::type_index, std::function<EntityLiving*(World*)>>& getEntit
     return instance;
 }
 
-void SpawnerAnimals_registerFactory(std::type_index idx, std::function<EntityLiving*(World*)> factory)
+DSI_BOOT_CODE void SpawnerAnimals_registerFactory(std::type_index idx, std::function<EntityLiving*(World*)> factory)
 {
     getEntityFactory()[idx] = factory;
 }

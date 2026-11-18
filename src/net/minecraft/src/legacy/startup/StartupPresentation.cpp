@@ -1,4 +1,5 @@
 #include "net/minecraft/src/legacy/startup/StartupPresentation.h"
+#include "platform/BootCode.h"
 
 #include "client/Minecraft.h"
 #include "java/Random.h"
@@ -226,7 +227,7 @@ enum class LogoResult
     Skipped
 };
 
-LogoResult playLegacyLogo(Minecraft* minecraft, const char* resourcePath, bool &musicStarted)
+DSI_BOOT_CODE LogoResult playLegacyLogo(Minecraft* minecraft, const char* resourcePath, bool &musicStarted)
 {
     if (!minecraft->renderEngine->hasResource(resourcePath))
     {

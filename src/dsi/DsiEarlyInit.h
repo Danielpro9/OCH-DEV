@@ -276,6 +276,12 @@ void dsiCommitRenderEngineState();
 // uploaded texture: either DS ARGB1555 (argb, width*height, bit 15 = opaque,
 // red in the low bits) or, for a texture of at most 255 colours, 8-bit indices
 // into a palette of such colours (index 0 = transparent). at() reads either.
+#if defined(DSI_NTR_BUILD)
+// A texel of a texture whose index image is kept only in texture VRAM (plain DS:
+// the terrain and item atlases). Reads through a small cache of decoded blocks.
+std::uint16_t dsiVramTexturePixel(int name, int width, std::size_t i);
+#endif
+
 struct DsiTexturePixels
 {
 	const std::uint16_t* argb = nullptr;
@@ -283,7 +289,17 @@ struct DsiTexturePixels
 	const std::uint16_t* palette = nullptr;
 	int width = 0;
 	int height = 0;
-	std::uint16_t at(std::size_t i) const { return argb != nullptr ? argb[i] : palette[index[i]]; }
+	int vramName = 0; // plain DS: != 0 when argb and index are both null (see dsiVramTexturePixel())
+	std::uint16_t at(std::size_t i) const
+	{
+		if (argb != nullptr)
+			return argb[i];
+#if defined(DSI_NTR_BUILD)
+		if (index == nullptr)
+			return dsiVramTexturePixel(vramName, width, i);
+#endif
+		return palette[index[i]];
+	}
 };
 
 // The pixels of an uploaded texture (see DsiTexturePixels), for CPU-side consumers such as the bottom-

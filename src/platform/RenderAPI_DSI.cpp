@@ -15,6 +15,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <vector>
 
 // -----------------------------------------------------------------------------
@@ -517,6 +519,11 @@ struct DsiTexture
 	// the indices in indexCache -- 128 KB less per 256x256 atlas. Patches are
 	// mapped through nearestLut as they arrive.
 	bool quantizedCopy = false;
+	// Plain DS: a median-cut atlas whose index image lives only in texture VRAM
+	// (its GL name; 0 = the CPU copy in rgba.index is the one to use). The CPU
+	// keeps just the palette; patches are written into VRAM and readers copy
+	// the rectangle they need out of it -- see dsiVramIndexRect().
+	int vramName = 0;
 	DsiPixelCopy rgba; // width*height, DS ARGB1555 (bit 15 = opaque) or indices + palette:
 	                   // all the hardware shows (5 bits a channel, 1-bit alpha)
 	// Established once by a genuine full-image upload (renderTextureImageRgba)
@@ -639,6 +646,114 @@ DsiTexture* textureSlot(int name)
 	if (static_cast<std::size_t>(name) >= g_textures.size())
 		g_textures.resize(name + 1);
 	return &g_textures[name];
+}
+
+#if defined(DSI_NTR_BUILD)
+// Texture VRAM (banks A-D) is mapped to the 3D engine, where the CPU reads
+// zeros and its writes go nowhere. For the length of one copy the banks used
+// for textures are put in LCDC mode, as glTexImage2D() does for an upload; the
+// other banks keep their mapping. IRQs are held off so nothing runs between.
+static std::uint32_t dsiTexVramUnlock()
+{
+	const std::uint32_t saved = VRAM_CR;
+	if ((VRAM_A_CR & 0x87) == 0x83) VRAM_A_CR = VRAM_ENABLE;
+	if ((VRAM_B_CR & 0x87) == 0x83) VRAM_B_CR = VRAM_ENABLE;
+	if ((VRAM_C_CR & 0x87) == 0x83) VRAM_C_CR = VRAM_ENABLE;
+	if ((VRAM_D_CR & 0x87) == 0x83) VRAM_D_CR = VRAM_ENABLE;
+	return saved;
+}
+
+// Bumped by every write into a VRAM-only index image: DsiTexturePixels readers
+// (dsiVramTexturePixel()) cache decoded blocks and drop them on a change.
+static std::uint32_t g_vramIndexEpoch = 1;
+
+// Copies a rectangle of an 8-bit texture's index image out of texture VRAM.
+static bool dsiVramIndexRect(int name, int texWidth, int x0, int y0, int w, int h, std::uint8_t* dst)
+{
+	const std::uint8_t* base = static_cast<const std::uint8_t*>(glGetTexturePointer(name));
+	if (base == nullptr)
+		return false;
+	const int ime = enterCriticalSection();
+	const std::uint32_t saved = dsiTexVramUnlock();
+	for (int y = 0; y < h; ++y)
+	{
+		const volatile std::uint8_t* row = base + static_cast<std::size_t>(y0 + y) * texWidth + x0;
+		for (int x = 0; x < w; ++x)
+			dst[static_cast<std::size_t>(y) * w + x] = row[x];
+	}
+	vramRestorePrimaryBanks(saved);
+	leaveCriticalSection(ime);
+	return true;
+}
+
+// Writes a rectangle into an 8-bit texture's index image in texture VRAM. VRAM
+// takes no byte writes from the ARM9, so each row goes out in halfwords, with
+// a read-modify-write at an odd edge.
+static bool dsiVramWriteIndexRect(int name, int texWidth, int x0, int y0, int w, int h, const std::uint8_t* src)
+{
+	std::uint8_t* base = static_cast<std::uint8_t*>(glGetTexturePointer(name));
+	if (base == nullptr)
+		return false;
+	const int ime = enterCriticalSection();
+	const std::uint32_t saved = dsiTexVramUnlock();
+	for (int y = 0; y < h; ++y)
+	{
+		std::uint8_t* row = base + static_cast<std::size_t>(y0 + y) * texWidth;
+		const std::uint8_t* in = src + static_cast<std::size_t>(y) * w - x0;
+		for (int x = x0 & ~1; x < x0 + w; x += 2)
+		{
+			volatile std::uint16_t* hw = reinterpret_cast<volatile std::uint16_t*>(row + x);
+			const std::uint16_t old = *hw;
+			const unsigned lo = x >= x0 ? in[x] : (old & 0xffu);
+			const unsigned hi = x + 1 < x0 + w ? in[x + 1] : (old >> 8);
+			*hw = static_cast<std::uint16_t>(lo | (hi << 8));
+		}
+	}
+	vramRestorePrimaryBanks(saved);
+	leaveCriticalSection(ime);
+	++g_vramIndexEpoch;
+	return true;
+}
+
+// After a full (re)load of a median-cut atlas: if texture VRAM reads back as
+// the index image just uploaded, drop the CPU copy of it (64 KB for 256x256).
+static void dsiMoveIndexImageToVram(int name, DsiTexture& tex)
+{
+	if (!tex.medianCutPalette || !tex.quantizedCopy || !tex.allocated || !tex.paletted || tex.pendingUploadFlush)
+		return;
+	const std::size_t pixels = static_cast<std::size_t>(tex.width) * tex.height;
+	if (tex.rgba.index.size() != pixels || (tex.width & 15) != 0 || (tex.height & 15) != 0)
+		return;
+	// Spot-check blocks spread over the image (the corners, the middle, a
+	// diagonal): a texture somewhere else than glGetTexturePointer() says, or
+	// banks laid out differently, keeps the CPU copy as before.
+	std::uint8_t block[16 * 16];
+	const int bw = tex.width / 16, bh = tex.height / 16;
+	for (int k = 0; k < 9; ++k)
+	{
+		const int bx = (k == 8 ? bw / 2 : (k * 5) % bw), by = (k == 8 ? bh / 2 : (k * 7 + k / 2) % bh);
+		if (!dsiVramIndexRect(name, tex.width, bx * 16, by * 16, 16, 16, block))
+			return;
+		for (int y = 0; y < 16; ++y)
+			if (std::memcmp(block + y * 16, &tex.rgba.index[static_cast<std::size_t>(by * 16 + y) * tex.width + bx * 16], 16) != 0)
+			{
+				MC_LOG_WARN("dsi", "texture %d: VRAM readback differs at block %d,%d -- CPU copy kept\n", name, bx, by);
+				return;
+			}
+	}
+	std::vector<std::uint8_t>().swap(tex.rgba.index);
+	std::vector<std::uint8_t>().swap(tex.indexCache);
+	tex.vramName = name;
+	++g_vramIndexEpoch;
+	MC_LOG_INFO("dsi", "texture %d %dx%d: index image kept in VRAM only (-%u KB RAM)\n", name, tex.width, tex.height,
+		static_cast<unsigned>(pixels / 1024));
+}
+#endif
+
+// Whether a texture still has its pixels somewhere the CPU can get at them.
+static inline bool dsiHasPixelCopy(const DsiTexture& tex)
+{
+	return !tex.rgba.empty() || tex.vramName != 0;
 }
 
 // Per-draw half of the Texture2D emulation above. Run right before every
@@ -788,9 +903,24 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 	// same -1 state a fresh vector would start at, without the allocator
 	// round-trip. Not threaded (single ARM9 core, no concurrent texture
 	// uploads), so a shared static is safe here.
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: that static stayed allocated for the whole session (64 KB of a
+	// 4 MB console, heap profile of log 8b287ddc). A temporary 8-bit table
+	// instead (0 = not seen: index 0 is the transparent entry, never a colour).
+	std::unique_ptr<std::uint8_t[]> colorToIndexMem(new (std::nothrow) std::uint8_t[32768]);
+	if (!colorToIndexMem)
+	{
+		MC_LOG_WARN("dsi", "paletted upload: no 32 KB for the colour table, %dx%d id=%d\n", tex.width, tex.height, name);
+		outColorCount = 0;
+		return PalettedUploadResult::SpaceExhausted;
+	}
+	std::memset(colorToIndexMem.get(), 0, 32768);
+	std::uint8_t* const colorToIndex = colorToIndexMem.get();
+#else
 	static std::vector<std::int16_t> s_dsiColorToIndex(32768, -1);
 	std::fill(s_dsiColorToIndex.begin(), s_dsiColorToIndex.end(), -1);
 	std::vector<std::int16_t> &colorToIndex = s_dsiColorToIndex;
+#endif
 	std::vector<std::uint16_t>& palette = outPalette;
 	palette.clear();
 	palette.reserve(256);
@@ -823,6 +953,21 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 		const std::uint8_t b = (b8 >> 3) & channelMask;
 		const std::uint16_t color15 = static_cast<std::uint16_t>(r | (g << 5) | (b << 10));
 
+#if defined(DSI_NTR_BUILD)
+		std::uint8_t index = colorToIndex[color15];
+		if (index == 0)
+		{
+			if (palette.size() >= 256)
+			{
+				outColorCount = palette.size();
+				return PalettedUploadResult::ColorOverflow;
+			}
+			index = static_cast<std::uint8_t>(palette.size());
+			colorToIndex[color15] = index;
+			palette.push_back(color15);
+		}
+		indices[i] = index;
+#else
 		std::int16_t index = colorToIndex[color15];
 		if (index < 0)
 		{
@@ -836,6 +981,7 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 			palette.push_back(color15);
 		}
 		indices[i] = static_cast<std::uint8_t>(index);
+#endif
 	}
 
 	glBindTexture(0, name);
@@ -943,9 +1089,20 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 	const std::uint8_t channelMask = static_cast<std::uint8_t>(~((1u << quantShift) - 1u) & 0x1Fu);
 	const int ditherStep = quantShift > 0 ? (1 << (quantShift + 3)) : 0;
 
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: 8-bit (32 KB, not 64), 0 = not mapped yet, and not thrown for.
+	std::unique_ptr<std::uint8_t[]> colorToIndexMem(new (std::nothrow) std::uint8_t[32768]);
+	if (!colorToIndexMem)
+		return false;
+	std::memset(colorToIndexMem.get(), 0, 32768);
+	std::uint8_t* const colorToIndex = colorToIndexMem.get();
+	for (std::size_t i = 1; i < tex.stablePalette.size(); ++i)
+		colorToIndex[tex.stablePalette[i]] = static_cast<std::uint8_t>(i);
+#else
 	std::vector<std::int16_t> colorToIndex(32768, -1);
 	for (std::size_t i = 0; i < tex.stablePalette.size(); ++i)
 		colorToIndex[tex.stablePalette[i]] = static_cast<std::int16_t>(i);
+#endif
 
 	std::vector<std::uint8_t> indices(pixelCount);
 	const DsiPixelCopy& src = tex.rgba;
@@ -974,8 +1131,13 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 		const std::uint8_t b = (b8 >> 3) & channelMask;
 		const std::uint16_t color15 = static_cast<std::uint16_t>(r | (g << 5) | (b << 10));
 
+#if defined(DSI_NTR_BUILD)
+		int index = colorToIndex[color15];
+		if (index == 0)
+#else
 		std::int16_t index = colorToIndex[color15];
 		if (index < 0)
+#endif
 		{
 			if (tex.stablePalette.size() < 256)
 			{
@@ -1752,6 +1914,24 @@ std::uint32_t dsiTileChecksum(const DsiTexture& atlas, int tile, int tileSize)
 {
 	const int x0 = (tile & 15) * tileSize, y0 = (tile >> 4) * tileSize;
 	std::uint32_t hash = 2166136261u;
+#if defined(DSI_NTR_BUILD)
+	if (atlas.vramName != 0)
+	{
+		// The same colours rgba[] would give (palette[index]), a row at a time.
+		std::uint8_t row[64];
+		for (int y = 0; y < tileSize && tileSize <= 64; ++y)
+		{
+			if (!dsiVramIndexRect(atlas.vramName, atlas.width, x0, y0 + y, tileSize, 1, row))
+				return 0;
+			for (int x = 0; x < tileSize; ++x)
+			{
+				const std::uint16_t c = atlas.rgba.palette[row[x]];
+				hash = dsiFnv1a(hash, &c, sizeof(c));
+			}
+		}
+		return hash;
+	}
+#endif
 	for (int y = 0; y < tileSize; ++y)
 		for (int x = 0; x < tileSize; ++x)
 		{
@@ -1829,6 +2009,11 @@ bool dsiCreateTerrainTile(const DsiTexture& atlas, int tile)
 		std::vector<std::uint8_t> indices((std::size_t)ts * ts);
 		const std::vector<std::uint8_t>& indexImage = atlas.quantizedCopy ? atlas.rgba.index : atlas.indexCache;
 		const bool haveIndexImage = indexImage.size() == (std::size_t)atlas.width * atlas.height;
+#if defined(DSI_NTR_BUILD)
+		if (atlas.vramName != 0)
+			dsiVramIndexRect(atlas.vramName, atlas.width, x0, y0, ts, ts, indices.data());
+		else
+#endif
 		for (int y = 0; y < ts; ++y)
 			for (int x = 0; x < ts; ++x)
 				// A median-cut atlas keeps its index image: the tile is a copy of
@@ -1838,7 +2023,7 @@ bool dsiCreateTerrainTile(const DsiTexture& atlas, int tile)
 					: dsiAtlasPaletteIndex(atlas, x0 + x, y0 + y);
 		uploaded = glTexImage2D(0, 0, GL_RGB256, ts, ts, 0, param | GL_TEXTURE_COLOR0_TRANSPARENT, indices.data());
 	}
-	else
+	else if (atlas.vramName == 0)
 	{
 		std::vector<std::uint16_t> texels((std::size_t)ts * ts);
 		for (int y = 0; y < ts; ++y)
@@ -1960,15 +2145,63 @@ void dsiReleaseTextureCpuCopy(int name)
 bool dsiGetTexturePixels(int name, DsiTexturePixels* out)
 {
 	const DsiTexture* tex = textureSlot(name);
-	if (tex == nullptr || !tex->allocated || tex->rgba.empty() || tex->width <= 0 || tex->height <= 0)
+	if (tex == nullptr || !tex->allocated || !dsiHasPixelCopy(*tex) || tex->width <= 0 || tex->height <= 0)
 		return false;
+	out->width = tex->width;
+	out->height = tex->height;
+	out->vramName = tex->vramName;
+	if (tex->vramName != 0)
+	{
+		out->argb = nullptr;
+		out->index = nullptr;
+		out->palette = tex->rgba.palette.data();
+		return true;
+	}
 	out->argb = tex->rgba.isCompact() ? nullptr : tex->rgba.argb.data();
 	out->index = tex->rgba.isCompact() ? tex->rgba.index.data() : nullptr;
 	out->palette = tex->rgba.isCompact() ? tex->rgba.palette.data() : nullptr;
-	out->width = tex->width;
-	out->height = tex->height;
 	return true;
 }
+
+#if defined(DSI_NTR_BUILD)
+// See DsiTexturePixels::at(): a texel of an atlas whose index image is only in
+// VRAM. Decoded 16x16 blocks (colours, so a palette that grows later does not
+// matter) are kept in a small round-robin cache: an icon samples 1-3 tiles.
+std::uint16_t dsiVramTexturePixel(int name, int width, std::size_t i)
+{
+	struct Block { int name; int bx, by; std::uint32_t epoch; std::uint16_t c[16 * 16]; };
+	static Block cache[4];
+	static unsigned next = 0;
+	if (width <= 0)
+		return 0;
+	const int x = static_cast<int>(i % static_cast<std::size_t>(width));
+	const int y = static_cast<int>(i / static_cast<std::size_t>(width));
+	const int bx = x >> 4, by = y >> 4;
+	for (Block& b : cache)
+		if (b.name == name && b.bx == bx && b.by == by && b.epoch == g_vramIndexEpoch)
+			return b.c[((y & 15) << 4) | (x & 15)];
+	const DsiTexture* tex = textureSlot(name);
+	if (tex == nullptr || tex->vramName != name || tex->width != width || y >= tex->height)
+		return 0;
+	Block& b = cache[next++ & 3];
+	std::uint8_t idx[16 * 16];
+	const int w = std::min(16, width - bx * 16), h = std::min(16, tex->height - by * 16);
+	std::memset(idx, 0, sizeof(idx));
+	std::uint8_t rows[16 * 16];
+	if (!dsiVramIndexRect(name, width, bx * 16, by * 16, w, h, rows))
+		return 0;
+	for (int yy = 0; yy < h; ++yy)
+		std::memcpy(idx + yy * 16, rows + yy * w, static_cast<std::size_t>(w));
+	const std::vector<std::uint16_t>& pal = tex->rgba.palette;
+	for (int k = 0; k < 256; ++k)
+		b.c[k] = idx[k] < pal.size() ? pal[idx[k]] : 0;
+	b.name = name;
+	b.bx = bx;
+	b.by = by;
+	b.epoch = g_vramIndexEpoch;
+	return b.c[((y & 15) << 4) | (x & 15)];
+}
+#endif
 
 // See DsiCapturedMeshRepack.h's own comment for who this is for and why.
 int dsiGetBoundTexture()
@@ -1988,7 +2221,7 @@ bool dsiEnsureTerrainTile(int atlasName, int tile)
 	if (tile < 0 || tile > 255)
 		return false;
 	const DsiTexture* atlas = textureSlot(atlasName);
-	if (!atlas || !atlas->allocated || atlas->rgba.empty() || atlas->width != atlas->height || (atlas->width & 15) != 0)
+	if (!atlas || !atlas->allocated || !dsiHasPixelCopy(*atlas) || atlas->width != atlas->height || (atlas->width & 15) != 0)
 		return false;
 	// One tile per 1/16th of the atlas; a valid DS texture size, and small
 	// enough that a 16-block run of it (16 * tileSize texels) still fits t16.
@@ -5163,8 +5396,40 @@ void renderTextureSubImageRgba(int level, int x, int y, int width, int height, c
 		return;
 
 	DsiTexture* tex = textureSlot(g_boundTexture);
-	if (!tex || !tex->allocated || tex->rgba.empty())
+	if (!tex || !tex->allocated || !dsiHasPixelCopy(*tex))
 		return;
+
+#if defined(DSI_NTR_BUILD)
+	if (tex->vramName != 0)
+	{
+		// The index image is only in VRAM: map the patch to palette indices
+		// and write just its rectangle there (no 64 KB re-upload either).
+		if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > tex->width || y + height > tex->height)
+			return;
+		const std::size_t paletteBefore = tex->stablePalette.size();
+		std::vector<std::uint8_t> idx(static_cast<std::size_t>(width) * height);
+		for (int row = 0; row < height; ++row)
+		{
+			const std::uint8_t* srcRow = static_cast<const std::uint8_t*>(pixels) + (std::size_t)row * width * 4;
+			std::uint16_t converted[256];
+			for (int done = 0; done < width; done += 256)
+			{
+				const int n = width - done < 256 ? width - done : 256;
+				convertRgba8ToDs(srcRow + (std::size_t)done * 4, converted, n);
+				for (int k = 0; k < n; ++k)
+					idx[(std::size_t)row * width + done + k] = dsiQuantizedIndex(*tex, converted[k]);
+			}
+		}
+		dsiVramWriteIndexRect(tex->vramName, tex->width, x, y, width, height, idx.data());
+		if (tex->stablePalette.size() != paletteBefore)
+		{
+			// A colour took a free palette slot: the table in palette VRAM gains it.
+			glBindTexture(0, g_boundTexture);
+			glColorTableNtr(tex->stablePalette.size(), tex->stablePalette.data());
+		}
+		return;
+	}
+#endif
 
 	for (int row = 0; row < height; ++row)
 	{
@@ -5242,6 +5507,9 @@ static void renderTextureFinishFullLoad(DsiTexture* tex, int width, int height)
 	}
 	if (g_boundTexture == g_tileCache.atlasName)
 		dsiRevalidateTileCache(*tex);
+#if defined(DSI_NTR_BUILD)
+	dsiMoveIndexImageToVram(g_boundTexture, *tex);
+#endif
 }
 
 void renderTextureImageRgba(int level, int width, int height, const void* pixels)
@@ -5257,6 +5525,7 @@ void renderTextureImageRgba(int level, int width, int height, const void* pixels
 	tex->height = height;
 	tex->rgba.clear();
 	tex->quantizedCopy = false;
+	tex->vramName = 0;
 	tex->rgba.argb.resize((std::size_t)width * height);
 	convertRgba8ToDs(static_cast<const std::uint8_t*>(pixels), tex->rgba.argb.data(), width * height);
 	renderTextureFinishFullLoad(tex, width, height);
@@ -5274,6 +5543,7 @@ void renderTextureImageBeginRows(int width, int height)
 	tex->height = height;
 	tex->rgba.clear();
 	tex->quantizedCopy = false;
+	tex->vramName = 0;
 	tex->rgba.argb.resize((std::size_t)width * height);
 }
 

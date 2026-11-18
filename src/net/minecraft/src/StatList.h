@@ -51,10 +51,23 @@ public:
 	static StatBase *playerKillsStat;
 	static StatBase *fishCaughtStat;
 
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: no per-block/item statistics (see initBlockStats()), so every
+	// entry of these is null -- answered without 28 KB of null pointers.
+	struct NullStatArray
+	{
+		StatBase *operator[](std::size_t) const { return nullptr; }
+	};
+	static constexpr NullStatArray mineBlockStatArray{};
+	static constexpr NullStatArray craftItemStatArray{};
+	static constexpr NullStatArray useItemStatArray{};
+	static constexpr NullStatArray breakItemStatArray{};
+#else
 	static StatBase *mineBlockStatArray[256];
 	static StatBase *craftItemStatArray[Item::ITEM_LIST_SIZE];
 	static StatBase *useItemStatArray[Item::ITEM_LIST_SIZE];
 	static StatBase *breakItemStatArray[Item::ITEM_LIST_SIZE];
+#endif
 
 private:
 	static StatBase** initMineBlockStats(const std::string &s, int_t i);

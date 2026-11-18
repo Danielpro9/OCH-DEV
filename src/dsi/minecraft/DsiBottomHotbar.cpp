@@ -8,6 +8,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <new>
+
+#if defined(DSI_NTR_BUILD)
+#include <zlib.h>
+#endif
 
 #include "client/Minecraft.h"
 #include "dsi/DsiEarlyInit.h"
@@ -361,6 +366,37 @@ bool ensureReady()
 	// and the map rows under the hotbar strip.
 	{
 		volatile std::uint32_t *tiles = blank + kLayoutFirstTile * 16;
+#if defined(DSI_NTR_BUILD)
+		// Unpacked one 64-byte tile at a time (see kDsiTouchLayoutTileZ).
+		z_stream zs;
+		std::memset(&zs, 0, sizeof(zs));
+		zs.next_in = const_cast<Bytef *>(kDsiTouchLayoutTileZ);
+		zs.avail_in = sizeof(kDsiTouchLayoutTileZ);
+		const bool zok = inflateInit2(&zs, 10) == Z_OK;
+		for (int t = 0; t < kDsiTouchLayoutTiles; ++t)
+		{
+			std::uint8_t tile[64];
+			std::memset(tile, 0, sizeof(tile));
+			if (zok)
+			{
+				zs.next_out = tile;
+				zs.avail_out = sizeof(tile);
+				inflate(&zs, Z_SYNC_FLUSH);
+			}
+			for (int w = 0; w < 16; ++w)
+			{
+				const std::uint8_t *px = &tile[w * 4];
+				tiles[t * 16 + w] = static_cast<std::uint32_t>(kLayoutPaletteBase + px[0]) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[1]) << 8) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[2]) << 16) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[3]) << 24);
+			}
+		}
+		if (zok)
+			inflateEnd(&zs);
+		else
+			MC_LOG_WARN("dsi", "bottom hotbar: layout tiles could not be unpacked\n");
+#else
 		for (int t = 0; t < kDsiTouchLayoutTiles; ++t)
 			for (int w = 0; w < 16; ++w)
 			{
@@ -370,6 +406,7 @@ bool ensureReady()
 					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[2]) << 16) |
 					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[3]) << 24);
 			}
+#endif
 		for (int ty = 0; ty < kDsiTouchLayoutRows; ++ty)
 			for (int tx = 0; tx < 32; ++tx)
 				map[(kDsiTouchLayoutFirstRow + ty) * 32 + tx] =
@@ -435,8 +472,20 @@ struct MapChunk
 	std::uint8_t cls[256];  // surface class, index lz << 4 | lx
 	std::uint8_t hgt[256];  // surface height, 0 = unknown
 };
+#if defined(DSI_NTR_BUILD)
+// Plain DS: the map's memory (~45 KB) exists only while the minimap is on.
+struct MapStore
+{
+	MapChunk chunks[kMapSlots];
+	alignas(4) std::uint8_t pixels[kMapH][kMapW];
+};
+MapStore *g_mapStore = nullptr;
+#define g_mapChunks (g_mapStore->chunks)
+#define g_mapPixels (g_mapStore->pixels)
+#else
 MapChunk g_mapChunks[kMapSlots];
 alignas(4) std::uint8_t g_mapPixels[kMapH][kMapW];
+#endif
 std::uint8_t g_mapRowCls[kMapBlocksW + 2], g_mapRowH[kMapBlocksW + 2];
 std::uint8_t g_mapPrevH[kMapBlocksW];
 std::uint8_t g_blockClass[256];
@@ -822,14 +871,42 @@ void minimapFrame(Minecraft *mc)
 		if (g_mapShown)
 		{
 			setMapTilesShown(false);
+#if !defined(DSI_NTR_BUILD)
 			std::memset(static_cast<void *>(g_mapChunks), 0, sizeof(g_mapChunks));
+#endif
 			g_mapWorld = nullptr;
 			g_mapScanSlot = -1;
 		}
+#if defined(DSI_NTR_BUILD)
+		delete g_mapStore;
+		g_mapStore = nullptr;
+#endif
 		return;
 	}
+#if defined(DSI_NTR_BUILD)
+	if (mc->theWorld == nullptr && g_mapStore != nullptr)
+	{
+		// Back at the menus: the map memory goes until a world is played again.
+		setMapTilesShown(false);
+		delete g_mapStore;
+		g_mapStore = nullptr;
+		g_mapWorld = nullptr;
+		g_mapScanSlot = -1;
+	}
+#endif
 	if (mc->theWorld == nullptr || mc->thePlayer == nullptr || g_bg < 0)
 		return;
+#if defined(DSI_NTR_BUILD)
+	if (g_mapStore == nullptr)
+	{
+		g_mapStore = new (std::nothrow) MapStore();
+		if (g_mapStore == nullptr)
+			return; // no room right now: the panel stays as the layout draws it
+		g_mapWorld = nullptr; // start over: nothing seen yet
+		g_mapScanSlot = -1;
+		g_mapDirty = true;
+	}
+#endif
 	if (!g_blockClassReady)
 		buildBlockClasses();
 	setMapTilesShown(true);

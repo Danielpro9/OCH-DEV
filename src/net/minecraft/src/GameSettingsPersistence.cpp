@@ -1,4 +1,5 @@
 #include "platform/Log.h"
+#include "platform/BootCode.h"
 #include "platform/PlatformConfig.h"
 #include "GameSettings.h"
 #include "Minecraft.h"
@@ -106,7 +107,7 @@ static int_t parseIntJava(const std::string &value)
 	return parsed;
 }
 
-void GameSettings::loadOptions()
+DSI_BOOT_CODE void GameSettings::loadOptions()
 {
 	bool loadedLegacyGuiScaleRestore = false;
 	std::vector<unsigned char> optionBytes;

@@ -73,4 +73,13 @@ private:
     std::vector<Entry> entries_;
     std::vector<char> names_;
     std::mutex readMutex_;
+#if defined(DSI_NTR_BUILD)
+    // Plain DS: the name table stays on the cartridge (12 KB for ~730 files).
+    // A lookup trusts a hash that only one entry has, and reads names back
+    // only to tell apart entries sharing one; listChildren() reads the table.
+    bool readName(const Entry &entry, char *dst, std::size_t capacity) const;
+    std::uint32_t namesOffset_ = 0;
+    std::uint32_t namesBytes_ = 0;
+    mutable char nameBuffer_[256] = {};
+#endif
 };

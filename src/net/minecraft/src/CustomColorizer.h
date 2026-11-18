@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
@@ -40,7 +41,12 @@ private:
 	static std::vector<int_t> stemColors;
 	static std::vector<int_t> myceliumParticleColors;
 	static std::vector<std::vector<int_t>> paletteColors;
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: a palette index fits 16 bits (8 KB here instead of 16 KB).
+	static std::array<std::array<std::int16_t, 16>, 256> blockPalettes;
+#else
 	static std::array<std::array<int_t, 16>, 256> blockPalettes;
+#endif
 	static bool hasBlockPalettes;
 	static int_t particleWaterColor;
 	static int_t particlePortalColor;

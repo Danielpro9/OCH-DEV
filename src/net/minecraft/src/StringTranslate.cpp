@@ -3,7 +3,106 @@
 
 #include "GameResources.h"
 #include "platform/Log.h"
+#include <algorithm>
 #include <memory>
+
+#if defined(DSI_NTR_BUILD)
+void CompactLangTable::clear()
+{
+    std::string().swap(blob);
+    std::vector<unsigned int>().swap(offsets);
+    std::string().swap(pendingBlob);
+    std::vector<unsigned int>().swap(pending);
+}
+
+void CompactLangTable::put(const std::string &key, const std::string &value)
+{
+    if (pending.empty() && !offsets.empty())
+    {
+        // Entries already finished stay underneath the new ones.
+        for (unsigned int off : offsets)
+        {
+            pending.push_back(static_cast<unsigned int>(pendingBlob.size()));
+            const char *k = blob.c_str() + off;
+            const std::size_t kl = std::strlen(k);
+            pendingBlob.append(k, kl + 1);
+            const char *v = k + kl + 1;
+            pendingBlob.append(v, std::strlen(v) + 1);
+        }
+        std::string().swap(blob);
+        std::vector<unsigned int>().swap(offsets);
+    }
+    pending.push_back(static_cast<unsigned int>(pendingBlob.size()));
+    pendingBlob.append(key.c_str(), key.size() + 1);
+    pendingBlob.append(value.c_str(), value.size() + 1);
+}
+
+void CompactLangTable::finish()
+{
+    if (pending.empty())
+        return;
+    const char *base = pendingBlob.c_str();
+    // By key, then by put() order, so the last of equal keys ends each run.
+    std::sort(pending.begin(), pending.end(), [base](unsigned int a, unsigned int b) {
+        const int c = std::strcmp(base + a, base + b);
+        return c != 0 ? c < 0 : a < b;
+    });
+    std::size_t bytes = 0, count = 0;
+    for (std::size_t i = 0; i < pending.size(); ++i)
+    {
+        if (i + 1 < pending.size() && std::strcmp(base + pending[i], base + pending[i + 1]) == 0)
+            continue;
+        const char *k = base + pending[i];
+        const std::size_t kl = std::strlen(k);
+        bytes += kl + 1 + std::strlen(k + kl + 1) + 1;
+        ++count;
+    }
+    blob.clear();
+    blob.reserve(bytes);
+    offsets.clear();
+    offsets.reserve(count);
+    for (std::size_t i = 0; i < pending.size(); ++i)
+    {
+        if (i + 1 < pending.size() && std::strcmp(base + pending[i], base + pending[i + 1]) == 0)
+            continue;
+        const char *k = base + pending[i];
+        const std::size_t kl = std::strlen(k);
+        offsets.push_back(static_cast<unsigned int>(blob.size()));
+        blob.append(k, kl + 1);
+        const char *v = k + kl + 1;
+        blob.append(v, std::strlen(v) + 1);
+    }
+    std::string().swap(pendingBlob);
+    std::vector<unsigned int>().swap(pending);
+}
+
+const char *CompactLangTable::find(const std::string &key) const
+{
+    const char *base = blob.c_str();
+    std::size_t lo = 0, hi = offsets.size();
+    while (lo < hi)
+    {
+        const std::size_t mid = (lo + hi) / 2;
+        const int c = std::strcmp(base + offsets[mid], key.c_str());
+        if (c == 0)
+        {
+            const char *k = base + offsets[mid];
+            return k + std::strlen(k) + 1;
+        }
+        if (c < 0)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return nullptr;
+}
+
+const char *CompactLangTable::valueAt(std::size_t i) const
+{
+    const char *k = blob.c_str() + offsets[i];
+    return k + std::strlen(k) + 1;
+}
+#endif
 
 namespace
 {
@@ -165,7 +264,11 @@ void StringTranslate::setLanguage(const std::string &language)
     if (language == currentLanguage && !translateTable.empty())
         return;
 
+#if defined(DSI_NTR_BUILD)
+    CompactLangTable previous = translateTable;
+#else
     std::map<std::string, std::string> previous = translateTable;
+#endif
     std::string previousLanguage = currentLanguage;
     translateTable.clear();
 
@@ -212,8 +315,13 @@ bool StringTranslate::isBidirectional(const std::string &language)
 
 std::string StringTranslate::translateKey(const std::string &s)
 {
+#if defined(DSI_NTR_BUILD)
+    const char *value = translateTable.find(s);
+    return value != nullptr ? std::string(value) : s;
+#else
     auto it = translateTable.find(s);
     return it != translateTable.end() ? it->second : s;
+#endif
 }
 
 std::string StringTranslate::translateKeyFormat(const std::string &s, const std::vector<std::string> &args)
@@ -256,8 +364,13 @@ std::string StringTranslate::translateKeyFormat(const std::string &s, const char
 
 std::string StringTranslate::translateNamedKey(const std::string &s)
 {
+#if defined(DSI_NTR_BUILD)
+    const char *value = translateTable.find(s + ".name");
+    return value != nullptr ? std::string(value) : std::string();
+#else
     auto it = translateTable.find(s + ".name");
     return it != translateTable.end() ? it->second : "";
+#endif
 }
 
 bool StringTranslate::loadLanguageFile(const std::string &path)
@@ -300,8 +413,15 @@ bool StringTranslate::loadLanguageFile(const std::string &path)
         if (skipped)
             continue;
 #endif
+#if defined(DSI_NTR_BUILD)
+        translateTable.put(key, trim(line.substr(equals + 1)));
+#else
         translateTable[key] = trim(line.substr(equals + 1));
+#endif
     }
+#if defined(DSI_NTR_BUILD)
+    translateTable.finish();
+#endif
     return true;
 }
 
@@ -317,6 +437,16 @@ std::string StringTranslate::trim(const std::string &s)
 void StringTranslate::updateUnicodeFlag()
 {
     unicode = false;
+#if defined(DSI_NTR_BUILD)
+    for (std::size_t i = 0; i < translateTable.size(); ++i)
+    {
+        if (hasCodepointAtLeast256(std::string(translateTable.valueAt(i))))
+        {
+            unicode = true;
+            break;
+        }
+    }
+#else
     for (const auto &entry : translateTable)
     {
         if (hasCodepointAtLeast256(entry.second))
@@ -325,4 +455,5 @@ void StringTranslate::updateUnicodeFlag()
             break;
         }
     }
+#endif
 }

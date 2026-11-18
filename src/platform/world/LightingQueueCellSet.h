@@ -23,7 +23,13 @@ class EnumSkyBlock;
 class LightingQueueCellSet
 {
 public:
+#if defined(DSI_NTR_BUILD)
+    // Plain DS: 8 KB instead of 32 KB inside every World. A smaller table only
+    // means more cells queued twice (see above), never a missed one.
+    static constexpr std::size_t SLOT_COUNT = 1024;
+#else
     static constexpr std::size_t SLOT_COUNT = 4096;
+#endif
 
     static ulong_t key(const EnumSkyBlock *type, int_t x, int_t y, int_t z);
 

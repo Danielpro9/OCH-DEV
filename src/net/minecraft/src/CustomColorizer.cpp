@@ -1,6 +1,7 @@
 #include "CustomColorizer.h"
 
 #include <algorithm>
+#include <type_traits>
 #include <cmath>
 #include <sstream>
 
@@ -33,7 +34,11 @@ std::vector<int_t> CustomColorizer::redstoneColors;
 std::vector<int_t> CustomColorizer::stemColors;
 std::vector<int_t> CustomColorizer::myceliumParticleColors;
 std::vector<std::vector<int_t>> CustomColorizer::paletteColors;
+#if defined(DSI_NTR_BUILD)
+std::array<std::array<std::int16_t, 16>, 256> CustomColorizer::blockPalettes;
+#else
 std::array<std::array<int_t, 16>, 256> CustomColorizer::blockPalettes;
+#endif
 bool CustomColorizer::hasBlockPalettes = false;
 int_t CustomColorizer::particleWaterColor = -1;
 int_t CustomColorizer::particlePortalColor = -1;
@@ -263,8 +268,9 @@ void CustomColorizer::readCustomPalettes(RenderEngine *engine, const std::map<st
 			if(colon!=std::string::npos){metadata=OptiFineResource::parseInt(token.substr(colon+1),-1);token=token.substr(0,colon);}
 			const int_t blockId=OptiFineResource::parseInt(token,-1); if(blockId<0||blockId>255||metadata>15)continue;
 			if(blockId==(Block::grass?Block::grass->blockID:-1)||blockId==(Block::tallGrass?Block::tallGrass->blockID:-1)||blockId==(Block::leaves?Block::leaves->blockID:-1)||blockId==(Block::vine?Block::vine->blockID:-1))continue;
-			if(metadata>=0) blockPalettes[static_cast<size_t>(blockId)][static_cast<size_t>(metadata)]=paletteIndex;
-			else blockPalettes[static_cast<size_t>(blockId)].fill(paletteIndex);
+			if(paletteIndex>32767) continue;
+			if(metadata>=0) blockPalettes[static_cast<size_t>(blockId)][static_cast<size_t>(metadata)]=static_cast<std::remove_reference_t<decltype(blockPalettes[0][0])>>(paletteIndex);
+			else blockPalettes[static_cast<size_t>(blockId)].fill(static_cast<std::remove_reference_t<decltype(blockPalettes[0][0])>>(paletteIndex));
 			hasBlockPalettes=true;
 		}
 	}

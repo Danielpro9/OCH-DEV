@@ -53,7 +53,7 @@ constexpr int kMusicChannel = 15;
 #if defined(DSI_NTR_BUILD)
 // Plain DS: 4 MB in all. An evicted effect is read again from the ROM's own
 // file system (~6 KB, a few ms through the card).
-constexpr std::size_t kSfxCacheBudget = 64 * 1024;
+constexpr std::size_t kSfxCacheBudget = 40 * 1024;
 #else
 constexpr std::size_t kSfxCacheBudget = 256 * 1024;
 #endif

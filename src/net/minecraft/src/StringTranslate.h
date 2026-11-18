@@ -4,6 +4,31 @@
 #include <string>
 #include <vector>
 
+#if defined(DSI_NTR_BUILD)
+// Plain DS: the translation table as one block of "key\0value\0" text plus a
+// sorted offset list, instead of a std::map node and two std::strings per
+// entry (~30 KB less on a 4 MB console).
+class CompactLangTable
+{
+public:
+    bool empty() const { return offsets.empty() && pending.empty(); }
+    void clear();
+    // Added entries become visible after finish(); a later put() of the same
+    // key wins (a language file over en_US).
+    void put(const std::string &key, const std::string &value);
+    void finish();
+    const char *find(const std::string &key) const; // nullptr if absent
+    std::size_t size() const { return offsets.size(); }
+    const char *valueAt(std::size_t i) const;
+
+private:
+    std::string blob;
+    std::vector<unsigned int> offsets; // sorted by key
+    std::string pendingBlob;
+    std::vector<unsigned int> pending; // put() order, into pendingBlob
+};
+#endif
+
 // net.minecraft.src.StringTranslate
 class StringTranslate
 {
@@ -55,7 +80,11 @@ private:
     void updateUnicodeFlag();
 
     static StringTranslate *instance;
+#if defined(DSI_NTR_BUILD)
+    CompactLangTable translateTable;
+#else
     std::map<std::string, std::string> translateTable;
+#endif
     std::map<std::string, std::string> languageList;
     std::string currentLanguage;
     bool unicode;

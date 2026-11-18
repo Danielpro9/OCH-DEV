@@ -3056,21 +3056,28 @@ std::unique_ptr<BufferedImage> RenderEngine::readTextureImage(std::istream *inpu
 
 std::unique_ptr<BufferedImage> RenderEngine::createMissingTexture()
 {
-	std::unique_ptr<BufferedImage> image(new BufferedImage(64, 64));
-	std::vector<unsigned char> pixels(64 * 64 * 4);
-	for (int_t y = 0; y < 64; y++)
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: the same 8x8 checkerboard at 16x16 (1 KB held for the session, not 16 KB).
+	constexpr int_t kSize = 16;
+#else
+	constexpr int_t kSize = 64;
+#endif
+	constexpr int_t kCell = kSize / 8;
+	std::unique_ptr<BufferedImage> image(new BufferedImage(kSize, kSize));
+	std::vector<unsigned char> pixels(kSize * kSize * 4);
+	for (int_t y = 0; y < kSize; y++)
 	{
-		for (int_t x = 0; x < 64; x++)
+		for (int_t x = 0; x < kSize; x++)
 		{
-			bool black = ((x / 8) + (y / 8)) % 2 == 0;
-			int_t i = (y * 64 + x) * 4;
+			bool black = ((x / kCell) + (y / kCell)) % 2 == 0;
+			int_t i = (y * kSize + x) * 4;
 			pixels[i + 0] = black ? 0 : 255;
 			pixels[i + 1] = black ? 0 : 255;
 			pixels[i + 2] = black ? 0 : 255;
 			pixels[i + 3] = 255;
 		}
 	}
-	image->setRGB(0, 0, 64, 64, pixels.data());
+	image->setRGB(0, 0, kSize, kSize, pixels.data());
 	return image;
 }
 

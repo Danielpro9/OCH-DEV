@@ -73,12 +73,18 @@ bool PakArchive::open(const std::string &path)
         file_.close();
         return false;
     }
+#if defined(DSI_NTR_BUILD)
+    std::vector<char> names;
+    namesOffset_ = namesOffset;
+    namesBytes_ = namesBytes;
+#else
     std::vector<char> names(static_cast<std::size_t>(namesBytes) + 1u, '\0');
     if (namesBytes != 0 && !file_.readAt(namesOffset, names.data(), namesBytes))
     {
         file_.close();
         return false;
     }
+#endif
 
     entries_.resize(entryCount);
     for (std::uint32_t i = 0; i < entryCount; ++i)
@@ -175,6 +181,10 @@ const PakArchive::Entry *PakArchive::find(const std::string &key) const
 
     auto it = std::lower_bound(entries_.begin(), entries_.end(), hash,
         [](const Entry &entry, std::uint32_t value) { return entry.hash < value; });
+#if defined(DSI_NTR_BUILD)
+    if (it != entries_.end() && it->hash == hash && (it + 1 == entries_.end() || (it + 1)->hash != hash))
+        return &*it;
+#endif
     for (; it != entries_.end() && it->hash == hash; ++it)
     {
         if (equalsIgnoreCase(name(*it), lowered))
@@ -185,8 +195,31 @@ const PakArchive::Entry *PakArchive::find(const std::string &key) const
 
 const char *PakArchive::name(const Entry &entry) const
 {
+#if defined(DSI_NTR_BUILD)
+    if (!readName(entry, nameBuffer_, sizeof(nameBuffer_)))
+        nameBuffer_[0] = '\0';
+    return nameBuffer_;
+#else
     return names_.data() + entry.nameOffset;
+#endif
 }
+
+#if defined(DSI_NTR_BUILD)
+bool PakArchive::readName(const Entry &entry, char *dst, std::size_t capacity) const
+{
+    if (capacity == 0 || entry.nameOffset >= namesBytes_)
+        return false;
+    std::uint32_t length = namesBytes_ - entry.nameOffset;
+    if (length > capacity - 1)
+        length = static_cast<std::uint32_t>(capacity - 1);
+    PakArchive *self = const_cast<PakArchive *>(this);
+    std::lock_guard<std::mutex> guard(self->readMutex_);
+    if (!self->file_.readAt(namesOffset_ + entry.nameOffset, dst, length))
+        return false;
+    dst[length] = '\0';
+    return true;
+}
+#endif
 
 std::size_t PakArchive::entryCount() const
 {
@@ -220,9 +253,23 @@ bool PakArchive::listChildren(const std::string &directoryKey, std::vector<std::
         c = lowerAscii(c);
 
     bool any = false;
+#if defined(DSI_NTR_BUILD)
+    // The whole name table, for this call only.
+    std::vector<char> names(static_cast<std::size_t>(namesBytes_) + 1u, '\0');
+    {
+        PakArchive *self = const_cast<PakArchive *>(this);
+        std::lock_guard<std::mutex> guard(self->readMutex_);
+        if (namesBytes_ != 0 && !self->file_.readAt(namesOffset_, names.data(), namesBytes_))
+            return false;
+    }
+#endif
     for (const Entry &entry : entries_)
     {
+#if defined(DSI_NTR_BUILD)
+        const char *entryName = names.data() + entry.nameOffset;
+#else
         const char *entryName = name(entry);
+#endif
         std::size_t i = 0;
         for (; i < loweredPrefix.size(); ++i)
         {

@@ -136,7 +136,7 @@ DSI_BOOT_CODE CraftingManager::CraftingManager()
 	MC_LOG_INFO("recipe", "%u recipes\n", static_cast<unsigned>(recipes.size()));
 }
 
-void CraftingManager::addRecipe(ItemStack *itemstack, std::initializer_list<RecipeArg> args)
+DSI_BOOT_CODE void CraftingManager::addRecipe(ItemStack *itemstack, std::initializer_list<RecipeArg> args)
 {
 	std::string shape;
 	int_t width = 0;
@@ -184,7 +184,7 @@ void CraftingManager::addRecipe(ItemStack *itemstack, std::initializer_list<Reci
 	recipes.push_back(new ShapedRecipes(width, height, items, itemstack));
 }
 
-void CraftingManager::addShapelessRecipe(ItemStack *itemstack, std::initializer_list<RecipeArg> args)
+DSI_BOOT_CODE void CraftingManager::addShapelessRecipe(ItemStack *itemstack, std::initializer_list<RecipeArg> args)
 {
 	std::vector<ItemStack *> ingredients;
 	ingredients.reserve(args.size());
