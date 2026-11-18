@@ -1571,6 +1571,22 @@ void World::flushPopulationLightingBatches()
 #endif
 }
 
+int_t World::populationFootprintTopY() const
+{
+    if (!populationFastPathActive)
+        return WorldHeight::MAX_Y;
+    int_t top = -1;
+    for (const Chunk *chunk : populationFastChunks)
+    {
+        if (chunk == nullptr)
+            return WorldHeight::MAX_Y;
+        const int_t chunkTop = chunk->getTopFilledSegment() + 15;
+        if (chunkTop > top)
+            top = chunkTop;
+    }
+    return top > WorldHeight::MAX_Y ? WorldHeight::MAX_Y : top;
+}
+
 bool World::populationDirectReplace(int_t expectedId, int_t newId, bool &falling) const
 {
     falling = false;

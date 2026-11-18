@@ -578,7 +578,9 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
         // A chunk is ~50 KB of NBT: one allocation up front instead of the
         // vector doubling (and copying everything so far) as it grows. (The
         // writer's stream clears it.)
-        slicedSave.rawNbt.reserve(64 * 1024);
+        // A 1.2.5 chunk's NBT is ~85 KB: one block of the right size instead
+        // of 64 KB doubled to 128 KB.
+        slicedSave.rawNbt.reserve(96 * 1024);
         writeChunkNbtDirect(chunk, world, slicedSave.rawNbt);
         if (slicedSave.rawNbt.empty())
             return false;
@@ -748,8 +750,8 @@ void AnvilChunkLoader::cancelSlicedSave()
     slicedSave.viaArm7 = false;
     slicedSave.chunk = nullptr;
     slicedSave.world = nullptr;
-    slicedSave.rawNbt.clear();
-    slicedSave.compressedOut.clear();
+    std::vector<byte_t>().swap(slicedSave.rawNbt);
+    std::vector<byte_t>().swap(slicedSave.compressedOut);
 }
 
 void AnvilChunkLoader::finishSlicedSaveNow()
@@ -768,8 +770,10 @@ Chunk *AnvilChunkLoader::takeSlicedSaveChunk()
     slicedSave.finished = false;
     slicedSave.chunk = nullptr;
     slicedSave.world = nullptr;
-    slicedSave.rawNbt.clear();
-    slicedSave.compressedOut.clear();
+    // Released, not cleared: ~130 KB of NBT and ~40 KB of deflate output
+    // otherwise stayed allocated between saves (heap profile, log aab24df7).
+    std::vector<byte_t>().swap(slicedSave.rawNbt);
+    std::vector<byte_t>().swap(slicedSave.compressedOut);
     return chunk;
 }
 #endif // PLATFORM_DSI

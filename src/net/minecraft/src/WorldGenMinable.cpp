@@ -137,6 +137,19 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 			uint32_t next26() { return static_cast<uint32_t>(random.next(26)); }
 			uint32_t next27() { return static_cast<uint32_t>(random.next(27)); }
 		} draws{random};
+		// A vein wholly above every block of the footprint (dirt, gravel and
+		// coal veins take y anywhere in 0..127, the surface is near 64-80)
+		// replaces nothing -- a sphere's radius never exceeds 3 -- so its
+		// draws are skipped with one LCG jump: same random state, same blocks.
+		if ((d4Int < d5Int ? d4Int : d5Int) - 3 > world->populationFootprintTopY())
+		{
+			if (const DsiOreVein::SizeTables *tables = DsiOreVein::tablesFor(numberOfBlocks,
+					[](float v) { return MathHelper::sin(v); }))
+			{
+				random.advance(tables->jumpMul, tables->jumpAdd);
+				return true;
+			}
+		}
 		const int_t ore = minableBlockId;
 		// The direct-write test is the same for every cell of the vein: taken
 		// once here instead of per cell (the per-cell call was a fifth of

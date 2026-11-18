@@ -172,6 +172,9 @@ public:
 	// chunk (populationFastChunkAt()) may be written with
 	// Chunk::replaceBlockIDForPopulation(), then onBlockAdded() if falling.
 	bool populationDirectReplace(int_t expectedId, int_t newId, bool &falling) const;
+	// The highest y any block of the populate footprint can be at (127 when
+	// not known): nothing above it can be replaced.
+	int_t populationFootprintTopY() const;
 	Chunk *populationFastChunkAt(int_t x, int_t z) const
 	{
 		const int_t dx = (x >> 4) - populationFastBaseX;

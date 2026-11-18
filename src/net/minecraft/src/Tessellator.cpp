@@ -404,6 +404,31 @@ bool Tessellator::captureTextureGroups(std::vector<TessellatorTextureMesh> &out,
 
 void Tessellator::reset()
 {
+#if defined(DSI_PLATFORM)
+	// One big batch (a GUI screen, a long text) grew the raw buffer to its
+	// size for the rest of the session (128 KB in log aab24df7). Every 600
+	// batches, a buffer four times larger than the biggest of them shrinks.
+	{
+		static int_t s_peakInts = 0;
+		static int_t s_batches = 0;
+		if (rawBufferIndex > s_peakInts)
+			s_peakInts = rawBufferIndex;
+		if (++s_batches >= 600)
+		{
+			if (bufferSize > 8192 && s_peakInts * 4 < bufferSize && !isDrawing)
+			{
+				int_t newSize = 8192;
+				while (newSize < s_peakInts * 2)
+					newSize *= 2;
+				delete[] rawBuffer;
+				rawBuffer = new int_t[newSize]();
+				bufferSize = newSize;
+			}
+			s_peakInts = 0;
+			s_batches = 0;
+		}
+	}
+#endif
 	vertexCount = 0;
 	rawBufferIndex = 0;
 	addedVertices = 0;

@@ -494,6 +494,12 @@ struct DsiTexture
 	std::vector<std::uint8_t> indexCache;
 	std::vector<std::uint8_t> nearestLut;
 	int dirtyX0 = 1, dirtyY0 = 1, dirtyX1 = 0, dirtyY1 = 0;
+	// Median-cut textures after their first upload: rgba holds the index
+	// image the GPU has (rgba.index) and the palette mirrored with the opaque
+	// bit (rgba.palette), instead of the source colours plus a second copy of
+	// the indices in indexCache -- 128 KB less per 256x256 atlas. Patches are
+	// mapped through nearestLut as they arrive.
+	bool quantizedCopy = false;
 	DsiPixelCopy rgba; // width*height, DS ARGB1555 (bit 15 = opaque) or indices + palette:
 	                   // all the hardware shows (5 bits a channel, 1-bit alpha)
 	// Established once by a genuine full-image upload (renderTextureImageRgba)
@@ -1013,7 +1019,8 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 		return static_cast<std::uint16_t>(src[i] & 0x7fffu);
 	};
 
-	const bool rebuild = forceRebuild || tex.stablePalette.empty() || tex.indexCache.size() != pixelCount;
+	const std::size_t indexImageSize = tex.quantizedCopy ? tex.rgba.index.size() : tex.indexCache.size();
+	const bool rebuild = forceRebuild || tex.stablePalette.empty() || indexImageSize != pixelCount;
 	if (rebuild)
 	{
 		std::vector<std::uint16_t> counts(32768, 0);
@@ -1130,7 +1137,7 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 		MC_LOG_INFO("dsi", "median-cut palette: %dx%d, %u colours -> %u entries, id=%d\n",
 			width, height, (unsigned)entries.size(), (unsigned)tex.stablePalette.size(), name);
 	}
-	else if (tex.dirtyX0 <= tex.dirtyX1 && tex.dirtyY0 <= tex.dirtyY1)
+	else if (!tex.quantizedCopy && tex.dirtyX0 <= tex.dirtyX1 && tex.dirtyY0 <= tex.dirtyY1)
 	{
 		for (int y = tex.dirtyY0; y <= tex.dirtyY1 && y < height; ++y)
 		{
@@ -1162,10 +1169,23 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 		}
 	}
 	tex.dirtyX0 = 1; tex.dirtyY0 = 1; tex.dirtyX1 = 0; tex.dirtyY1 = 0;
+	if (!tex.quantizedCopy || rebuild)
+	{
+		// The source colours are not read again: the CPU copy becomes the
+		// index image itself (see DsiTexture::quantizedCopy).
+		tex.rgba.argb.clear();
+		std::vector<std::uint16_t>().swap(tex.rgba.argb);
+		tex.rgba.index.swap(tex.indexCache);
+		std::vector<std::uint8_t>().swap(tex.indexCache);
+		tex.rgba.palette.assign(tex.stablePalette.size(), 0);
+		for (std::size_t p = 1; p < tex.stablePalette.size(); ++p)
+			tex.rgba.palette[p] = static_cast<std::uint16_t>(tex.stablePalette[p] | 0x8000u);
+		tex.quantizedCopy = true;
+	}
 
 	glBindTexture(0, name);
 	const int uploaded = glTexImage2D(0, 0, GL_RGB256, width, height, 0,
-		param | GL_TEXTURE_COLOR0_TRANSPARENT, tex.indexCache.data());
+		param | GL_TEXTURE_COLOR0_TRANSPARENT, tex.rgba.index.data());
 	if (!uploaded)
 	{
 		MC_LOG_WARN("dsi", "median-cut texture rejected: %dx%d, GPU out of texture VRAM space, id=%d\n", width, height, name);
@@ -1735,13 +1755,14 @@ bool dsiCreateTerrainTile(const DsiTexture& atlas, int tile)
 	if (paletted)
 	{
 		std::vector<std::uint8_t> indices((std::size_t)ts * ts);
-		const bool haveIndexImage = atlas.indexCache.size() == (std::size_t)atlas.width * atlas.height;
+		const std::vector<std::uint8_t>& indexImage = atlas.quantizedCopy ? atlas.rgba.index : atlas.indexCache;
+		const bool haveIndexImage = indexImage.size() == (std::size_t)atlas.width * atlas.height;
 		for (int y = 0; y < ts; ++y)
 			for (int x = 0; x < ts; ++x)
 				// A median-cut atlas keeps its index image: the tile is a copy of
 				// its rectangle, identical to what the atlas draws.
 				indices[(std::size_t)y * ts + x] = haveIndexImage
-					? atlas.indexCache[(std::size_t)(y0 + y) * atlas.width + x0 + x]
+					? indexImage[(std::size_t)(y0 + y) * atlas.width + x0 + x]
 					: dsiAtlasPaletteIndex(atlas, x0 + x, y0 + y);
 		uploaded = glTexImage2D(0, 0, GL_RGB256, ts, ts, 0, param | GL_TEXTURE_COLOR0_TRANSPARENT, indices.data());
 	}
@@ -4999,6 +5020,31 @@ void dsiFlushPendingUpload(int name, DsiTexture& tex)
 	tex.allocated = uploadTexture(name, tex, false);
 }
 
+// A patched texel of a quantized median-cut copy: its palette index, as the
+// dirty-rect re-map in tryUploadMedianCut() would give it.
+static std::uint8_t dsiQuantizedIndex(DsiTexture& tex, std::uint16_t c)
+{
+	if (!(c & 0x8000u))
+		return 0;
+	const std::uint16_t color = static_cast<std::uint16_t>(c & 0x7fffu);
+	std::uint8_t index = tex.nearestLut.size() == 32768 ? tex.nearestLut[color] : 0;
+	if (index != 0)
+		return index;
+	if (tex.stablePalette.size() < 256)
+	{
+		index = static_cast<std::uint8_t>(tex.stablePalette.size());
+		tex.stablePalette.push_back(color); // a free slot: exact
+		tex.rgba.palette.push_back(static_cast<std::uint16_t>(color | 0x8000u));
+	}
+	else
+	{
+		index = static_cast<std::uint8_t>(nearestPaletteIndex(tex.stablePalette, color));
+	}
+	if (tex.nearestLut.size() == 32768)
+		tex.nearestLut[color] = index;
+	return index;
+}
+
 void renderTextureSubImageRgba(int level, int x, int y, int width, int height, const void* pixels)
 {
 	// Mip levels other than 0 are not tracked in the CPU-side shadow copy yet
@@ -5019,6 +5065,12 @@ void renderTextureSubImageRgba(int level, int x, int y, int width, int height, c
 			const int n = width - done < 256 ? width - done : 256;
 			convertRgba8ToDs(srcRow + (std::size_t)done * 4, converted, n);
 			const std::size_t base = (std::size_t)(y + row) * tex->width + x + done;
+			if (tex->quantizedCopy)
+			{
+				for (int k = 0; k < n; ++k)
+					tex->rgba.index[base + k] = dsiQuantizedIndex(*tex, converted[k]);
+				continue;
+			}
 			for (int k = 0; k < n; ++k)
 				tex->rgba.set(base + k, converted[k]);
 		}
@@ -5060,6 +5112,7 @@ void renderTextureImageRgba(int level, int width, int height, const void* pixels
 	tex->width = width;
 	tex->height = height;
 	tex->rgba.clear();
+	tex->quantizedCopy = false;
 	tex->rgba.argb.resize((std::size_t)width * height);
 	convertRgba8ToDs(static_cast<const std::uint8_t*>(pixels), tex->rgba.argb.data(), width * height);
 	// A genuine full reload always uploads immediately below, so any pending
@@ -5156,6 +5209,7 @@ bool renderTextureBeginUpload(int texture, int width, int height, int, bool blur
 	tex->nearestLut.clear();
 	tex->stablePalette.clear();
 	tex->stableQuantShift = -1;
+	tex->quantizedCopy = false;
 	return true;
 }
 

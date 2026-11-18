@@ -215,6 +215,9 @@ private:
 	bool   populateDeferredStep(int_t i, int_t j);
 
 	std::deque<std::pair<int_t, int_t>> populateQueue;
+	// The queue's front chunk is part-way through its decoration (the
+	// incremental populate only advances the chunk it started).
+	bool populateMidChunk = false;
 	std::unordered_set<std::uint64_t>   populateQueued;
 #endif
 

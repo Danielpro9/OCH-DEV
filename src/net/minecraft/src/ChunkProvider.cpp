@@ -2240,6 +2240,28 @@ void ChunkProvider::drainPendingPopulate(int_t budget)
 #else
 	const long_t deadlineNs = 0;
 #endif
+#if PLATFORM_DSI && PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	// Nearest chunk first: the queue is in enqueue order, so chunks the player
+	// had walked away from were decorated before the ones around him.
+	if (!populateMidChunk && populateQueue.size() > 1 && generationCenterInitialized)
+	{
+		std::size_t best = 0;
+		long_t bestDistance = -1;
+		for (std::size_t q = 0; q < populateQueue.size(); ++q)
+		{
+			const long_t dx = populateQueue[q].first - curChunkX;
+			const long_t dz = populateQueue[q].second - curChunkZ;
+			const long_t distance = dx * dx + dz * dz;
+			if (bestDistance < 0 || distance < bestDistance)
+			{
+				bestDistance = distance;
+				best = q;
+			}
+		}
+		if (best != 0)
+			std::swap(populateQueue[0], populateQueue[best]);
+	}
+#endif
 	while (steps < budget && scan-- > 0 && !populateQueue.empty())
 	{
 		const std::pair<int_t, int_t> coord = populateQueue.front();
@@ -2261,6 +2283,7 @@ void ChunkProvider::drainPendingPopulate(int_t budget)
 		const bool complete = populateDeferredBatch(
 			coord.first, coord.second, budget - steps, deadlineNs, batchSteps);
 		steps += batchSteps;
+		populateMidChunk = !complete;
 		if (!complete)
 		{
 			populateQueue.emplace_front(coord);
@@ -2499,9 +2522,20 @@ bool ChunkProvider::unload100OldestChunks()
 
 #if PLATFORM_DEFERRED_POPULATE
 	{
+#if PLATFORM_DSI
+		// A tick that published a column used to stand decoration down
+		// entirely; exploring publishes on nearly every tick, so chunks past
+		// the spawn area stayed undecorated (no trees, snow or lily pads, log
+		// aab24df7: 19 of 20 loaded chunks waiting). It now decorates on what
+		// the frame's shared streaming allowance still has, never beyond it.
+		const long_t dsiLeftUs = PlatformStreamingFrameBudget::leftUs();
+		const int_t populateSteps = !publishedThisTick ? PLATFORM_POPULATE_STEPS_PER_TICK
+			: (dsiLeftUs < 0 || dsiLeftUs >= 2000) ? PLATFORM_POPULATE_STEPS_PER_TICK / 2 : 0;
+#else
 		const int_t populateSteps = publishedThisTick
 			? PLATFORM_POPULATE_STEPS_AFTER_PUBLISH
 			: PLATFORM_POPULATE_STEPS_PER_TICK;
+#endif
 #if PLATFORM_PROFILE_STREAMING
 		const long_t populateStartNs = System::nanoTime();
 #endif

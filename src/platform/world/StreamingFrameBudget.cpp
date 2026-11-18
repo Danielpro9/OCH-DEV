@@ -27,6 +27,11 @@ long_t PlatformStreamingFrameBudget::clampUs(long_t ownBudgetUs)
     return ownBudgetUs;
 }
 
+long_t PlatformStreamingFrameBudget::leftUs()
+{
+    return PLATFORM_STREAMING_FRAME_BUDGET_US > 0 && frameActive ? remainingUs : -1;
+}
+
 void PlatformStreamingFrameBudget::consumeUs(long_t spentUs)
 {
     if (!frameActive || spentUs <= 0)

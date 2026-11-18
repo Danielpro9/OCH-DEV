@@ -947,7 +947,9 @@ void RegionFile::writeSector(int_t sectorNum, const byte_t *data, int_t length, 
     std::memcpy(sectorScratch.data() + 5, data, static_cast<std::size_t>(length));
 
     // See appendBuffer (RegionFile.h): runs that grow the file are batched.
-    constexpr int_t kDsiAppendFlushSectors = 24;
+    // 12 sectors (~48 KB) a batch: half the RAM each open region could pin
+    // for the cost of one SD write per ~12 saves instead of ~24.
+    constexpr int_t kDsiAppendFlushSectors = 12;
     const int_t sectors = static_cast<int_t>(total / 4096u);
     if (appendsToEnd)
     {

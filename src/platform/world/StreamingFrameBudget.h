@@ -30,6 +30,8 @@ public:
     // returned unchanged.
     static long_t clampUs(long_t ownBudgetUs);
     static void consumeUs(long_t spentUs);
+    // What the frame has left, or -1 when there is no shared allowance.
+    static long_t leftUs();
 
 private:
     static bool frameActive;
