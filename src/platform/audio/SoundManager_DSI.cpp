@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -48,7 +49,7 @@ constexpr int kMusicChannel = 15;
 #if defined(DSI_NTR_BUILD)
 // Plain DS: 4 MB in all. An evicted effect is read again from the ROM's own
 // file system (~6 KB, a few ms through the card).
-constexpr std::size_t kSfxCacheBudget = 40 * 1024;
+constexpr std::size_t kSfxCacheBudget = 24 * 1024;
 #else
 constexpr std::size_t kSfxCacheBudget = 256 * 1024;
 #endif
@@ -200,6 +201,14 @@ void stopStream()
 	s_stream.file = nullptr;
 	s_stream.playing = false;
 	s_stream.kind = StreamKind::None;
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: the ring (32 KB) and its block buffers used to stay allocated between
+	// songs -- minutes of idle heap. The channel is killed above, so the hardware is no
+	// longer reading the ring; startStream() probes for the block before taking it again.
+	std::vector<std::int16_t>().swap(s_stream.ring);
+	std::vector<std::uint8_t>().swap(s_stream.block);
+	std::vector<std::int16_t>().swap(s_stream.decoded);
+#endif
 }
 
 bool streamActive()
@@ -305,6 +314,20 @@ bool startStream(const std::string &url, float volume, StreamKind kind)
 	s_stream.dataEnd = fileBase + dataEnd;
 	s_stream.rate = rate;
 	s_stream.volume = volume;
+#if defined(DSI_NTR_BUILD)
+	{
+		// No exceptions on this build: an allocation that fails would terminate. When the
+		// heap has no 32 KB block right now, skip the song instead.
+		void *probe = std::malloc(static_cast<std::size_t>(kRingSamples) * sizeof(std::int16_t));
+		if (probe == nullptr)
+		{
+			std::fclose(f);
+			s_stream = Stream();
+			return false;
+		}
+		std::free(probe);
+	}
+#endif
 	s_stream.ring.assign(kRingSamples, 0);
 	s_stream.block.resize(static_cast<std::size_t>(blockAlign));
 	s_stream.decoded.resize(static_cast<std::size_t>(blockAlign) * 2 + 8);
