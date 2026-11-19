@@ -375,7 +375,14 @@ sources:
 .PHONY: $(ARM7ELF)
 $(ARM7ELF):
 	@echo "  MAKE    arm7"
-	$(V)$(MAKE) -C arm7 $(if $(filter 1,$(NTR_COMPAT)),NDS_ORIGINAL=1,)
+	@# The NTR and DSi ARM7 cores share arm7/build but are built with different defines and
+	@# libraries (NDS_ORIGINAL=1 drops DSWiFi and the compressor). make cannot see that, so a
+	@# DSi build that followed an NTR one linked the NTR main_arm7.o: no Wi-Fi core, and
+	@# Wifi_InitDefault never returned. A stamp names the variant the objects were built for;
+	@# when it differs the ARM7 is cleaned first.
+	$(V)variant=$(if $(filter 1,$(NTR_COMPAT)),ntr,dsi); \
+	  if [ "$$(cat arm7/build/.variant 2>/dev/null)" != "$$variant" ]; then $(MAKE) -C arm7 clean; fi; \
+	  $(MAKE) -C arm7 $(if $(filter 1,$(NTR_COMPAT)),NDS_ORIGINAL=1,) && mkdir -p arm7/build && echo $$variant > arm7/build/.variant
 
 $(ROM): $(ELF) $(ARM7ELF) $(GAME_ICON)
 	@echo "  NDSTOOL $@"
