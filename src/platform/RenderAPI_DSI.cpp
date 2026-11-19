@@ -282,11 +282,17 @@ PolyFormatState g_poly;
 // has no exceptions, so a vector::resize that cannot get its block does not throw, it ends
 // the program (log 6ddb8d86: 54888 bytes asked, 135 KB free in pieces, frozen console).
 // The caller drops the quad / keeps a small buffer instead.
-static bool dsiHeapCanTake(std::size_t bytes)
+static __attribute__((noinline)) bool dsiHeapCanTake(std::size_t bytes)
 {
 	void* p = std::malloc(bytes);
+	// The compiler is free to delete an unused malloc()/free() pair and to fold the
+	// null test to "never null" -- which made every probe answer yes and let new(40348)
+	// end the program with 255 KB free in pieces (log 49bc26d4). The asm makes the
+	// block observable, so the allocation really happens.
+	__asm__ __volatile__("" : "+r"(p) : : "memory");
 	if (p == nullptr)
 		return false;
+	__asm__ __volatile__("" : : "r"(p) : "memory");
 	std::free(p);
 	return true;
 }

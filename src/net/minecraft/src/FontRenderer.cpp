@@ -545,12 +545,22 @@ float_t FontRenderer::renderStringScaled(const std::string &s, float_t x, float_
 		const float_t x1 = x0 + 7.99f * scale;
 		const float_t y1 = y0 + 7.99f * scale;
 
+#if defined(DSI_NTR_BUILD)
+		// Plain DS top screen: the drop shadow is drawn first, the text after it at the SAME
+		// depth, and the hardware's depth test (strictly less) throws the text away wherever it
+		// overlaps the shadow -- every letter came out black with a light fringe on its top-left
+		// (photos of the menus, since the first NTR build). The shadow sits a hair farther away,
+		// so the text wins whatever the order.
+		const double glyphZ = flag ? -0.5 : 0.0;
+#else
+		const double glyphZ = 0.0;
+#endif
 		auto emitGlyph = [&](float_t offset)
 		{
-			tessellator->addVertexWithUV(x0 + offset - italicShift, y1, 0.0, u0, v1);
-			tessellator->addVertexWithUV(x1 + offset - italicShift, y1, 0.0, u1, v1);
-			tessellator->addVertexWithUV(x1 + offset + italicShift, y0, 0.0, u1, v0);
-			tessellator->addVertexWithUV(x0 + offset + italicShift, y0, 0.0, u0, v0);
+			tessellator->addVertexWithUV(x0 + offset - italicShift, y1, glyphZ, u0, v1);
+			tessellator->addVertexWithUV(x1 + offset - italicShift, y1, glyphZ, u1, v1);
+			tessellator->addVertexWithUV(x1 + offset + italicShift, y0, glyphZ, u1, v0);
+			tessellator->addVertexWithUV(x0 + offset + italicShift, y0, glyphZ, u0, v0);
 		};
 
 		emitGlyph(0.0f);
