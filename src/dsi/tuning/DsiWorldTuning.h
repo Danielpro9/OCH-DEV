@@ -1475,14 +1475,20 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // log line above already gives exactly the signal to check (do the longest
 // single-step stalls get less frequent back-to-back, even though their own
 // individual duration cannot change).
+// Raised (log 6cfbc884, Java world on a DSi; NTR logs show the same pattern): decoration
+// (trees, ores, grass, jungle vines) is what arrives late -- a chunk stands bare for a few
+// seconds and then fills in -- because a tick may spend only ~2 ms and a frame ~1.5 ms on
+// generation steps, while one tree step alone is 10-30 ms. A larger budget lets the queue
+// drain several steps a tick instead of one every few; the cost is a few ms a frame while
+// terrain is being made (the 30 FPS mode, with more slack, already showed the benefit).
 #undef  PLATFORM_GENERATION_STEPS_PER_TICK
-#define PLATFORM_GENERATION_STEPS_PER_TICK       8
+#define PLATFORM_GENERATION_STEPS_PER_TICK       12
 #undef  PLATFORM_GENERATION_BUDGET_US
-#define PLATFORM_GENERATION_BUDGET_US            2000
+#define PLATFORM_GENERATION_BUDGET_US            3500
 #undef  PLATFORM_GENERATION_STEPS_PER_FRAME
-#define PLATFORM_GENERATION_STEPS_PER_FRAME      4
+#define PLATFORM_GENERATION_STEPS_PER_FRAME      6
 #undef  PLATFORM_GENERATION_FRAME_BUDGET_US
-#define PLATFORM_GENERATION_FRAME_BUDGET_US      1500
+#define PLATFORM_GENERATION_FRAME_BUDGET_US      2500
 
 // PLATFORM_LOAD_TERRAIN_WARMUP_MS: still PS2's unmodified 2500 (Ps2MeshTuning.h).
 // Minecraft.cpp's changeWorld() warmup loop spins on this deadline trying to
