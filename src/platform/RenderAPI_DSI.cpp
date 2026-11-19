@@ -1031,6 +1031,23 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 			tex.width, tex.height, (unsigned)palette.size());
 		return PalettedUploadResult::ColorOverflow;
 	}
+#if defined(DSI_NTR_BUILD)
+	// Letters come out black on the plain DS (reports since the first NTR build): what the
+	// font's own palette holds and what the first opaque source pixel was, once per texture.
+	if (palette.size() <= 4)
+	{
+		std::uint16_t firstOpaque = 0;
+		for (std::size_t i = 0; i < pixelCount; ++i)
+			if (tex.rgba[i] & 0x8000u)
+			{
+				firstOpaque = tex.rgba[i];
+				break;
+			}
+		MC_LOG_INFO("dsi", "small palette id=%d %dx%d: %u entries [%04x %04x %04x] first opaque source pixel %04x\n", name, tex.width,
+			tex.height, (unsigned)palette.size(), (unsigned)palette[0], (unsigned)(palette.size() > 1 ? palette[1] : 0u),
+			(unsigned)(palette.size() > 2 ? palette[2] : 0u), (unsigned)firstOpaque);
+	}
+#endif
 	return PalettedUploadResult::Success;
 }
 

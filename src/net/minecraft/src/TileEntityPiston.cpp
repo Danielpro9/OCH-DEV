@@ -101,10 +101,17 @@ void TileEntityPiston::clearPistonTileEntity()
 	if (lastProgress < 1.0f && worldObj != nullptr)
 	{
 		lastProgress = progress = 1.0f;
-		worldObj->removeBlockTileEntity(xCoord, yCoord, zCoord);
-		invalidate();
-		if (worldObj->getBlockId(xCoord, yCoord, zCoord) == Block::pistonMoving->blockID)
-			worldObj->setBlockAndMetadataWithNotify(xCoord, yCoord, zCoord, storedBlockID, storedMetadata);
+		// World::removeBlockTileEntity() deletes this object (outside the tile-entity update
+		// loop), so nothing of `this` may be read after it: the old invalidate() and the
+		// storedBlockID reads ran on freed memory and jumped through a freed vtable
+		// (crash pc=00330030, lr in clearPistonTileEntity, log bb07526a). Its own removal path
+		// already invalidates the entity.
+		World *const world = worldObj;
+		const int_t x = xCoord, y = yCoord, z = zCoord;
+		const int_t blockId = storedBlockID, metadata = storedMetadata;
+		world->removeBlockTileEntity(x, y, z);
+		if (world->getBlockId(x, y, z) == Block::pistonMoving->blockID)
+			world->setBlockAndMetadataWithNotify(x, y, z, blockId, metadata);
 	}
 }
 
