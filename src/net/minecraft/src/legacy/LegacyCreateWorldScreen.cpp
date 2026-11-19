@@ -97,8 +97,8 @@ void LegacyCreateWorldScreen::initGui()
         tr->translateKey("selectWorld.mapFeatures")));
     controlList.push_back(worldTypeButton = new LegacyGuiButton(BUTTON_WORLD_TYPE, layout.contentX,
         layout.rowY(2), layout.contentWidth, layout.rowHeight, tr->translateKey("selectWorld.mapType")));
-    // "Terrain generation" shares row 3 with the world size: the size on the
-    // first page, the generator on More World Options.
+    // "Terrain generation" shares row 3 with the world size: the generator on the
+    // first page (so Java / simplified is one tap away), the size on More World Options.
     terrainGeneratorButton = nullptr;
     if (offersTerrainChoice())
         controlList.push_back(terrainGeneratorButton = new LegacyGuiButton(BUTTON_TERRAIN_GENERATOR,
@@ -147,9 +147,9 @@ void LegacyCreateWorldScreen::updateControlVisibility()
     generateStructuresButton->enabled2 = moreOptions;
     worldTypeButton->enabled2 = moreOptions;
     if (worldSizeButton != nullptr)
-        worldSizeButton->enabled2 = terrainGeneratorButton == nullptr || !moreOptions;
+        worldSizeButton->enabled2 = terrainGeneratorButton == nullptr || moreOptions;
     if (terrainGeneratorButton != nullptr)
-        terrainGeneratorButton->enabled2 = moreOptions;
+        terrainGeneratorButton->enabled2 = !moreOptions;
 }
 
 void LegacyCreateWorldScreen::updateDifficultyControl()
@@ -169,7 +169,7 @@ GuiButton *LegacyCreateWorldScreen::buttonForSelection(int_t index) const
     {
     case 1: return moreOptions ? generateStructuresButton : gameModeButton;
     case 2: return moreOptions ? worldTypeButton : static_cast<GuiButton *>(difficultySlider);
-    case 3: return (moreOptions && terrainGeneratorButton != nullptr) ? terrainGeneratorButton : worldSizeButton;
+    case 3: return (!moreOptions && terrainGeneratorButton != nullptr) ? terrainGeneratorButton : worldSizeButton;
     case 4: return moreWorldOptionsButton;
     case 5: return !controlList.empty() ? controlList[0] : nullptr;
     default: return nullptr;
@@ -277,7 +277,7 @@ bool LegacyCreateWorldScreen::adjustSelection(int_t direction)
         return false;
     if (selectedControlIndex <= 0)
         return false;
-    if (selectedControlIndex == 3 && moreOptions && terrainGeneratorButton != nullptr)
+    if (selectedControlIndex == 3 && !moreOptions && terrainGeneratorButton != nullptr)
     {
         terrainGenerator = terrainGenerator == WorldGenProfile::kJava
             ? WorldGenProfile::kSimplified : WorldGenProfile::kJava;

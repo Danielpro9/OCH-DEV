@@ -1730,8 +1730,17 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // This is less work, not a bigger budget: nothing gets more time. Player
 // edits are urgent and never wait; sections with no mesh yet never wait.
 // 0 turns the settling off.
+// Plain DS (log fe3857c5, 3x3): 78% of all mesh time went to re-meshing sections that were
+// already drawn, 58-84 of ~106 of them because of light. They wait longer there (the player's
+// own section 0.6 s up to 3 s, the ring around it three times that), so the budget goes to
+// sections the player cannot see yet. A neighbour's light catches up a little later.
+#if defined(DSI_NTR_BUILD)
+#define DSI_SOFT_REBUILD_SETTLE_US                600000
+#define DSI_SOFT_REBUILD_MAX_WAIT_US              3000000
+#else
 #define DSI_SOFT_REBUILD_SETTLE_US                250000
 #define DSI_SOFT_REBUILD_MAX_WAIT_US              1000000
+#endif
 
 // Mob spawning (SpawnerAnimals.cpp). DSi inherited PS2's cap of 4 live mobs,
 // and vanilla's per-type caps (scaled by the 17x17 chunks it spawns in) round
