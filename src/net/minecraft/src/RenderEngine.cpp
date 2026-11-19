@@ -179,6 +179,15 @@ static bool dsiIsReloadableWorldTexture(const std::string &s)
 static bool dsiNeedsRealAlphaTransparency(const std::string &name)
 {
 	const std::string path = normalizedTexturePath(name);
+#if defined(DSI_NTR_BUILD)
+	// The font through the 8-bit palette path drew a solid black box behind every glyph
+	// on a real plain DS (palette index 0 is not transparent there, the same bug as the
+	// entries below): the shadow pass's boxes covered the text, and every letter came out
+	// black. v6.43 fixed it the same way: font/default.png and font/alternate.png take the
+	// real-alpha RGBA path (128x128, two colours: 16 KB more VRAM each).
+	if (path == "/font/default.png" || path == "/font/alternate.png")
+		return true;
+#endif
 	return path == legacyUiTitleResourcePath() ||
 		path == "/legacy/logo1.png" || path == "/legacy/logo2.png" ||
 		path == "/cursor.png" || path == "/legacy/panorama.png" || path == "/title/mclogo.png" ||

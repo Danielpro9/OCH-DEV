@@ -17,7 +17,19 @@
 #include "java/System.h"
 #endif
 
-const byte_t RegionFile::emptySector[4096] = {};
+// Zeros for the sectors a new file or a grown header is filled with: 16 writes of a
+// 256-byte zero block instead of a 4 KB table of zeros kept in the image.
+namespace
+{
+const byte_t kZeroBlock[256] = {};
+
+template <class Stream>
+void writeZeroSectors(Stream &f, int sectors)
+{
+    for (int i = 0; i < sectors * 16; ++i)
+        f.write(reinterpret_cast<const char *>(kZeroBlock), sizeof(kZeroBlock));
+}
+} // namespace
 
 // std::iostream so the same helpers work with a native random-access file or
 // the whole-file in-memory backing selected by the storage capability.
@@ -179,8 +191,8 @@ RegionFile::RegionFile(const std::string &path, bool readOnlyValue) :
             if (headerLength < 4096)
             {
                 dataFile.seekp(0);
-                dataFile.write(reinterpret_cast<const char *>(emptySector), 4096);
-                dataFile.write(reinterpret_cast<const char *>(emptySector), 4096);
+                writeZeroSectors(dataFile, 1);
+                writeZeroSectors(dataFile, 1);
                 sizeDelta = JavaArithmetic::intAdd(sizeDelta, static_cast<int_t>(8192 - headerLength));
                 headerLength = 8192;
             }
@@ -190,7 +202,7 @@ RegionFile::RegionFile(const std::string &path, bool readOnlyValue) :
             }
             while (headerLength < 8192)
             {
-                dataFile.write(reinterpret_cast<const char *>(emptySector), 4096);
+                writeZeroSectors(dataFile, 1);
                 headerLength += 4096;
                 sizeDelta = JavaArithmetic::intAdd(sizeDelta, 4096);
             }
@@ -844,7 +856,7 @@ void RegionFile::writeCompressedSectorsLocked(int_t x, int_t z, const byte_t *co
                 for (int_t i = 0; i < sectorNeeded; i++)
                 {
 #if !PLATFORM_DSI
-                    dataFile.write((char*)emptySector, 4096);
+                    writeZeroSectors(dataFile, 1);
 #endif
                     sectorFree.push_back(false);
                     sectorOwner.push_back(entryIndex);

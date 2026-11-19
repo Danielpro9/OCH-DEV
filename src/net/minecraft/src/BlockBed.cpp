@@ -10,6 +10,7 @@
 #include "Item.h"
 #include "IBlockAccess.h"
 #include "Block.h"
+#include "platform/BootCode.h"
 
 const int_t BlockBed::headBlockToFootBlockMap[4][2] = {{0,1},{-1,0},{0,-1},{1,0}};
 
@@ -130,7 +131,7 @@ int_t BlockBed::idDropped(int_t i, Random &random)
     return Item::bed->shiftedIndex;
 }
 
-void BlockBed::setBounds()
+DSI_BOOT_CODE void BlockBed::setBounds()
 {
     setBlockBounds(0.0f, 0.0f, 0.0f, 1.0f, 0.5625f, 1.0f);
 }

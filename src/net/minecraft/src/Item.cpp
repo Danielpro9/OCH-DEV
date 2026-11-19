@@ -368,7 +368,7 @@ std::string Item::getItemDisplayName(ItemStack* itemstack) {
 void Item::addInformation(ItemStack*, std::vector<std::string>&) {
 }
 
-Item* Item::setContainerItem(Item* item) {
+DSI_BOOT_CODE Item* Item::setContainerItem(Item* item) {
     if (maxStackSize > 1) {
         throw std::invalid_argument("Max stack size must be 1 for items with crafting results");
     }

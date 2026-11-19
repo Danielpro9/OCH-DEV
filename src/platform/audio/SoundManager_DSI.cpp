@@ -3,25 +3,22 @@
 
 #ifdef DSI_PLATFORM
 
-// DSi sound backend.
+// DSi and DS sound backend.
 //
-// The DS sound hardware plays 16 channels by itself (the ARM7's sound
-// registers, driven through libnds's soundPlaySample()), straight from main
-// RAM, in PCM8/PCM16/IMA-ADPCM -- no mixing or decoding on the ARM9 at all.
-// What it cannot play is the game's own .ogg (Vorbis) files, so those are
-// converted once, on the console, to mono IMA-ADPCM .wav files kept on the SD
-// card (dsi/audio/DsiSoundConvert.h has the format and the folder):
+// The sound hardware plays 16 channels by itself (the ARM7's sound registers,
+// driven through libnds's soundPlaySample()), straight from main RAM, in
+// PCM8/PCM16/IMA-ADPCM -- no mixing or decoding on the ARM9. The sounds are
+// converted by hand, outside the port, to mono IMA-ADPCM .wav files kept in
+// resources_dsi/ (dsi/audio/DsiSoundFiles.h has the format):
 //
 //   * effects: loaded into a bounded RAM cache and played as one-shot ADPCM
 //     samples, with distance volume, a left/right pan from where the player
 //     looks, and the game's pitch as the playback rate;
-//   * music and jukebox records: one stream on channel 15, read from the SD
-//     card a block at a time, decoded to PCM16 into a ~2s looping ring
-//     buffer that dsiAudioFrame() keeps ahead of the play position;
-//   * a sound with no converted file yet is queued and converted in the
-//     background, a small slice per frame, and plays from its next use on.
-//     The "Convert Sounds" option (GuiDsiConvertSounds) does all of them at
-//     once instead, so nothing has to convert during play.
+//   * music and jukebox records: one stream on channel 15, read from the file
+//     a block at a time, decoded to PCM16 into a ~1-2s looping ring buffer that
+//     dsiAudioFrame() keeps ahead of the play position.
+//
+// A sound with no .wav in resources_dsi/ is silent (no conversion on the console).
 
 #include <nds.h>
 
@@ -29,14 +26,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <deque>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "dsi/audio/DsiAudio.h"
-#include "dsi/audio/DsiSoundConvert.h"
+#include "dsi/audio/DsiSoundFiles.h"
 #include "net/minecraft/src/EntityLiving.h"
 #include "net/minecraft/src/GameSettings.h"
 #include "net/minecraft/src/SoundPoolEntry.h"
@@ -57,8 +52,6 @@ constexpr std::size_t kSfxCacheBudget = 40 * 1024;
 #else
 constexpr std::size_t kSfxCacheBudget = 256 * 1024;
 #endif
-// Background conversion slice per frame while something is queued.
-constexpr long long kBackgroundConvertUs = 1500;
 
 unsigned long long nowUs()
 {
@@ -102,68 +95,6 @@ void evictSfxFor(std::size_t needed)
 	}
 }
 
-// ---- background conversion queue -------------------------------------------
-
-std::deque<DsiSoundJob> s_queue;
-std::unordered_set<std::string> s_queued;
-std::unordered_set<std::string> s_failed;
-DsiSoundConverter s_converter;
-std::string s_converting;
-bool s_batchActive = false;
-
-void queueConversion(const std::string &url, int rate)
-{
-	if (s_failed.count(url) != 0 || s_queued.count(url) != 0 || dsiSoundCachePath(url).empty())
-		return;
-	s_queued.insert(url);
-	// Effects jump the queue: they are short and are what the player is
-	// waiting to hear; a song can take minutes of converting.
-	if (rate == DSI_SOUND_RATE_EFFECT)
-		s_queue.push_front(DsiSoundJob{url, rate});
-	else
-		s_queue.push_back(DsiSoundJob{url, rate});
-}
-
-void pumpConversion(long long budgetUs)
-{
-	if (s_batchActive)
-		return;
-	if (!s_converter.active())
-	{
-		while (!s_queue.empty())
-		{
-			const DsiSoundJob job = s_queue.front();
-			s_queue.pop_front();
-			if (!dsiFindConvertedSound(job.url).empty())
-			{
-				s_queued.erase(job.url);
-				continue;
-			}
-			if (s_converter.begin(job.url, dsiSoundCachePath(job.url), job.rate))
-			{
-				s_converting = job.url;
-				break;
-			}
-			MC_LOG_WARN("audio", "cannot convert %s\n", job.url.c_str());
-			s_queued.erase(job.url);
-			s_failed.insert(job.url);
-		}
-		if (!s_converter.active())
-			return;
-	}
-	const DsiSoundConverter::Status status = s_converter.step(budgetUs, nowUs);
-	if (status == DsiSoundConverter::Status::Running)
-		return;
-	if (status == DsiSoundConverter::Status::Failed)
-	{
-		MC_LOG_WARN("audio", "conversion failed: %s\n", s_converting.c_str());
-		s_failed.insert(s_converting);
-	}
-	s_queued.erase(s_converting);
-	s_converting.clear();
-}
-
-// Loads (or finds) a converted effect; queues the conversion if there is none.
 CachedSfx *sfxFor(const std::string &url)
 {
 	auto it = s_sfx.find(url);
@@ -171,16 +102,10 @@ CachedSfx *sfxFor(const std::string &url)
 		return &it->second;
 	const std::string path = dsiFindConvertedSound(url);
 	if (path.empty())
-	{
-		queueConversion(url, DSI_SOUND_RATE_EFFECT);
 		return nullptr;
-	}
 	CachedSfx entry;
 	if (!dsiLoadSoundFile(path, entry.sound))
-	{
-		s_failed.insert(url);
 		return nullptr;
-	}
 	evictSfxFor(entry.sound.data.size());
 	// The sound hardware reads main RAM directly: write the data out of the
 	// ARM9's data cache before it is ever played.
@@ -336,10 +261,7 @@ bool startStream(const std::string &url, float volume, StreamKind kind)
 	stopStream();
 	const std::string path = dsiFindConvertedSound(url);
 	if (path.empty())
-	{
-		queueConversion(url, DSI_SOUND_RATE_MUSIC);
 		return false;
-	}
 	long fileBase = 0, fileSize = 0;
 	std::FILE *f = dsiOpenAudioFile(path, &fileBase, &fileSize);
 	if (f == nullptr)
@@ -432,8 +354,7 @@ void ensureSound()
 		return;
 	soundEnable();
 	s_soundReady = true;
-	MC_LOG_INFO("audio", "DSi sound ready; converted sounds go to %s\n",
-		dsiSoundCachePath("resources/x.ogg").c_str());
+	MC_LOG_INFO("audio", "sound ready (sounds from resources_dsi/)\n");
 }
 } // namespace
 
@@ -442,20 +363,6 @@ void dsiAudioFrame()
 	if (!s_soundReady)
 		return;
 	pumpStream();
-	if (!s_queue.empty() || s_converter.active())
-		pumpConversion(kBackgroundConvertUs);
-}
-
-void dsiAudioSetBatchConversionActive(bool active)
-{
-	s_batchActive = active;
-	if (active && s_converter.active())
-	{
-		// The batch screen redoes this file itself.
-		s_converter.abort();
-		s_queued.erase(s_converting);
-		s_converting.clear();
-	}
 }
 
 // ---- SoundManager -----------------------------------------------------------
@@ -526,8 +433,7 @@ namespace
 {
 bool registrable(const std::string &file)
 {
-	return audioPathHasExtension(file, ".ogg") ||
-		(audioPathHasExtension(file, ".wav") && file.find("resources_dsi/") != std::string::npos);
+	return audioPathHasExtension(file, ".wav") && file.find("resources_dsi/") != std::string::npos;
 }
 }
 
@@ -571,7 +477,7 @@ void SoundManager::playRandomMusicIfReady()
 	SoundPoolEntry *entry = soundPoolMusic.getRandomSound();
 	ticksBeforeMusic = dsiMusicGapTicks(rand);
 	if (entry != nullptr && !startStream(entry->soundUrl, options->musicVolume, StreamKind::Music))
-		ticksBeforeMusic = 200; // not converted yet: try again (maybe another track) in 10s
+		ticksBeforeMusic = 200; // no file for this track: try another in 10s
 }
 
 void SoundManager::setListenerPosition(EntityLiving *entityliving, float partialTick)
@@ -622,27 +528,6 @@ void SoundManager::playSoundFX(const jstring &s, float volume, float pitch)
 	SoundPoolEntry *entry = soundPoolSounds.getRandomSoundFromSoundPool(s);
 	if (entry != nullptr)
 		playSfx(entry->soundUrl, std::min(volume, 1.0f) * 0.25f * options->soundVolume, 64.0f, pitch);
-}
-
-void SoundManager::dsiCollectSoundUrls(std::vector<DsiSoundJob> &out) const
-{
-	for (SoundPoolEntry *e : soundPoolSounds.allSoundPoolEntries)
-		out.push_back(DsiSoundJob{e->soundUrl, DSI_SOUND_RATE_EFFECT});
-	for (SoundPoolEntry *e : soundPoolMusic.allSoundPoolEntries)
-		out.push_back(DsiSoundJob{e->soundUrl, DSI_SOUND_RATE_MUSIC});
-	for (SoundPoolEntry *e : soundPoolStreaming.allSoundPoolEntries)
-		out.push_back(DsiSoundJob{e->soundUrl, DSI_SOUND_RATE_MUSIC});
-}
-
-void dsiAudioListUnconverted(std::vector<DsiSoundJob> &out)
-{
-	out.clear();
-	if (s_manager == nullptr)
-		return;
-	s_manager->dsiCollectSoundUrls(out);
-	out.erase(std::remove_if(out.begin(), out.end(),
-		[](const DsiSoundJob &job) { return dsiSoundCachePath(job.url).empty() || !dsiFindConvertedSound(job.url).empty(); }),
-		out.end());
 }
 
 #endif // DSI_PLATFORM

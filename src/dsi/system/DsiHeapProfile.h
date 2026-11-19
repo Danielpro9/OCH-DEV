@@ -16,14 +16,15 @@
 //
 // 0 removes it completely (no operator new replacement, nothing to link).
 #ifndef DSI_HEAP_PROFILE
-// Plain DS: small tables (~45 KB) and small blocks tracked too, to see where
-// the first megabyte goes (log ee3b3c29: the menu alone took 815 of 1038 KB).
-// Set DSI_NTR_HEAPDIAG to 0 for the release build.
+// Plain DS: the allocator itself (the boot-code pool and the 4 KB slabs, see
+// DsiHeapProfile.cpp) is always on. What DSI_NTR_HEAPDIAG adds is the site report:
+// its tables are ~40 KB of the 4 MB, so the release build keeps them small (0). For a
+// heap-report build use -DDSI_NTR_HEAPDIAG=1.
 #if defined(DSI_NTR_BUILD)
 #ifndef DSI_NTR_HEAPDIAG
-#define DSI_NTR_HEAPDIAG 1
+#define DSI_NTR_HEAPDIAG 0
 #endif
-#define DSI_HEAP_PROFILE DSI_NTR_HEAPDIAG
+#define DSI_HEAP_PROFILE 1
 #else
 #define DSI_HEAP_PROFILE 1
 #endif

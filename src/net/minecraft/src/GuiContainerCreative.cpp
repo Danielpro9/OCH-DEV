@@ -375,8 +375,12 @@ void GuiContainerCreative::drawGuiContainerBackgroundLayer(float_t)
 
 void GuiContainerCreative::actionPerformed(GuiButton *button)
 {
+#if !defined(DSI_NTR_BUILD)
     if (button->id == 0)
         mc->displayGuiScreen(new GuiAchievements(mc->statFileWriter));
     else if (button->id == 1)
         mc->displayGuiScreen(new GuiStats(this, mc->statFileWriter));
+#else
+    (void)button;
+#endif
 }

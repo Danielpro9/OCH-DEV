@@ -1,3 +1,4 @@
+#include <new>
 #include "CustomColorizer.h"
 
 #include <algorithm>
@@ -34,11 +35,39 @@ std::vector<int_t> CustomColorizer::redstoneColors;
 std::vector<int_t> CustomColorizer::stemColors;
 std::vector<int_t> CustomColorizer::myceliumParticleColors;
 std::vector<std::vector<int_t>> CustomColorizer::paletteColors;
-#if defined(DSI_NTR_BUILD)
-std::array<std::array<std::int16_t, 16>, 256> CustomColorizer::blockPalettes;
-#else
-std::array<std::array<int_t, 16>, 256> CustomColorizer::blockPalettes;
-#endif
+std::unique_ptr<std::array<std::array<CustomColorizer::BlockPaletteValue, 16>, 256>> CustomColorizer::blockPaletteStore;
+
+int_t CustomColorizer::blockPaletteAt(int_t blockId, int_t metadata)
+{
+	if (!blockPaletteStore)
+		return -1;
+	return (*blockPaletteStore)[static_cast<size_t>(blockId)][static_cast<size_t>(metadata)];
+}
+
+bool CustomColorizer::setBlockPalette(int_t blockId, int_t metadata, int_t paletteIndex)
+{
+	if (!blockPaletteStore)
+	{
+		auto *store = new (std::nothrow) std::array<std::array<BlockPaletteValue, 16>, 256>();
+		if (store == nullptr)
+			return false;
+		for (auto &row : *store)
+			row.fill(static_cast<BlockPaletteValue>(-1));
+		blockPaletteStore.reset(store);
+	}
+	auto &row = (*blockPaletteStore)[static_cast<size_t>(blockId)];
+	const auto value = static_cast<BlockPaletteValue>(paletteIndex);
+	if (metadata >= 0)
+		row[static_cast<size_t>(metadata)] = value;
+	else
+		row.fill(value);
+	return true;
+}
+
+void CustomColorizer::clearBlockPalettes()
+{
+	blockPaletteStore.reset();
+}
 bool CustomColorizer::hasBlockPalettes = false;
 int_t CustomColorizer::particleWaterColor = -1;
 int_t CustomColorizer::particlePortalColor = -1;
@@ -60,7 +89,7 @@ void CustomColorizer::update(RenderEngine *engine)
 	grassColors.clear(); waterColors.clear(); foliageColors.clear(); foliagePineColors.clear(); foliageBirchColors.clear();
 	swampGrassColors.clear(); swampFoliageColors.clear(); redstoneColors.clear(); stemColors.clear(); myceliumParticleColors.clear();
 	paletteColors.clear(); hasBlockPalettes = false; particleWaterColor = particlePortalColor = lilyPadColor = -1;
-	for (auto &entry : blockPalettes) entry.fill(-1);
+	clearBlockPalettes();
 	if (engine == nullptr) return;
 
 	// These three maps are honored even with Custom Colors off, matching C6's
@@ -149,7 +178,7 @@ bool CustomColorizer::hasBlockPalette(int_t blockId, int_t metadata)
 	if (!hasBlockPalettes || blockId < 0 || blockId >= 256)
 		return false;
 	const int_t md = metadata & 15;
-	const int_t palette = blockPalettes[static_cast<size_t>(blockId)][static_cast<size_t>(md)];
+	const int_t palette = blockPaletteAt(blockId, md);
 	return palette >= 0 && palette < static_cast<int_t>(paletteColors.size()) &&
 		!paletteColors[static_cast<size_t>(palette)].empty();
 }
@@ -160,7 +189,7 @@ int_t CustomColorizer::getColorMultiplier(Block *block, IBlockAccess *access, in
 	if (hasBlockPalettes && block->blockID >= 0 && block->blockID < 256)
 	{
 		const int_t md = access->getBlockMetadata(x,y,z) & 15;
-		const int_t palette = blockPalettes[static_cast<size_t>(block->blockID)][static_cast<size_t>(md)];
+		const int_t palette = blockPaletteAt(block->blockID, md);
 		if (palette >= 0 && palette < static_cast<int_t>(paletteColors.size()) && !paletteColors[static_cast<size_t>(palette)].empty())
 		{
 			const auto &colors=paletteColors[static_cast<size_t>(palette)];
@@ -269,8 +298,7 @@ void CustomColorizer::readCustomPalettes(RenderEngine *engine, const std::map<st
 			const int_t blockId=OptiFineResource::parseInt(token,-1); if(blockId<0||blockId>255||metadata>15)continue;
 			if(blockId==(Block::grass?Block::grass->blockID:-1)||blockId==(Block::tallGrass?Block::tallGrass->blockID:-1)||blockId==(Block::leaves?Block::leaves->blockID:-1)||blockId==(Block::vine?Block::vine->blockID:-1))continue;
 			if(paletteIndex>32767) continue;
-			if(metadata>=0) blockPalettes[static_cast<size_t>(blockId)][static_cast<size_t>(metadata)]=static_cast<std::remove_reference_t<decltype(blockPalettes[0][0])>>(paletteIndex);
-			else blockPalettes[static_cast<size_t>(blockId)].fill(static_cast<std::remove_reference_t<decltype(blockPalettes[0][0])>>(paletteIndex));
+			if(!setBlockPalette(blockId,metadata,paletteIndex)) continue;
 			hasBlockPalettes=true;
 		}
 	}

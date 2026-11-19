@@ -43,8 +43,15 @@ inline int defaultForNewWorlds()
 	return PLATFORM_RUNTIME_JAVA_TERRAIN ? kSimplified : kJava;
 }
 
+#if defined(DSI_NTR_BUILD)
+// Plain DS: always the simplified generator, so every `if (javaTerrain())`
+// branch is dead code the compiler drops from the image.
+inline int terrainGenerator() { return kSimplifiedLegacy; }
+inline constexpr bool javaTerrain() { return false; }
+#else
 int terrainGenerator();
 bool javaTerrain();
+#endif
 // Set from the world's level.dat before its biome source and chunk provider
 // are built (World's constructors).
 void setTerrainGenerator(int generator);

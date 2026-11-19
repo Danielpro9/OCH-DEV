@@ -22,7 +22,11 @@ float_t legacyPauseButtonOpacity()
 
 int_t legacyPauseButtonCount()
 {
+#if defined(DSI_NTR_BUILD)
+    return 3; // Resume / Options / Save & Quit
+#else
     return 5;
+#endif
 }
 
 bool legacyPauseInputDelayElapsed(long_t openedAtMillis, long_t nowMillis)

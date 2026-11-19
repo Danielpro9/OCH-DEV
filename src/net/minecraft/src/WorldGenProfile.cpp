@@ -14,6 +14,7 @@ int g_scopeDepth = 0;
 
 namespace WorldGenProfile
 {
+#if !defined(DSI_NTR_BUILD)
 int terrainGenerator()
 {
 #if PLATFORM_RUNTIME_JAVA_TERRAIN
@@ -27,6 +28,7 @@ bool javaTerrain()
 {
 	return terrainGenerator() == kJava;
 }
+#endif
 
 void setTerrainGenerator(int generator)
 {

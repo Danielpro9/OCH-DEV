@@ -63,7 +63,9 @@ void GuiVideoSettings::initGui()
 	controlList.push_back(new GuiSmallButton(105, width / 2 - 155,       y, "Quality..."));
 	controlList.push_back(new GuiSmallButton(104, width / 2 - 155 + 160, y, "Performance..."));
 	y += 21;
+#if !defined(DSI_NTR_BUILD)
 	controlList.push_back(new GuiSmallButton(102, width / 2 - 155,       y, "Texture Packs..."));
+#endif
 	controlList.push_back(new GuiSmallButton(103, width / 2 - 155 + 160, y, "Other..."));
 	controlList.push_back(new GuiButton(200, width / 2 - 100, height / 6 + 168 + 11, tr->translateKey("gui.done")));
 }
@@ -97,12 +99,14 @@ void GuiVideoSettings::actionPerformed(GuiButton *button)
 		mc->displayGuiScreen(new GuiDetailSettingsOF(this, guiGameSettings));
 		return;
 	}
+#if !defined(DSI_NTR_BUILD)
 	if (button->id == 102)
 	{
 		mc->gameSettings->saveOptions();
 		mc->displayGuiScreen(new GuiTexturePacks(this));
 		return;
 	}
+#endif
 	if (button->id == 103)
 	{
 		mc->gameSettings->saveOptions();

@@ -62,8 +62,8 @@ GAME_ICON	:= icon.bmp
 # shared "../net" = src/net/ a few entries over) holds DsiNetworkSocket.cpp/
 # DsiPacketStream.cpp -- see NetworkManager.h's own DSI_PLATFORM comment.
 SOURCEDIRS	:= ../client ../java ../net ../util ../platform ../external system lwjgl java minecraft render compat net audio
-# "audio": the DSi sound converter plus the vendored Tremor/libogg decoder it
-# uses (audio/README.md) -- see the per-directory flags further down.
+# "audio": the hand-converted sound file reader and the sound hardware hooks
+# (DsiSoundFiles.cpp, DsiAudio.h). No decoder: the sounds are converted outside the port.
 # "compat" first: for #include <...>, -I directories are searched in the
 # order given, before the compiler's own built-in system headers either way,
 # but listing it first here keeps that precedence obvious at a glance.
@@ -75,7 +75,7 @@ SOURCEDIRS	:= ../client ../java ../net ../util ../platform ../external system lw
 # same "chunk streaming to SD" feature this whole port started from), and
 # src/external/stb_image.cpp needs stb_image.h. Neither has a DSi-specific
 # replacement: it is the same zlib deflate/inflate code every platform uses.
-INCLUDEDIRS	:= compat .. ../../external/zlib ../../external/stb build/$(NAME)/zconf audio/ogg/include
+INCLUDEDIRS	:= compat .. ../../external/zlib ../../external/stb build/$(NAME)/zconf
 # Plain DS (NTR_COMPAT=1): ntr_std/ first, so <istream>/<sstream>/<fstream>/<iomanip>/<locale>
 # resolve to the small locale-free streams in ntr_std/ntr_iostream.h instead of libstdc++'s
 # (about 300 KB less ARM9 image on a 4 MB machine). The DSi build keeps the real library.
@@ -187,13 +187,12 @@ SOURCES_CPP	:= $(shell echo "$(_ALL_CPP)" | tr ' ' '\n' \
 
 # Plain DS (NTR_COMPAT=1): 4 MB in all, so the code the build cannot use stays
 # out of the image -- the Wi-Fi/LAN stack (the menus are built without it, see
-# DSI_NTR_BUILD) and the Ogg decoder + sound converter (the sounds are WAVs in
-# the ROM's own file system). ~400 KB of the heap.
+# DSI_NTR_BUILD). The sounds are WAVs in the ROM's own file system.
 ifeq ($(NTR_COMPAT),1)
 SOURCES_CPP	:= $(shell echo "$(SOURCES_CPP)" | tr ' ' '\n' \
 		     | grep -Ev '^(\./)?net/(Dsi|GuiDsi)' \
-		     | grep -Ev '(^|/)(Packet[A-Za-z0-9]*|NetClientHandler|NetworkManager|NetHandler|NetLoginHandler|NetServerHandler|NetworkListenThread|NetworkMasterThread|NetworkReaderThread|NetworkWriterThread|NetworkWriterThread|NetworkReaderThread|NetworkMasterThread|NetworkListenThread|MemoryConnection|TcpConnection|ThreadLoginVerifier|ThreadConnectToServer|ThreadedConnection|PendingConnection|WorldClient|PlayerControllerMP|EntityClientPlayerMP|EntityOtherPlayerMP|GuiMultiplayer|GuiConnecting|GuiConnectFailed|GuiDisconnected|ServerData|ServerList|ThreadPollServers|ThreadPollServer)\.cpp$$')
-SOURCES_C	:= $(shell echo "$(SOURCES_C)" | tr ' ' '\n' | grep -Ev '(^|/)audio/(ogg|tremor)/')
+		     | grep -Ev '(^|/)(Packet[A-Za-z0-9]*|NetClientHandler|NetworkManager|NetHandler|NetLoginHandler|NetServerHandler|NetworkListenThread|NetworkMasterThread|NetworkReaderThread|NetworkWriterThread|NetworkWriterThread|NetworkReaderThread|NetworkMasterThread|NetworkListenThread|MemoryConnection|TcpConnection|ThreadLoginVerifier|ThreadConnectToServer|ThreadedConnection|PendingConnection|WorldClient|PlayerControllerMP|EntityClientPlayerMP|EntityOtherPlayerMP|GuiMultiplayer|GuiConnecting|GuiConnectFailed|GuiDisconnected|ServerData|ServerList|ThreadPollServers|ThreadPollServer)\.cpp$$' \
+		     | grep -Ev '(^|/)(GuiAchievements|GuiStats|GuiSlotStats[A-Za-z]*|SorterStats[A-Za-z]*|GuiTexturePacks|GuiTexturePackSlot|LegacyTexturePackOptions)\.cpp$$')
 
 # Exceptions: the unwind tables and cleanup paths of C++ code that never
 # throws or catches are ~300 KB of this image. Every source with no try/catch/
@@ -404,13 +403,6 @@ $(BUILDDIR)/%.s.o : %.s
 	@$(MKDIR) -p $(@D)
 	$(V)$(CC) $(ASFLAGS) -MMD -MP -c -o $@ $<
 
-# Tremor (audio/tremor): ARM mode, not Thumb, with its own smull/smlal
-# multiply helpers (_ARM_ASSEM_) -- Thumb-1 on the ARM946E-S has no 64-bit
-# multiply, and Vorbis decoding is nearly all 32x32->64 multiplies. Its
-# small per-call scratch arrays are C99 variable-length arrays (VAR_ARRAYS);
-# the one large one is on the heap (audio/README.md). libogg in ARM mode too.
-$(BUILDDIR)/audio/tremor/%.c.o : CFLAGS += -marm -D_ARM_ASSEM_ -DVAR_ARRAYS -Wno-unused -Wno-sign-compare
-$(BUILDDIR)/audio/ogg/%.c.o : CFLAGS += -marm
 
 # The hottest chunk generation, meshing and draw-submission code in ARM mode
 # too. Thumb-1 has no long multiply (Random::next()'s 48-bit LCG step, the

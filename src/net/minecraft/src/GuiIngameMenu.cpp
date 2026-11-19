@@ -96,8 +96,10 @@ void GuiIngameMenu::initGui()
 
 		addLegacyButton(4, "Resume Game");
 		addLegacyButton(0, "Help & Options");
+#if !defined(DSI_NTR_BUILD)
 		addLegacyButton(5, "Achievements");
 		addLegacyButton(6, "Statistics");
+#endif
 		if (dsiLanButtonShown())
 			addLegacyButton(7, dsiLanButtonLabel());
 		addLegacyButton(1, mc->isMultiplayerWorld() ? "Disconnect" : "Save & Quit");
@@ -112,8 +114,10 @@ void GuiIngameMenu::initGui()
 		controlList[0]->displayString = StatCollector::translateToLocal("menu.disconnect");
 	controlList.push_back(new GuiButton(4, width / 2 - 100, height / 4 + 24 + off, StatCollector::translateToLocal("menu.returnToGame")));
 	controlList.push_back(new GuiButton(0, width / 2 - 100, height / 4 + 96 + off, StatCollector::translateToLocal("menu.options")));
+#if !defined(DSI_NTR_BUILD)
 	controlList.push_back(new GuiButton(5, width / 2 - 100, height / 4 + 48 + off, 98, 20, StatCollector::translateToLocal("gui.achievements")));
 	controlList.push_back(new GuiButton(6, width / 2 + 2,   height / 4 + 48 + off, 98, 20, StatCollector::translateToLocal("gui.stats")));
+#endif
 	if (dsiLanButtonShown())
 		controlList.push_back(new GuiButton(7, width / 2 - 100, height / 4 + 72 + off, dsiLanButtonLabel()));
 }
@@ -242,6 +246,7 @@ void GuiIngameMenu::actionPerformed(GuiButton *button)
 	{
 		closeLegacyPause();
 	}
+#if !defined(DSI_NTR_BUILD)
 	if (button->id == 5)
 	{
 		mc->displayGuiScreen(new GuiAchievements(mc->statFileWriter));
@@ -250,6 +255,7 @@ void GuiIngameMenu::actionPerformed(GuiButton *button)
 	{
 		mc->displayGuiScreen(new GuiStats(this, mc->statFileWriter));
 	}
+#endif
 #if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
 	if (button->id == 7)
 	{

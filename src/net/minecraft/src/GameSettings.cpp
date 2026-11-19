@@ -9,6 +9,7 @@
 #include "EnumOptions.h"
 #include "EnumOptionsMappingHelper.h"
 #include "KeyBinding.h"
+#include "platform/BootCode.h"
 #include "StringTranslate.h"
 #include "StatCollector.h"
 #include "Config.h"
@@ -290,7 +291,7 @@ const PlatformGameDefaults& platformDefaults = platformGameDefaults();
 	syncControllerBindingsToPlatform();
 }
 
-void GameSettings::syncKeyBindingsToPlatform()
+DSI_BOOT_CODE void GameSettings::syncKeyBindingsToPlatform()
 {
 	PlatformKeyBindings::set({
 		keyBindForward->keyCode, keyBindBack->keyCode,
@@ -311,7 +312,7 @@ void GameSettings::reloadChunkRenderers()
 		mc->renderGlobal->loadRenderers();
 }
 
-void GameSettings::invalidateChunkMeshes()
+DSI_BOOT_CODE void GameSettings::invalidateChunkMeshes()
 {
 	if (mc == nullptr || mc->renderGlobal == nullptr)
 		return;
@@ -335,7 +336,7 @@ void GameSettings::refreshTextures()
 		mc->refreshResources();
 }
 
-void GameSettings::updateWaterOpacity()
+DSI_BOOT_CODE void GameSettings::updateWaterOpacity()
 {
 	const int_t opacity = ofClearWater ? 1 : 3;
 	if (Block::waterMoving != nullptr)

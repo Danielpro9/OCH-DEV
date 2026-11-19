@@ -138,7 +138,7 @@ BiomeGenBase::BiomeGenBase(int_t id) : BiomeGenBase()
     registerBiome(id);
 }
 
-BiomeGenBase *BiomeGenBase::registerBiome(int_t id)
+DSI_BOOT_CODE BiomeGenBase *BiomeGenBase::registerBiome(int_t id)
 {
     if (id < 0 || id >= BIOME_REGISTRY_SIZE)
         throw std::out_of_range("Biome id outside registry");
@@ -332,7 +332,7 @@ int_t BiomeGenBase::getIntTemperature() const
     return (int_t)(temperature * 65536.0f);
 }
 
-void BiomeGenBase::updateBiomeColorIndex()
+DSI_BOOT_CODE void BiomeGenBase::updateBiomeColorIndex()
 {
     const double temp = (double)MathHelper::clamp_float(temperature, 0.0f, 1.0f);
     const double rain = (double)MathHelper::clamp_float(rainfall, 0.0f, 1.0f) * temp;

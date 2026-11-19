@@ -181,5 +181,4 @@ private:
     bool flushed = false;
 #endif
 
-    static const byte_t emptySector[4096];
 };

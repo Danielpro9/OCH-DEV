@@ -448,8 +448,10 @@ void GuiMainMenu::initGui()
     row5Y = std::min<int_t>(row4Y + 12, maxRow5Y);
 
     controlList.push_back(new GuiButton(1, width / 2 - 100, y, tr->translateKey("menu.singleplayer")));
+#if !defined(DSI_NTR_BUILD)
     controlList.push_back(multiplayerButton = new GuiButton(2, width / 2 - 100, y + stride, tr->translateKey("menu.multiplayer")));
     controlList.push_back(new GuiButton(3, width / 2 - 100, y + stride * 2, tr->translateKey("menu.mods")));
+#endif
 
     if (mc->hideQuitButton)
     {
@@ -478,7 +480,7 @@ void GuiMainMenu::initGui()
     }
 #endif
 #if !PLATFORM_PS2 && !PLATFORM_DSI
-    if (mc->session == nullptr)
+    if (mc->session == nullptr && multiplayerButton != nullptr)
         multiplayerButton->enabled = false;
 #endif
 }
@@ -914,6 +916,7 @@ void GuiMainMenu::actionPerformed(GuiButton *button)
 #else
     if (button->id == 2) mc->displayGuiScreen(new GuiMultiplayer(this));
 #endif
+#if !defined(DSI_NTR_BUILD)
     if (button->id == 3)
     {
         if (mc->gameSettings != nullptr && mc->gameSettings->legacyUI)
@@ -921,6 +924,7 @@ void GuiMainMenu::actionPerformed(GuiButton *button)
         else
             mc->displayGuiScreen(new GuiTexturePacks(this));
     }
+#endif
     if (button->id == 4) mc->shutdown();
 }
 

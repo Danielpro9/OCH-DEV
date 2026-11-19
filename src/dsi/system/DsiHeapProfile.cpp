@@ -27,9 +27,11 @@ constexpr std::size_t kMinBytes = 1024;
 // thousands of small blocks no exact table could hold on a 4 MB machine).
 constexpr std::size_t kSampleMin = 48;
 constexpr std::uint32_t kSampleWeight = 8;
-constexpr std::uint32_t kTableSize = 2048;
-constexpr std::uint32_t kSiteCount = 1024;
-constexpr int kReportRanks = 48;
+// Site tables: full size only in a heap-report build (DSI_NTR_HEAPDIAG=1). Otherwise
+// they stay small and a full table just counts what it dropped (dropped=...).
+constexpr std::uint32_t kTableSize = DSI_NTR_HEAPDIAG ? 2048u : 128u;
+constexpr std::uint32_t kSiteCount = DSI_NTR_HEAPDIAG ? 1024u : 32u;
+constexpr int kReportRanks = DSI_NTR_HEAPDIAG ? 48 : 8;
 #else
 constexpr std::size_t kMinBytes = 512; // the blocks that hold the megabytes; small ones pay nothing
 constexpr std::uint32_t kTableSize = 8192;  // power of two

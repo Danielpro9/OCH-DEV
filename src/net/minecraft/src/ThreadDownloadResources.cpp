@@ -119,10 +119,8 @@ void ThreadDownloadResources::reloadResources()
 }
 
 #if PLATFORM_DSI
-// resources_dsi/<rel>.wav, where resources/<rel>.ogg is not there: the .wav is
-// the sound. Where the .ogg exists it was registered by loadResource() and its
-// converted copy is found at play time (dsiFindConvertedSound()), so a .wav
-// here would only add a second variant of the same sound.
+// resources_dsi/<rel>.wav: the hand-converted sound files are the sounds.
+// (The game's .ogg files are not registered on the console at all.)
 void ThreadDownloadResources::loadDsiConvertedResources()
 {
 	const std::string looseDir = PlatformStorage::join(PlatformResources::baseDir(), "data/resources_dsi");
@@ -151,14 +149,6 @@ void ThreadDownloadResources::loadDsiConvertedDir(const std::string &dir, const 
 		if (name.size() < 5 || name.compare(name.size() - 4, 4, ".wav") != 0)
 			continue;
 
-		// The matching .ogg in resources/ (pak or SD), by the same relative key.
-		// loadResource() scanned the pak's resources/ when it has one, the SD
-		// card's otherwise; the check follows the same choice.
-		const std::string oggRel = s + name.substr(0, name.size() - 4) + ".ogg";
-		const bool pakHasResources = AssetPak::mounted() && AssetPak::isDirectory("resources");
-		if (pakHasResources ? AssetPak::exists("resources/" + oggRel)
-		                    : PlatformStorage::exists(PlatformStorage::join(resourcesFolder, oggRel)))
-			continue;
 		// Both copies of resources_dsi/ (pak and SD card): the pak's wins.
 		if (!fromPak && AssetPak::mounted() && AssetPak::exists("resources_dsi/" + s + name))
 			continue;

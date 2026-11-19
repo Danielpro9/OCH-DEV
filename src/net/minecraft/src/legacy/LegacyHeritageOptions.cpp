@@ -20,7 +20,6 @@
 
 #if PLATFORM_DSI
 #include "net/minecraft/src/skin/GuiSkinSelector.h"
-#include "dsi/minecraft/GuiDsiConvertSounds.h"
 #include "dsi/DsiEarlyInit.h"
 #include "net/minecraft/src/RenderEngine.h"
 #include "net/minecraft/src/RenderGlobal.h"
@@ -35,7 +34,6 @@ constexpr int_t BUTTON_LEGACY_LOOK = 605;
 constexpr int_t BUTTON_ALTERNATIVE_CONTROLS = 601;
 constexpr int_t BUTTON_DEADZONE = 602;
 constexpr int_t BUTTON_CHANGE_SKIN = 606;
-constexpr int_t BUTTON_CONVERT_SOUNDS = 607;
 constexpr int_t BUTTON_DONE = 600;
 
 }
@@ -67,7 +65,6 @@ void LegacyHeritageOptions::initGui()
 #endif
 #if PLATFORM_DSI
     ++rowCount; // Change Skin -- see GuiSkinSelector.h
-    ++rowCount; // Convert Sounds -- see GuiDsiConvertSounds.h
 #endif
 
     configureLegacyLayout(rowCount, true, LegacyOptionsLayoutPreset::Compact);
@@ -112,8 +109,6 @@ void LegacyHeritageOptions::initGui()
 #if PLATFORM_DSI
     controlList.push_back(new LegacyGuiButton(BUTTON_CHANGE_SKIN, x, legacyLayout.rowY(row++), w, h,
         "Change Skin"));
-    controlList.push_back(new LegacyGuiButton(BUTTON_CONVERT_SOUNDS, x, legacyLayout.rowY(row++), w, h,
-        "Convert Sounds"));
 #endif
 
     controlList.push_back(new LegacyGuiButton(BUTTON_DONE, x, legacyLayout.rowY(row), w, h, "Done"));
@@ -236,13 +231,6 @@ void LegacyHeritageOptions::actionPerformed(GuiButton *button)
         saveIdentity();
         settings->saveOptions();
         mc->displayGuiScreen(new GuiSkinSelector(this));
-        return;
-    }
-    if (button->id == BUTTON_CONVERT_SOUNDS)
-    {
-        saveIdentity();
-        settings->saveOptions();
-        mc->displayGuiScreen(new GuiDsiConvertSounds(this));
         return;
     }
 #endif

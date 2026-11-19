@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -41,12 +42,18 @@ private:
 	static std::vector<int_t> stemColors;
 	static std::vector<int_t> myceliumParticleColors;
 	static std::vector<std::vector<int_t>> paletteColors;
+	// Per block id and metadata, the palette index (-1: none). Allocated on the first
+	// palette that is set (most worlds have none): a DS keeps 0 bytes of it until then.
 #if defined(DSI_NTR_BUILD)
-	// Plain DS: a palette index fits 16 bits (8 KB here instead of 16 KB).
-	static std::array<std::array<std::int16_t, 16>, 256> blockPalettes;
+	using BlockPaletteValue = std::int16_t;
 #else
-	static std::array<std::array<int_t, 16>, 256> blockPalettes;
+	using BlockPaletteValue = int_t;
 #endif
+	static std::unique_ptr<std::array<std::array<BlockPaletteValue, 16>, 256>> blockPaletteStore;
+	static int_t blockPaletteAt(int_t blockId, int_t metadata);
+	// metadata < 0: every metadata of the block. false if the store cannot be allocated.
+	static bool setBlockPalette(int_t blockId, int_t metadata, int_t paletteIndex);
+	static void clearBlockPalettes();
 	static bool hasBlockPalettes;
 	static int_t particleWaterColor;
 	static int_t particlePortalColor;

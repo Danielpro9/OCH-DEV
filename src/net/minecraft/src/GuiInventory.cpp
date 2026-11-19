@@ -208,6 +208,7 @@ void GuiInventory::displayDebuffEffects()
 
 void GuiInventory::actionPerformed(GuiButton *button)
 {
+#if !defined(DSI_NTR_BUILD)
 	if (button->id == 0)
 	{
 		mc->displayGuiScreen(new GuiAchievements(mc->statFileWriter));
@@ -216,4 +217,7 @@ void GuiInventory::actionPerformed(GuiButton *button)
 	{
 		mc->displayGuiScreen(new GuiStats(this, mc->statFileWriter));
 	}
+#else
+	(void)button;
+#endif
 }

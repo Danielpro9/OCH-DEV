@@ -17,6 +17,7 @@
 #include "EnchantmentUntouching.h"
 #include "EnchantmentWaterWorker.h"
 #include "StatCollector.h"
+#include "platform/BootCode.h"
 
 Enchantment *Enchantment::enchantmentsList[256] = { nullptr };
 Enchantment *Enchantment::protection = nullptr;
@@ -68,7 +69,7 @@ std::string Enchantment::getTranslatedName(int level) const
            StatCollector::translateToLocal("enchantment.level." + std::to_string(level));
 }
 
-void Enchantment::initEnchantments()
+DSI_BOOT_CODE void Enchantment::initEnchantments()
 {
     if (protection != nullptr)
         return;

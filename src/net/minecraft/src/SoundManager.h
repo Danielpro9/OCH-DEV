@@ -7,10 +7,6 @@
 #include "SoundPool.h"
 
 class GameSettings;
-#ifdef DSI_PLATFORM
-#include <vector>
-struct DsiSoundJob;
-#endif
 class EntityLiving;
 
 // net.minecraft.src.SoundManager
@@ -31,11 +27,6 @@ public:
 	void playStreaming(const jstring &s, float f, float f1, float f2, float f3, float f4);
 	void playSound(const jstring &s, float f, float f1, float f2, float f3, float f4);
 	void playSoundFX(const jstring &s, float f, float f1);
-#ifdef DSI_PLATFORM
-	// Every registered sound URL with the rate it converts at
-	// (platform/audio/SoundManager_DSI.cpp, dsi/audio/DsiAudio.h).
-	void dsiCollectSoundUrls(std::vector<DsiSoundJob> &out) const;
-#endif
 
 private:
 	void tryToSetLibraryAndCodecs();
