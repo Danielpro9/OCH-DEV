@@ -164,11 +164,15 @@ void logCrashAndHalt()
 	int found = 0;
 	{
 		const std::uint32_t spValue = static_cast<std::uint32_t>(exceptionRegisters[13]);
-		if (spValue >= 0x02000000u && spValue < 0x03000000u && (spValue & 3u) == 0u)
+		// Stay inside the region the stack lives in: main RAM below the DTCM window, or the
+		// 16 KB DTCM itself (a read past either end would fault inside this handler).
+		const std::uint32_t regionEnd = spValue >= 0x02FF0000u ? 0x02FF8000u : 0x02FF0000u;
+		if (spValue >= 0x02000000u && spValue < regionEnd && (spValue & 3u) == 0u)
 		{
 			const volatile std::uint32_t *stack = reinterpret_cast<const volatile std::uint32_t *>(spValue);
 			int len = 0;
-			for (int i = 0; i < 160 && found < 4; ++i)
+			const int words = static_cast<int>((regionEnd - spValue) / 4u);
+			for (int i = 0; i < 160 && i < words && found < 4; ++i)
 			{
 				const std::uint32_t w = stack[i];
 				if (w < 0x02000100u || w >= 0x02800000u)

@@ -159,18 +159,14 @@ extern "C" void dsiSampleIrq(const std::uint32_t *interruptedLr)
 				g_wdPc[g_wdStall - kStallStart] = pc;
 				g_wdLr[g_wdStall - kStallStart] = *interruptedLr & ~1u;
 			}
-			if (g_wdStall == kStallDump && !g_wdDumped)
-			{
-				g_wdDumped = true;
-				wdLogSlots("HANG", g_wdStall);
-			}
-			if (g_wdStall >= kStallScreen && !g_wdScreened)
-			{
-				// Still stuck: say so on the bottom screen, with what it was doing.
-				g_wdScreened = true;
-				dsierr::showScreen("THE GAME IS NOT RESPONDING", "No frames drawn for 20 s", pc,
-					*interruptedLr & ~1u, true);
-			}
+			// Nothing here may log or draw: this is the timer interrupt, and the log
+			// (snprintf, FILE locks) and the console both reach thread-local storage,
+			// which libnds refuses from an interrupt with "Using TLS from IRQ" -- a slow
+			// Wi-Fi start (no frames for 9 s) turned into a crash screen that way. The
+			// stall slots above are logged by dsiHangReportIfAny() once the main loop
+			// draws a frame again.
+			g_wdDumped = true;
+			g_wdScreened = true;
 		}
 	}
 #if DSI_PERF_LOG && DSI_SAMPLE_PROFILE_LOG

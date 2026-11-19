@@ -59,12 +59,15 @@ void DsiNetworkSocket::startWifi()
     {
         // DSi mode: the DSi's own Internet settings, connections 1-3 (open
         // and WEP, the DS ones) and 4-6 (the "advanced" ones, WPA/WPA2).
+        // Warnings commit at once: if this call never returns, the log still says so.
+        MC_LOG_WARN("network", "DSi: Wifi_InitDefault (DSi mode) starting\n");
         if (!Wifi_InitDefault(INIT_ONLY | WIFI_ATTEMPT_DSI_MODE))
         {
             MC_LOG_ERROR("network", "DSi: Wifi_InitDefault failed\n");
             g_wifiFailed = true;
             return;
         }
+        MC_LOG_WARN("network", "DSi: Wifi_InitDefault returned\n");
         g_wifiInitialized = true;
     }
     else
@@ -72,6 +75,7 @@ void DsiNetworkSocket::startWifi()
         Wifi_EnableWifi();
     }
     Wifi_AutoConnect();
+    MC_LOG_WARN("network", "DSi: Wifi_AutoConnect issued\n");
 }
 
 DsiNetworkSocket::WifiState DsiNetworkSocket::wifiState()
