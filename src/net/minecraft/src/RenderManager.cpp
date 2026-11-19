@@ -231,6 +231,7 @@ void RenderManager::registerRenderers() {
 }
 
 bool RenderManager::lookupRenderer(std::type_index type, Render *&out) {
+    lastLookupFellBack = false;
     auto it = entityRenderMap.find(type);
     if (it != entityRenderMap.end()) {
         out = it->second;
@@ -247,7 +248,10 @@ bool RenderManager::lookupRenderer(std::type_index type, Render *&out) {
         type == std::type_index(typeid(Entity));
     const unsigned ceiling = (unsigned)dsiGetHeapCeiling();
     const unsigned committed = (unsigned)dsiGetHeapCommitted();
-    const unsigned headroom = ceiling > committed ? ceiling - committed : 0u;
+    // Room is what the heap can still grow by PLUS what it already holds free
+    // inside (log e13e5e6a: committed 1952/2040 KB with ~400 KB free inside, and a
+    // pig drawn as a humanoid for lack of a "96 KB" that was really there).
+    const unsigned headroom = (ceiling > committed ? ceiling - committed : 0u) + (unsigned)dsiGetHeapFreeInside() / 2u;
     Render *r = nullptr;
     bool built = false;
     if (essential || headroom >= 96u * 1024u) {
@@ -262,6 +266,7 @@ bool RenderManager::lookupRenderer(std::type_index type, Render *&out) {
         Render *generic = nullptr;
         if (type != std::type_index(typeid(EntityLiving))) lookupRenderer(std::type_index(typeid(EntityLiving)), generic);
         out = generic;
+        lastLookupFellBack = true;
         return true;
     }
     entityRenderMap[type] = r;
@@ -438,7 +443,9 @@ Render* RenderManager::getEntityRenderObject(Entity* entity) {
     {
         Render *found = nullptr;
         if (lookupRenderer(type, found)) {
-            entity->dsiRenderCache = found;
+            // A stand-in renderer is never remembered on the entity: the real one is
+            // looked up again the next time (a pig stayed a humanoid for its life).
+            if (!lastLookupFellBack) entity->dsiRenderCache = found;
             return found;
         }
     }

@@ -47,6 +47,7 @@ public:
     // Renderers built on first use (see RenderManager.cpp registerRenderers()).
     std::unordered_map<std::type_index, Render *(*)(RenderManager *)> lazyFactory;
     bool lookupRenderer(std::type_index type, Render *&out);
+    bool lastLookupFellBack = false; // the last lookupRenderer() returned the generic stand-in
     Render *materialize(std::type_index type);
 #endif
     Render *renderForBase(std::type_index type);
