@@ -485,6 +485,21 @@ ifneq ($(NTR_COMPAT),1)
 $(addsuffix .o,$(addprefix $(BUILDDIR)/,$(DSI_ARM_MODE_CPP))) : CXXFLAGS += -marm
 endif
 
+# NTR builds everything with -Os for the 4 MB budget; the loops that decide how
+# fast terrain generates and meshes are the exception: -O2 (still Thumb) trades
+# a few KB of code for fewer cycles per voxel. Later flag wins over -Os.
+ifeq ($(NTR_COMPAT),1)
+NTR_FAST_CPP := ../java/Random.cpp \
+		   ../net/minecraft/src/NoiseGeneratorPerlin.cpp \
+		   ../net/minecraft/src/NoiseGeneratorOctaves.cpp \
+		   ../net/minecraft/src/ChunkProviderGenerateLite.cpp \
+		   ../net/minecraft/src/ChunkCache.cpp \
+		   ../net/minecraft/src/Chunk.cpp \
+		   ../net/minecraft/src/ExtendedBlockStorage.cpp \
+		   render/DsiGreedyMesh.cpp
+$(addsuffix .o,$(addprefix $(BUILDDIR)/,$(NTR_FAST_CPP))) : CXXFLAGS += -O2
+endif
+
 $(BUILDDIR)/%.c.o : %.c
 	@echo "  CC      $<"
 	@$(MKDIR) -p $(@D)
