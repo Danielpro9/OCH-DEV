@@ -46,10 +46,12 @@ StatBase *StatList::mobKillsStat = nullptr;
 StatBase *StatList::playerKillsStat = nullptr;
 StatBase *StatList::fishCaughtStat = nullptr;
 
+#if !defined(DSI_NTR_BUILD)
 StatBase *StatList::mineBlockStatArray[256] = {nullptr};
 StatBase *StatList::craftItemStatArray[Item::ITEM_LIST_SIZE] = {nullptr};
 StatBase *StatList::useItemStatArray[Item::ITEM_LIST_SIZE] = {nullptr};
 StatBase *StatList::breakItemStatArray[Item::ITEM_LIST_SIZE] = {nullptr};
+#endif
 
 bool StatList::statsInitialized = false;
 bool StatList::blockStatsInitialized = false;
@@ -104,14 +106,14 @@ void StatList::initBlockStats()
 	initStats();
 #if defined(DSI_NTR_BUILD)
 	// Plain DS: the per-block/item/recipe counters (~1000 objects, ~100 KB of
-	// the 4 MB) feed only the Statistics screen, which stays empty.
+	// the 4 MB) feed only the Statistics screen, which is gone.
 	blockStatsInitialized = true;
-	return;
-#endif
+#else
 	initUseItemStats(useItemStatArray, "stat.useItem", 0x1020000, 0, 256);
 	initBreakItemStats(breakItemStatArray, "stat.breakItem", 0x1030000, 0, 256);
 	blockStatsInitialized = true;
 	initCraftingStats();
+#endif
 }
 
 // func_25151_b
@@ -120,14 +122,15 @@ void StatList::initItemStats()
 	initStats();
 #if defined(DSI_NTR_BUILD)
 	itemStatsInitialized = true;
-	return;
-#endif
+#else
 	initUseItemStats(useItemStatArray, "stat.useItem", 0x1020000, 256, Item::ITEM_LIST_SIZE);
 	initBreakItemStats(breakItemStatArray, "stat.breakItem", 0x1030000, 256, Item::ITEM_LIST_SIZE);
 	itemStatsInitialized = true;
 	initCraftingStats();
+#endif
 }
 
+#if !defined(DSI_NTR_BUILD)
 // func_25157_c
 void StatList::initCraftingStats()
 {
@@ -158,12 +161,15 @@ void StatList::initCraftingStats()
 	replaceAllSimilarBlocks(craftItemStatArray);
 }
 
+#endif
+
 StatBase* StatList::getStatById(int_t i)
 {
 	auto it = statMap.find(i);
 	return (it != statMap.end()) ? it->second : nullptr;
 }
 
+#if !defined(DSI_NTR_BUILD)
 StatBase** StatList::initMineBlockStats(const std::string &s, int_t i)
 {
 	StatBase **astatbase = new StatBase*[256](); // value-init to nullptr (Java arrays default to null)
@@ -247,6 +253,8 @@ void StatList::replaceSimilarBlocks(StatBase **astatbase, int_t i, int_t j)
 }
 
 
+#endif
+
 void StatList::cleanup()
 {
     // allStats owns every StatBase. Delete through it to avoid double-free
@@ -261,6 +269,7 @@ void StatList::cleanup()
     objectCraftStats.clear();
     statMap.clear();
 
+#if !defined(DSI_NTR_BUILD)
     for (int i = 0; i < 256; i++)
     {
         mineBlockStatArray[i] = nullptr;
@@ -271,6 +280,7 @@ void StatList::cleanup()
         useItemStatArray[i] = nullptr;
         breakItemStatArray[i] = nullptr;
     }
+#endif
 
     startGameStat = nullptr;
     createWorldStat = nullptr;

@@ -51,10 +51,23 @@ public:
 	static StatBase *playerKillsStat;
 	static StatBase *fishCaughtStat;
 
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: the per-block/item counters feed only the Statistics screen, which is
+	// gone, so the 28 KB of pointer tables are not kept; addStat() ignores null.
+	static StatBase *mineBlockStat(int_t) { return nullptr; }
+	static StatBase *craftItemStat(int_t) { return nullptr; }
+	static StatBase *useItemStat(int_t) { return nullptr; }
+	static StatBase *breakItemStat(int_t) { return nullptr; }
+#else
 	static StatBase *mineBlockStatArray[256];
 	static StatBase *craftItemStatArray[Item::ITEM_LIST_SIZE];
 	static StatBase *useItemStatArray[Item::ITEM_LIST_SIZE];
 	static StatBase *breakItemStatArray[Item::ITEM_LIST_SIZE];
+	static StatBase *mineBlockStat(int_t id) { return mineBlockStatArray[id]; }
+	static StatBase *craftItemStat(int_t id) { return craftItemStatArray[id]; }
+	static StatBase *useItemStat(int_t id) { return useItemStatArray[id]; }
+	static StatBase *breakItemStat(int_t id) { return breakItemStatArray[id]; }
+#endif
 
 private:
 	static StatBase** initMineBlockStats(const std::string &s, int_t i);

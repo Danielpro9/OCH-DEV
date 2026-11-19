@@ -77,9 +77,9 @@ void BlockTallGrass::harvestBlock(World *world, EntityPlayer *entityplayer, int_
 	ItemStack *equipped = entityplayer->getCurrentEquippedItem();
 	if (!world->multiplayerWorld && equipped != nullptr && equipped->itemID == Item::shears->shiftedIndex)
 	{
-		if (blockID >= 0 && blockID < 256 && StatList::mineBlockStatArray[blockID] != nullptr)
+		if (blockID >= 0 && blockID < 256 && StatList::mineBlockStat(blockID) != nullptr)
 		{
-			entityplayer->addStat(StatList::mineBlockStatArray[blockID], 1);
+			entityplayer->addStat(StatList::mineBlockStat(blockID), 1);
 		}
 		dropBlockAsItem_do(world, i, j, k, new ItemStack(Block::tallGrass, 1, metadata));
 		return;

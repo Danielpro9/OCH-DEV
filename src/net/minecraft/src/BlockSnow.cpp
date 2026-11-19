@@ -74,7 +74,7 @@ void BlockSnow::harvestBlock(World *world, EntityPlayer *entityplayer, int_t i, 
 	if (!world->entityJoinedWorld(entityitem))
 		delete entityitem;
 	world->setBlockWithNotify(i, j, k, 0);
-	entityplayer->addStat(StatList::mineBlockStatArray[blockID], 1);
+	entityplayer->addStat(StatList::mineBlockStat(blockID), 1);
 }
 
 int_t BlockSnow::idDropped(int_t i, Random &random)

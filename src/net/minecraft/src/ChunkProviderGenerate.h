@@ -203,7 +203,11 @@ private:
 	World *worldObj;
 	// This provider builds Java 1.2.5 terrain (always, where there is no
 	// simplified generator; per world on the DSi -- WorldGenProfile).
+#if defined(DSI_NTR_BUILD)
+	static constexpr bool useJavaTerrain = false;
+#else
 	bool useJavaTerrain;
+#endif
 #if PLATFORM_RUNTIME_JAVA_TERRAIN
 	std::unique_ptr<JavaNoise> javaNoise;
 	std::unique_ptr<DsiDensityField> javaDensity;
@@ -215,7 +219,13 @@ private:
 	std::vector<float> javaBiomeWeights;
 #endif
 	std::unique_ptr<WorldChunkManager> isolatedWorldChunkManager;
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: never structures (PLATFORM_GENERATE_MAP_FEATURES is 0 there) and
+	// never Java terrain, so the compiler drops every branch that needs them.
+	static constexpr bool mapFeaturesEnabled = false;
+#else
 	bool mapFeaturesEnabled;
+#endif
 	std::vector<byte_t> blocksScratch;
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	std::vector<byte_t> metadataScratch;

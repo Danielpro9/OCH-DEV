@@ -1,6 +1,26 @@
 #include "java/Unicode.h"
 #include <cstddef>
 
+#if defined(DSI_NTR_BUILD)
+// Plain DS: the full Unicode case/digit tables are ~9.5 KB of the 4 MB. The text
+// this build handles is ASCII plus the Latin-1 accented letters of Spanish/Portuguese/
+// French/German; everything else maps to itself.
+namespace JavaUnicode {
+char_t toUpperCase(char_t c)
+{
+    if (c >= 'a' && c <= 'z') return c - 0x20;
+    if (c >= 0xE0 && c <= 0xFE && c != 0xF7) return c - 0x20;
+    return c;
+}
+char_t toLowerCase(char_t c)
+{
+    if (c >= 'A' && c <= 'Z') return c + 0x20;
+    if (c >= 0xC0 && c <= 0xDE && c != 0xD7) return c + 0x20;
+    return c;
+}
+bool isDigit(char_t c) { return c >= '0' && c <= '9'; }
+}
+#else
 namespace JavaUnicode {
 struct Pair { char_t from; char_t to; };
 static const Pair kUpper[] = {
@@ -2394,3 +2414,4 @@ bool isDigit(char_t c){
     return false;
 }
 }
+#endif

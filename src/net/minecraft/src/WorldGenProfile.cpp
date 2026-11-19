@@ -32,7 +32,11 @@ bool javaTerrain()
 
 void setTerrainGenerator(int generator)
 {
-#if PLATFORM_RUNTIME_JAVA_TERRAIN
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: always the simplified generator, whatever a save says (a Java world
+	// would otherwise build Java's 256 KB sine table); see WorldGenProfile.h.
+	(void)generator;
+#elif PLATFORM_RUNTIME_JAVA_TERRAIN
 	if (generator != kJava && generator != kSimplified)
 		generator = kSimplifiedLegacy;
 	if (generator != g_terrainGenerator)

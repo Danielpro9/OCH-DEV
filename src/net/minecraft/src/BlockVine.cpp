@@ -371,8 +371,8 @@ void BlockVine::harvestBlock(World *world, EntityPlayer *player, int_t x, int_t 
     ItemStack *equipped = player != nullptr ? player->getCurrentEquippedItem() : nullptr;
     if (!world->multiplayerWorld && equipped != nullptr && equipped->itemID == Item::shears->shiftedIndex)
     {
-        if (blockID >= 0 && blockID < 256 && StatList::mineBlockStatArray[blockID] != nullptr)
-            player->addStat(StatList::mineBlockStatArray[blockID], 1);
+        if (blockID >= 0 && blockID < 256 && StatList::mineBlockStat(blockID) != nullptr)
+            player->addStat(StatList::mineBlockStat(blockID), 1);
         dropBlockAsItem_do(world, x, y, z, new ItemStack(this, 1, 0));
         return;
     }

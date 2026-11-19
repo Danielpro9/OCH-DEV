@@ -98,7 +98,7 @@ bool ItemStack::useItem(EntityPlayer* entityplayer, World* world, int i, int j, 
     if (!item) return false;
     bool flag = item->onItemUse(this, entityplayer, world, i, j, k, l);
     if (flag && itemID >= 0) {
-        entityplayer->addStat(StatList::useItemStatArray[itemID], 1);
+        entityplayer->addStat(StatList::useItemStat(itemID), 1);
     }
     return flag;
 }
@@ -211,7 +211,7 @@ void ItemStack::damageItem(int i, Entity* entity) {
         if (living != nullptr)
             living->renderBrokenItemStack(this);
         if (player != nullptr)
-            player->addStat(StatList::breakItemStatArray[itemID], 1);
+            player->addStat(StatList::breakItemStat(itemID), 1);
         stackSize--;
         if (stackSize < 0) stackSize = 0;
         itemDamage = 0;
@@ -223,7 +223,7 @@ void ItemStack::hitEntity(EntityLiving* entityliving, EntityPlayer* entityplayer
     if (!item) return;
     bool flag = item->hitEntity(this, entityliving, entityplayer);
     if (flag) {
-        entityplayer->addStat(StatList::useItemStatArray[itemID], 1);
+        entityplayer->addStat(StatList::useItemStat(itemID), 1);
     }
 }
 
@@ -232,7 +232,7 @@ void ItemStack::onDestroyBlock(int i, int j, int k, int l, EntityPlayer* entityp
     if (!item) return;
     bool flag = item->onBlockDestroyed(this, i, j, k, l, entityplayer);
     if (flag) {
-        entityplayer->addStat(StatList::useItemStatArray[itemID], 1);
+        entityplayer->addStat(StatList::useItemStat(itemID), 1);
     }
 }
 
@@ -359,7 +359,7 @@ void ItemStack::onCrafting(World* world, EntityPlayer* entityplayer) {
 void ItemStack::onCrafting(World* world, EntityPlayer* entityplayer, int_t amount) {
     Item* item = getItem();
     if (!item || entityplayer == nullptr) return;
-    entityplayer->addStat(StatList::craftItemStatArray[itemID], amount);
+    entityplayer->addStat(StatList::craftItemStat(itemID), amount);
     item->onCreated(this, world, entityplayer);
 }
 

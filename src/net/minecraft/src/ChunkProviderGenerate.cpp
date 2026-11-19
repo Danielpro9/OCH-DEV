@@ -67,10 +67,14 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 	, mobSpawnerNoise(rand, 8)
 #endif
 	, worldObj(world)
+#if !defined(DSI_NTR_BUILD)
 	, useJavaTerrain(WorldGenProfile::javaTerrain())
+#endif
 	, isolatedWorldChunkManager(isolatedBiomeSource && world != nullptr
 		? std::make_unique<WorldChunkManager>(world) : nullptr)
+#if !defined(DSI_NTR_BUILD)
 	, mapFeaturesEnabled(platformMapFeaturesEnabled(mapFeaturesEnabledValue))
+#endif
 #if defined(DSI_NTR_BUILD) && PLATFORM_INCREMENTAL_CHUNK_GENERATION
 	// Plain DS: no resident 64 KB of synchronous-path scratch; see ntrSyncScratch().
 	, blocksScratch()
@@ -96,6 +100,13 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 	}
 #endif
 	stoneNoise.resize(256);
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: no caves, ravines or structures in new terrain (tuning), and no Java
+	// terrain at all -- the generators are never built, so their code is not linked.
+	(void)mapFeaturesEnabledValue;
+	caveGenerator = nullptr;
+	ravineGenerator = nullptr;
+#else
 	caveGenerator = new MapGenCaves();
 	ravineGenerator = new MapGenRavine();
 	if (isolatedWorldChunkManager != nullptr)
@@ -103,6 +114,7 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 		caveGenerator->setWorldChunkManagerOverride(isolatedWorldChunkManager.get());
 		ravineGenerator->setWorldChunkManagerOverride(isolatedWorldChunkManager.get());
 	}
+#endif
 	// Every call site guards on mapFeaturesEnabled (or, for findClosestStructure,
 	// on the pointer itself), so leaving these null when the profile disables map
 	// features also keeps their persistent structure maps out of the heap.

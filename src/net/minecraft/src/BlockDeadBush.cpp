@@ -33,7 +33,7 @@ void BlockDeadBush::harvestBlock(World *world, EntityPlayer *entityplayer, int_t
     if (!world->multiplayerWorld && entityplayer->getCurrentEquippedItem() != nullptr &&
         entityplayer->getCurrentEquippedItem()->itemID == Item::shears->shiftedIndex)
     {
-        entityplayer->addStat(StatList::mineBlockStatArray[blockID], 1);
+        entityplayer->addStat(StatList::mineBlockStat(blockID), 1);
         dropBlockAsItem_do(world, i, j, k, new ItemStack(Block::deadBush, 1, l));
     }
     else

@@ -820,7 +820,7 @@ void Block::harvestBlock(World *world, EntityPlayer *entityplayer, int_t i, int_
 	if (world == nullptr || entityplayer == nullptr)
 		return;
 
-	entityplayer->addStat(StatList::mineBlockStatArray[blockID], 1);
+	entityplayer->addStat(StatList::mineBlockStat(blockID), 1);
 	entityplayer->addExhaustion(0.025f);
 	if (func_50074_q() && EnchantmentHelper::getSilkTouchModifier(entityplayer->inventory))
 	{

@@ -191,7 +191,7 @@ void BlockLeaves::harvestBlock(World *world, EntityPlayer *entityplayer, int_t i
 	if (!world->multiplayerWorld && entityplayer->getCurrentEquippedItem() != nullptr &&
 	    entityplayer->getCurrentEquippedItem()->itemID == Item::shears->shiftedIndex)
 	{
-		entityplayer->addStat(StatList::mineBlockStatArray[blockID], 1);
+		entityplayer->addStat(StatList::mineBlockStat(blockID), 1);
 		dropBlockAsItem_do(world, i, j, k, new ItemStack(Block::leaves->blockID, 1, l & 3));
 	}
 	else
