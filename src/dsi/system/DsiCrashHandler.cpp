@@ -155,6 +155,51 @@ void logCrashAndHalt()
 			shown = libMsg;
 		}
 	}
+	// Return addresses found on the stack of the faulting mode: the pc of a libnds
+	// check is libndsCrash itself and lr is the BIOS IRQ dispatcher, so the real caller
+	// is only on the stack. A word counts when it is inside the program image and the
+	// instruction before it is a call (Thumb BL pair or ARM BL).
+	static char backtrace[64];
+	backtrace[0] = '\0';
+	int found = 0;
+	{
+		const std::uint32_t spValue = static_cast<std::uint32_t>(exceptionRegisters[13]);
+		if (spValue >= 0x02000000u && spValue < 0x03000000u && (spValue & 3u) == 0u)
+		{
+			const volatile std::uint32_t *stack = reinterpret_cast<const volatile std::uint32_t *>(spValue);
+			int len = 0;
+			for (int i = 0; i < 160 && found < 4; ++i)
+			{
+				const std::uint32_t w = stack[i];
+				if (w < 0x02000100u || w >= 0x02800000u)
+					continue;
+				const std::uint32_t a = w & ~1u;
+				bool call = false;
+				if (w & 1u)
+				{
+					const std::uint16_t h1 = *reinterpret_cast<const volatile std::uint16_t *>(a - 4u);
+					const std::uint16_t h2 = *reinterpret_cast<const volatile std::uint16_t *>(a - 2u);
+					call = (h1 & 0xF800u) == 0xF000u && (h2 & 0xE800u) == 0xE800u;
+				}
+				else
+				{
+					const std::uint32_t insn = *reinterpret_cast<const volatile std::uint32_t *>(a - 4u);
+					call = (insn & 0x0F000000u) == 0x0B000000u;
+				}
+				if (!call)
+					continue;
+				len += std::snprintf(backtrace + len, sizeof(backtrace) - static_cast<std::size_t>(len), "%s%08lx",
+					found == 0 ? "" : " ", static_cast<unsigned long>(w));
+				++found;
+			}
+		}
+	}
+	if (found > 0)
+	{
+		static char withTrace[192];
+		std::snprintf(withTrace, sizeof(withTrace), "%s\nbt: %s", shown, backtrace);
+		shown = withTrace;
+	}
 	// First the screen (nothing here can hang), then the log.
 	dsierr::showScreen("THE GAME STOPPED", shown, faultPc, static_cast<unsigned long>(exceptionRegisters[14]), true);
 
@@ -186,6 +231,8 @@ void logCrashAndHalt()
 	MC_LOG_ERROR("dsi", "  r12=%08lx sp=%08lx lr=%08lx pc(raw)=%08lx\n",
 		(unsigned long)exceptionRegisters[12], (unsigned long)exceptionRegisters[13],
 		(unsigned long)exceptionRegisters[14], (unsigned long)exceptionRegisters[15]);
+	if (found > 0)
+		MC_LOG_ERROR("dsi", "  call sites on the stack: %s\n", backtrace);
 	MC_LOG_ERROR("dsi", "  at-crash heap=%u/%uKB vram=%u/512KB\n",
 		(unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
 		(unsigned)(dsiTotalTextureVramBytes() / 1024u));
