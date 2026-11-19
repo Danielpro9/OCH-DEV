@@ -93,11 +93,17 @@ bool ChunkLocalDecorationTarget::reservationMayIntersect(int_t minX, int_t minY,
 
 int_t ChunkLocalDecorationTarget::getBlockId(int_t x, int_t y, int_t z) const
 {
-    if (y < 0 || y >= BUFFER_HEIGHT || !contains(x, z))
+    // One unsigned compare per axis replaces the four signed ones of
+    // contains() plus the y test; the structure-reservation walk only runs
+    // when avoidance is on (same results as before).
+    const std::uint32_t lx = static_cast<std::uint32_t>(x - baseX);
+    const std::uint32_t lz = static_cast<std::uint32_t>(z - baseZ);
+    if (blocks == nullptr || static_cast<std::uint32_t>(y) >= static_cast<std::uint32_t>(BUFFER_HEIGHT) ||
+        (lx | lz) >= 16u)
         return 0;
-    if (isStructureReserved(x, y, z))
+    if (structureAvoidanceEnabled && isStructureReserved(x, y, z))
         return Block::stone->blockID;
-    return blocks[index(x - baseX, y, z - baseZ)] & 0xff;
+    return blocks[index(static_cast<int_t>(lx), y, static_cast<int_t>(lz))] & 0xff;
 }
 
 int_t ChunkLocalDecorationTarget::getBlockMetadata(int_t x, int_t y, int_t z) const
@@ -109,11 +115,15 @@ int_t ChunkLocalDecorationTarget::getBlockMetadata(int_t x, int_t y, int_t z) co
 
 bool ChunkLocalDecorationTarget::setBlock(int_t x, int_t y, int_t z, int_t blockId, int_t blockMetadata)
 {
-    if (y < 0 || y >= BUFFER_HEIGHT || !contains(x, z))
+    const std::uint32_t lx = static_cast<std::uint32_t>(x - baseX);
+    const std::uint32_t lz = static_cast<std::uint32_t>(z - baseZ);
+    if (blocks == nullptr || static_cast<std::uint32_t>(y) >= static_cast<std::uint32_t>(BUFFER_HEIGHT) ||
+        (lx | lz) >= 16u)
         return false;
-    if (blockId < 0 || blockId >= Block::BLOCK_REGISTRY_SIZE || isStructureReserved(x, y, z))
+    if (static_cast<std::uint32_t>(blockId) >= static_cast<std::uint32_t>(Block::BLOCK_REGISTRY_SIZE) ||
+        (structureAvoidanceEnabled && isStructureReserved(x, y, z)))
         return false;
-    const std::size_t at = index(x - baseX, y, z - baseZ);
+    const std::size_t at = index(static_cast<int_t>(lx), y, static_cast<int_t>(lz));
     blocks[at] = static_cast<byte_t>(blockId);
     metadata[at] = static_cast<byte_t>(blockMetadata & 0xf);
     return true;
