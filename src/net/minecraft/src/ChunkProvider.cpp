@@ -1770,12 +1770,18 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 			uniformArrays += (meta.isUniform() ? 1u : 0u) + (blockLight.isUniform() ? 1u : 0u) + (skyLight.isUniform() ? 1u : 0u);
 		}
 	}
-	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u sections=%u ids=%uKB meta=%uKB blight=%uKB sky=%uKB uniform=%u idUniform=%u idPal16=%u idPlain=%u idPacked=%u",
+	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u sections=%u ids=%uKB meta=%uKB blight=%uKB sky=%uKB uniform=%u idUniform=%u idPal16=%u idPlain=%u idPacked=%u idPackFail=%u",
 		(unsigned)chunkMap.size(), (unsigned)chunkList.size(), (unsigned)pendingSaveQueue.size(),
 		(unsigned)loadQueue.size(), (unsigned)populateQueue.size(), (unsigned)generationQueue.size(),
 		(unsigned)droppedChunksSet.size(), (unsigned)sections, (unsigned)(idBytes / 1024u),
 		(unsigned)(metaBytes / 1024u), (unsigned)(blockLightBytes / 1024u), (unsigned)(skyLightBytes / 1024u),
-		(unsigned)uniformArrays, (unsigned)uniformIds, (unsigned)smallPalette, (unsigned)plainIds, (unsigned)packedSections);
+		(unsigned)uniformArrays, (unsigned)uniformIds, (unsigned)smallPalette, (unsigned)plainIds, (unsigned)packedSections,
+#if defined(DSI_NTR_BUILD)
+		(unsigned)ExtendedBlockStorage::s_packFailures
+#else
+		0u
+#endif
+		);
 }
 
 // Writes out at most `budget` queued chunks (same 1/tick this platform

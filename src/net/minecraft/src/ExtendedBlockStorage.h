@@ -39,7 +39,7 @@ public:
 		{
 			const int_t index = getStorageIndex(x, y, z);
 			const unsigned nibble = (packedIds[(size_t)(index >> 1)] >> ((index & 1) << 2)) & 15u;
-			return idPalette[nibble];
+			return (int_t)idPalette[nibble];
 		}
 #endif
 		int_t blockId = blockLSBArray[(size_t)getStorageIndex(x, y, z)] & 0xff;
@@ -55,6 +55,7 @@ public:
 	// palette while it has room; anything that needs the plain byte array (the
 	// non-const func_48692_g(), an id above 255) unpacks the section first.
 	bool packIds();
+	static unsigned s_packFailures; // sections packIds() self-check refused (memdiag idPackFail)
 	bool isPacked() const { return packedIds != nullptr; }
 	// Bytes the packed ids hold (0 if not packed).
 	size_t packedIdBytes() const { return packedIds != nullptr ? 2048u : 0u; }
@@ -161,9 +162,9 @@ private:
 	int_t tickRefCount;
 	std::vector<byte_t> blockLSBArray;
 #if defined(DSI_NTR_BUILD)
-	std::unique_ptr<byte_t[]> packedIds; // 2048 bytes when packed (blockLSBArray is then empty)
-	byte_t idPalette[16] = {};
-	byte_t idPaletteSize = 0;
+	std::unique_ptr<ubyte_t[]> packedIds; // 2048 bytes when packed (blockLSBArray is then empty); UNSIGNED: byte_t is int8_t and >> 4 on it goes negative
+	ubyte_t idPalette[16] = {};
+	ubyte_t idPaletteSize = 0;
 #endif
 	std::unique_ptr<NibbleArray> blockMSBArray;
 	NibbleArray blockMetadataArray;

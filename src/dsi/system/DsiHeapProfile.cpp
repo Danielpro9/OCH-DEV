@@ -6,6 +6,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#if defined(DSI_NTR_BUILD)
+#include <malloc.h>
+#endif
 #include <cstring>
 #include <new>
 
@@ -90,6 +93,92 @@ void poolGive(void *p)
 	const unsigned page = static_cast<unsigned>((static_cast<unsigned char *>(p) - g_poolBase) / kPoolPage);
 	g_poolFree[page / 32u] |= 1u << (page % 32u);
 	--g_poolUsed;
+}
+
+// Slabs: when the boot-code pool is full, 3.5-4 KB blocks (the chunk sections' id
+// arrays are exactly 4 KB, ~100 of them) come from 16 KB slabs of four pages kept
+// together in the heap, so freeing a section leaves a hole the next section fills
+// instead of a 4 KB crack among the small blocks (log e13e5e6a: 1952 KB committed
+// for 1565 KB in use). A slab with every page free goes back to the heap, so a
+// world exit gives it all back to the menu.
+constexpr unsigned kSlabPages = 4;
+constexpr unsigned kMaxSlabs = 64;
+constexpr std::uintptr_t kRamBase = 0x02000000u;
+constexpr unsigned kRamPages = 1024; // 4 MB of main RAM in 4 KB pages
+unsigned char *g_slabBase[kMaxSlabs] = {};
+std::uint8_t g_slabFree[kMaxSlabs] = {};         // bit per page: free
+std::uint8_t g_pageSlab[kRamPages] = {};         // 4 KB page of RAM -> slab index + 1
+unsigned g_slabsLive = 0;
+unsigned g_slabPagesUsed = 0;
+unsigned g_slabPagesPeak = 0;
+
+inline bool slabPageIndex(const void *p, unsigned &idx)
+{
+	const std::uintptr_t a = reinterpret_cast<std::uintptr_t>(p);
+	if (a < kRamBase || (a & (kPoolPage - 1u)) != 0u)
+		return false;
+	idx = static_cast<unsigned>((a - kRamBase) / kPoolPage);
+	return idx < kRamPages && g_pageSlab[idx] != 0u;
+}
+
+void *slabTake()
+{
+	for (unsigned s = 0; s < kMaxSlabs; ++s)
+	{
+		if (g_slabBase[s] == nullptr || g_slabFree[s] == 0u)
+			continue;
+		const unsigned bit = static_cast<unsigned>(__builtin_ctz(g_slabFree[s]));
+		g_slabFree[s] = static_cast<std::uint8_t>(g_slabFree[s] & ~(1u << bit));
+		if (++g_slabPagesUsed > g_slabPagesPeak)
+			g_slabPagesPeak = g_slabPagesUsed;
+		return g_slabBase[s] + bit * kPoolPage;
+	}
+	// A new slab: 4 KB aligned, so a page's slab is found from its address alone.
+	unsigned freeSlot = kMaxSlabs;
+	for (unsigned s = 0; s < kMaxSlabs; ++s)
+		if (g_slabBase[s] == nullptr)
+		{
+			freeSlot = s;
+			break;
+		}
+	if (freeSlot == kMaxSlabs)
+		return nullptr;
+	unsigned char *base = static_cast<unsigned char *>(memalign(kPoolPage, kSlabPages * kPoolPage));
+	if (base == nullptr)
+		return nullptr;
+	const std::uintptr_t a = reinterpret_cast<std::uintptr_t>(base);
+	if (a < kRamBase || (a - kRamBase) / kPoolPage + kSlabPages > kRamPages)
+	{
+		std::free(base); // outside the RAM the map covers: not worth tracking
+		return nullptr;
+	}
+	g_slabBase[freeSlot] = base;
+	g_slabFree[freeSlot] = static_cast<std::uint8_t>(((1u << kSlabPages) - 1u) & ~1u);
+	const unsigned first = static_cast<unsigned>((a - kRamBase) / kPoolPage);
+	for (unsigned i = 0; i < kSlabPages; ++i)
+		g_pageSlab[first + i] = static_cast<std::uint8_t>(freeSlot + 1u);
+	++g_slabsLive;
+	if (++g_slabPagesUsed > g_slabPagesPeak)
+		g_slabPagesPeak = g_slabPagesUsed;
+	return base;
+}
+
+void slabGive(void *p, unsigned idx)
+{
+	const unsigned s = static_cast<unsigned>(g_pageSlab[idx]) - 1u;
+	const unsigned bit = static_cast<unsigned>((static_cast<unsigned char *>(p) - g_slabBase[s]) / kPoolPage);
+	g_slabFree[s] = static_cast<std::uint8_t>(g_slabFree[s] | (1u << bit));
+	--g_slabPagesUsed;
+	if (g_slabFree[s] == ((1u << kSlabPages) - 1u))
+	{
+		const unsigned first = static_cast<unsigned>((reinterpret_cast<std::uintptr_t>(g_slabBase[s]) - kRamBase) / kPoolPage);
+		for (unsigned i = 0; i < kSlabPages; ++i)
+			g_pageSlab[first + i] = 0u;
+		std::free(g_slabBase[s]);
+		g_slabBase[s] = nullptr;
+		g_slabFree[s] = 0u;
+		--g_slabsLive;
+	}
 }
 #endif
 
@@ -245,6 +334,13 @@ inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std:
 			record(page, n, lr, frame, 1u);
 			return page;
 		}
+	// Then a 16 KB slab page (exactly the section id arrays' size class).
+	if (n >= 3584u && n <= kPoolPage)
+		if (void *page = slabTake())
+		{
+			record(page, n, lr, frame, 1u);
+			return page;
+		}
 #endif
 	void *p = std::malloc(n != 0 ? n : 1);
 	if (p == nullptr)
@@ -330,6 +426,14 @@ void operator delete(void *p) noexcept
 		poolGive(p);
 		return;
 	}
+	{
+		unsigned slabIdx;
+		if (slabPageIndex(p, slabIdx))
+		{
+			slabGive(p, slabIdx);
+			return;
+		}
+	}
 #endif
 	std::free(p);
 }
@@ -392,6 +496,7 @@ void dsiHeapProfileReport()
 #if defined(DSI_NTR_BUILD)
 	if (g_poolPages != 0)
 		MC_LOG_INFO("dsi", "bootpool %u/%u pages in use (peak %u)\n", g_poolUsed, g_poolPages, g_poolPeak);
+	MC_LOG_INFO("dsi", "slabs %u live, %u pages in use (peak %u)\n", g_slabsLive, g_slabPagesUsed, g_slabPagesPeak);
 #endif
 	// Static: the 16 KB DTCM stack has no room for 2 KB of flags.
 	static bool printed[kSiteCount];
