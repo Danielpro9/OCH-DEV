@@ -33,6 +33,7 @@ enum LegacyDebugButtonId
     BUTTON_KILL_ENTITIES = 705,
     BUTTON_UNLOCK_60 = 706,
     BUTTON_FILL_SEAMS = 707,
+    BUTTON_SHOW_RAM = 708,
     BUTTON_DONE = 799
 };
 
@@ -72,8 +73,16 @@ void LegacyDebugOptions::initGui()
 
     multiplayer = mc != nullptr && mc->isMultiplayerWorld();
 
+#if defined(DSI_NTR_BUILD)
+    // Plain DS: the row is shared with the RAM counter's switch.
+    showFpsCheckbox = new LegacyOptionCheckbox(BUTTON_SHOW_FPS, x, legacyLayout.rowY(0), w / 2 - 2, h,
+        "Show FPS", settings->showFps);
+    showRamCheckbox = new LegacyOptionCheckbox(BUTTON_SHOW_RAM, x + w / 2 + 2, legacyLayout.rowY(0), w - (w / 2 + 2), h,
+        "Show RAM", settings->showRam);
+#else
     showFpsCheckbox = new LegacyOptionCheckbox(BUTTON_SHOW_FPS, x, legacyLayout.rowY(0), w, h,
         "Show FPS", settings->showFps);
+#endif
     extendedInfoCheckbox = new LegacyOptionCheckbox(BUTTON_EXTENDED_INFO, x, legacyLayout.rowY(1), w, h,
         "F3 Extended Info", settings->showDebugInfo);
 #if PLATFORM_DSI
@@ -101,6 +110,8 @@ void LegacyDebugOptions::initGui()
     killEntitiesButton->enabled = !multiplayer;
 
     controlList.push_back(showFpsCheckbox);
+    if (showRamCheckbox != nullptr)
+        controlList.push_back(showRamCheckbox);
     controlList.push_back(extendedInfoCheckbox);
     if (unlock60Checkbox != nullptr)
         controlList.push_back(unlock60Checkbox);
@@ -119,6 +130,8 @@ void LegacyDebugOptions::syncControls()
 {
     if (showFpsCheckbox != nullptr)
         showFpsCheckbox->setChecked(settings->showFps);
+    if (showRamCheckbox != nullptr)
+        showRamCheckbox->setChecked(settings->showRam);
     if (extendedInfoCheckbox != nullptr)
         extendedInfoCheckbox->setChecked(settings->showDebugInfo);
     if (keepInventoryCheckbox != nullptr)
@@ -199,6 +212,10 @@ void LegacyDebugOptions::actionPerformed(GuiButton *button)
     {
     case BUTTON_SHOW_FPS:
         settings->showFps = !settings->showFps;
+        syncControls();
+        return;
+    case BUTTON_SHOW_RAM:
+        settings->showRam = !settings->showRam;
         syncControls();
         return;
     case BUTTON_EXTENDED_INFO:

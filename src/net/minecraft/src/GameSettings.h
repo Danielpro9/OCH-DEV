@@ -114,6 +114,7 @@ public:
 	int_t thirdPersonView;
 	bool showDebugInfo;
 	bool showFps;
+	bool showRam = false; // plain DS: live heap counter (F3 menu); off by default, not saved
 	bool debugKeepInventory;
 	std::string lastServer;
 	std::string language;

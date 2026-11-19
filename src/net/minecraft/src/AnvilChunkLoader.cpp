@@ -806,17 +806,32 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
             const long_t startNs = System::nanoTime();
             bool failed = false;
             const int kParts = Chunk::SECTION_COUNT + 2;
+            // A whole section (~10 KB) in one fwrite took ~190 ms on a flash-cart SD
+            // (log 9e0d9294: "chunk drain took ~180 ms ... save=" on ten ticks in a row,
+            // the 2 FPS dips while exploring), whatever the 3 ms slice budget says. The
+            // piece is written kNtrWriteBytes at a time, one write per call, so no tick
+            // pays more than a couple of KB of SD time. Same bytes, same file.
+            constexpr std::size_t kNtrWriteBytes = 2048;
             for (;;)
             {
                 if (!slicedSave.rawNbt.empty())
                 {
-                    if (std::fwrite(slicedSave.rawNbt.data(), 1, slicedSave.rawNbt.size(), slicedSave.ntrFile) !=
-                        slicedSave.rawNbt.size())
+                    const std::size_t total = slicedSave.rawNbt.size();
+                    const std::size_t left = total - slicedSave.ntrWritten;
+                    const std::size_t n = left < kNtrWriteBytes ? left : kNtrWriteBytes;
+                    if (std::fwrite(slicedSave.rawNbt.data() + slicedSave.ntrWritten, 1, n,
+                            slicedSave.ntrFile) != n)
                     {
                         failed = true;
                         break;
                     }
+                    slicedSave.ntrWritten += n;
+                    if (slicedSave.ntrWritten < total)
+                        return false; // the rest of this piece on the next call
                     slicedSave.rawNbt.clear();
+                    slicedSave.ntrWritten = 0;
+                    if (budgetUs > 0 && (System::nanoTime() - startNs) / 1000 >= budgetUs)
+                        return false;
                 }
                 ++slicedSave.ntrPart;
                 if (slicedSave.ntrPart >= kParts)

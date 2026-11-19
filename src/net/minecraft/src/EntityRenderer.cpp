@@ -94,7 +94,8 @@ namespace
 // Top-left: in use / ceiling, what is left, and the highest in-use so far.
 void dsiDrawRamCounter(Minecraft *mc)
 {
-    if (mc == nullptr || mc->fontRenderer == nullptr)
+    if (mc == nullptr || mc->fontRenderer == nullptr || mc->gameSettings == nullptr ||
+        !mc->gameSettings->showRam)
         return;
     // Walking the heap is not free: re-read it every 15 frames.
     static unsigned peakKb = 0, inUseKb = 0, ceilingKb = 0, frame = 0;
@@ -108,7 +109,11 @@ void dsiDrawRamCounter(Minecraft *mc)
         const unsigned freeKb = ceilingKb > inUseKb ? ceilingKb - inUseKb : 0u;
         std::snprintf(text, sizeof(text), "RAM %u/%uK free %uK pk %uK", inUseKb, ceilingKb, freeKb, peakKb);
     }
-    mc->fontRenderer->drawStringWithShadow(text, 2, 2, 0xFFFF55);
+    // Clear of the FPS line (top-left) and of the extended-info column (also top-left,
+    // ten lines or so): the counter takes the bottom-left of the top screen, which the
+    // hotbar no longer uses on this build.
+    ScaledResolution sr(mc->gameSettings, mc->displayWidth, mc->displayHeight);
+    mc->fontRenderer->drawStringWithShadow(text, 2, sr.getScaledHeight() - 10, 0xFFFF55);
 }
 }
 #endif

@@ -26,6 +26,7 @@ private:
     void killEntities();
 
     LegacyOptionCheckbox *showFpsCheckbox;
+    LegacyOptionCheckbox *showRamCheckbox = nullptr;
     LegacyOptionCheckbox *extendedInfoCheckbox;
     LegacyOptionCheckbox *keepInventoryCheckbox;
     LegacyOptionCheckbox *unlock60Checkbox;
