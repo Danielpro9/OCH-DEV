@@ -26,16 +26,45 @@ public:
 	// otherwise. For readers that walk many cells of one section.
 	const byte_t *plainBlockIds() const
 	{
+#if defined(DSI_NTR_BUILD)
+		if (packedIds != nullptr)
+			return nullptr; // see packIds(): readers fall back to getExtBlockID()/unpackRow()
+#endif
 		return blockMSBArray == nullptr ? blockLSBArray.data() : nullptr;
 	}
 	int_t getExtBlockID(int_t x, int_t y, int_t z) const
 	{
+#if defined(DSI_NTR_BUILD)
+		if (packedIds != nullptr)
+		{
+			const int_t index = getStorageIndex(x, y, z);
+			const unsigned nibble = (packedIds[(size_t)(index >> 1)] >> ((index & 1) << 2)) & 15u;
+			return idPalette[nibble];
+		}
+#endif
 		int_t blockId = blockLSBArray[(size_t)getStorageIndex(x, y, z)] & 0xff;
 		if (blockMSBArray != nullptr)
 			blockId |= blockMSBArray->get(x, y, z) << 8;
 		return normalizeStoredBlockId(blockId);
 	}
 	void setExtBlockID(int_t x, int_t y, int_t z, int_t blockId);
+#if defined(DSI_NTR_BUILD)
+	// Plain DS (4 MB): a section of at most 16 distinct block ids (every one the
+	// memdiag of log 6bdffa56 saw) keeps them as a 16-entry palette plus 4 bits a
+	// block, 2 KB instead of 4 KB. Reads go through getExtBlockID(); writes use the
+	// palette while it has room; anything that needs the plain byte array (the
+	// non-const func_48692_g(), an id above 255) unpacks the section first.
+	bool packIds();
+	bool isPacked() const { return packedIds != nullptr; }
+	// Bytes the packed ids hold (0 if not packed).
+	size_t packedIdBytes() const { return packedIds != nullptr ? 2048u : 0u; }
+	// The 16 ids of row `row` (index y << 4 | z) of a packed section.
+	void unpackRow(int_t row, byte_t *dst16) const;
+	// The plain array for reading: the section's own, or a scratch decoded from
+	// the packed form (valid until the next call, one section at a time).
+	const std::vector<byte_t> &readBlockIds() const;
+	void unpackIds();
+#endif
 
 	int_t getExtBlockMetadata(int_t x, int_t y, int_t z) const
 	{
@@ -131,6 +160,11 @@ private:
 	int_t blockRefCount;
 	int_t tickRefCount;
 	std::vector<byte_t> blockLSBArray;
+#if defined(DSI_NTR_BUILD)
+	std::unique_ptr<byte_t[]> packedIds; // 2048 bytes when packed (blockLSBArray is then empty)
+	byte_t idPalette[16] = {};
+	byte_t idPaletteSize = 0;
+#endif
 	std::unique_ptr<NibbleArray> blockMSBArray;
 	NibbleArray blockMetadataArray;
 	NibbleArray blocklightArray;

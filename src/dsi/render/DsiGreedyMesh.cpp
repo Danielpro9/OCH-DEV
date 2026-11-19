@@ -452,6 +452,17 @@ void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t lyBegin, int_t lyEnd)
 			const byte_t *plainRow = inWorld && mid.resident && mid.plain[layer] != nullptr
 				? mid.plain[layer] + (rowY | bz << 4)
 				: nullptr;
+#if defined(DSI_NTR_BUILD)
+			// Plain DS: a section whose ids are packed (4 bits a block) hands its row over
+			// decoded, so the 16-byte fast path below still applies.
+			alignas(4) byte_t packedRow[16];
+			if (plainRow == nullptr && inWorld && mid.resident && mid.storage[layer] != nullptr &&
+				mid.storage[layer]->isPacked())
+			{
+				mid.storage[layer]->unpackRow(((wy & 15) << 4) | bz, packedRow);
+				plainRow = packedRow;
+			}
+#endif
 			bool uniformMid = false; // the 16 middle ids all equal
 			if (plainRow != nullptr)
 			{

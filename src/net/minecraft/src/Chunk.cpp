@@ -494,6 +494,11 @@ int_t Chunk::compactSectionNibbles()
 		const int_t before = (section->metadataNibbles().isUniform() ? 1 : 0) +
 			(section->blocklightNibbles().isUniform() ? 1 : 0) + (section->skylightNibbles().isUniform() ? 1 : 0);
 		freed += (section->compactNibbleArrays() - before) * (ExtendedBlockStorage::BLOCK_COUNT >> 1);
+#if defined(DSI_NTR_BUILD)
+		// Plain DS: a section of <= 16 ids keeps them at 4 bits a block.
+		if (section->packIds())
+			freed += ExtendedBlockStorage::BLOCK_COUNT >> 1;
+#endif
 	}
 	return freed;
 }

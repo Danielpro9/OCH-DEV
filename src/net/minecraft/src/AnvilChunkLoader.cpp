@@ -295,7 +295,7 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out, i
         if (section == nullptr || section->func_48700_f() == 0)
             continue;
         w.tagByte("Y", (byte_t)(section->getYLocation() >> 4));
-        w.tagBytes("Blocks", section->func_48692_g());
+        w.tagBytes("Blocks", static_cast<const ExtendedBlockStorage *>(section)->func_48692_g());
         if (const NibbleArray *add = section->getBlockMSBArray())
             w.tagBytes("Add", add->data);
         // Written whole, without giving uniform arrays their bytes back.
@@ -981,7 +981,7 @@ void AnvilChunkLoader::writeChunkToLevel(Chunk *chunk, World *world, NBTTagCompo
 
         NBTTagCompound *tag = new NBTTagCompound();
         tag->setByte("Y", (byte_t)(section->getYLocation() >> 4));
-        tag->setByteArray("Blocks", section->func_48692_g());
+        tag->setByteArray("Blocks", static_cast<const ExtendedBlockStorage *>(section)->func_48692_g());
         if (const NibbleArray *add = section->getBlockMSBArray())
             tag->setByteArray("Add", add->data);
         std::vector<byte_t> nibbleScratch;

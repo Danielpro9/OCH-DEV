@@ -92,6 +92,13 @@ namespace
                         continue;
                     }
 
+#if defined(DSI_NTR_BUILD)
+                    // Plain DS: ids may be packed (ExtendedBlockStorage::packIds()).
+                    for (; y < sectionEndY; ++y)
+                    {
+                        const int_t localY = y & 15;
+                        const int_t blockId = storage->getExtBlockID(localX, localY, localZ);
+#else
                     const std::vector<byte_t> &lsb = storage->func_48692_g();
                     const NibbleArray *msb = storage->getBlockMSBArray();
                     for (; y < sectionEndY; ++y)
@@ -101,6 +108,7 @@ namespace
                         int_t blockId = lsb[static_cast<std::size_t>(storageIndex)] & 0xff;
                         if (msb != nullptr)
                             blockId |= msb->get(localX, localY, localZ) << 8;
+#endif
 
                         if (blockId <= 0 || blockId >= Block::BLOCK_REGISTRY_SIZE)
                             continue;

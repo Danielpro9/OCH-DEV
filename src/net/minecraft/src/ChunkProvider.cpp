@@ -1720,7 +1720,7 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 	// Bytes the loaded chunks' sections hold, by array: what a RAM cut on
 	// chunk storage has to go after.
 	std::size_t sections = 0, idBytes = 0, metaBytes = 0, blockLightBytes = 0, skyLightBytes = 0, uniformArrays = 0;
-	std::size_t uniformIds = 0, smallPalette = 0, plainIds = 0;
+	std::size_t uniformIds = 0, smallPalette = 0, plainIds = 0, packedSections = 0;
 	for (const Chunk *chunk : chunkList)
 	{
 		if (chunk == nullptr)
@@ -1731,6 +1731,14 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 			if (section == nullptr)
 				continue;
 			++sections;
+#if defined(DSI_NTR_BUILD)
+			if (section->isPacked())
+			{
+				idBytes += section->packedIdBytes();
+				++packedSections;
+			}
+			else
+#endif
 			idBytes += section->func_48692_g().capacity();
 			if (const byte_t *ids = section->plainBlockIds())
 			{
@@ -1762,12 +1770,12 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 			uniformArrays += (meta.isUniform() ? 1u : 0u) + (blockLight.isUniform() ? 1u : 0u) + (skyLight.isUniform() ? 1u : 0u);
 		}
 	}
-	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u sections=%u ids=%uKB meta=%uKB blight=%uKB sky=%uKB uniform=%u idUniform=%u idPal16=%u idPlain=%u",
+	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u sections=%u ids=%uKB meta=%uKB blight=%uKB sky=%uKB uniform=%u idUniform=%u idPal16=%u idPlain=%u idPacked=%u",
 		(unsigned)chunkMap.size(), (unsigned)chunkList.size(), (unsigned)pendingSaveQueue.size(),
 		(unsigned)loadQueue.size(), (unsigned)populateQueue.size(), (unsigned)generationQueue.size(),
 		(unsigned)droppedChunksSet.size(), (unsigned)sections, (unsigned)(idBytes / 1024u),
 		(unsigned)(metaBytes / 1024u), (unsigned)(blockLightBytes / 1024u), (unsigned)(skyLightBytes / 1024u),
-		(unsigned)uniformArrays, (unsigned)uniformIds, (unsigned)smallPalette, (unsigned)plainIds);
+		(unsigned)uniformArrays, (unsigned)uniformIds, (unsigned)smallPalette, (unsigned)plainIds, (unsigned)packedSections);
 }
 
 // Writes out at most `budget` queued chunks (same 1/tick this platform

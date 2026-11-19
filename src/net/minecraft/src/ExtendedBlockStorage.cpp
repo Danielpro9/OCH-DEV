@@ -1,5 +1,6 @@
 #include "ExtendedBlockStorage.h"
 
+#include <cstring>
 #include <stdexcept>
 #include <utility>
 
@@ -67,6 +68,81 @@ ExtendedBlockStorage::ExtendedBlockStorage(int_t yBaseIn, std::vector<byte_t> bl
 	validateNibbleArraySize(skylightArray);
 }
 
+#if defined(DSI_NTR_BUILD)
+#include <cstdlib>
+#include <new>
+
+bool ExtendedBlockStorage::packIds()
+{
+	if (packedIds != nullptr || blockMSBArray != nullptr || blockLSBArray.size() != (size_t)BLOCK_COUNT)
+		return false;
+	byte_t palette[16];
+	unsigned count = 0;
+	byte_t slotOf[256];
+	std::memset(slotOf, 0xff, sizeof(slotOf));
+	const byte_t *ids = blockLSBArray.data();
+	for (int_t i = 0; i < BLOCK_COUNT; ++i)
+	{
+		const byte_t id = ids[i];
+		if (slotOf[id] == 0xff)
+		{
+			if (count == 16)
+				return false;
+			slotOf[id] = (byte_t)count;
+			palette[count++] = id;
+		}
+	}
+	// 2 KB, or leave the section as it is.
+	std::unique_ptr<byte_t[]> packed(new (std::nothrow) byte_t[BLOCK_COUNT / 2]);
+	if (!packed)
+		return false;
+	for (int_t i = 0; i < BLOCK_COUNT; i += 2)
+		packed[(size_t)(i >> 1)] = (byte_t)(slotOf[ids[i]] | (slotOf[ids[i + 1]] << 4));
+	std::memcpy(idPalette, palette, count);
+	for (unsigned k = count; k < 16; ++k)
+		idPalette[k] = 0;
+	idPaletteSize = (byte_t)count;
+	packedIds = std::move(packed);
+	std::vector<byte_t>().swap(blockLSBArray);
+	return true;
+}
+
+void ExtendedBlockStorage::unpackIds()
+{
+	if (packedIds == nullptr)
+		return;
+	std::vector<byte_t> plain((size_t)BLOCK_COUNT);
+	for (int_t i = 0; i < BLOCK_COUNT; ++i)
+		plain[(size_t)i] = idPalette[(packedIds[(size_t)(i >> 1)] >> ((i & 1) << 2)) & 15u];
+	blockLSBArray = std::move(plain);
+	packedIds.reset();
+	idPaletteSize = 0;
+}
+
+void ExtendedBlockStorage::unpackRow(int_t row, byte_t *dst16) const
+{
+	const byte_t *src = packedIds.get() + (size_t)(row << 3);
+	for (int_t k = 0; k < 8; ++k)
+	{
+		const byte_t b = src[k];
+		dst16[k * 2] = idPalette[b & 15u];
+		dst16[k * 2 + 1] = idPalette[b >> 4];
+	}
+}
+
+const std::vector<byte_t> &ExtendedBlockStorage::readBlockIds() const
+{
+	if (packedIds == nullptr)
+		return blockLSBArray;
+	static std::vector<byte_t> s_scratch;
+	if (s_scratch.size() != (size_t)BLOCK_COUNT)
+		s_scratch.assign((size_t)BLOCK_COUNT, 0);
+	for (int_t i = 0; i < BLOCK_COUNT; ++i)
+		s_scratch[(size_t)i] = idPalette[(packedIds[(size_t)(i >> 1)] >> ((i & 1) << 2)) & 15u];
+	return s_scratch;
+}
+#endif
+
 void ExtendedBlockStorage::setExtBlockID(int_t x, int_t y, int_t z, int_t blockId)
 {
 	blockId = normalizeStoredBlockId(blockId);
@@ -94,6 +170,29 @@ void ExtendedBlockStorage::setExtBlockID(int_t x, int_t y, int_t z, int_t blockI
 			++tickRefCount;
 	}
 
+#if defined(DSI_NTR_BUILD)
+	if (packedIds != nullptr)
+	{
+		// A packed section takes the write into its palette while there is room.
+		if (blockId <= 255)
+		{
+			unsigned slot = 0;
+			while (slot < idPaletteSize && idPalette[slot] != (byte_t)blockId)
+				++slot;
+			if (slot == idPaletteSize && idPaletteSize < 16)
+				idPalette[idPaletteSize++] = (byte_t)blockId;
+			if (slot < idPaletteSize)
+			{
+				const int_t index = getStorageIndex(x, y, z);
+				byte_t &cell = packedIds[(size_t)(index >> 1)];
+				const unsigned shift = (index & 1) << 2;
+				cell = (byte_t)((cell & ~(15u << shift)) | (slot << shift));
+				return;
+			}
+		}
+		unpackIds();
+	}
+#endif
 	blockLSBArray[(size_t)getStorageIndex(x, y, z)] = (byte_t)(blockId & 0xff);
 	if (blockId > 255)
 	{
@@ -124,6 +223,9 @@ int_t ExtendedBlockStorage::getYLocation() const
 
 void ExtendedBlockStorage::func_48708_d()
 {
+#if defined(DSI_NTR_BUILD)
+	unpackIds();
+#endif
 	blockRefCount = 0;
 	tickRefCount = 0;
 
@@ -185,6 +287,9 @@ void ExtendedBlockStorage::setBulkBlockCounts(int_t blockCount, int_t randomTick
 
 void ExtendedBlockStorage::recalculateBlockCounts()
 {
+#if defined(DSI_NTR_BUILD)
+	unpackIds();
+#endif
 	blockRefCount = 0;
 	tickRefCount = 0;
 
@@ -232,12 +337,19 @@ int_t ExtendedBlockStorage::func_48700_f() const
 
 std::vector<byte_t> &ExtendedBlockStorage::func_48692_g()
 {
+#if defined(DSI_NTR_BUILD)
+	unpackIds(); // the caller may write the bytes
+#endif
 	return blockLSBArray;
 }
 
 const std::vector<byte_t> &ExtendedBlockStorage::func_48692_g() const
 {
+#if defined(DSI_NTR_BUILD)
+	return readBlockIds();
+#else
 	return blockLSBArray;
+#endif
 }
 
 void ExtendedBlockStorage::func_48715_h()
@@ -293,12 +405,20 @@ const NibbleArray &ExtendedBlockStorage::getSkylightArray() const
 
 void ExtendedBlockStorage::setBlockLSBArray(std::vector<byte_t> bytes)
 {
+#if defined(DSI_NTR_BUILD)
+	packedIds.reset();
+	idPaletteSize = 0;
+#endif
 	validateBlockArraySize(bytes);
 	blockLSBArray = std::move(bytes);
 }
 
 void ExtendedBlockStorage::setBlockMSBArray(std::unique_ptr<NibbleArray> array)
 {
+#if defined(DSI_NTR_BUILD)
+	if (array != nullptr)
+		unpackIds();
+#endif
 	if (array != nullptr)
 		validateNibbleArraySize(*array);
 	blockMSBArray = std::move(array);
@@ -324,6 +444,9 @@ void ExtendedBlockStorage::setSkylightArray(NibbleArray array)
 
 NibbleArray *ExtendedBlockStorage::createBlockMSBArray()
 {
+#if defined(DSI_NTR_BUILD)
+	unpackIds();
+#endif
 	blockMSBArray = std::make_unique<NibbleArray>(BLOCK_COUNT, NIBBLE_DEPTH_BITS);
 	return blockMSBArray.get();
 }
