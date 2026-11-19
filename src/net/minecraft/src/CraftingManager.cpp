@@ -107,7 +107,9 @@ DSI_BOOT_CODE CraftingManager::CraftingManager()
 	addRecipe(new ItemStack(Item::flintAndSteel, 1),          { "A ", " B", 'A', Item::ingotIron, 'B', Item::flint });
 	addRecipe(new ItemStack(Item::bread, 1),                  { "###", '#', Item::wheat });
 	addRecipe(new ItemStack(Block::stairCompactPlanks, 4),    { "#  ", "## ", "###", '#', Block::planks });
+#if !defined(DSI_NTR_BUILD)
 	addRecipe(new ItemStack(Item::fishingRod, 1),             { "  #", " #X", "# X", '#', Item::stick, 'X', Item::silk });
+#endif
 	addRecipe(new ItemStack(Block::stairCompactCobblestone, 4), { "#  ", "## ", "###", '#', Block::cobblestone });
 	addRecipe(new ItemStack(Block::stairsBrick, 4),           { "#  ", "## ", "###", '#', Block::brick });
 	addRecipe(new ItemStack(Block::stairsStoneBrickSmooth, 4), { "#  ", "## ", "###", '#', Block::stoneBrick });

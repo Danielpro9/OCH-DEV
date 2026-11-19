@@ -17,7 +17,9 @@
 #include "EntityArrow.h"
 #include "EntityBoat.h"
 #include "EntityCreeper.h"
+#if !defined(DSI_NTR_BUILD)
 #include "EntityFish.h"
+#endif
 #include "EntityGhast.h"
 #include "EntityItem.h"
 #include "EntityLiving.h"
@@ -1363,10 +1365,12 @@ int_t EntityPlayer::getItemIcon(ItemStack *itemstack)
 int_t EntityPlayer::getItemIcon(ItemStack *itemstack, int_t renderPass)
 {
 	int_t icon = EntityLiving::getItemIcon(itemstack, renderPass);
+#if !defined(DSI_NTR_BUILD)
 	if (itemstack->itemID == Item::fishingRod->shiftedIndex && fishEntity != nullptr)
 	{
 		return itemstack->getIconIndex() + 16;
 	}
+#endif
 
 	Item *item = itemstack->getItem();
 	if (item != nullptr && item->func_46058_c())

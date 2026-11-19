@@ -30,7 +30,9 @@
 #include "ItemBoat.h"
 #include "ItemReed.h"
 #include "ItemEgg.h"
+#if !defined(DSI_NTR_BUILD)
 #include "ItemFishingRod.h"
+#endif
 #include "ItemDye.h"
 #include "ItemBed.h"
 #include "ItemCookie.h"
@@ -562,7 +564,9 @@ DSI_BOOT_CODE void Item::initItems() {
     minecartPowered = (new ItemMinecart(87, 2))->setIconCoord(7, 10)->setItemName("minecartFurnace");
     egg = (new ItemEgg(88))->setIconCoord(12, 0)->setItemName("egg");
     compass = (new Item(89))->setIconCoord(6, 3)->setItemName("compass");
+#if !defined(DSI_NTR_BUILD)
     fishingRod = (new ItemFishingRod(90))->setIconCoord(5, 4)->setItemName("fishingRod");
+#endif
     pocketSundial = (new Item(91))->setIconCoord(6, 4)->setItemName("clock");
     lightStoneDust = (new Item(92))->setIconCoord(9, 4)->setItemName("yellowDust")->setPotionEffect(PotionHelper::glowstoneEffect);
     fishRaw = (new ItemFood(93, 2, 0.3f, false))->setIconCoord(9, 5)->setItemName("fishRaw");

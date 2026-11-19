@@ -192,7 +192,7 @@ ifeq ($(NTR_COMPAT),1)
 SOURCES_CPP	:= $(shell echo "$(SOURCES_CPP)" | tr ' ' '\n' \
 		     | grep -Ev '^(\./)?net/(Dsi|GuiDsi)' \
 		     | grep -Ev '(^|/)(Packet[A-Za-z0-9]*|NetClientHandler|NetworkManager|NetHandler|NetLoginHandler|NetServerHandler|NetworkListenThread|NetworkMasterThread|NetworkReaderThread|NetworkWriterThread|NetworkWriterThread|NetworkReaderThread|NetworkMasterThread|NetworkListenThread|MemoryConnection|TcpConnection|ThreadLoginVerifier|ThreadConnectToServer|ThreadedConnection|PendingConnection|WorldClient|PlayerControllerMP|EntityClientPlayerMP|EntityOtherPlayerMP|GuiMultiplayer|GuiConnecting|GuiConnectFailed|GuiDisconnected|ServerData|ServerList|ThreadPollServers|ThreadPollServer)\.cpp$$' \
-		     | grep -Ev '(^|/)(GuiAchievements|GuiStats|GuiSlotStats[A-Za-z]*|SorterStats[A-Za-z]*|GuiTexturePacks|GuiTexturePackSlot|LegacyTexturePackOptions)\.cpp$$')
+		     | grep -Ev '(^|/)(GuiAchievements|GuiStats|GuiSlotStats[A-Za-z]*|SorterStats[A-Za-z]*|GuiTexturePacks|GuiTexturePackSlot|LegacyTexturePackOptions|EntityFish|RenderFish|ItemFishingRod)\.cpp$$')
 
 # Exceptions: the unwind tables and cleanup paths of C++ code that never
 # throws or catches are ~300 KB of this image. Every source with no try/catch/

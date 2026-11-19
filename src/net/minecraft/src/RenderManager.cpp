@@ -86,8 +86,10 @@
 #include "RenderMinecart.h"
 #include "EntityBoat.h"
 #include "RenderBoat.h"
+#if !defined(DSI_NTR_BUILD)
 #include "EntityFish.h"
 #include "RenderFish.h"
+#endif
 #include "EntityLightningBolt.h"
 #include "RenderLightningBolt.h"
 #include "RenderEntity.h"
@@ -225,7 +227,9 @@ void RenderManager::registerRenderers() {
     DSI_LAZY_RENDERER(EntityFallingSand, new RenderFallingSand());
     DSI_LAZY_RENDERER(EntityMinecart, new RenderMinecart());
     DSI_LAZY_RENDERER(EntityBoat, new RenderBoat());
+#if !defined(DSI_NTR_BUILD)
     DSI_LAZY_RENDERER(EntityFish, new RenderFish());
+#endif
     DSI_LAZY_RENDERER(EntityLightningBolt, new RenderLightningBolt());
     DSI_LAZY_RENDERER(EntityEnderCrystal, new RenderEnderCrystal());
 }
@@ -333,7 +337,9 @@ void RenderManager::registerRenderers() {
     entityRenderMap[std::type_index(typeid(EntityFallingSand))] = new RenderFallingSand();
     entityRenderMap[std::type_index(typeid(EntityMinecart))] = new RenderMinecart();
     entityRenderMap[std::type_index(typeid(EntityBoat))] = new RenderBoat();
+#if !defined(DSI_NTR_BUILD)
     entityRenderMap[std::type_index(typeid(EntityFish))] = new RenderFish();
+#endif
     entityRenderMap[std::type_index(typeid(EntityLightningBolt))] = new RenderLightningBolt();
     entityRenderMap[std::type_index(typeid(EntityEnderCrystal))] = new RenderEnderCrystal();
 
@@ -401,7 +407,9 @@ std::type_index parentEntityType(std::type_index type)
     PARENT_OF(EntityFallingSand, Entity);
     PARENT_OF(EntityMinecart, Entity);
     PARENT_OF(EntityBoat, Entity);
+#if !defined(DSI_NTR_BUILD)
     PARENT_OF(EntityFish, Entity);
+#endif
     PARENT_OF(EntityLightningBolt, EntityWeatherEffect);
     PARENT_OF(EntityWeatherEffect, Entity);
 #undef PARENT_OF
@@ -506,7 +514,9 @@ Render* RenderManager::getEntityRenderObject(Entity* entity) {
     RESOLVE_BASE(EntityFallingSand);
     RESOLVE_BASE(EntityMinecart);
     RESOLVE_BASE(EntityBoat);
+#if !defined(DSI_NTR_BUILD)
     RESOLVE_BASE(EntityFish);
+#endif
     RESOLVE_BASE(EntityLightningBolt);
     RESOLVE_BASE(EntityLiving);
     RESOLVE_BASE(Entity);
