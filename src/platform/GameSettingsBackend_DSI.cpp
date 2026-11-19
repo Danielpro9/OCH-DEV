@@ -361,7 +361,7 @@ void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys)
 }
 void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 {
-	out << "dsiUnlock60:" << (dsiGetFrameUnlock60() ? "true" : "false") << "\n";
+	out << "dsiUnlock60:" << (dsiFrameUnlock60Preference() ? "true" : "false") << "\n";
 	out << "dsiViewRadius:" << g_dsiViewRadius << "\n"; // the setting, not the Nether's cap
 	out << "dsiNtrFull:" << (g_dsiNtrFull ? "true" : "false") << "\n";
 	out << "dsiViewHalf:" << (g_dsiViewHalf && g_dsiViewRadius == 2 ? "true" : "false") << "\n";

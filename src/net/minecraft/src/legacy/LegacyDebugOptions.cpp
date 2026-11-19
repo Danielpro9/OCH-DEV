@@ -89,7 +89,9 @@ void LegacyDebugOptions::initGui()
     // Row 2 is the "Debug Cheats" label on the other platforms; the nine-row
     // panel does not fit the DSi's small screen, so the label gives way.
     unlock60Checkbox = new LegacyOptionCheckbox(BUTTON_UNLOCK_60, x, legacyLayout.rowY(2), w, h,
-        "Unlock 60 FPS", dsiGetFrameUnlock60());
+        "Unlock 60 FPS", dsiFrameUnlock60Preference() && !dsiJavaTerrain());
+    // A Java 1.2.5 world is always held to 30 FPS.
+    unlock60Checkbox->enabled = dsiJavaTerrain() == 0;
 #endif
     setDayButton = new LegacyGuiButton(BUTTON_SET_DAY, x, legacyLayout.rowY(3), w, h, "Set Day");
     gameModeButton = new LegacyGuiButton(BUTTON_GAME_MODE, x, legacyLayout.rowY(4), w, h, "");
@@ -139,6 +141,8 @@ void LegacyDebugOptions::syncControls()
 #if PLATFORM_DSI
     if (unlock60Checkbox != nullptr)
         unlock60Checkbox->setChecked(dsiGetFrameUnlock60());
+    if (unlock60Checkbox != nullptr)
+        unlock60Checkbox->enabled = dsiJavaTerrain() == 0;
 #endif
     if (gameModeButton != nullptr)
     {
@@ -229,7 +233,9 @@ void LegacyDebugOptions::actionPerformed(GuiButton *button)
             fillSeamsButton->displayString = dsiGetEdgeFill() ? "Fill Seams: ON" : "Fill Seams: OFF";
         return;
     case BUTTON_UNLOCK_60:
-        dsiSetFrameUnlock60(!dsiGetFrameUnlock60());
+        if (dsiJavaTerrain())
+            return; // Java worlds stay at 30 FPS
+        dsiSetFrameUnlock60(!dsiFrameUnlock60Preference());
         settings->saveOptions();
         syncControls();
         return;

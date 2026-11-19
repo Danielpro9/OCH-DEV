@@ -38,6 +38,23 @@
 // comment in DsiEarlyMemory.cpp -- rather than guessing it up front.
 
 #if PLATFORM_DSI
+// Time budgets that depend on the world and the frame rate (log 64159b80 / fe3857c5):
+// what the player sees while moving is the chunk MESH, so the build budget is raised;
+// generation and decoration keep (or are given back) their old time. A Java 1.2.5 world is
+// always held to 30 FPS (dsiGetFrameUnlock60() answers false there), which is what pays
+// for the extra time per frame. dsiJavaTerrain(): WorldGenProfile.cpp;
+// dsiFrameLimited30(): DsiVBlankSlack.cpp.
+#ifdef __cplusplus
+extern "C" {
+#endif
+int dsiJavaTerrain(void);
+int dsiFrameLimited30(void);
+#ifdef __cplusplus
+}
+#endif
+// DSI_BUDGET(java, simplified at 30 FPS, simplified at 60 FPS)
+#define DSI_BUDGET(javaValue, simplified30, simplified60) \
+	(dsiJavaTerrain() ? (javaValue) : (dsiFrameLimited30() ? (simplified30) : (simplified60)))
 #define PLATFORM_BOUNDED_WORLD 1
 
 // 3x3 columns rendered/cached around the player, 2 vertical sections centred on
@@ -932,8 +949,11 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // already needs up to 3ms for one call's own sub-budget, and a per-frame
 // ceiling below what a single call is allowed to spend would leave calls
 // unable to use their own granted time.
+// Raised 3 -> 5 ms while the game is held to 30 FPS (Java worlds always, simplified worlds
+// when the 60 FPS option is off) so sections reach the screen sooner while moving; the
+// unlocked-60 simplified mode keeps its 3 ms (and RenderGlobal halves it again there).
 #undef  PLATFORM_CHUNK_BUILD_BUDGET_MS
-#define PLATFORM_CHUNK_BUILD_BUDGET_MS              3
+#define PLATFORM_CHUNK_BUILD_BUDGET_MS              DSI_BUDGET(5, 5, 3)
 
 // The other knob this same scheduler leans on, also still PS2's unmodified
 // default (32): how many dirty/building WorldRenderers RenderGlobal.cpp's
@@ -1475,20 +1495,27 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // log line above already gives exactly the signal to check (do the longest
 // single-step stalls get less frequent back-to-back, even though their own
 // individual duration cannot change).
-// Raised (log 6cfbc884, Java world on a DSi; NTR logs show the same pattern): decoration
-// (trees, ores, grass, jungle vines) is what arrives late -- a chunk stands bare for a few
-// seconds and then fills in -- because a tick may spend only ~2 ms and a frame ~1.5 ms on
-// generation steps, while one tree step alone is 10-30 ms. A larger budget lets the queue
-// drain several steps a tick instead of one every few; the cost is a few ms a frame while
-// terrain is being made (the 30 FPS mode, with more slack, already showed the benefit).
+// Java worlds (always 30 FPS): between the old 2000/1500 us and the 3500/2500 trial, plus
+// half a millisecond for decoration (it shares this queue), since a tree step alone is
+// 10-30 ms and a Java chunk stood bare for seconds before filling in. Simplified worlds:
+// the original values at 60 FPS; at 30 FPS more time for terrain generation. The plain DS
+// (NTR) keeps the original generation time -- it already fills in fast enough there --
+// and gets its extra time in the mesh budget instead.
 #undef  PLATFORM_GENERATION_STEPS_PER_TICK
-#define PLATFORM_GENERATION_STEPS_PER_TICK       12
 #undef  PLATFORM_GENERATION_BUDGET_US
-#define PLATFORM_GENERATION_BUDGET_US            3500
 #undef  PLATFORM_GENERATION_STEPS_PER_FRAME
-#define PLATFORM_GENERATION_STEPS_PER_FRAME      6
 #undef  PLATFORM_GENERATION_FRAME_BUDGET_US
-#define PLATFORM_GENERATION_FRAME_BUDGET_US      2500
+#if defined(DSI_NTR_BUILD)
+#define PLATFORM_GENERATION_STEPS_PER_TICK       8
+#define PLATFORM_GENERATION_BUDGET_US            2000
+#define PLATFORM_GENERATION_STEPS_PER_FRAME      4
+#define PLATFORM_GENERATION_FRAME_BUDGET_US      1500
+#else
+#define PLATFORM_GENERATION_STEPS_PER_TICK       DSI_BUDGET(10, 10, 8)
+#define PLATFORM_GENERATION_BUDGET_US            DSI_BUDGET(3250, 2750, 2000)
+#define PLATFORM_GENERATION_STEPS_PER_FRAME      DSI_BUDGET(5, 5, 4)
+#define PLATFORM_GENERATION_FRAME_BUDGET_US      DSI_BUDGET(2250, 2000, 1500)
+#endif
 
 // PLATFORM_LOAD_TERRAIN_WARMUP_MS: still PS2's unmodified 2500 (Ps2MeshTuning.h).
 // Minecraft.cpp's changeWorld() warmup loop spins on this deadline trying to

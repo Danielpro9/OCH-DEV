@@ -442,6 +442,8 @@ void dsiSetMobDrawDmaCategory(bool inMobDraw);
 void dsiSetFrontDepthSlice(bool on);
 
 bool dsiGetFrameUnlock60();
+// The player's own choice, kept while a Java world forces 30 FPS (dsiGetFrameUnlock60() answers false there).
+bool dsiFrameUnlock60Preference();
 void dsiSetFrameUnlock60(bool unlocked);
 
 // Per-tile repeating terrain textures for tiled greedy merges (implemented in

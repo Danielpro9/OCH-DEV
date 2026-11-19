@@ -387,9 +387,24 @@ void dsiRunVBlankSlackWork()
 // subtracting the time since the most recent vblank start (REG_VCOUNT, exact)
 // from the time since that return and rounding to whole periods, so the
 // interrupt latency behind the timestamp can never be mistaken for a period.
+extern "C" int dsiJavaTerrain(void);
+
+// Java 1.2.5 worlds are always held to 30 FPS: the extra time their generation and meshing
+// need per frame does not fit in a 60 FPS frame, and the option is not offered there.
+// g_dsiUnlock60 stays what the player chose (it is saved), it just does not apply.
 bool dsiGetFrameUnlock60()
 {
+	return g_dsiUnlock60 && !dsiJavaTerrain();
+}
+
+bool dsiFrameUnlock60Preference()
+{
 	return g_dsiUnlock60;
+}
+
+extern "C" int dsiFrameLimited30(void)
+{
+	return dsiGetFrameUnlock60() ? 0 : 1;
 }
 
 void dsiSetFrameUnlock60(bool unlocked)
@@ -420,7 +435,7 @@ void dsiPaceFrameBeforeFlush()
 			: g_dsiRenderWorkEstUs - ((g_dsiRenderWorkEstUs - renderUs) >> 4);
 		g_dsiFrameTickUs = 0;
 	}
-	if (g_dsiUnlock60)
+	if (dsiGetFrameUnlock60())
 	{
 		++g_dsiFrames60;
 		return; // unlocked from the F3 menu: no hold, the swap lands on the next vblank
