@@ -84,6 +84,57 @@ bool ntrReadChunk(const std::string &worldDir, int_t x, int_t z, std::vector<byt
     bool ok = std::fseek(file, 0, SEEK_END) == 0;
     const long size = ok ? std::ftell(file) : -1;
     ok = ok && size > 0 && std::fseek(file, 0, SEEK_SET) == 0;
+    if (ok && size > 8)
+    {
+        // A compressed save starts with the zlib header of a 512-byte window (0x18) and
+        // ends with the raw length (4 bytes, little endian); raw NBT starts with 0x0A.
+        unsigned char first = 0;
+        ok = std::fread(&first, 1, 1, file) == 1 && std::fseek(file, 0, SEEK_SET) == 0;
+        if (ok && first == 0x18)
+        {
+            unsigned char tail[4] = {0, 0, 0, 0};
+            ok = std::fseek(file, size - 4, SEEK_SET) == 0 && std::fread(tail, 1, 4, file) == 4 &&
+                std::fseek(file, 0, SEEK_SET) == 0;
+            const unsigned long rawLen = tail[0] | (static_cast<unsigned long>(tail[1]) << 8) |
+                (static_cast<unsigned long>(tail[2]) << 16) | (static_cast<unsigned long>(tail[3]) << 24);
+            if (ok && (rawLen == 0 || rawLen > 512ul * 1024ul))
+                ok = false;
+            if (ok)
+            {
+                // One block of the exact size (the same one a raw file needs), the
+                // compressed bytes read 1 KB at a time.
+                out.resize(rawLen);
+                z_stream zs;
+                std::memset(&zs, 0, sizeof(zs));
+                ok = inflateInit2(&zs, 9) == Z_OK;
+                if (ok)
+                {
+                    unsigned char in[1024];
+                    long left = size - 4;
+                    zs.next_out = reinterpret_cast<Bytef *>(out.data());
+                    zs.avail_out = static_cast<uInt>(rawLen);
+                    int rc = Z_OK;
+                    while (rc == Z_OK)
+                    {
+                        const long n = left < static_cast<long>(sizeof(in)) ? left : static_cast<long>(sizeof(in));
+                        if (n <= 0 || std::fread(in, 1, static_cast<std::size_t>(n), file) != static_cast<std::size_t>(n))
+                        {
+                            rc = Z_DATA_ERROR;
+                            break;
+                        }
+                        left -= n;
+                        zs.next_in = in;
+                        zs.avail_in = static_cast<uInt>(n);
+                        rc = inflate(&zs, Z_NO_FLUSH);
+                    }
+                    ok = rc == Z_STREAM_END && zs.total_out == rawLen;
+                    inflateEnd(&zs);
+                }
+            }
+            std::fclose(file);
+            return ok;
+        }
+    }
     if (ok)
     {
         out.resize(static_cast<std::size_t>(size));
@@ -728,6 +779,18 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
             slicedSave.world = nullptr;
             return false;
         }
+        // Compressed on the way out: the SD costs ~40 ms a call plus ~15 ms a KB, and a raw
+        // chunk is ~70 KB (log 22813cf0: 34 calls of ~70 ms each, ten FPS for seconds on every
+        // saved chunk). A 512-byte window with run-length matching is a few KB of state and
+        // shrinks the long runs of equal bytes (air, light, zeros) a lot. If the state cannot
+        // be had the save falls back to the raw file.
+        slicedSave.ntrOutLen = 0;
+        slicedSave.ntrRaw = 0;
+        slicedSave.ntrFinishing = false;
+        slicedSave.compressedOut.clear();
+        std::memset(&slicedSave.zs, 0, sizeof(slicedSave.zs));
+        slicedSave.streamInitialized =
+            deflateInit2(&slicedSave.zs, 1, Z_DEFLATED, 9, 1, Z_RLE) == Z_OK;
         return true;
 #endif
 
@@ -806,6 +869,100 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
             const long_t startNs = System::nanoTime();
             bool failed = false;
             const int kParts = Chunk::SECTION_COUNT + 2;
+            if (slicedSave.streamInitialized)
+            {
+                constexpr std::size_t kOut = 2048; // one SD write
+                constexpr std::size_t kIn = 512;   // compressed per step
+                z_stream &zs = slicedSave.zs;
+                std::vector<byte_t> &out = slicedSave.compressedOut;
+                if (out.size() != kOut)
+                    out.assign(kOut, 0);
+                for (;;)
+                {
+                    if (!slicedSave.ntrFinishing && slicedSave.ntrWritten >= slicedSave.rawNbt.size())
+                    {
+                        slicedSave.rawNbt.clear();
+                        slicedSave.ntrWritten = 0;
+                        ++slicedSave.ntrPart;
+                        if (slicedSave.ntrPart >= kParts)
+                            slicedSave.ntrFinishing = true;
+                        else
+                        {
+                            writeChunkNbtDirect(slicedSave.chunk, slicedSave.world, slicedSave.rawNbt, slicedSave.ntrPart);
+                            if (slicedSave.rawNbt.empty())
+                                continue;
+                        }
+                    }
+                    zs.next_out = reinterpret_cast<Bytef *>(out.data()) + slicedSave.ntrOutLen;
+                    zs.avail_out = static_cast<uInt>(kOut - slicedSave.ntrOutLen);
+                    std::size_t fed = 0;
+                    int flush = Z_NO_FLUSH;
+                    if (slicedSave.ntrFinishing)
+                    {
+                        zs.next_in = nullptr;
+                        zs.avail_in = 0;
+                        flush = Z_FINISH;
+                    }
+                    else
+                    {
+                        const std::size_t left = slicedSave.rawNbt.size() - slicedSave.ntrWritten;
+                        fed = left < kIn ? left : kIn;
+                        zs.next_in = reinterpret_cast<Bytef *>(slicedSave.rawNbt.data()) + slicedSave.ntrWritten;
+                        zs.avail_in = static_cast<uInt>(fed);
+                    }
+                    const int rc = deflate(&zs, flush);
+                    if (rc != Z_OK && rc != Z_STREAM_END && rc != Z_BUF_ERROR)
+                    {
+                        failed = true;
+                        break;
+                    }
+                    const std::size_t used = fed - zs.avail_in;
+                    slicedSave.ntrWritten += used;
+                    slicedSave.ntrRaw += used;
+                    slicedSave.ntrOutLen = kOut - zs.avail_out;
+                    if (rc == Z_STREAM_END)
+                    {
+                        const std::size_t raw = slicedSave.ntrRaw;
+                        unsigned char trailer[4] = {static_cast<unsigned char>(raw & 0xff),
+                            static_cast<unsigned char>((raw >> 8) & 0xff), static_cast<unsigned char>((raw >> 16) & 0xff),
+                            static_cast<unsigned char>((raw >> 24) & 0xff)};
+                        if (slicedSave.ntrOutLen > 0 &&
+                            std::fwrite(out.data(), 1, slicedSave.ntrOutLen, slicedSave.ntrFile) != slicedSave.ntrOutLen)
+                            failed = true;
+                        if (!failed && std::fwrite(trailer, 1, 4, slicedSave.ntrFile) != 4)
+                            failed = true;
+                        break;
+                    }
+                    if (slicedSave.ntrOutLen >= kOut)
+                    {
+                        if (std::fwrite(out.data(), 1, kOut, slicedSave.ntrFile) != kOut)
+                        {
+                            failed = true;
+                            break;
+                        }
+                        slicedSave.ntrOutLen = 0;
+                        return false; // one SD write a call
+                    }
+                    if (budgetUs > 0 && (System::nanoTime() - startNs) / 1000 >= budgetUs)
+                        return false;
+                }
+                endSlicedDeflateStream();
+                const bool closedOk = std::fclose(slicedSave.ntrFile) == 0;
+                slicedSave.ntrFile = nullptr;
+                if (!failed && closedOk)
+                    ntrCommitChunk(worldDir, slicedSave.chunk->xPosition, slicedSave.chunk->zPosition);
+                else
+                {
+                    MC_LOG_WARN("chunk", "ntr save: write failed for %d,%d\n",
+                        (int)slicedSave.chunk->xPosition, (int)slicedSave.chunk->zPosition);
+                    PlatformStorage::removeFile(ntrChunkPath(worldDir, slicedSave.chunk->xPosition,
+                        slicedSave.chunk->zPosition) + ".tmp");
+                }
+                slicedSave.compressedOut.clear();
+                slicedSave.compressedOut.shrink_to_fit();
+                slicedSave.finished = true;
+                return true;
+            }
             // A whole section (~10 KB) in one fwrite took ~190 ms on a flash-cart SD
             // (log 9e0d9294: "chunk drain took ~180 ms ... save=" on ten ticks in a row,
             // the 2 FPS dips while exploring), whatever the 3 ms slice budget says. The

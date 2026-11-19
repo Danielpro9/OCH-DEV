@@ -90,6 +90,11 @@ private:
         // a slice (AnvilChunkLoader.cpp, ntrChunkPath()).
         std::FILE *ntrFile = nullptr;
         std::size_t ntrWritten = 0;
+        // Compressed save (see continueSlicedSave): bytes waiting in compressedOut,
+        // raw bytes fed so far (stored as the file's trailer) and the finishing flag.
+        std::size_t ntrOutLen = 0;
+        std::size_t ntrRaw = 0;
+        bool ntrFinishing = false;
         // Next piece of the chunk's NBT to serialize and write (writeChunkNbtDirect's `part`).
         int ntrPart = 0;
     };
