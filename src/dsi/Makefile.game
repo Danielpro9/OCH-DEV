@@ -106,6 +106,13 @@ LIBS		:= -lnds9 -ldswifi9
 LIBDIRS		:= $(BLOCKSDS)/libs/libnds $(BLOCKSDS)/libs/dswifi
 
 BUILDDIR	:= build/$(NAME)
+# Objects two levels down: the sources are named relative to this directory
+# (../net/..., ../../external/...), and those ../ used to climb out of
+# build/$(NAME) into a build/net/ shared by the DSi and the plain-DS builds,
+# so building one variant after the other mixed their objects (flags, Thumb
+# vs ARM, LTO). Now each variant keeps its own: build/$(NAME)/o/net/...,
+# build/$(NAME)/external/...
+OBJDIR		:= $(BUILDDIR)/o/o
 ELF		:= build/$(NAME).elf
 DUMP		:= build/$(NAME).dump
 MAP		:= build/$(NAME).map
@@ -202,7 +209,7 @@ SOURCES_CPP	:= $(shell echo "$(SOURCES_CPP)" | tr ' ' '\n' \
 # would have skipped) ends in std::terminate -- the crash screen -- instead of
 # a handler.
 NOEH_CPP	:= $(shell grep -L -E '(^|[^A-Za-z_])(try|catch|throw)([^A-Za-z_]|$$)' $(SOURCES_CPP) 2>/dev/null)
-$(addsuffix .o,$(addprefix $(BUILDDIR)/,$(NOEH_CPP))) : CXXFLAGS += -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables
+$(addsuffix .o,$(addprefix $(OBJDIR)/,$(NOEH_CPP))) : CXXFLAGS += -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables
 CXXFLAGS	+= -fno-threadsafe-statics
 endif
 
@@ -342,9 +349,9 @@ LDFLAGS		+= $(ARCH) $(LIBDIRSFLAGS) -Wl,-Map,$(MAP) $(DEFINES) $(LTOFLAGS) \
 		   -Wl,--gc-sections \
 		   -Wl,--start-group $(LIBS) -Wl,--end-group -specs=$(SPECS)
 
-OBJS_SOURCES	:= $(addsuffix .o,$(addprefix $(BUILDDIR)/,$(SOURCES_S))) \
-		   $(addsuffix .o,$(addprefix $(BUILDDIR)/,$(SOURCES_C))) \
-		   $(addsuffix .o,$(addprefix $(BUILDDIR)/,$(SOURCES_CPP)))
+OBJS_SOURCES	:= $(addsuffix .o,$(addprefix $(OBJDIR)/,$(SOURCES_S))) \
+		   $(addsuffix .o,$(addprefix $(OBJDIR)/,$(SOURCES_C))) \
+		   $(addsuffix .o,$(addprefix $(OBJDIR)/,$(SOURCES_CPP)))
 
 # libgcc's soft-float and divide helpers (called from everywhere on a core
 # with no FPU; ~10% of the mob tick's instruction-cache misses) copied out of
@@ -405,7 +412,7 @@ clean:
 	$(V)$(RM) $(ROM) $(DUMP) build compile_commands.json
 	$(V)$(MAKE) -C arm7 clean
 
-$(BUILDDIR)/%.s.o : %.s
+$(OBJDIR)/%.s.o : %.s
 	@echo "  AS      $<"
 	@$(MKDIR) -p $(@D)
 	$(V)$(CC) $(ASFLAGS) -MMD -MP -c -o $@ $<
@@ -482,7 +489,7 @@ DSI_ARM_MODE_CPP := ../java/Random.cpp \
 # ARM code is ~30% larger than Thumb: the NTR build (4 MB for everything) keeps
 # these in Thumb with the rest.
 ifneq ($(NTR_COMPAT),1)
-$(addsuffix .o,$(addprefix $(BUILDDIR)/,$(DSI_ARM_MODE_CPP))) : CXXFLAGS += -marm
+$(addsuffix .o,$(addprefix $(OBJDIR)/,$(DSI_ARM_MODE_CPP))) : CXXFLAGS += -marm
 endif
 
 # NTR builds everything with -Os for the 4 MB budget; the loops that decide how
@@ -497,10 +504,10 @@ NTR_FAST_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/Chunk.cpp \
 		   ../net/minecraft/src/ExtendedBlockStorage.cpp \
 		   render/DsiGreedyMesh.cpp
-$(addsuffix .o,$(addprefix $(BUILDDIR)/,$(NTR_FAST_CPP))) : CXXFLAGS += -O2
+$(addsuffix .o,$(addprefix $(OBJDIR)/,$(NTR_FAST_CPP))) : CXXFLAGS += -O2
 endif
 
-$(BUILDDIR)/%.c.o : %.c
+$(OBJDIR)/%.c.o : %.c
 	@echo "  CC      $<"
 	@$(MKDIR) -p $(@D)
 	$(V)$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
@@ -517,7 +524,7 @@ $(ITCM_ARGS) : $(ITCM_LIST)
 	@$(MKDIR) -p $(@D)
 	$(V)sed 's|.*|--rename-section=.text.&=.itcm.text.&|' $< > $@
 
-$(BUILDDIR)/%.cpp.o : %.cpp $(ITCM_ARGS)
+$(OBJDIR)/%.cpp.o : %.cpp $(ITCM_ARGS)
 	@echo "  CXX     $<"
 	@$(MKDIR) -p $(@D)
 	$(V)$(CXX) $(CXXFLAGS) -MMD -MP -c -o $@ $<

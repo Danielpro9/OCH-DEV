@@ -1,28 +1,45 @@
-COMPILAR OPTICRAFT PARA NINTENDO DSi (y DS)
-===========================================
+COMPILAR OPTICRAFT PARA NINTENDO DSi Y NINTENDO DS
+=================================================
 
 Lo que necesitas (una sola vez):
   1. Windows 10 u 11.
   2. Docker Desktop: https://www.docker.com/products/docker-desktop/
-     Instalalo, reinicia si te lo pide y abrelo. Espera a que diga "Engine running".
-  3. Este repositorio completo (git clone, o descargar el ZIP y descomprimirlo).
+     Si no lo tienes, "COMPILAR OPTICRAFT.bat" intenta instalarlo solo (winget).
+     Despues de instalarlo: reinicia si lo pide, abre Docker Desktop y espera
+     a que diga "Engine running".
+  3. Este proyecto completo, descomprimido (incluye external\zlib y external\stb).
+  4. Para la ROM de DS original: tu archivo assets.pak (texturas y sonidos),
+     copiado junto a "COMPILAR OPTICRAFT.bat". No se incluye en el proyecto.
 
 Compilar:
-  - Doble clic en "build dsi.bat".
-  - La primera vez descarga la imagen de compilacion (es grande; tarda varios minutos).
-    Las siguientes veces tarda solo lo que cambio.
-  - Al terminar, la ROM queda en:  bin\dsi\OptiCraftDsi.nds
+  - Doble clic en "COMPILAR OPTICRAFT.bat". Compila las dos ROMs:
+       bin\OptiCraftDsi.nds   DSi (y 3DS en modo DSi)
+       bin\OptiCraftDs.nds    DS original (modo NTR), con assets.pak dentro
+  - La primera vez descarga la imagen de compilacion (grande, tarda varios
+    minutos). Las siguientes veces solo recompila lo que cambio.
+  - Si no hay assets.pak, la ROM de DS sale como bin\OptiCraftDs_sin_datos.nds.
 
-Otras opciones (desde una ventana de comandos, dentro de la carpeta):
-  build dsi.bat ds       ROM para DS normal (NTR, 4 MB): bin\dsi\OptiCraftDs.nds
-  build dsi.bat clean    borra la compilacion anterior
+Otras opciones (ventana de comandos dentro de la carpeta):
+  "COMPILAR OPTICRAFT.bat" dsi     solo la ROM de DSi
+  "COMPILAR OPTICRAFT.bat" ds      solo la ROM de DS
+  "COMPILAR OPTICRAFT.bat" clean   borra la compilacion anterior
+  ("build dsi.bat" sigue funcionando como antes: solo DSi, o "ds".)
+
+Datos del juego en la tarjeta SD:
+  - DSi: sd:\OptiCraft\assets.pak  (o la carpeta sd:\OptiCraft\data, una de las dos)
+  - DS:  los datos van dentro de la ROM (assets.pak al compilar).
+  - Paquetes de texturas: sd:\OptiCraft\texturepacks\
+
+Linux / macOS (sin .bat), desde la carpeta src/dsi con Docker:
+  docker run --rm -v "$PWD/../..:/repo" -w /repo/src/dsi skylyrac/blocksds:slim-latest \
+    bash -lc "make -j4 -f Makefile.game"                                  # DSi
+  docker run --rm -v "$PWD/../..:/repo" -w /repo/src/dsi skylyrac/blocksds:slim-latest \
+    bash -lc "make -j4 -f Makefile.game VARIANT_NAME=OptiCraftDs NTR_COMPAT=1 OPT=-Os \
+    EXTRA_DEFINES='-DDSI_NTR_BUILD=1 -DNO_NETWORK -DDSI_SAMPLE_PROFILER=0'"  # DS
+  python3 scripts/pack_ds_rom.py src/dsi/OptiCraftDs.nds assets.pak OptiCraftDs.nds
+  (o: perl scripts/pack_ds_rom.pl ...)
 
 Si algo falla:
   - "Docker no esta encendido": abre Docker Desktop y espera a "Engine running".
-  - "Falta la carpeta external\zlib": el repositorio no se descargo completo.
-  - "No se genero OptiCraftDsi.nds": busca las lineas que digan "error:" en la
-    ventana y mandalas a quien te ayude.
-
-Para la tarjeta SD: copia OptiCraftDsi.nds a la tarjeta (o usa tu flashcart).
-Las carpetas de datos del juego van en sd:\OptiCraft\ (texturas de paquetes en
-sd:\OptiCraft\texturepacks\).
+  - "Falta la carpeta external\zlib": el proyecto no se descomprimio completo.
+  - "No se genero ...nds": busca las lineas que digan "error:" en la ventana.
