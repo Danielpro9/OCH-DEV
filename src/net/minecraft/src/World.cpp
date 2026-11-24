@@ -4392,8 +4392,10 @@ namespace
 // whole bounding box every tick -- for the Ender Dragon (16 x 8 x 16, plus
 // its parts) ~2000 block reads each, most of an ARM-emulated dragon tick,
 // nearly all of them in empty sky sections.
+// Out of line: its two callers are in the DSi's ITCM list (itcm_hot.txt),
+// which has no room for this loop.
 template <class GetChunk>
-bool dsiBoxMayHaveMaterial(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Material *material,
+__attribute__((noinline)) bool dsiBoxMayHaveMaterial(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Material *material,
 	GetChunk getChunk)
 {
 	if (minY < 0)
