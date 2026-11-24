@@ -4,6 +4,8 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <cstdint>
+#include <cstring>
 #include <stdexcept>
 #include "MathHelper.h"
 #include "Block.h"
@@ -112,6 +114,28 @@ void WorldGenBigTree::generateLeafNodeList()
 	field_868_o.assign(ai.begin(), ai.begin() + k);
 }
 
+// Which cells of a leaf circle are inside it depends only on (|j1|, |l1|, f):
+// d = sqrt((|j1| + 0.5)^2 + (|l1| + 0.5)^2) against f. The circle sizes come
+// from getLeafNodeSize() (2, 3, or -1), so the same few answers were worked
+// out again for every cell of every layer of every leaf node: four soft-float
+// operations and a square root per cell, ~70% of a big tree's instructions
+// (ARM-emulated bench; a big tree took 29 ms on the DS, 14 ms on the DSi).
+// Here the very same expression is evaluated once per (|j1|, |l1|) for a given
+// f and kept; d grows with |l1| (each operation rounds monotonically), so a
+// row of the circle is |l1| <= limit[|j1|]. Cells are still visited in the
+// original order, with the same reads and writes.
+namespace
+{
+constexpr int_t kLeafCircleCacheRadius = 15;
+struct LeafCircleLimits
+{
+	std::uint32_t fBits = 0xFFFFFFFFu; // no f has these bits (a NaN pattern)
+	int_t radius = -1;
+	int_t limit[kLeafCircleCacheRadius + 1];
+};
+LeafCircleLimits g_leafCircle;
+}
+
 void WorldGenBigTree::placeLeafCircle(int_t i, int_t j, int_t k, float f, byte_t byte0, int_t l)
 {
 	int_t i1 = treeToInt(static_cast<BigTreeGenReal>(f) + TREE_R(0.61799999999999999));
@@ -120,11 +144,52 @@ void WorldGenBigTree::placeLeafCircle(int_t i, int_t j, int_t k, float f, byte_t
 	std::array<int_t, 3> ai = { i, j, k };
 	std::array<int_t, 3> ai1 = { 0, 0, 0 };
 	int_t j1 = -i1;
-	int_t k1 = -i1;
 	ai1[byte0] = ai[byte0];
+	if (i1 < 0)
+		return; // no cell: the loop below would not run either
+	std::uint32_t fBits;
+	std::memcpy(&fBits, &f, sizeof(fBits));
+	const int_t *limit = nullptr;
+	int_t localLimit[kLeafCircleCacheRadius + 1];
+	if (i1 <= kLeafCircleCacheRadius)
+	{
+		if (g_leafCircle.fBits != fBits || g_leafCircle.radius != i1)
+		{
+			for (int_t a = 0; a <= i1; ++a)
+			{
+				const BigTreeGenReal dx = static_cast<BigTreeGenReal>(a) + TREE_R(0.5);
+				int_t last = -1;
+				for (int_t b = 0; b <= i1; ++b)
+				{
+					const BigTreeGenReal dz = static_cast<BigTreeGenReal>(b) + TREE_R(0.5);
+					const BigTreeGenReal d = treeSqrt(treeSquare(dx) + treeSquare(dz));
+					if (d > static_cast<BigTreeGenReal>(f))
+						break;
+					last = b;
+				}
+				localLimit[a] = last;
+			}
+			std::memcpy(g_leafCircle.limit, localLimit, sizeof(int_t) * static_cast<std::size_t>(i1 + 1));
+			g_leafCircle.fBits = fBits;
+			g_leafCircle.radius = i1;
+		}
+		limit = g_leafCircle.limit;
+	}
 	for (; j1 <= i1; j1++)
 	{
 		ai1[byte1] = JavaArithmetic::intAdd(ai[byte1], j1);
+		if (limit != nullptr)
+		{
+			const int_t rowLimit = limit[JavaArithmetic::intAbs(j1)];
+			for (int_t l1 = -rowLimit; l1 <= rowLimit; ++l1)
+			{
+				ai1[byte2] = JavaArithmetic::intAdd(ai[byte2], l1);
+				const int_t i2 = worldObj->getBlockId(ai1[0], ai1[1], ai1[2]);
+				if (Block::treeReplaceableLookup[i2])
+					setBlockAndMetadata(worldObj, ai1[0], ai1[1], ai1[2], l, 0);
+			}
+			continue;
+		}
 		for (int_t l1 = -i1; l1 <= i1;)
 		{
 			BigTreeGenReal dx = static_cast<BigTreeGenReal>(JavaArithmetic::intAbs(j1)) + TREE_R(0.5);

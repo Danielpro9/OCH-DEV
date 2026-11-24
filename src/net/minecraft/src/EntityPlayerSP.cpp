@@ -22,6 +22,8 @@
 #include "EntityCrit2FX.h"
 #include "GuiChest.h"
 #include "GuiCrafting.h"
+#include "net/minecraft/src/legacy/LegacyCraftingScreen.h"
+#include "net/minecraft/src/GameSettings.h"
 #include "GuiDispenser.h"
 #include "GuiEnchantment.h"
 #include "GuiEditSign.h"
@@ -317,6 +319,11 @@ void EntityPlayerSP::displayGUIChest(IInventory *iinventory)
 
 void EntityPlayerSP::displayWorkbenchGUI(int_t i, int_t j, int_t k)
 {
+	if (mc->gameSettings != nullptr && mc->gameSettings->legacyCrafting)
+	{
+		mc->displayGuiScreen(new LegacyCraftingScreen(inventory, worldObj, i, j, k, false, this));
+		return;
+	}
 	mc->displayGuiScreen(new GuiCrafting(inventory, worldObj, i, j, k));
 }
 

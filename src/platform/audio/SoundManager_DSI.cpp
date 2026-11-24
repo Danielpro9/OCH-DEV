@@ -115,6 +115,14 @@ CachedSfx *sfxFor(const std::string &url)
 	return &(s_sfx[url] = std::move(entry));
 }
 
+// Everything a bit louder than vanilla's mix (user request): the DS speakers
+// are small and most effects play well under the channel maximum (steps,
+// distant sources, UI clicks at 0.25). Effects get a larger channel volume
+// (still capped at the hardware's 127); music and records, which already play
+// at full channel volume, get the same gain on their samples, saturated.
+constexpr float kSfxGain = 1.35f;
+constexpr int kStreamGainQ8 = 333; // 1.3 in 1/256 steps
+
 void playSfx(const std::string &url, float volume, float pan, float pitch)
 {
 	if (volume <= 0.0f)
@@ -128,7 +136,7 @@ void playSfx(const std::string &url, float volume, float pan, float pitch)
 	if (freq < 1000)
 		return;
 	const int channel = soundPlaySample(s.data.data(), s.adpcm ? SoundFormat_ADPCM : SoundFormat_16Bit,
-		static_cast<u32>(s.data.size()), static_cast<u16>(freq), static_cast<u8>(clampByte(volume * 127.0f, 127)),
+		static_cast<u32>(s.data.size()), static_cast<u16>(freq), static_cast<u8>(clampByte(volume * kSfxGain * 127.0f, 127)),
 		static_cast<u8>(clampByte(pan, 127)), false, 0);
 	if (channel < 0)
 		return; // all 16 channels busy
@@ -225,6 +233,14 @@ void streamWriteBlock()
 	{
 		count = dsiDecodeAdpcmBlock(s_stream.decoder, s_stream.block.data(), static_cast<int>(s_stream.block.size()),
 			s_stream.decoded.data());
+		std::int16_t *pcm = s_stream.decoded.data();
+		for (int i = 0; i < count; ++i)
+		{
+			int v = (pcm[i] * kStreamGainQ8) >> 8;
+			if (v > 32767) v = 32767;
+			else if (v < -32768) v = -32768;
+			pcm[i] = static_cast<std::int16_t>(v);
+		}
 	}
 	if (count == 0)
 	{

@@ -2043,7 +2043,7 @@ int dsiJavaTerrain(void);
 #define PLATFORM_LIGHTING_QUEUE_HARD_CAP          768
 // Fewer entities and particles.
 #undef  PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS
-#define PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS      8.0f
+#define PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS      14.0f
 #undef  PLATFORM_MAX_PARTICLES_PER_LAYER
 #define PLATFORM_MAX_PARTICLES_PER_LAYER          4
 #undef  PLATFORM_SKIP_WORLD_PARTICLES
@@ -2058,10 +2058,14 @@ int dsiJavaTerrain(void);
 #define DSI_SPAWN_MAX_PER_PASS_CREATURE           1
 #undef  DSI_SPAWN_MAX_PER_PASS_MONSTER
 #define DSI_SPAWN_MAX_PER_PASS_MONSTER            1
+// Mobs drawn at once: the DSi's limits minus two (user request: 3/4 left
+// mobs blinking out as soon as a handful were around). The render radius
+// still shrinks towards DSI_ENTITY_RENDER_RADIUS_MIN while more than
+// DSI_MOB_DRAWN_MAX are in view.
 #undef  DSI_MOB_DRAWN_MAX
-#define DSI_MOB_DRAWN_MAX                         3
+#define DSI_MOB_DRAWN_MAX                         8
 #undef  DSI_MOB_DRAW_HARD_MAX
-#define DSI_MOB_DRAW_HARD_MAX                     4
+#define DSI_MOB_DRAW_HARD_MAX                     10
 #undef  DSI_TILE_ENTITY_RANGE_BLOCKS
 #define DSI_TILE_ENTITY_RANGE_BLOCKS              20.0f
 #undef  DSI_MOB_NEAR_UPDATES_PER_TICK

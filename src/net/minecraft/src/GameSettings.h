@@ -123,6 +123,10 @@ public:
 	std::string playerName;
 	bool legacyUI;
 	bool legacyLook;
+	// Console-style crafting (LegacyCraftingScreen, from the PS2/Wii/3DS
+	// fork): the inventory and the crafting table open a recipe browser that
+	// crafts with one button. Off = the classic grid. OptiCraft Options.
+	bool legacyCrafting;
 	int_t renderBackend;
 	bool alternativeControllerLayout;
 	// Platform-neutral controller settings consumed through PlatformUserSettings.

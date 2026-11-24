@@ -143,6 +143,7 @@ void GameSettings::setDefaults()
 	playerName = "Player";
 	legacyUI = legacyUiDefaultEnabled();
 	legacyLook = legacyLookDefaultEnabled();
+	legacyCrafting = false;
 	alternativeControllerLayout = false;
 	controllerDeadzone = 0.20f;
 	wiiDeflicker = true;

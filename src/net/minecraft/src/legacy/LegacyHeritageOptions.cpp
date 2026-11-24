@@ -34,6 +34,7 @@ constexpr int_t BUTTON_LEGACY_LOOK = 605;
 constexpr int_t BUTTON_ALTERNATIVE_CONTROLS = 601;
 constexpr int_t BUTTON_DEADZONE = 602;
 constexpr int_t BUTTON_CHANGE_SKIN = 606;
+constexpr int_t BUTTON_LEGACY_CRAFTING = 607;
 constexpr int_t BUTTON_DONE = 600;
 
 }
@@ -41,7 +42,7 @@ constexpr int_t BUTTON_DONE = 600;
 LegacyHeritageOptions::LegacyHeritageOptions(GuiScreen *parent, GameSettings *settingsValue,
     LegacyOptionsBackgroundMode backgroundModeValue)
     : LegacyOptionsScreen(parent, settingsValue, backgroundModeValue), nameField(nullptr), legacyUiCheckbox(nullptr),
-      legacyLookCheckbox(nullptr), alternativeControlsCheckbox(nullptr)
+      legacyLookCheckbox(nullptr), legacyCraftingCheckbox(nullptr), alternativeControlsCheckbox(nullptr)
 {
 }
 
@@ -53,7 +54,7 @@ LegacyHeritageOptions::~LegacyHeritageOptions()
 
 void LegacyHeritageOptions::initGui()
 {
-    int_t rowCount = 5; // player name label, player name field, Legacy UI, Legacy Look, Done
+    int_t rowCount = 6; // player name label, player name field, Legacy UI, Legacy Look, Legacy Crafting, Done
 #if PLATFORM_HAS_ASPECT_RATIO_OPTION
     ++rowCount;
 #endif
@@ -94,6 +95,10 @@ void LegacyHeritageOptions::initGui()
     legacyLookCheckbox = new LegacyOptionCheckbox(BUTTON_LEGACY_LOOK, x, legacyLayout.rowY(row++), w, h,
         "Legacy Look", settings->legacyLook);
     controlList.push_back(legacyLookCheckbox);
+
+    legacyCraftingCheckbox = new LegacyOptionCheckbox(BUTTON_LEGACY_CRAFTING, x, legacyLayout.rowY(row++), w, h,
+        "Legacy Crafting", settings->legacyCrafting);
+    controlList.push_back(legacyCraftingCheckbox);
 
 #ifdef WII_PLATFORM
     alternativeControlsCheckbox = new LegacyOptionCheckbox(BUTTON_ALTERNATIVE_CONTROLS, x,
@@ -200,6 +205,15 @@ void LegacyHeritageOptions::actionPerformed(GuiButton *button)
             mc->entityRenderer->updateWorldLightLevels();
             mc->entityRenderer->legacyLookChanged();
         }
+        return;
+    }
+
+    if (button->id == BUTTON_LEGACY_CRAFTING)
+    {
+        settings->legacyCrafting = !settings->legacyCrafting;
+        if (legacyCraftingCheckbox != nullptr)
+            legacyCraftingCheckbox->setChecked(settings->legacyCrafting);
+        settings->saveOptions();
         return;
     }
 

@@ -89,7 +89,7 @@ void LegacyDebugOptions::initGui()
     // Row 2 is the "Debug Cheats" label on the other platforms; the nine-row
     // panel does not fit the DSi's small screen, so the label gives way.
     unlock60Checkbox = new LegacyOptionCheckbox(BUTTON_UNLOCK_60, x, legacyLayout.rowY(2), w, h,
-        "Unlock 60 FPS", dsiFrameUnlock60Preference() && !dsiJavaTerrain());
+        "Unlock 60 FPS (Experimental)", dsiFrameUnlock60Preference() && !dsiJavaTerrain());
     // A Java 1.2.5 world is always held to 30 FPS.
     unlock60Checkbox->enabled = dsiJavaTerrain() == 0;
 #endif

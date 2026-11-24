@@ -103,6 +103,7 @@
 #include "net/minecraft/src/GuiIngame.h"
 #include "net/minecraft/src/GuiIngameMenu.h"
 #include "net/minecraft/src/GuiInventory.h"
+#include "net/minecraft/src/legacy/LegacyCraftingScreen.h"
 #include "net/minecraft/src/StringTranslate.h"
 #include "net/minecraft/src/GuiContainerCreative.h"
 #include "net/minecraft/src/GuiMainMenu.h"
@@ -2349,6 +2350,10 @@ void Minecraft::runTick()
         {
             if (playerController->isInCreativeMode())
                 displayGuiScreen(new GuiContainerCreative(thePlayer));
+            else if (gameSettings->legacyCrafting)
+                // OptiCraft Options > Legacy Crafting: the console recipe browser
+                // (2x2 recipes plus the inventory strip; X opens the classic one).
+                displayGuiScreen(new LegacyCraftingScreen(thePlayer->inventory, theWorld, 0, 0, 0, true, thePlayer));
             else
                 displayGuiScreen(new GuiInventory(thePlayer));
         }
