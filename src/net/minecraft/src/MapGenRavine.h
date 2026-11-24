@@ -24,6 +24,14 @@ class MapGenRavine : public MapGenBase
 {
 public:
     MapGenRavine();
+#if DSI_RAVINE_PATH_CACHE
+    // generateRange() in slices of about budgetUs: a ravine's replay can stop
+    // between two of its steps and go on at the next call (one ravine across
+    // a chunk was a single 17-29 ms generation step, log c600b91c). Same
+    // blocks: the same steps carve the same buffer in the same order.
+    bool generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, byte_t blocks[],
+                            int_t &cursor, int_t sourceBudget, long long budgetUs) override;
+#endif
 
 protected:
     void generateChunk(World *world, int_t sourceChunkX, int_t sourceChunkZ,
@@ -67,6 +75,18 @@ private:
     // A ravine within reach of a chunk is walked by each of the up to 17x17
     // chunks around its source; a handful are near the player at a time.
     static constexpr int kRavinePaths = 32;
+    // The ravine generateRangeTimed() was in the middle of: its arguments
+    // (the path is found again by them) and the next step to replay.
+    struct RavineJob
+    {
+        bool active = false;
+        int_t chunkX = 0, chunkZ = 0, cursor = 0;
+        long_t seed = 0;
+        MapGenRavineReal x = 0, y = 0, z = 0;
+        float width = 0, yaw = 0, pitch = 0;
+        std::size_t nextStep = 0;
+    };
+    RavineJob ravineJob;
     RavinePath ravinePaths[kRavinePaths];
     unsigned ravinePathClock = 0;
     const RavinePath &ravinePathFor(long_t seed, MapGenRavineReal x, MapGenRavineReal y, MapGenRavineReal z,

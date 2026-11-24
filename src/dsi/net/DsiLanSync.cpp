@@ -989,6 +989,16 @@ void handleMessage(Minecraft *mc, int peer, std::uint8_t type, Reader &r)
                 l.reason = "Different game versions";
                 return;
             }
+#if defined(DSI_NTR_BUILD)
+            if (s_welcome.terrainGenerator == 1)
+            {
+                MC_LOG_WARN("lan", "sync: '%s' hosts a Java terrain world; this DS cannot build it\n",
+                    s_welcome.hostName.c_str());
+                l.bye = true;
+                l.reason = "Java world: a DS can't join (DSi only)";
+                return;
+            }
+#endif
             s_myId = s_welcome.yourId;
             l.name = s_welcome.hostName;
             s_remote[0].known = true;
@@ -1642,7 +1652,7 @@ void DsiLanSync::tick(Minecraft *mc)
                 if (mc->theWorld != nullptr)
                     leaveToMenu(mc, why);
                 else
-                    DsiLocalLink::stop();
+                    DsiLocalLink::stopWithReason(why);
                 return;
             }
             continue;

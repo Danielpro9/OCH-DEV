@@ -55,6 +55,8 @@ public:
     static void startHost();
     static void startGuest();
     static void stop();
+    // stop(), then Failed with this text on the join screen (a refused join).
+    static void stopWithReason(const char *why);
     static void tick();
     // Cheap, rate-limited transport pump for long-running loops (see .cpp).
     static void service();

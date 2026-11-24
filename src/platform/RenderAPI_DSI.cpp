@@ -4851,6 +4851,52 @@ __attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& me
 	const bool positionIsV16 = mesh.positionIsV16;
 	const bool texCoordIsT16 = mesh.texCoordIsT16;
 
+	// A repacked mesh (v16 positions: an entity model part, drawn every
+	// frame against the same texture) keeps the words glTexCoord2f() and
+	// glNormal3f() would compute per vertex -- soft-float multiplies and
+	// double compares (floattov10's 0.998 test), ~60% of an ARM-emulated
+	// Ender Dragon model render -- worked out once for the bound texture's
+	// size: the same float expressions, so the same words.
+	const std::uint32_t* vertexCache = nullptr;
+	if (positionIsV16 && !texCoordIsT16 && mesh.hasTexture)
+	{
+		const std::uint32_t texFormat = glGetTexParameter();
+		if (texFormat != 0u)
+		{
+			const std::uint32_t key = 0x80000000u | ((texFormat >> 20) & 0x3fu);
+			RenderCapturedMesh& cached = const_cast<RenderCapturedMesh&>(mesh);
+			const std::size_t words = static_cast<std::size_t>(mesh.vertexCount) * 2u;
+			if (cached.dsiVertexCacheKey != key || cached.dsiVertexCache.size() != words)
+			{
+				const float texWidth = static_cast<float>(8 << ((texFormat >> 20) & 7u));
+				const float texHeight = static_cast<float>(8 << ((texFormat >> 23) & 7u));
+				cached.dsiVertexCache.resize(words);
+				for (int i = 0; i < mesh.vertexCount; ++i)
+				{
+					const std::uint8_t* vertex = base + (std::size_t)i * mesh.stride;
+					float uv[2];
+					std::memcpy(uv, vertex + mesh.texCoordOffset, sizeof(uv));
+					const std::uint32_t tu = static_cast<std::uint32_t>(static_cast<int>((texWidth * uv[0]) * 16.0f)) & 0xffffu;
+					const std::uint32_t tv = static_cast<std::uint32_t>(static_cast<int>((texHeight * uv[1]) * 16.0f));
+					std::uint32_t normalWord = 0u;
+					if (mesh.hasNormals)
+					{
+						constexpr float kInvNormalScale = 1.0f / 127.0f;
+						std::int8_t normal[3];
+						std::memcpy(normal, vertex + mesh.normalOffset, sizeof(normal));
+						const float nx = normal[0] * kInvNormalScale, ny = normal[1] * kInvNormalScale,
+							nz = normal[2] * kInvNormalScale;
+						normalWord = NORMAL_PACK(floattov10(nx), floattov10(ny), floattov10(nz));
+					}
+					cached.dsiVertexCache[2u * i] = tu | (tv << 16);
+					cached.dsiVertexCache[2u * i + 1u] = normalWord;
+				}
+				cached.dsiVertexCacheKey = key;
+			}
+			vertexCache = cached.dsiVertexCache.data();
+		}
+	}
+
 	glBegin(glPrimitive);
 	for (int i = 0; i < mesh.vertexCount; ++i)
 	{
@@ -4917,14 +4963,20 @@ __attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& me
 			// unrelated draw.
 			emitColorIfChanged(255, 255, 255);
 		}
-		if (mesh.hasNormals)
+		if (vertexCache != nullptr)
+		{
+			if (mesh.hasNormals)
+				glNormal(vertexCache[2 * i + 1]);
+			GFX_TEX_COORD = vertexCache[2 * i];
+		}
+		else if (mesh.hasNormals)
 		{
 			constexpr float kInvNormalScale = 1.0f / 127.0f;
 			std::int8_t normal[3];
 			std::memcpy(normal, vertex + mesh.normalOffset, sizeof(normal));
 			glNormal3f(normal[0] * kInvNormalScale, normal[1] * kInvNormalScale, normal[2] * kInvNormalScale);
 		}
-		if (mesh.hasTexture)
+		if (mesh.hasTexture && vertexCache == nullptr)
 		{
 			if (texCoordIsT16)
 			{

@@ -348,6 +348,15 @@ struct RenderCapturedMesh
     bool dsiPrecompiled = false;
     std::uint8_t dsiPreAlphaFirst = 255;
     std::uint8_t dsiPreAlphaLast = 255;
+
+    // drawCapturedMeshFast()'s per-vertex path, for a mesh whose positions
+    // are already v16 (a repacked entity model part): per vertex the packed
+    // texture coordinate glTexCoord2f() would compute against the bound
+    // texture's size, then the packed normal glNormal3f() would, worked out
+    // once instead of every frame. dsiVertexCacheKey: the texture size bits
+    // they were made for (bit 31 set), 0 = not built.
+    std::vector<std::uint32_t> dsiVertexCache;
+    std::uint32_t dsiVertexCacheKey = 0;
 #endif
 
     // A compiled mesh may have released raw (DSi publishes terrain that way)
@@ -397,6 +406,8 @@ struct RenderCapturedMesh
         dsiPrecompiled = false;
         dsiPreAlphaFirst = 255;
         dsiPreAlphaLast = 255;
+        std::vector<std::uint32_t>().swap(dsiVertexCache);
+        dsiVertexCacheKey = 0;
 #endif
     }
 };

@@ -595,6 +595,13 @@ bool DsiLocalLink::isHost()
     return s_isHost;
 }
 
+void DsiLocalLink::stopWithReason(const char *why)
+{
+    stop();
+    s_failure = why != nullptr ? why : "";
+    setState(Failed);
+}
+
 const char *DsiLocalLink::failureText()
 {
     return s_failure;

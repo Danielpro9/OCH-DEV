@@ -561,8 +561,16 @@ bool ChunkProviderGenerate::generateRavinesStep(int_t chunkX, int_t chunkZ, byte
 	if (PLATFORM_SKIP_RAVINE_GENERATION && !useJavaTerrain)
 		return true;
 	WorldLoadTrace::step("ravines");
+#if PLATFORM_DSI
+	// About 3 ms a step, like the caves above: a ravine crossing the chunk
+	// was one 17-29 ms step (log c600b91c). MapGenRavine resumes it between
+	// two of its steps; the same blocks come out.
+	return ravineGenerator->generateRangeTimed(worldObj, chunkX, chunkZ, blocks, cursor,
+		PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP, 3000);
+#else
 	return ravineGenerator->generateRange(worldObj, chunkX, chunkZ, blocks, cursor,
 		PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP);
+#endif
 #else
 	(void)chunkX;
 	(void)chunkZ;
@@ -966,6 +974,39 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 	}
 #endif
 	case GenerationStage::BiomeReplace:
+#if PLATFORM_DSI && PLATFORM_RUNTIME_JAVA_TERRAIN
+		if (useJavaTerrain)
+		{
+			// Java: the block-scale biome layers (loadBlockGeneratorData) and
+			// the surface replace were one step of up to ~7.5 ms; now two.
+			// sourceCursor (0 here, Caves starts it again at 0) tells them
+			// apart. The ids wait in the task's own array: a synchronous
+			// provideChunk() between the two steps reuses biomesForGeneration.
+			if (generationTask.sourceCursor == 0)
+			{
+				WorldLoadTrace::step("biomes");
+				generationWorldChunkManager()->loadBlockGeneratorData(biomesForGeneration,
+					JavaArithmetic::intMul(generationTask.chunkX, 16),
+					JavaArithmetic::intMul(generationTask.chunkZ, 16), 16, 16);
+				for (std::size_t index = 0; index < 256 && index < biomesForGeneration.size(); ++index)
+					generationTask.biomeIds[index] = static_cast<byte_t>(biomesForGeneration[index]->biomeID);
+				generationTask.sourceCursor = 1;
+				break;
+			}
+			if (biomesForGeneration.size() < 256)
+				biomesForGeneration.resize(256);
+			for (std::size_t index = 0; index < 256; ++index)
+				biomesForGeneration[index] =
+					BiomeGenBase::biomeList[static_cast<std::uint8_t>(generationTask.biomeIds[index])];
+#if PLATFORM_USE_HEIGHTMAP_TERRAIN
+			seedChunkGeneration(generationTask.chunkX, generationTask.chunkZ);
+#endif
+			replaceBlocksForBiome(generationTask.chunkX, generationTask.chunkZ, blocks, biomesForGeneration.data());
+			generationTask.sourceCursor = 0;
+			generationTask.stage = GenerationStage::Caves;
+			break;
+		}
+#endif
 #if PLATFORM_USE_HEIGHTMAP_TERRAIN
 		// The heightmap generator draws nothing from rand, so seeding it here
 		// gives the exact sequence seeding it at BaseTerrain did -- but now

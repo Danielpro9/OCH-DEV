@@ -8,6 +8,7 @@
 #include "WorldChunkManager.h"
 #include "java/Arithmetic.h"
 #include "java/Random.h"
+#include "platform/PlatformCompat.h"
 
 #include <cmath>
 #include <cstring>
@@ -33,6 +34,22 @@ template <typename T>
 static inline RavineReal ravineReal(T value)
 {
     return static_cast<RavineReal>(value);
+}
+
+// v < 1 for the carve tests, whose values are sums of squares and products
+// of them with the (positive) shape: never negative, never NaN. As a float
+// that is its bit pattern below 1.0f's -- no soft-float compare call for
+// each of the thousands of cells a step tests. Same answers.
+static inline bool ravineBelowOne(RavineReal value)
+{
+    if constexpr (sizeof(RavineReal) == sizeof(std::uint32_t))
+    {
+        std::uint32_t bits;
+        std::memcpy(&bits, &value, sizeof(bits));
+        return bits < 0x3f800000u;
+    }
+    else
+        return value < ravineReal(1.0);
 }
 }
 
@@ -133,13 +150,13 @@ MapGenRavine::RavineStepResult MapGenRavine::carveRavineStep(int_t chunkX, int_t
                 int_t index = (localX * 16 + localZ) * 128 + maxY;
                 bool removedGrass = false;
 
-                if (horizontalDistanceSquared >= ravineReal(1.0))
+                if (!ravineBelowOne(horizontalDistanceSquared))
                     continue;
 
                 for (int_t localY = maxY - 1; localY >= minY; --localY)
                 {
-                    if (horizontalDistanceSquared * ravineReal(shape[localY]) +
-                        verticalTerm[localY] < ravineReal(1.0))
+                    if (ravineBelowOne(horizontalDistanceSquared * ravineReal(shape[localY]) +
+                        verticalTerm[localY]))
                     {
                         const byte_t block = blocks[index];
                         if (block == static_cast<byte_t>(Block::grass->blockID))
@@ -449,7 +466,7 @@ void MapGenRavine::generateRavine(long_t seed, int_t chunkX, int_t chunkZ, byte_
                 int_t index = (localX * 16 + localZ) * 128 + maxY;
                 bool removedGrass = false;
 
-                if (horizontalDistanceSquared >= ravineReal(1.0))
+                if (!ravineBelowOne(horizontalDistanceSquared))
                     continue;
 
                 for (int_t localY = maxY - 1; localY >= minY; --localY)
@@ -488,6 +505,99 @@ void MapGenRavine::generateRavine(long_t seed, int_t chunkX, int_t chunkZ, byte_
             break;
     }
 }
+
+#if DSI_RAVINE_PATH_CACHE
+bool MapGenRavine::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, byte_t blocks[],
+                                      int_t &cursor, int_t sourceBudget, long long budgetUs)
+{
+    const long_t worldSeed = prepareSourceSeeding(world);
+    const int_t axis = JavaArithmetic::intAdd(JavaArithmetic::intMul(sourceRange, 2), 1);
+    const int_t columnCount = JavaArithmetic::intMul(axis, axis);
+    const int_t minSourceX = JavaArithmetic::intSub(chunkX, sourceRange);
+    const int_t minSourceZ = JavaArithmetic::intSub(chunkZ, sourceRange);
+    if (cursor <= 0)
+    {
+        cursor = 0;
+        ravineJob.active = false;
+    }
+    if (ravineJob.active && (ravineJob.chunkX != chunkX || ravineJob.chunkZ != chunkZ || ravineJob.cursor != cursor))
+        ravineJob.active = false;
+
+    const unsigned long long startUs = PlatformCompat::getMonotonicMicros();
+    auto expired = [&]() {
+        return budgetUs > 0 &&
+            PlatformCompat::getMonotonicMicros() - startUs >= static_cast<unsigned long long>(budgetUs);
+    };
+    const int_t centreX = JavaArithmetic::intAdd(JavaArithmetic::intMul(chunkX, 16), 8);
+    const int_t centreZ = JavaArithmetic::intAdd(JavaArithmetic::intMul(chunkZ, 16), 8);
+    int_t generated = 0;
+    while (cursor < columnCount)
+    {
+        if (!ravineJob.active)
+        {
+            if (sourceBudget > 0 && generated >= sourceBudget)
+                break;
+            // generateRange() + generateChunk(): the same draws in the same order.
+            const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursor / axis);
+            const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursor % axis);
+            rand.setSeed(sourceSeed(sourceX, sourceZ, worldSeed));
+            if (rand.nextInt(50) != 0)
+            {
+                cursor = JavaArithmetic::intAdd(cursor, 1);
+                generated = JavaArithmetic::intAdd(generated, 1);
+                continue;
+            }
+            RavineJob &job = ravineJob;
+            job.x = ravineReal(JavaArithmetic::intAdd(JavaArithmetic::intMul(sourceX, 16), rand.nextInt(16)));
+            job.y = ravineReal(rand.nextInt(rand.nextInt(40) + 8) + 20);
+            job.z = ravineReal(JavaArithmetic::intAdd(JavaArithmetic::intMul(sourceZ, 16), rand.nextInt(16)));
+            job.yaw = rand.nextFloat() * PI_F * 2.0f;
+            job.pitch = (rand.nextFloat() - 0.5f) * 2.0f / 8.0f;
+            const float widthBase = rand.nextFloat();
+            job.width = (widthBase * 2.0f + rand.nextFloat()) * 2.0f;
+            job.seed = rand.nextLong();
+            job.chunkX = chunkX;
+            job.chunkZ = chunkZ;
+            job.cursor = cursor;
+            job.nextStep = 0;
+            job.active = true;
+        }
+
+        // generateRavine()'s replay, from job.nextStep.
+        const RavinePath &path = ravinePathFor(ravineJob.seed, ravineJob.x, ravineJob.y, ravineJob.z, ravineJob.width,
+            ravineJob.yaw, ravineJob.pitch, 0, 0, ravineReal(3.0));
+        if (centreX >= path.carveMinX && centreX <= path.carveMaxX &&
+            centreZ >= path.carveMinZ && centreZ <= path.carveMaxZ)
+        {
+            const std::size_t count = path.steps.size();
+            std::size_t index = ravineJob.nextStep;
+            for (; index < count; ++index)
+            {
+                if (index > ravineJob.nextStep && expired())
+                {
+                    ravineJob.nextStep = index; // go on from here next call
+                    return false;
+                }
+                const RavinePathStep &step = path.steps[index];
+                if (step.skip)
+                    continue;
+                const RavineStepResult result = carveRavineStep(chunkX, chunkZ, blocks, step.x, step.y, step.z,
+                    step.horizontalRadius, step.verticalRadius, ravineJob.width, path.endStep, step.step, path.shape);
+                if (result == RavineStepResult::Stop)
+                    break;
+                if (result == RavineStepResult::Carved && path.singleBranch)
+                    break;
+            }
+        }
+        ravineJob.active = false;
+        cursor = JavaArithmetic::intAdd(cursor, 1);
+        generated = JavaArithmetic::intAdd(generated, 1);
+        if (expired())
+            break;
+    }
+    return cursor >= columnCount;
+}
+#endif
 
 void MapGenRavine::generateChunk(World *world, int_t sourceChunkX, int_t sourceChunkZ,
                                   int_t targetChunkX, int_t targetChunkZ, byte_t blocks[])

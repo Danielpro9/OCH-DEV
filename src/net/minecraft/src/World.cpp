@@ -4383,6 +4383,56 @@ bool World::handleMaterialAcceleration(AxisAlignedBB* aabb, Material* material, 
     return handleMaterialAccelerationBlocks(minX, minY, minZ, maxX, maxY, maxZ, material, entity);
 }
 
+#if PLATFORM_DSI
+namespace
+{
+// False only when sure: every chunk the box [min, max) touches is resident
+// (getChunk returns it) and no block of it is made of `material`. Absent and
+// empty sections are skipped whole. The entity water/lava tests scan their
+// whole bounding box every tick -- for the Ender Dragon (16 x 8 x 16, plus
+// its parts) ~2000 block reads each, most of an ARM-emulated dragon tick,
+// nearly all of them in empty sky sections.
+template <class GetChunk>
+bool dsiBoxMayHaveMaterial(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Material *material,
+	GetChunk getChunk)
+{
+	if (minY < 0)
+		minY = 0;
+	if (maxY > WorldHeight::HEIGHT)
+		maxY = WorldHeight::HEIGHT;
+	if (minX >= maxX || minY >= maxY || minZ >= maxZ)
+		return false;
+	for (int cx = minX >> 4; cx <= (maxX - 1) >> 4; ++cx)
+	{
+		for (int cz = minZ >> 4; cz <= (maxZ - 1) >> 4; ++cz)
+		{
+			Chunk *chunk = getChunk(cx, cz);
+			if (chunk == nullptr)
+				return true; // not resident: let the exact loop decide
+			const int x0 = std::max(minX, cx << 4) & 15, x1 = ((std::min(maxX, (cx << 4) + 16) - 1) & 15) + 1;
+			const int z0 = std::max(minZ, cz << 4) & 15, z1 = ((std::min(maxZ, (cz << 4) + 16) - 1) & 15) + 1;
+			for (int sy = minY >> 4; sy <= (maxY - 1) >> 4; ++sy)
+			{
+				const ExtendedBlockStorage *section = chunk->sectionAt(sy);
+				if (section == nullptr || section->getIsEmpty())
+					continue;
+				const int y0 = std::max(minY, sy << 4) & 15, y1 = ((std::min(maxY, (sy << 4) + 16) - 1) & 15) + 1;
+				for (int lx = x0; lx < x1; ++lx)
+					for (int ly = y0; ly < y1; ++ly)
+						for (int lz = z0; lz < z1; ++lz)
+						{
+							const Block *block = Block::blocksList[section->getExtBlockID(lx, ly, lz)];
+							if (block != nullptr && block->blockMaterial == material)
+								return true;
+						}
+			}
+		}
+	}
+	return false;
+}
+}
+#endif
+
 bool World::handleMaterialAccelerationBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Material* material, Entity* entity)
 {
     if (!checkChunksExist(minX, minY, minZ, maxX, maxY, maxZ))
@@ -4390,6 +4440,23 @@ bool World::handleMaterialAccelerationBlocks(int minX, int minY, int minZ, int m
         return false;
     }
     
+#if PLATFORM_DSI
+    // Nothing of that material in the box: no block adds velocity and the
+    // vector stays zero -- the loop below would end the same way.
+    // The same conditions as getBlockId()'s chunk fast path.
+    if (!chunkLocalDecoration.isActive() &&
+#if PLATFORM_POPULATION_BLOCK_WRITER
+        !populationRegionAccessor.isActive() &&
+#endif
+        !populationFastPathActive &&
+        !dsiBoxMayHaveMaterial(minX, minY, minZ, maxX, maxY, maxZ, material, [this](int cx, int cz) {
+            Chunk *chunk = dsiCachedChunk(this, chunkProvider, dsiDirectProvider, dsiDirectProviderOf, cx, cz);
+            if (chunk == nullptr && chunkProvider != nullptr && chunkProvider->chunkExists(cx, cz))
+                chunk = chunkProvider->provideChunk(cx, cz); // the chunk getBlockId() reads
+            return chunk;
+        }))
+        return false;
+#endif
     bool flag = false;
     Vec3D* vec3d = Vec3D::createVector(0.0, 0.0, 0.0);
     
@@ -4450,6 +4517,21 @@ bool World::isMaterialInBB(AxisAlignedBB* aabb, Material* material)
 
 bool World::isMaterialInBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Material* material)
 {
+#if PLATFORM_DSI
+    // The same conditions as getBlockId()'s chunk fast path.
+    if (!chunkLocalDecoration.isActive() &&
+#if PLATFORM_POPULATION_BLOCK_WRITER
+        !populationRegionAccessor.isActive() &&
+#endif
+        !populationFastPathActive &&
+        !dsiBoxMayHaveMaterial(minX, minY, minZ, maxX, maxY, maxZ, material, [this](int cx, int cz) {
+            Chunk *chunk = dsiCachedChunk(this, chunkProvider, dsiDirectProvider, dsiDirectProviderOf, cx, cz);
+            if (chunk == nullptr && chunkProvider != nullptr && chunkProvider->chunkExists(cx, cz))
+                chunk = chunkProvider->provideChunk(cx, cz); // the chunk getBlockId() reads
+            return chunk;
+        }))
+        return false;
+#endif
     for (int x = minX; x < maxX; x++)
     {
         for (int y = minY; y < maxY; y++)
@@ -4533,9 +4615,20 @@ float World::getBlockDensity(Vec3D* vec, AxisAlignedBB* aabb) // func_675_a
     const float densityWidth = static_cast<float>(aabb->maxX - aabb->minX);
     const float densityHeight = static_cast<float>(aabb->maxY - aabb->minY);
     const float densityDepth = static_cast<float>(aabb->maxZ - aabb->minZ);
-    const float densityStepX = 1.0f / (densityWidth * 2.0f + 1.0f);
-    const float densityStepY = 1.0f / (densityHeight * 2.0f + 1.0f);
-    const float densityStepZ = 1.0f / (densityDepth * 2.0f + 1.0f);
+    // One ray per half block of the box, per axis -- for a mob a few dozen.
+    // The Ender Dragon's 16x8x16 box made that 18,513 rays (plus its 6-8
+    // block parts), a 9 s freeze on the DSi when an Ender Crystal blew up
+    // next to it (log c600b91c, stall in rayTraceBlocks). An axis longer than
+    // 3 blocks samples 5 points (0, 1/4, ... 1) instead: the same visible
+    // fraction for anything in the open, ~30x fewer rays for the dragon,
+    // and every ordinary mob (and the 4-block Ghast) is untouched.
+    auto densityStep = [](float extent) {
+        const float step = 1.0f / (extent * 2.0f + 1.0f);
+        return extent > 3.0f && step < 0.25f ? 0.25f : step;
+    };
+    const float densityStepX = densityStep(densityWidth);
+    const float densityStepY = densityStep(densityHeight);
+    const float densityStepZ = densityStep(densityDepth);
 
     int visible = 0;
     int total = 0;
@@ -4565,9 +4658,14 @@ float World::getBlockDensity(Vec3D* vec, AxisAlignedBB* aabb) // func_675_a
 
     return static_cast<float>(visible) / static_cast<float>(total);
 #else
-    double d = 1.0 / ((aabb->maxX - aabb->minX) * 2.0 + 1.0);
-    double d1 = 1.0 / ((aabb->maxY - aabb->minY) * 2.0 + 1.0);
-    double d2 = 1.0 / ((aabb->maxZ - aabb->minZ) * 2.0 + 1.0);
+    // See the float branch: at most 5 samples along an axis longer than 3 blocks.
+    auto densityStep = [](double extent) {
+        const double step = 1.0 / (extent * 2.0 + 1.0);
+        return extent > 3.0 && step < 0.25 ? 0.25 : step;
+    };
+    double d = densityStep(aabb->maxX - aabb->minX);
+    double d1 = densityStep(aabb->maxY - aabb->minY);
+    double d2 = densityStep(aabb->maxZ - aabb->minZ);
     
     int visible = 0;
     int total = 0;
