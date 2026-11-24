@@ -31,4 +31,5 @@ private:
     LegacyOptionCheckbox *lightingCheckbox;
     LegacyOptionCheckbox *shadowsCheckbox;
     LegacyOptionCheckbox *minimapCheckbox;
+    LegacyOptionCheckbox *unlock60Checkbox;
 };

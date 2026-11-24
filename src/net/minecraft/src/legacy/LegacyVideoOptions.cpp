@@ -12,6 +12,7 @@
 #include "platform/PlatformConfig.h"
 #include "platform/PlatformUserSettings.h"
 #include "net/minecraft/src/RenderGlobal.h"
+#include "LegacyUnlock60Warning.h"
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
 #endif
@@ -31,6 +32,7 @@ enum LegacyVideoButtonId
     BUTTON_LIGHTING = 308,
     BUTTON_SHADOWS = 309,
     BUTTON_MINIMAP = 310,
+    BUTTON_UNLOCK_60 = 311,
     BUTTON_DONE = 399
 };
 
@@ -40,7 +42,7 @@ LegacyVideoOptions::LegacyVideoOptions(GuiScreen *parent, GameSettings *settings
     LegacyOptionsBackgroundMode backgroundModeValue)
     : LegacyOptionsScreen(parent, settingsValue, backgroundModeValue), graphicsCheckbox(nullptr), smoothLightingCheckbox(nullptr),
       viewBobbingCheckbox(nullptr), cloudsCheckbox(nullptr), fogCheckbox(nullptr), deflickerCheckbox(nullptr),
-      lightingCheckbox(nullptr), shadowsCheckbox(nullptr), minimapCheckbox(nullptr)
+      lightingCheckbox(nullptr), shadowsCheckbox(nullptr), minimapCheckbox(nullptr), unlock60Checkbox(nullptr)
 {
 }
 
@@ -78,9 +80,16 @@ void LegacyVideoOptions::initGui()
     // Shadows, side by side.
     // Lighting is always on (no option); Entity Shadows takes the row.
     lightingCheckbox = nullptr;
-    shadowsCheckbox = new LegacyOptionCheckbox(BUTTON_SHADOWS, x, legacyLayout.rowY(row++), w, h,
+    // Entity Shadows and Unlock 60 FPS share a row (moved here from the F3
+    // menu; turning it on shows LegacyUnlock60Warning first). A Java 1.2.5
+    // world is always held to 30 FPS.
+    shadowsCheckbox = new LegacyOptionCheckbox(BUTTON_SHADOWS, x, legacyLayout.rowY(row), w / 2 - 2, h,
         "Shadows", dsiGetShadows());
+    unlock60Checkbox = new LegacyOptionCheckbox(BUTTON_UNLOCK_60, x + w / 2 + 2, legacyLayout.rowY(row++),
+        w - (w / 2 + 2), h, "Unlock 60 FPS", dsiFrameUnlock60Preference() && !dsiJavaTerrain());
+    unlock60Checkbox->enabled = dsiJavaTerrain() == 0;
     controlList.push_back(shadowsCheckbox);
+    controlList.push_back(unlock60Checkbox);
     cloudsCheckbox = nullptr;
     // Fog and the bottom-screen minimap share a row, like Lighting/Shadows.
     fogCheckbox = new LegacyOptionCheckbox(BUTTON_FOG, x, legacyLayout.rowY(row), w / 2 - 2, h,
@@ -137,6 +146,11 @@ void LegacyVideoOptions::syncCheckboxes()
         shadowsCheckbox->setChecked(dsiGetShadows());
     if (minimapCheckbox != nullptr)
         minimapCheckbox->setChecked(dsiGetMinimap());
+    if (unlock60Checkbox != nullptr)
+    {
+        unlock60Checkbox->setChecked(dsiFrameUnlock60Preference() && !dsiJavaTerrain());
+        unlock60Checkbox->enabled = dsiJavaTerrain() == 0;
+    }
 #endif
 }
 
@@ -194,6 +208,18 @@ void LegacyVideoOptions::actionPerformed(GuiButton *button)
         dsiSetMinimap(!dsiGetMinimap());
         settings->saveOptions();
         syncCheckboxes();
+        return;
+    case BUTTON_UNLOCK_60:
+        if (dsiJavaTerrain())
+            return; // Java worlds stay at 30 FPS
+        if (dsiFrameUnlock60Preference())
+        {
+            dsiSetFrameUnlock60(false); // off: no notice
+            settings->saveOptions();
+            syncCheckboxes();
+        }
+        else if (mc != nullptr)
+            mc->displayGuiScreen(new LegacyUnlock60Warning(this, settings, backgroundMode));
         return;
 #endif
     case BUTTON_DONE:

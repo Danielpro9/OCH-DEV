@@ -20,8 +20,13 @@ const PlatformGameDefaults& platformGameDefaults()
         // the per-face cost of RenderBlocks on a chunk build. The setting stays
         // available in the options.
 #if PLATFORM_DSI
-        // DSi: Smooth Lighting starts off (user request): it costs build time and quads.
+#if defined(DSI_NTR_BUILD)
+        // Plain DS: Smooth Lighting starts off: it costs build time and quads.
         d.ambientOcclusion = false;
+#else
+        // DSi: Smooth Lighting on at first boot (user request); a saved options.txt wins.
+        d.ambientOcclusion = true;
+#endif
 #else
         d.ambientOcclusion = false;
 #endif

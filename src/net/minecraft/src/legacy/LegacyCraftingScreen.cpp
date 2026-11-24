@@ -1776,8 +1776,12 @@ void LegacyCraftingScreen::initGui()
 {
     GuiScreen::initGui();
 #if PLATFORM_DSI
-    width = 320;
-    height = 240;
+    // The smallest 4:3 space the 282-wide panel fits (the canvas scales it onto
+    // the 256x192 screen): 284x213 is drawn at 90% where 320x240 was at 80%
+    // (user request: bigger text; the panel now reaches the screen's edges).
+    // 168 + the hint row (height - 15) still fit: guiTop 22, panel to 190.
+    width = 284;
+    height = 213;
 #endif
     xSize = 282;
     ySize = 168;
@@ -2544,7 +2548,7 @@ void LegacyCraftingScreen::drawScreen(int_t mouseX, int_t mouseY, float_t partia
 #if PLATFORM_DSI
     // On the bottom screen, like every other inventory of the port (the top
     // keeps showing the world). The fork's layout is 282x168 (+ tabs), wider
-    // than the DS's 256: the screen works in a 320x240 space that the canvas
+    // than the DS's 256: the screen works in a 284x213 space that the canvas
     // scales onto the 256x192 panel; the pointer arrives in 256x192 and is
     // scaled up here (GuiScreen::handleMouseInput() already scales clicks by
     // width / displayWidth).

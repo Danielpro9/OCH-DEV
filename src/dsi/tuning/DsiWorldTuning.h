@@ -92,7 +92,11 @@ extern "C"
 #endif
 int dsiViewEdgeBlocks(void);
 #define DSI_MAX_VIEW_RADIUS                      2
+#if defined(DSI_NTR_BUILD)
 #define DSI_DEFAULT_VIEW_RADIUS                  1 // first boot; 2-3 by hand (log 55ef4fc6)
+#else
+#define DSI_DEFAULT_VIEW_RADIUS                  2 // DSi first boot: 2 chunks (user request); a saved options.txt wins
+#endif
 // The render distance slider's stops, in blocks: 1, 1.5, 2 and 3 chunks.
 #if defined(DSI_NTR_BUILD)
 // Plain DS: "DS" (8 = one chunk drawn and kept, as in the DS fork) and "1"
@@ -1791,7 +1795,11 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #define DSI_MOB_FREEZE_BLOCKS                     28.0f
 // Near mobs updated per tick, at most. More than this near the player and they
 // take turns (each one tick in ceil(count / this)); fewer, and nothing changes.
-#define DSI_MOB_NEAR_UPDATES_PER_TICK             6
+// A mob taking turns now walks its whole turn's distance and is drawn moving
+// over it (World.cpp dsiSpan), and a mob's tick and draw got cheaper (model
+// vertex cache, box material scan): 10 a tick, was 6 (mobs looked slow in
+// crowds -- user report).
+#define DSI_MOB_NEAR_UPDATES_PER_TICK             10
 // Living entities are drawn out to this radius when few are in view; the
 // radius shrinks (to DSI_ENTITY_RENDER_RADIUS_MIN) while more than
 // DSI_MOB_DRAWN_MAX are being drawn, and grows back when fewer are.
@@ -2069,7 +2077,7 @@ int dsiJavaTerrain(void);
 #undef  DSI_TILE_ENTITY_RANGE_BLOCKS
 #define DSI_TILE_ENTITY_RANGE_BLOCKS              20.0f
 #undef  DSI_MOB_NEAR_UPDATES_PER_TICK
-#define DSI_MOB_NEAR_UPDATES_PER_TICK             2
+#define DSI_MOB_NEAR_UPDATES_PER_TICK             4 // was 2: crowds walked at a half or a third of their speed
 #undef  DSI_NIGHT_CAP_MONSTER
 #define DSI_NIGHT_CAP_MONSTER                     3
 #undef  DSI_NIGHT_CAP_CREATURE

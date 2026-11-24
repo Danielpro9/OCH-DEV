@@ -81,7 +81,7 @@ void GuiCreateWorld::initGui()
     terrainGeneratorButton = nullptr;
     if (offersTerrainChoice())
     {
-        controlList.push_back(terrainGeneratorButton = new GuiButton(8, width / 2 - 75, 148, 150, 20, ""));
+        controlList.push_back(terrainGeneratorButton = new GuiButton(8, width / 2 - 100, 148, 200, 20, "")); // fits "(Experimental)"
         terrainGeneratorButton->enabled2 = false;
     }
 
@@ -148,7 +148,7 @@ void GuiCreateWorld::updateButtonText()
     {
         const bool isEs = (tr != nullptr && tr->getCurrentLanguage().rfind("es_", 0) == 0);
         if (terrainGenerator == WorldGenProfile::kJava)
-            terrainGeneratorButton->displayString = isEs ? "Terreno: Java 1.2.5" : "Terrain: Java 1.2.5";
+            terrainGeneratorButton->displayString = isEs ? "Terreno: Java 1.2.5 (Experimental)" : "Terrain: Java 1.2.5 (Experimental)";
         else
             terrainGeneratorButton->displayString = isEs ? "Terreno: OptiCraft" : "Terrain: OptiCraft";
     }

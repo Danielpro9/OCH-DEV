@@ -136,6 +136,12 @@ struct Atlases
 	bool loaded = false;
 };
 
+#if defined(DSI_NTR_BUILD) && !defined(DSI_CANVAS_TEST)
+#define DSI_CANVAS_ONE_BITMAP 1
+#else
+#define DSI_CANVAS_ONE_BITMAP 0
+#endif
+
 struct Canvas
 {
 	Minecraft *mc = nullptr;
@@ -158,7 +164,16 @@ struct Canvas
 	bool incomplete = false;
 
 	std::uint8_t base[kH][kW];
+#if DSI_CANVAS_ONE_BITMAP
+	// Plain DS: no second 48 KB bitmap. The overlay is drawn over `base`
+	// itself and taken off again by redrawing the base commands inside the
+	// box it covered (see dsiBottomCanvasEnd()). Every screen opened asked a
+	// fragmented 4 MB heap for this whole struct at once; the "net" ROM ran
+	// out of memory opening an inventory (logs be14837b, 5a24b19a).
+	std::uint8_t (&display)[kH][kW] = base;
+#else
 	std::uint8_t display[kH][kW];
+#endif
 	std::uint8_t idxOf[32768]; // 15-bit colour -> palette index (0 = none yet)
 	std::uint16_t pal[256];
 	int palCount = 1;
@@ -463,10 +478,13 @@ bool quantRow(void *user, int y, const unsigned char *rgba, int w, int h)
 			return false;
 		// vector::assign would abort (no exceptions on this build) when the block is
 		// not there; probe first and decline instead.
-		void *probe = std::malloc(static_cast<std::size_t>(w) * h);
+		// operator new, not malloc: on this build they are different heaps,
+		// and the malloc probe passed right before vector::assign ran out
+		// (log 5a24b19a, "operator new(65536) failed" opening a screen).
+		void *probe = ::operator new(static_cast<std::size_t>(w) * h, std::nothrow);
 		if (probe == nullptr)
 			return false;
-		std::free(probe);
+		::operator delete(probe);
 		q.sheet->idx.assign(static_cast<std::size_t>(w) * h, 0);
 		q.sheet->w = w;
 		q.sheet->h = h;
@@ -865,14 +883,37 @@ const std::uint16_t *iconFor(Canvas &c, const Command &cmd, int size, const DsiI
 		if (e.itemId == cmd.itemId && e.damage == cmd.damage && e.size == size && e.epoch == epoch)
 			return e.px;
 	IconEntry *slot;
-	if (static_cast<int>(c.icons.size()) < kIconCacheSize)
+	bool grow = static_cast<int>(c.icons.size()) < kIconCacheSize;
+	if (grow && c.icons.size() == c.icons.capacity())
+	{
+		// Grown only when the heap has the block: a doubling to 32 entries
+		// (16.9 KB) ran out on the plain DS (log be14837b) and aborted the
+		// game. Without it the cache just stops growing.
+		std::size_t want = c.icons.empty() ? 8u : c.icons.capacity() * 2u;
+		if (want > static_cast<std::size_t>(kIconCacheSize))
+			want = static_cast<std::size_t>(kIconCacheSize);
+		void *probe = ::operator new(want * sizeof(IconEntry), std::nothrow);
+		if (probe != nullptr)
+		{
+			::operator delete(probe);
+			c.icons.reserve(want);
+		}
+		else
+			grow = false;
+	}
+	if (grow)
 	{
 		c.icons.emplace_back();
 		slot = &c.icons.back();
 	}
+	else if (!c.icons.empty())
+	{
+		slot = &c.icons[c.clock % c.icons.size()];
+	}
 	else
 	{
-		slot = &c.icons[c.clock % kIconCacheSize];
+		static IconEntry s_scratch; // no cache at all: built again each time
+		slot = &s_scratch;
 	}
 	slot->itemId = cmd.itemId;
 	slot->damage = cmd.damage;
@@ -1349,7 +1390,9 @@ void dsiBottomCanvasEnd()
 		runCommands(c, c.base, 0, screen);
 		c.baseCount = c.palCount;
 		c.inOverlay = true;
+#if !DSI_CANVAS_ONE_BITMAP
 		std::memcpy(c.display, c.base, sizeof(c.base));
+#endif
 		runCommands(c, c.display, 1, screen);
 		c.inOverlay = false;
 		dirty = screen;
@@ -1367,9 +1410,23 @@ void dsiBottomCanvasEnd()
 		dirty.x1 = clampi(dirty.x1, 0, kW);
 		dirty.y0 = clampi(dirty.y0, 0, kH);
 		dirty.y1 = clampi(dirty.y1, 0, kH);
+#if DSI_CANVAS_ONE_BITMAP
+		// The base under the old and new overlay, drawn again: the backdrop,
+		// then the base commands clipped to the box. Their colours are all in
+		// the palette map already (the full base pass put them there), so the
+		// same indices come out.
+		resetOverlayPalette(c);
+		if (!dirty.empty())
+		{
+			for (int y = dirty.y0; y < dirty.y1; ++y)
+				std::memset(&c.base[y][dirty.x0], 1, dirty.x1 - dirty.x0);
+			runCommands(c, c.base, 0, dirty);
+		}
+#else
 		for (int y = dirty.y0; y < dirty.y1; ++y)
 			std::memcpy(&c.display[y][dirty.x0], &c.base[y][dirty.x0], dirty.x1 - dirty.x0);
 		resetOverlayPalette(c);
+#endif
 		c.inOverlay = true;
 		runCommands(c, c.display, 1, dirty);
 		c.inOverlay = false;

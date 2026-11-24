@@ -335,6 +335,14 @@ public:
 	// World::dsiTickEntitiesAhead(): the update this entity already had for
 	// the world's entity tick of this number (it is not updated again then).
 	std::uint32_t dsiTickedAheadFor = 0;
+	// A mob updated one tick in dsiSpan (the crowd's turns, World::
+	// updateEntityWithOptionalForce()): dsiSince ticks have passed since its
+	// last update. The renderer spreads the move of that update over the
+	// span (RenderManager::renderEntity()), and the update moves it the
+	// span's worth of ticks (EntityLiving::moveEntityWithHeading()), so it
+	// walks at its real speed and smoothly instead of one step then a stop.
+	std::uint8_t dsiSpan = 1;
+	std::uint8_t dsiSince = 0;
 	// One game tick of burning for a mob whose update was skipped by the
 	// throttling above: the fire counter (and its 1 damage a second) only ever
 	// advanced inside the mob's own update, so a mob set alight and then skipped

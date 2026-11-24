@@ -3639,6 +3639,7 @@ namespace
 int g_dsiNearMobsCur = 0;
 int g_dsiNearMobsPrev = 0;
 int g_dsiNearMobGroups = 1;
+
 int g_dsiNearMobsAhead = 0;
 
 bool dsiMobNeedsEveryTick(Entity *entity)
@@ -3650,6 +3651,12 @@ bool dsiMobNeedsEveryTick(Entity *entity)
         std::fabs(living->motionX) > 0.12 || std::fabs(living->motionZ) > 0.12;
 }
 }
+#endif
+
+#if PLATFORM_DSI
+// The span of the mob update running now (1 = an ordinary tick); read by
+// EntityLiving::moveEntityWithHeading().
+int g_dsiMoveScale = 1;
 #endif
 
 void World::updateEntities()
@@ -4054,6 +4061,13 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
         }
     }
     
+#if PLATFORM_DSI
+    // Kept for a mob whose update is skipped this tick (below): it has not
+    // moved, so its interpolation must not restart from where it stands.
+    const double dsiKeptLastX = entity->lastTickPosX, dsiKeptLastY = entity->lastTickPosY,
+        dsiKeptLastZ = entity->lastTickPosZ;
+    const float dsiKeptPrevYaw = entity->prevRotationYaw, dsiKeptPrevPitch = entity->prevRotationPitch;
+#endif
     entity->lastTickPosX = entity->posX;
     entity->lastTickPosY = entity->posY;
     entity->lastTickPosZ = entity->posZ;
@@ -4081,6 +4095,7 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
             // The distance is worked out here, not through the mob's cached
             // nearest player, which only refreshes when the mob itself ticks.
             bool dsiSkipFar = false;
+            int dsiSpanNow = 1; // ticks this update stands for
             if (DSI_MOB_FAR_TICK_DIVISOR > 1 && entity->riddenByEntity == nullptr &&
                 !playerEntities.empty() && entity->dsiThrottleableMob())
             {
@@ -4106,6 +4121,8 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
                 else if (nearestSq > DSI_MOB_FAR_BLOCKS * DSI_MOB_FAR_BLOCKS)
                 {
                     dsiSkipFar = (phase % static_cast<std::uint32_t>(DSI_MOB_FAR_TICK_DIVISOR)) != 0u;
+                    if (!dsiMobNeedsEveryTick(entity))
+                        dsiSpanNow = DSI_MOB_FAR_TICK_DIVISOR;
                 }
                 else
                 {
@@ -4116,14 +4133,30 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
                     // "hits land slowly" with a crowd around. Those are few and
                     // brief, so this costs next to nothing.
                     if (g_dsiNearMobGroups > 1 && !dsiMobNeedsEveryTick(entity))
+                    {
                         dsiSkipFar = (phase % static_cast<std::uint32_t>(g_dsiNearMobGroups)) != 0u;
+                        dsiSpanNow = g_dsiNearMobGroups;
+                    }
                 }
             }
             if (dsiSkipFar)
+            {
                 entity->dsiTickFireWhileSkipped();
+                entity->lastTickPosX = dsiKeptLastX;
+                entity->lastTickPosY = dsiKeptLastY;
+                entity->lastTickPosZ = dsiKeptLastZ;
+                entity->prevRotationYaw = dsiKeptPrevYaw;
+                entity->prevRotationPitch = dsiKeptPrevPitch;
+                if (entity->dsiSince < 255)
+                    ++entity->dsiSince;
+            }
             if (!dsiSkipFar)
             {
+                entity->dsiSpan = static_cast<std::uint8_t>(dsiSpanNow < 255 ? dsiSpanNow : 255);
+                entity->dsiSince = 0;
+                g_dsiMoveScale = dsiSpanNow;
                 entity->onUpdate();
+                g_dsiMoveScale = 1;
                 // A mob that spawned (or was left, when a tree or a block was
                 // placed on top of it as its chunk was decorated) inside solid
                 // blocks is lifted to the first free spot above it. Looked at

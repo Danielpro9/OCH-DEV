@@ -1441,7 +1441,21 @@ void EntityLiving::moveEntityWithHeading(float f, float f1)
 				motionY = 0.0;
 			}
 		}
+#if PLATFORM_DSI
+		// A mob updated one tick in N (a crowd's turns, World.cpp) walks the
+		// N ticks' distance in this update; the renderer spreads it over them.
+		// Only grounded walkers take turns (airborne, hurt, swimming or fast
+		// ones update every tick), so the fall and knockback stay per tick.
+		{
+			extern int g_dsiMoveScale;
+			if (g_dsiMoveScale > 1 && onGround && !isPlayer())
+				moveEntity(motionX * g_dsiMoveScale, motionY, motionZ * g_dsiMoveScale);
+			else
+				moveEntity(motionX, motionY, motionZ);
+		}
+#else
 		moveEntity(motionX, motionY, motionZ);
+#endif
 		if (isCollidedHorizontally && isOnLadder())
 		{
 			motionY = 0.2;

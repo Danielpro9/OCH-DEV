@@ -559,6 +559,15 @@ void RenderManager::renderEntity(Entity* entity, float f) {
     dsiMobDraw::g_active = !entity->isPlayer() && entity->isLiving();
     const std::uint64_t dsiMobT0 = dsiMobDraw::g_active ? dsiMobDraw::now() : 0;
 #endif
+#if PLATFORM_DSI
+    // A mob that takes turns (World.cpp, dsiSpan) moves over its whole span.
+    if (entity->dsiSpan > 1)
+    {
+        f = (static_cast<float>(entity->dsiSince) + f) / static_cast<float>(entity->dsiSpan);
+        if (f > 1.0f)
+            f = 1.0f;
+    }
+#endif
     double d = entity->lastTickPosX + (entity->posX - entity->lastTickPosX) * (double)f;
     double d1 = entity->lastTickPosY + (entity->posY - entity->lastTickPosY) * (double)f;
     double d2 = entity->lastTickPosZ + (entity->posZ - entity->lastTickPosZ) * (double)f;
