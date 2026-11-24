@@ -83,6 +83,12 @@ void LegacyVideoOptions::initGui()
     // Entity Shadows and Unlock 60 FPS share a row (moved here from the F3
     // menu; turning it on shows LegacyUnlock60Warning first). A Java 1.2.5
     // world is always held to 30 FPS.
+#if defined(DSI_NTR_BUILD)
+    // Plain DS: no Unlock 60 FPS (user request); Shadows has the row.
+    shadowsCheckbox = new LegacyOptionCheckbox(BUTTON_SHADOWS, x, legacyLayout.rowY(row++), w, h,
+        "Shadows", dsiGetShadows());
+    controlList.push_back(shadowsCheckbox);
+#else
     shadowsCheckbox = new LegacyOptionCheckbox(BUTTON_SHADOWS, x, legacyLayout.rowY(row), w / 2 - 2, h,
         "Shadows", dsiGetShadows());
     unlock60Checkbox = new LegacyOptionCheckbox(BUTTON_UNLOCK_60, x + w / 2 + 2, legacyLayout.rowY(row++),
@@ -90,6 +96,7 @@ void LegacyVideoOptions::initGui()
     unlock60Checkbox->enabled = dsiJavaTerrain() == 0;
     controlList.push_back(shadowsCheckbox);
     controlList.push_back(unlock60Checkbox);
+#endif
     cloudsCheckbox = nullptr;
     // Fog and the bottom-screen minimap share a row, like Lighting/Shadows.
     fogCheckbox = new LegacyOptionCheckbox(BUTTON_FOG, x, legacyLayout.rowY(row), w / 2 - 2, h,

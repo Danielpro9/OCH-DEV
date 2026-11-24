@@ -41,6 +41,9 @@
 #include "dsi/system/DsiActivity.h"
 
 #include <nds.h>
+#if defined(DSI_NTR_BUILD)
+extern "C" int dsiNtrFull(void);
+#endif
 
 using namespace dsilan;
 
@@ -202,7 +205,9 @@ struct SkinSlot
     bool complete = false;
     unsigned hash = 0;
     int received = 0;
-    std::uint8_t data[SkinManager::kNetworkSkinBytes];
+    // Allocated while a custom skin is held (4 KB each): eight fixed arrays
+    // were 32 KB of the DS "net" ROM's RAM even with no LAN game.
+    std::vector<std::uint8_t> data;
     std::string path; // where the renderer loads it from (custom, complete)
 };
 
@@ -253,7 +258,33 @@ bool chunkPopulated(World *world, int cx, int cz)
     if (provider == nullptr || !provider->chunkExists(cx, cz))
         return false;
     Chunk *c = world->getChunkFromChunkCoords(cx, cz);
-    return c != nullptr && !c->isEmptyChunk() && c->isTerrainPopulated;
+    if (c == nullptr || c->isEmptyChunk())
+        return false;
+#if defined(DSI_NTR_BUILD)
+    // Plain DS in one-chunk mode: the +x/+z neighbours population waits for
+    // are not loaded, so the chunk would never count and the host's edits
+    // stayed pending for good (log 95bc902e, pending=20). Its terrain is it.
+    // Guest only: a host would send its late decoration out as edits.
+    if (!s_isHost && !dsiNtrFull())
+        return true;
+#endif
+    return c->isTerrainPopulated;
+}
+
+// The chunk has its terrain (generated, not the blank placeholder). Not
+// "populated": on a plain DS in one-chunk mode only the chunk the player
+// stands in is loaded, and population waits for the +x/+z neighbours, so the
+// chunk is never populated there -- a DS guest of a DSi host was held at the
+// arrival point for the whole 60 s timeout, unable to move (log 95bc902e,
+// chunks=2), and never saw the host's body. Enough to stand on and to draw a
+// body in.
+bool chunkTerrainReady(World *world, int cx, int cz)
+{
+    IChunkProvider *provider = world->getIChunkProvider();
+    if (provider == nullptr || !provider->chunkExists(cx, cz))
+        return false;
+    Chunk *c = world->getChunkFromChunkCoords(cx, cz);
+    return c != nullptr && !c->isEmptyChunk();
 }
 
 bool canQueue(const Link &l) { return l.out.size() < kOutSoftLimit; }
@@ -439,9 +470,9 @@ void prepareOwnSkin()
     std::vector<unsigned char> packed;
     if (SkinManager::packActiveSkinForNetwork(packed) && packed.size() == SkinManager::kNetworkSkinBytes)
     {
-        std::memcpy(me.data, packed.data(), packed.size());
+        me.data.assign(packed.begin(), packed.end());
         me.custom = true;
-        me.hash = hashBytes(me.data, packed.size());
+        me.hash = hashBytes(me.data.data(), packed.size());
         me.received = static_cast<int>(packed.size());
     }
     else
@@ -476,7 +507,7 @@ void pumpSkins()
         {
             Link::SkinJob &job = l.skinJobs.front();
             const SkinSlot &sl = s_skin[job.id];
-            if (!sl.complete)
+            if (!sl.complete || (sl.custom && sl.data.size() != SkinManager::kNetworkSkinBytes))
             {
                 l.skinJobs.pop_front();
                 continue;
@@ -498,7 +529,7 @@ void pumpSkins()
                 const int len = std::min(200, total - job.off);
                 w.u16(static_cast<std::uint32_t>(job.off));
                 w.u8(static_cast<std::uint32_t>(len));
-                w.raw(sl.data + job.off, static_cast<std::size_t>(len));
+                w.raw(sl.data.data() + job.off, static_cast<std::size_t>(len));
                 w.finish();
                 job.off += len;
                 if (job.off >= total)
@@ -571,6 +602,7 @@ void resetSession(const char *why)
         sl.hash = 0;
         sl.received = 0;
         sl.path.clear();
+        std::vector<std::uint8_t>().swap(sl.data);
     }
     s_ownSkinReady = false;
     for (int i = 0; i < kPeers; ++i)
@@ -1232,12 +1264,14 @@ void handleMessage(Minecraft *mc, int peer, std::uint8_t type, Reader &r)
             }
             if (off != sl.received)
                 return; // out of step: wait for the piece that starts at 0
-            std::memcpy(sl.data + off, r.p + r.pos, static_cast<std::size_t>(len));
+            if (sl.data.size() != SkinManager::kNetworkSkinBytes)
+                sl.data.assign(SkinManager::kNetworkSkinBytes, 0);
+            std::memcpy(sl.data.data() + off, r.p + r.pos, static_cast<std::size_t>(len));
             sl.received += len;
             if (sl.received < static_cast<int>(SkinManager::kNetworkSkinBytes))
                 return;
             sl.complete = true;
-            sl.path = SkinManager::installNetworkSkin(sl.data, SkinManager::kNetworkSkinBytes, hash);
+            sl.path = SkinManager::installNetworkSkin(sl.data.data(), SkinManager::kNetworkSkinBytes, hash);
             s_remote[id].skinApplied = false;
             MC_LOG_WARN("lan", "sync: skin of player %d received (%s)\n", id, sl.path.empty() ? "not saved" : sl.path.c_str());
         }
@@ -1330,7 +1364,7 @@ void updateRemote(Minecraft *mc, int id)
     {
         rem.ent = nullptr;
         rem.entWorld = nullptr;
-        if (!chunkPopulated(world, cx, cz))
+        if (!chunkTerrainReady(world, cx, cz))
             return; // out of this console's loaded area: nothing to draw yet
         rem.ent = new EntityOtherPlayerMP(world, rem.name);
         rem.ent->setPositionAndRotation(x, y + 0.1, z, fromAngle(rs.yaw), fromAngle(rs.pitch));
@@ -1340,7 +1374,7 @@ void updateRemote(Minecraft *mc, int id)
         rem.heldShown = -1;
         rem.skinApplied = false;
     }
-    else if (!chunkPopulated(world, cx, cz))
+    else if (!chunkTerrainReady(world, cx, cz))
     {
         // It walked out of what is loaded here: take it out before its chunk goes.
         removeBody(rem);
@@ -1403,7 +1437,7 @@ void arrivalTick(Minecraft *mc)
             cz = scz;
             x = spawn.x + 0.5;
             z = spawn.z + 0.5;
-            if (chunkPopulated(world, cx, cz))
+            if (chunkTerrainReady(world, cx, cz))
                 y = static_cast<double>(world->getTopSolidOrLiquidBlock(spawn.x, spawn.z));
             else
                 y = p->posY - static_cast<double>(p->yOffset) - 0.2;
@@ -1414,7 +1448,9 @@ void arrivalTick(Minecraft *mc)
     // the ground and had to jump out of a hole (log 55ef4fc6).
     p->setPositionAndRotation(x, y + static_cast<double>(p->yOffset) + 0.2, z, fromAngle(s_welcome.yaw), fromAngle(s_welcome.pitch));
     p->motionX = p->motionY = p->motionZ = 0.0;
-    if (chunkPopulated(world, cx, cz) || s_arriveTicks > 1200)
+    // 200 ticks (10 s) at most: past that the guest is let go wherever it
+    // stands rather than held in place (it was 60 s).
+    if (chunkTerrainReady(world, cx, cz) || s_arriveTicks > 200)
     {
         s_arriving = false;
         MC_LOG_WARN("lan", "sync: arrived at the host after %d ticks\n", s_arriveTicks);

@@ -100,6 +100,9 @@ private:
     };
     SlicedSaveTask slicedSave;
 
+#if defined(DSI_NTR_BUILD)
+    bool ntrSaveChunkStreamed(World *world, Chunk *chunk);
+#endif
     void endSlicedDeflateStream();
     bool startSlicedArm9Deflate();
     bool pumpSlicedDeflate(long_t budgetUs);

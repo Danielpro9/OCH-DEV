@@ -2053,9 +2053,32 @@ void Minecraft::dsiTickMobsAhead(long untilVBlankUs, std::uint64_t deadlineUs)
 }
 #endif
 
+#if defined(DSI_NTR_BUILD)
+extern volatile bool g_dsiNtrOutOfMemory;
+extern "C" int dsiNtrFull(void);
+#endif
+
 void Minecraft::runTick()
 {
     MC_ACTIVITY("game: tick");
+#if defined(DSI_NTR_BUILD)
+    {
+        // The 3x3 window is the default on the plain DS now; if the heap ran
+        // out anyway (log 55bba6dd: 20 minutes in, then terminate()), drop to
+        // one chunk for the rest of the session -- its renderers and the
+        // chunks around go -- instead of waiting for the next failure to be
+        // the one that cannot be caught. Not saved: next boot is 3x3 again.
+        if (g_dsiNtrOutOfMemory)
+        {
+            g_dsiNtrOutOfMemory = false;
+            if (dsiNtrFull() && gameSettings != nullptr)
+            {
+                MC_LOG_WARN("dsi", "out of memory with 3x3 chunks: dropping to one chunk\n");
+                gameSettings->dsiDropToOneChunk();
+            }
+        }
+    }
+#endif
 #if PLATFORM_DSI
     dsiRepairDtcmTables("tick");
     // Open to LAN: keeps the other console's edits, position and chat in step

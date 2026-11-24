@@ -507,6 +507,15 @@ void GameSettings::setOptionFloatValue(const EnumOptions *enumoptions, float f)
 	saveOptions();
 }
 
+#if defined(DSI_NTR_BUILD)
+void GameSettings::dsiDropToOneChunk()
+{
+	ofRenderDistanceFine = 8;
+	platformGameSettingsUpdateRenderDistanceFromFine(ofRenderDistanceFine, renderDistance);
+	reloadChunkRenderers();
+}
+#endif
+
 void GameSettings::setLegacyUiEnabled(bool enabled)
 {
 	if (enabled == legacyUI)

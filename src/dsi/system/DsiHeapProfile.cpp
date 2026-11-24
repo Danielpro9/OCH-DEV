@@ -15,6 +15,10 @@
 #include "platform/Log.h"
 #include "dsi/DsiEarlyInit.h"
 
+#if defined(DSI_NTR_BUILD)
+extern volatile bool g_dsiNtrOutOfMemory;
+#endif
+
 namespace
 {
 #if defined(DSI_NTR_BUILD)
@@ -381,6 +385,9 @@ inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std:
 				if (reports++ == 0u)
 					dsiHeapProfileReport();
 			}
+#if defined(DSI_NTR_BUILD)
+			g_dsiNtrOutOfMemory = true;
+#endif
 			throw std::bad_alloc();
 		}
 		return nullptr;
@@ -392,6 +399,12 @@ inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std:
 	return p;
 }
 } // namespace
+
+#if defined(DSI_NTR_BUILD)
+// Set by a failed operator new; the next tick drops the 3x3 window to one
+// chunk (Minecraft::runTick()) to give the memory back before the next one.
+volatile bool g_dsiNtrOutOfMemory = false;
+#endif
 
 void *operator new(std::size_t n)
 {

@@ -77,8 +77,14 @@ bool g_dsiNetherView = false;
 bool g_dsiFogOff = false;
 // "1.5": radius 2 loaded, drawn to 24 blocks (dsiViewEdgeBlocks()).
 bool g_dsiViewHalf = false;
-// Plain DS: the "1" stop (3x3 chunks) instead of the default "DS" (one chunk).
+// Plain DS: the "1" stop (3x3 chunks) instead of "DS" (one chunk). On by
+// default (user request): the one-chunk window is what left the player in the
+// void exploring and kept a LAN guest from ever counting its chunk populated.
+#if defined(DSI_NTR_BUILD)
+bool g_dsiNtrFull = true;
+#else
 bool g_dsiNtrFull = false;
+#endif
 // options.txt still carried the button map (builds before controls.txt).
 bool g_dsiLegacyButtonLine = false;
 int clampViewRadius(int radius)
@@ -201,14 +207,14 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 	}
 	if (key == "dsiNtrFull")
 	{
-#if defined(DSI_NTR_BUILD)
-		// Not restored at boot: the 3x3 window does not fit yet (see
-		// platformGameSettingsUpdateRenderDistanceFromFine()).
+		// Older builds always saved "false" here (the 3x3 window was not
+		// restored at boot): ignored, so the new 3x3 default takes over once.
 		(void)value;
-		g_dsiNtrFull = false;
-#else
+		return true;
+	}
+	if (key == "dsiNtr3x3")
+	{
 		g_dsiNtrFull = value == "true";
-#endif
 		return true;
 	}
 	if (key == "dsiViewHalf")
@@ -355,6 +361,7 @@ void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys)
 	keys.insert("dsiViewRadius");
 	keys.insert("dsiViewHalf");
 	keys.insert("dsiNtrFull");
+	keys.insert("dsiNtr3x3");
 	keys.insert("dsiShadows");
 	keys.insert("dsiMinimap");
 	keys.insert("dsiButtons"); // moved to controls.txt: dropped on save
@@ -363,7 +370,7 @@ void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 {
 	out << "dsiUnlock60:" << (dsiFrameUnlock60Preference() ? "true" : "false") << "\n";
 	out << "dsiViewRadius:" << g_dsiViewRadius << "\n"; // the setting, not the Nether's cap
-	out << "dsiNtrFull:" << (g_dsiNtrFull ? "true" : "false") << "\n";
+	out << "dsiNtr3x3:" << (g_dsiNtrFull ? "true" : "false") << "\n";
 	out << "dsiViewHalf:" << (g_dsiViewHalf && g_dsiViewRadius == 2 ? "true" : "false") << "\n";
 	out << "dsiLighting:" << (dsiGetLighting() ? "true" : "false") << "\n";
 	out << "dsiShadows:" << (dsiGetShadows() ? "true" : "false") << "\n";

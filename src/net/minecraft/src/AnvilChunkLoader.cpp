@@ -648,6 +648,18 @@ void AnvilChunkLoader::saveChunk(World *world, Chunk *chunk)
 
     world->checkSessionLock();
 
+#if defined(DSI_NTR_BUILD)
+    // Plain DS: written straight to its file piece by piece (header, one
+    // section at a time, tail), deflated through a 2 KB buffer -- the same
+    // file continueSlicedSave() writes. The whole NBT in one vector grew to
+    // 85-98 KB blocks (plus the old one while it doubled) that a fragmented
+    // 4 MB heap did not have: "Failed to queue Anvil chunk ... bad_alloc" for
+    // every chunk saved at the pause menu, and those chunks were lost (log
+    // a92621f9, DS host of a LAN game).
+    if (ntrSaveChunkStreamed(world, chunk))
+        return;
+#endif
+
     try
     {
         std::unique_ptr<NBTTagCompound> root(new NBTTagCompound());
@@ -689,6 +701,121 @@ void AnvilChunkLoader::saveChunk(World *world, Chunk *chunk)
 // mirrors step for step; the differences are Anvil's own NBT layout
 // (writeChunkToLevel(), the same one saveChunk() writes) and the .mca region
 // it lands in.
+#if defined(DSI_NTR_BUILD)
+bool AnvilChunkLoader::ntrSaveChunkStreamed(World *world, Chunk *chunk)
+{
+    // A sliced save of this same chunk is under way: let it finish (it reads
+    // the live chunk, so it writes the current blocks) instead of racing it
+    // for the same .tmp file.
+    if (slicedSave.active && slicedSave.chunk == chunk)
+    {
+        finishSlicedSaveNow();
+        return true;
+    }
+    const int_t cx = chunk->xPosition, cz = chunk->zPosition;
+    const std::string tmp = ntrChunkPath(worldDir, cx, cz) + ".tmp";
+    PlatformStorage::mkdirs(PlatformStorage::join(worldDir, "ntr_chunks"));
+    std::FILE *file = std::fopen(tmp.c_str(), "wb");
+    if (file == nullptr)
+        return false;
+    z_stream zs;
+    std::memset(&zs, 0, sizeof(zs));
+    if (deflateInit2(&zs, 1, Z_DEFLATED, 9, 1, Z_RLE) != Z_OK)
+    {
+        std::fclose(file);
+        PlatformStorage::removeFile(tmp);
+        return false;
+    }
+    bool failed = false;
+    std::size_t rawTotal = 0;
+    try
+    {
+        std::vector<byte_t> piece;
+        piece.reserve(12 * 1024);
+        byte_t out[2048];
+        const int kParts = Chunk::SECTION_COUNT + 2;
+        for (int part = 0; part <= kParts && !failed; ++part)
+        {
+            const bool finishing = part == kParts;
+            if (!finishing)
+            {
+                writeChunkNbtDirect(chunk, world, piece, part);
+                if (piece.empty())
+                    continue;
+                rawTotal += piece.size();
+                zs.next_in = reinterpret_cast<Bytef *>(piece.data());
+                zs.avail_in = static_cast<uInt>(piece.size());
+            }
+            else
+            {
+                zs.next_in = nullptr;
+                zs.avail_in = 0;
+            }
+            for (;;)
+            {
+                zs.next_out = reinterpret_cast<Bytef *>(out);
+                zs.avail_out = sizeof(out);
+                const int rc = deflate(&zs, finishing ? Z_FINISH : Z_NO_FLUSH);
+                if (rc != Z_OK && rc != Z_STREAM_END && rc != Z_BUF_ERROR)
+                {
+                    failed = true;
+                    break;
+                }
+                const std::size_t produced = sizeof(out) - zs.avail_out;
+                if (produced > 0 && std::fwrite(out, 1, produced, file) != produced)
+                {
+                    failed = true;
+                    break;
+                }
+                if (rc == Z_STREAM_END)
+                    break;
+                if (!finishing && zs.avail_in == 0 && zs.avail_out != 0)
+                    break;
+            }
+        }
+    }
+    catch (...)
+    {
+        failed = true;
+    }
+    deflateEnd(&zs);
+    if (!failed)
+    {
+        const unsigned char trailer[4] = {static_cast<unsigned char>(rawTotal & 0xff),
+            static_cast<unsigned char>((rawTotal >> 8) & 0xff), static_cast<unsigned char>((rawTotal >> 16) & 0xff),
+            static_cast<unsigned char>((rawTotal >> 24) & 0xff)};
+        if (std::fwrite(trailer, 1, 4, file) != 4)
+            failed = true;
+    }
+    const bool closedOk = std::fclose(file) == 0;
+    if (failed || !closedOk)
+    {
+        PlatformStorage::removeFile(tmp);
+        MC_LOG_WARN("chunk", "ntr save: streamed write failed for %d,%d\n", (int)cx, (int)cz);
+        return false;
+    }
+    // An older copy still waiting in the write queue must not land on top.
+    {
+        std::lock_guard<std::mutex> guard(pendingMutex);
+        const ChunkCoordIntPair position(cx, cz);
+        if (pendingCoordinates.erase(position) != 0)
+        {
+            for (auto it = pendingSaves.begin(); it != pendingSaves.end(); ++it)
+            {
+                if (*it != nullptr && (*it)->chunkPosition == position)
+                {
+                    delete *it;
+                    pendingSaves.erase(it);
+                    break;
+                }
+            }
+        }
+    }
+    ntrCommitChunk(worldDir, cx, cz);
+    return true;
+}
+#endif
+
 void AnvilChunkLoader::endSlicedDeflateStream()
 {
     if (slicedSave.streamInitialized)

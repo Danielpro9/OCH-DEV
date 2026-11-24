@@ -48,6 +48,11 @@ public:
 	// same as GuiDeadzoneSettings calling PlatformUserSettings directly.
 	void syncControllerBindingsToPlatform();
 
+#if defined(DSI_NTR_BUILD)
+	// Out of memory with the 3x3 window: one chunk for the rest of the session
+	// (Minecraft::runTick()). Not saved.
+	void dsiDropToOneChunk();
+#endif
 private:
 	void setDefaults();
 	// Rebuild every chunk so options baked into the chunk display lists
