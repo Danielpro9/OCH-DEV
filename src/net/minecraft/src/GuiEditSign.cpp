@@ -59,7 +59,7 @@ void GuiEditSign::onGuiClosed()
 	if (textInput != nullptr)
 		textInput->setFocused(false);
 #endif
-#if !defined(DSI_NTR_BUILD)
+#if (!defined(DSI_NTR_BUILD) || defined(DSI_NTR_NET))
 	if (mc->theWorld->multiplayerWorld)
 	{
 		Packet130UpdateSign *pkt = new Packet130UpdateSign();

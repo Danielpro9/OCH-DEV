@@ -137,6 +137,13 @@ Chunk::Chunk(World *world, const byte_t *blocks, std::size_t blockCount, int_t i
 // finish = this call covers the last of them (heightmap and stats). Called in
 // pieces by the incremental generator on DSi, where the whole import as one
 // step (~9 ms) never fitted the time left before a vblank at 60 FPS.
+// The plain DS builds this file in Thumb, where the transpose's 64-bit
+// arithmetic is a library call per operation (8 __aeabi_lmul call sites in
+// this one function); it is the BuildChunk stage, ~12 ms a chunk there. ARM
+// for this function alone (the rest of Chunk.cpp stays Thumb for size).
+#if defined(DSI_NTR_BUILD)
+__attribute__((target("arm")))
+#endif
 void Chunk::importGeneratedSections(const byte_t *blocks, std::size_t blockCount, const byte_t *metadata,
                                     int_t firstSection, int_t endSection, bool finish)
 {
@@ -598,7 +605,7 @@ void Chunk::generateSkylightMap()
 	generateSkylightMap(nullptr);
 }
 
-void Chunk::generateSkylightMap(const std::uint32_t *columnMask)
+PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *columnMask)
 {
 	WORLD_LOAD_STAGE("generateSkylightMap");
 	WorldLoadTrace::step("columns");

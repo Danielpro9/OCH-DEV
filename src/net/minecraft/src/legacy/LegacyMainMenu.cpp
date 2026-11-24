@@ -24,8 +24,10 @@ void legacyCreateMainMenuButtons(std::vector<GuiButton *> &controlList, GuiButto
 
     StringTranslate *tr = StringTranslate::getInstance();
     addButton(1, "Play Game");
-#if !defined(DSI_NTR_BUILD)
+#if (!defined(DSI_NTR_BUILD) || defined(DSI_NTR_NET))
     multiplayerButton = addButton(2, tr->translateKey("menu.multiplayer"));
+#endif
+#if !defined(DSI_NTR_BUILD) // no texture packs on the plain DS (4 MB)
     addButton(3, tr->translateKey("menu.mods"));
 #endif
     addButton(0, "Help & Options");

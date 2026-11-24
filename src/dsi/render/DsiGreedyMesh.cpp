@@ -396,7 +396,7 @@ void fillSlabBegin(SectionSlab &slab, int_t ox, int_t oy, int_t oz)
 }
 
 // Slab rows [lyBegin, lyEnd) of a fill: the ids and their bit rows.
-void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t lyBegin, int_t lyEnd)
+PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t lyBegin, int_t lyEnd)
 {
 	const int_t ox = slab.ox, oy = slab.oy, oz = slab.oz;
 	ChunkSlot slots[3][3]; // [x][z]: 0 = the chunk before the section, 1 = its own, 2 = after
@@ -1037,7 +1037,7 @@ static bool tileUvT16(int textureId, int_t texture, TileUvT16 &out)
 // kDsiGreedySeamOverlap) -- [0] -X, [1] +X, [2] -Z, [3] +Z, 1 = pushed; only
 // ever non-null for grass top faces. Integers: as floats every test of them
 // was a soft-float comparison call (~60k a smooth bench mesh).
-static void emitQuad(int_t face, const FaceKey &key,
+PLATFORM_NTR_HOT_CODE static void emitQuad(int_t face, const FaceKey &key,
 	                 int_t x, int_t y, int_t z,
 	                 int_t width, int_t height, bool tiled,
 	                 const int_t *edgeOverlap = nullptr)
@@ -2020,7 +2020,7 @@ static SmoothCorners g_greedySmoothCorners[16 * 16];
 std::uint32_t g_dsiGreedyBuildSerial = 0;
 bool g_dsiGreedyPaused = false;
 
-bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
+PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	                      int x0, int y0, int z0,
 	                      int x1, int y1, int z1)
 {

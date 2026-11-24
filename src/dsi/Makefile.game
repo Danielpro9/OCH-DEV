@@ -195,11 +195,21 @@ SOURCES_CPP	:= $(shell echo "$(_ALL_CPP)" | tr ' ' '\n' \
 # Plain DS (NTR_COMPAT=1): 4 MB in all, so the code the build cannot use stays
 # out of the image -- the Wi-Fi/LAN stack (the menus are built without it, see
 # DSI_NTR_BUILD). The sounds are WAVs in the ROM's own file system.
+# NTR_NET=1 (the plain DS "net" ROM): the Wi-Fi/LAN stack and the multiplayer
+# screens stay in (DSI_NTR_NET, and the build drops NO_NETWORK); the other
+# cuts apply to both plain DS ROMs.
+NTR_NET		?= 0
 ifeq ($(NTR_COMPAT),1)
+ifeq ($(NTR_NET),1)
+DEFINES		+= -DDSI_NTR_NET=1
+SOURCES_CPP	:= $(shell echo "$(SOURCES_CPP)" | tr ' ' '\n' \
+		     | grep -Ev '(^|/)(GuiAchievements|GuiStats|GuiSlotStats[A-Za-z]*|SorterStats[A-Za-z]*|GuiTexturePacks|GuiTexturePackSlot|LegacyTexturePackOptions|RenderFish|ItemFishingRod)\.cpp$$')
+else
 SOURCES_CPP	:= $(shell echo "$(SOURCES_CPP)" | tr ' ' '\n' \
 		     | grep -Ev '^(\./)?net/(Dsi|GuiDsi)' \
 		     | grep -Ev '(^|/)(Packet[A-Za-z0-9]*|NetClientHandler|NetworkManager|NetHandler|NetLoginHandler|NetServerHandler|NetworkListenThread|NetworkMasterThread|NetworkReaderThread|NetworkWriterThread|NetworkWriterThread|NetworkReaderThread|NetworkMasterThread|NetworkListenThread|MemoryConnection|TcpConnection|ThreadLoginVerifier|ThreadConnectToServer|ThreadedConnection|PendingConnection|WorldClient|PlayerControllerMP|EntityClientPlayerMP|EntityOtherPlayerMP|GuiMultiplayer|GuiConnecting|GuiConnectFailed|GuiDisconnected|ServerData|ServerList|ThreadPollServers|ThreadPollServer)\.cpp$$' \
 		     | grep -Ev '(^|/)(GuiAchievements|GuiStats|GuiSlotStats[A-Za-z]*|SorterStats[A-Za-z]*|GuiTexturePacks|GuiTexturePackSlot|LegacyTexturePackOptions|EntityFish|RenderFish|ItemFishingRod)\.cpp$$')
+endif
 
 # Exceptions: the unwind tables and cleanup paths of C++ code that never
 # throws or catches are ~300 KB of this image. Every source with no try/catch/
@@ -387,9 +397,9 @@ $(ARM7ELF):
 	@# DSi build that followed an NTR one linked the NTR main_arm7.o: no Wi-Fi core, and
 	@# Wifi_InitDefault never returned. A stamp names the variant the objects were built for;
 	@# when it differs the ARM7 is cleaned first.
-	$(V)variant=$(if $(filter 1,$(NTR_COMPAT)),ntr,dsi); \
+	$(V)variant=$(if $(filter 1,$(NTR_COMPAT)),ntr$(if $(filter 1,$(NTR_NET)),net,),dsi); \
 	  if [ "$$(cat arm7/build/.variant 2>/dev/null)" != "$$variant" ]; then $(MAKE) -C arm7 clean; fi; \
-	  $(MAKE) -C arm7 $(if $(filter 1,$(NTR_COMPAT)),NDS_ORIGINAL=1,) && mkdir -p arm7/build && echo $$variant > arm7/build/.variant
+	  $(MAKE) -C arm7 $(if $(filter 1,$(NTR_COMPAT)),NDS_ORIGINAL=1 $(if $(filter 1,$(NTR_NET)),NDS_WIFI=1,),) && mkdir -p arm7/build && echo $$variant > arm7/build/.variant
 
 $(ROM): $(ELF) $(ARM7ELF) $(GAME_ICON)
 	@echo "  NDSTOOL $@"
@@ -479,7 +489,28 @@ DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   minecraft/RenderGlobalDsi.cpp \
 		   ../net/minecraft/src/Frustrum.cpp \
 		   ../net/minecraft/src/ClippingHelper.cpp \
-		   ../net/minecraft/src/ClippingHelperImpl.cpp
+		   ../net/minecraft/src/ClippingHelperImpl.cpp \
+		   ../net/minecraft/src/GenLayer.cpp \
+		   ../net/minecraft/src/GenLayerAddIsland.cpp \
+		   ../net/minecraft/src/GenLayerAddMushroomIsland.cpp \
+		   ../net/minecraft/src/GenLayerAddSnow.cpp \
+		   ../net/minecraft/src/GenLayerBiome.cpp \
+		   ../net/minecraft/src/GenLayerFuzzyZoom.cpp \
+		   ../net/minecraft/src/GenLayerHills.cpp \
+		   ../net/minecraft/src/GenLayerIsland.cpp \
+		   ../net/minecraft/src/GenLayerRiver.cpp \
+		   ../net/minecraft/src/GenLayerRiverInit.cpp \
+		   ../net/minecraft/src/GenLayerRiverMix.cpp \
+		   ../net/minecraft/src/GenLayerShore.cpp \
+		   ../net/minecraft/src/GenLayerSmooth.cpp \
+		   ../net/minecraft/src/GenLayerSwampRivers.cpp \
+		   ../net/minecraft/src/GenLayerVoronoiZoom.cpp \
+		   ../net/minecraft/src/GenLayerZoom.cpp \
+		   ../net/minecraft/src/IntCache.cpp
+# The Java 1.2.5 biome layers (GenLayer*, DSi only: the plain DS has no Java
+# terrain): their LCG is 64-bit (initChunkSeed()/nextInt()), which in Thumb is
+# an __aeabi_lmul call per multiply -- ~97k calls a chunk, a quarter of a Java
+# chunk's instructions in the ARM-emulated lab. ARM does it inline (UMULL+MLA).
 # World and the fluid blocks: block reads and fluid flow (lava springs of the
 # Nether, water in the overworld) -- an ARM-emulated lava spring cost 34%
 # fewer instructions than in Thumb. Then terrain and Nether generation (noise,
@@ -505,6 +536,19 @@ NTR_FAST_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/ExtendedBlockStorage.cpp \
 		   render/DsiGreedyMesh.cpp
 $(addsuffix .o,$(addprefix $(OBJDIR)/,$(NTR_FAST_CPP))) : CXXFLAGS += -O2
+# ...and the terrain generation that does 64-bit integer arithmetic per sample
+# in ARM mode: Thumb-1 has no long multiply, so the fixed-point noise
+# (NoiseGeneratorOctaves: 62 __aeabi_lmul call sites), the heightmap columns
+# and blend (35 + 24), the ore veins and the 48-bit Random LCG (one widening
+# multiply per draw, ~32k draws a chunk in BiomeReplace's bedrock pass) all
+# called a library routine for every multiply. ARM does each one inline
+# (UMULL/SMULL). Only these few files: ARM code is ~30% larger.
+NTR_ARM_CPP := ../java/Random.cpp \
+		   ../net/minecraft/src/NoiseGeneratorPerlin.cpp \
+		   ../net/minecraft/src/NoiseGeneratorOctaves.cpp \
+		   ../net/minecraft/src/ChunkProviderGenerateLite.cpp \
+		   ../net/minecraft/src/WorldGenMinable.cpp
+$(addsuffix .o,$(addprefix $(OBJDIR)/,$(NTR_ARM_CPP))) : CXXFLAGS += -marm
 endif
 
 $(OBJDIR)/%.c.o : %.c

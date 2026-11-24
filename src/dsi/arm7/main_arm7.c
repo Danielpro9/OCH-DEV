@@ -23,13 +23,15 @@
 // so it picks up the zlib deflate work RegionFile::write() would otherwise
 // spend 100-700ms+ of ARM9 budget on per edited chunk -- see
 // DsiArm7ChunkCompress.h for the full design.
-#if !defined(NDS_ORIGINAL)
+#if !defined(NDS_ORIGINAL) || defined(NDS_WIFI)
 #include <dswifi7.h>
 #endif
 #include <nds.h>
 
 #if !defined(NDS_ORIGINAL)
 #include "arm7_chunk_compress.h"
+#endif
+#if !defined(NDS_ORIGINAL) || defined(NDS_WIFI)
 #include "DsiArm7WifiGate.h"
 #endif
 
@@ -39,7 +41,7 @@ volatile bool exit_loop = false;
 // Wifi_InitDefault() -- see DsiArm7WifiGate.h's own comment for why this
 // exists. Stays false for the entire run of any single-player session that
 // never touches multiplayer.
-#if !defined(NDS_ORIGINAL)
+#if !defined(NDS_ORIGINAL) || defined(NDS_WIFI)
 static volatile bool wifi_requested = false;
 
 static void onWifiRequested(uint32_t value32, void *userdata)
@@ -58,7 +60,7 @@ static void power_button_callback(void)
 static void vblank_handler(void)
 {
     inputGetAndSend();
-#if !defined(NDS_ORIGINAL)
+#if !defined(NDS_ORIGINAL) || defined(NDS_WIFI)
     if (wifi_requested)
         Wifi_Update();
 #endif
@@ -75,13 +77,15 @@ int main(int argc, char *argv[])
     irqSet(IRQ_VBLANK, vblank_handler);
 
     fifoInit();
-#if !defined(NDS_ORIGINAL)
+#if !defined(NDS_ORIGINAL) || defined(NDS_WIFI)
     installWifiFIFO();
 #endif
     installSoundFIFO();
     installSystemFIFO();
 #if !defined(NDS_ORIGINAL)
     dsiArm7ChunkCompressInit();
+#endif
+#if !defined(NDS_ORIGINAL) || defined(NDS_WIFI)
     fifoSetValue32Handler(DSI_ARM7_WIFI_REQUESTED_CHANNEL, onWifiRequested, 0);
 #endif
 

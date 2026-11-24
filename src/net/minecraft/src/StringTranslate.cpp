@@ -401,8 +401,13 @@ bool StringTranslate::loadLanguageFile(const std::string &path)
         // Plain DS: a third of the keys belong to screens this build does not
         // have (achievements, statistics, servers, demo) or to rarely seen text;
         // each costs ~100 bytes of the 4 MB.
+#if defined(DSI_NTR_NET)
+        // The "net" ROM keeps the multiplayer screens' text.
+        static const char *const kSkipped[] = {"achievement.", "stat.", "enchantment.", "demo.", "potion."};
+#else
         static const char *const kSkipped[] = {"achievement.", "stat.", "enchantment.", "demo.", "multiplayer.",
             "selectServer.", "addServer.", "disconnect.", "potion."};
+#endif
         bool skipped = false;
         for (const char *prefix : kSkipped)
             if (key.compare(0, std::strlen(prefix), prefix) == 0)

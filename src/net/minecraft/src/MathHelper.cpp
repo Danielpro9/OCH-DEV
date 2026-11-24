@@ -180,6 +180,11 @@ void MathHelper::setJavaSinTable(bool on)
 		prepareJavaSinTable();
 	g_javaSinActive = on;
 }
+
+bool MathHelper::javaSinTableActive()
+{
+	return g_javaSinActive;
+}
 #else
 void MathHelper::prepareJavaSinTable()
 {
@@ -187,6 +192,11 @@ void MathHelper::prepareJavaSinTable()
 
 void MathHelper::setJavaSinTable(bool)
 {
+}
+
+bool MathHelper::javaSinTableActive()
+{
+	return false;
 }
 #endif
 

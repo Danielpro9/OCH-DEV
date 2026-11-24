@@ -57,7 +57,14 @@ DEFINES		:=	-D__NDS__ -DARM7 -DNO_GZIP
 # ARM7 is the stock libnds one: sound, touch, power, RTC, input. Nothing else.
 ifeq ($(NDS_ORIGINAL),1)
 DEFINES		+=	-DNDS_ORIGINAL=1
+ifeq ($(NDS_WIFI),1)
+# The plain DS "net" ROM (../Makefile.game NTR_NET=1): DSWiFi for the LAN /
+# online menus, still no TWL-WRAM compressor.
+DEFINES		+=	-DNDS_WIFI=1
+LIBS		:=	-lnds7 -ldswifi7 -lc
+else
 LIBS		:=	-lnds7 -lc
+endif
 else
 LIBS		:=	-lnds7 -ldswifi7 -lc
 endif

@@ -51,6 +51,8 @@ public:
 	// prepareJavaSinTable(). No effect where SIN_TABLE already is Java's table.
 	static void prepareJavaSinTable();
 	static void setJavaSinTable(bool on);
+	// Whether sin/cos currently answer from Java's table (setJavaSinTable()).
+	static bool javaSinTableActive();
 	// sin(index * 2pi / 65536) from the active table as a Q16 integer (the
 	// table's float, converted exactly from its bits): for fixed-point code
 	// that would otherwise pay a soft-float multiply and conversion per call.

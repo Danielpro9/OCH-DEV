@@ -1128,8 +1128,20 @@ void GuiIngame::dsiRenderPlayerStatusHud(int_t sw, int_t sh)
 	// tick counter -- their jitter is seeded from updateCounter -- never
 	// within a tick: the row is rebuilt once a tick then (20 a second), not
 	// drawn from scratch every frame (1.2 ms a frame in survival, log b65d6eb3).
+	//
+	// Only ticks whose geometry really differs rebuild it. The jitter is a pure
+	// function of updateCounter, and renderPlayerStatusHudGeometry() only draws
+	// random numbers for the low-health shake (health <= 4) and on the food
+	// shake's own ticks (saturation <= 0 and updateCounter % (food * 3 + 1) ==
+	// 0); the regeneration bounce moves with updateCounter % 25. Every other
+	// tick the row is the same rects as the last one: with saturation spent --
+	// most of any survival session -- the row was rebuilt 20 times a second
+	// for a shake that comes once every foodLevel * 3 + 1 ticks (hudStatus 2.5
+	// ms a frame on average on the DS, log e60524a9).
 	unsigned long long signature = static_cast<unsigned long long>(pcLegacyHudStatusSignature(state));
-	if (!pcLegacyCanCacheHudStatus(state))
+	const bool tickJitter = state.health <= 4 || state.regeneration ||
+		(!state.saturationPositive && updateCounter % (state.foodLevel * 3 + 1) == 0);
+	if (tickJitter)
 		signature ^= (static_cast<unsigned long long>(static_cast<unsigned>(updateCounter)) + 1ull) * 0x9E3779B97F4A7C15ull;
 	const bool needsCompile = !cache.statusValid || cache.statusWidth != sw || cache.statusHeight != sh ||
 		cache.statusSignature != signature;

@@ -2,6 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(__NDS__) && defined(ARM9)
+#include <nds/arm9/math.h>
+#endif
 
 // Ore vein carving in 16.16 fixed point, for WorldGenMinable on the DSi.
 //
@@ -85,6 +88,18 @@ inline int32_t toQ16(float v)
 
 // Square of the normalised distance of cell coordinate `a` (cell centre a+0.5)
 // from `centre`, scaled by `inverseRadius` (all Q16); saturates at 1.0.
+// 0xFFFFFFFF / radius (radius >= 32768, so the quotient is below 2^17). On the
+// DS the ARM9's divider does it (64/32 signed mode, exact for these values)
+// instead of a ~60-instruction software unsigned division per carve step.
+inline int32_t inverseRadius(int32_t radius)
+{
+#if defined(__NDS__) && defined(ARM9)
+    return div64(static_cast<int64_t>(0xFFFFFFFFu), radius);
+#else
+    return static_cast<int32_t>(0xFFFFFFFFu / static_cast<uint32_t>(radius));
+#endif
+}
+
 inline int32_t squareQ16(int32_t a, int32_t centre, int32_t inverseRadius)
 {
     const int32_t offset = a * 65536 + 32768 - centre;
@@ -127,7 +142,7 @@ bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uin
         // d10 = (sin + 1) * d9 + 1; the half extent is d10 / 2 on every axis.
         const int32_t d10 = static_cast<int32_t>(((static_cast<int64_t>(tables->sine[l]) + 65536) * d9) >> 16) + 65536;
         const int32_t radius = d10 >> 1;
-        const int32_t inverse = static_cast<int32_t>(0xFFFFFFFFu / static_cast<uint32_t>(radius));
+        const int32_t inverse = inverseRadius(radius);
 
         const int i1 = (c6 - radius) >> 16, l1 = (c6 + radius) >> 16;
         const int j1 = (c7 - radius) >> 16, i2 = (c7 + radius) >> 16;
@@ -219,7 +234,7 @@ bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, fl
         const int32_t d9 = static_cast<int32_t>((static_cast<uint32_t>(high >> 10) * static_cast<uint32_t>(numberOfBlocks)) >> 4);
         const int32_t d10 = static_cast<int32_t>(((static_cast<int64_t>(tables->sine[l]) + 65536) * d9) >> 16) + 65536;
         const int32_t radius = d10 >> 1;
-        const int32_t inverse = static_cast<int32_t>(0xFFFFFFFFu / static_cast<uint32_t>(radius));
+        const int32_t inverse = inverseRadius(radius);
 
         const int xFrom = (c6 - radius) >> 16, xTo = (c6 + radius) >> 16;
         int yFrom = (c7 - radius) >> 16, yTo = (c7 + radius) >> 16;

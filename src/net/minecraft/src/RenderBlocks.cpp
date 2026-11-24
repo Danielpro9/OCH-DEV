@@ -1,4 +1,9 @@
 #include "RenderBlocks.h"
+#include <cstdint>
+#include <cstring>
+#if defined(DSI_PLATFORM)
+#include "dsi/DsiEarlyInit.h"
+#endif
 #include "ChestItemRenderHelper.h"
 #include "java/Arithmetic.h"
 
@@ -4152,6 +4157,119 @@ Tessellator *RenderBlocks::resolveFaceTexture(Block *block, int_t side, int_t x,
 	return tessellator;
 }
 
+#if defined(DSI_PLATFORM)
+namespace
+{
+// v exactly, when v is an integer (a float the callers made from one).
+inline bool dsiExactIntOfFloat(tess_coord_t value, int_t &out)
+{
+	const float f = (float)value;
+	std::uint32_t bits;
+	std::memcpy(&bits, &f, sizeof(bits));
+	if ((bits & 0x7fffffffu) == 0u)
+	{
+		out = 0;
+		return true;
+	}
+	const int exponent = (int)((bits >> 23) & 0xffu) - 127;
+	if (exponent < 0 || exponent > 22)
+		return false;
+	const std::uint32_t mantissa = (bits & 0x7fffffu) | 0x800000u;
+	const int shift = 23 - exponent;
+	if ((mantissa & ((1u << shift) - 1u)) != 0u)
+		return false;
+	const int_t magnitude = (int_t)(mantissa >> shift);
+	out = (bits >> 31) != 0u ? -magnitude : magnitude;
+	return true;
+}
+
+// 16 * v, when v is a bound in 0..1 on a sixteenth of a block (all of the
+// usual non-cube shapes are). Bit-level: no soft-float double arithmetic.
+inline bool dsiSixteenthsOfBound(double value, int_t &out)
+{
+	// Such a value has at most 5 significant bits: all in the high word.
+	std::uint32_t words[2];
+	std::memcpy(words, &value, sizeof(words));
+	const std::uint32_t low = words[0], high = words[1]; // little-endian ARM
+	if (low != 0u)
+		return false;
+	if (high == 0u)
+	{
+		out = 0;
+		return true;
+	}
+	if ((high >> 31) != 0u)
+		return false;
+	const int exponent = (int)((high >> 20) & 0x7ffu) - 1023;
+	if (exponent < -4 || exponent > 0)
+		return false;
+	const std::uint32_t mantissa = (high & 0xfffffu) | 0x100000u;
+	const int shift = 16 - exponent; // value * 16 = mantissa >> shift
+	if ((mantissa & ((1u << shift) - 1u)) != 0u)
+		return false;
+	out = (int_t)(mantissa >> shift);
+	return out <= 16;
+}
+
+// The t16 of (V - kAtlasUvGuard) / 256 on a 256-texel atlas, as the float
+// path rounds it: 16 V - 0.16 truncated.
+inline std::int32_t dsiGuardedT16(int_t v) { return v > 0 ? 16 * v - 1 : 0; }
+}
+
+// A block face (full cube or any smaller box with its bounds on sixteenths
+// of a block: slabs, stairs, fences, panes, doors, farmland, cactus, ...)
+// in its plain case -- no AO, no rotation or flip, no override texture --
+// written as one quad straight into the section build's pre-converted
+// v16/t16 stream with integer arithmetic only. The values are the ones the
+// float path makes: corners (d + bound) * 16 and the face's UV formula
+// below with the atlas guard, both exact in sixteenths/t16 on the 256x256
+// terrain atlas; same vertex order (addAxisAlignedFaceSixteenthsDsi()).
+// ARM-emulated village section, plain DS: ~2000 quads, the same GX output
+// quad for quad; the float vertices, their conversion and the double bound
+// reads were most of the section's cycles.
+// False, nothing written, for anything outside that case.
+static bool dsiBlockFaceSixteenths(Tessellator *tessellator, Block *block, int_t side,
+	tess_coord_t d, tess_coord_t d1, tess_coord_t d2, int_t j, int_t k)
+{
+	if (!tessellator->dsiTerrainFastEmit || Config::isConnectedTextures() || Config::isNaturalTextures())
+		return false;
+	int_t bx, by, bz;
+	if (!dsiExactIntOfFloat(d, bx) || !dsiExactIntOfFloat(d1, by) || !dsiExactIntOfFloat(d2, bz))
+		return false;
+	int_t x0, x1, y0, y1, z0, z1;
+	if (!dsiSixteenthsOfBound(block->minX, x0) || !dsiSixteenthsOfBound(block->maxX, x1) ||
+		!dsiSixteenthsOfBound(block->minY, y0) || !dsiSixteenthsOfBound(block->maxY, y1) ||
+		!dsiSixteenthsOfBound(block->minZ, z0) || !dsiSixteenthsOfBound(block->maxZ, z1))
+		return false;
+	int width = 0, height = 0;
+	if (!dsiResidentTextureSize(ConnectedTextures::peekTerrainTextureId(), width, height) ||
+		width != 256 || height != 256)
+		return false;
+	std::int32_t u0, u1, v0, v1;
+	if (side <= 1)
+	{
+		u0 = 16 * (j + x0); u1 = dsiGuardedT16(j + x1);
+		v0 = 16 * (k + z0); v1 = dsiGuardedT16(k + z1);
+	}
+	else
+	{
+		const int_t lo = side <= 3 ? x0 : z0, hi = side <= 3 ? x1 : z1;
+		u0 = 16 * (j + lo); u1 = dsiGuardedT16(j + hi);
+		v0 = 16 * (k + 16 - y1); v1 = dsiGuardedT16(k + 16 - y0);
+	}
+	const int_t ox = bx * 16, oy = by * 16, oz = bz * 16;
+	switch (side)
+	{
+	case 0: return tessellator->addAxisAlignedFaceSixteenthsDsi(0, ox + x0, oy + y0, oz + z0, x1 - x0, z1 - z0, u0, u1, v0, v1);
+	case 1: return tessellator->addAxisAlignedFaceSixteenthsDsi(1, ox + x0, oy + y1 - 16, oz + z0, x1 - x0, z1 - z0, u0, u1, v0, v1);
+	case 2: return tessellator->addAxisAlignedFaceSixteenthsDsi(2, ox + x0, oy + y0, oz + z0, x1 - x0, y1 - y0, u0, u1, v0, v1);
+	case 3: return tessellator->addAxisAlignedFaceSixteenthsDsi(3, ox + x0, oy + y0, oz + z1 - 16, x1 - x0, y1 - y0, u0, u1, v0, v1);
+	case 4: return tessellator->addAxisAlignedFaceSixteenthsDsi(4, ox + x0, oy + y0, oz + z0, z1 - z0, y1 - y0, u0, u1, v0, v1);
+	default: return tessellator->addAxisAlignedFaceSixteenthsDsi(5, ox + x1 - 16, oy + y0, oz + z0, z1 - z0, y1 - y0, u0, u1, v0, v1);
+	}
+}
+#endif
+
 void RenderBlocks::renderBottomFace(Block *block, tess_coord_t d, tess_coord_t d1, tess_coord_t d2, int_t i)
 {
 	Tessellator *tessellator = &Tessellator::instance;
@@ -4165,6 +4283,14 @@ void RenderBlocks::renderBottomFace(Block *block, tess_coord_t d, tess_coord_t d
 	}
 	int_t j = (i & 0xf) << 4;
 	int_t k = i & 0xf0;
+#if defined(DSI_PLATFORM)
+	if (!enableAO && overrideBlockTexture < 0 && !flipTexture && bottomFaceRotation == 0 &&
+		dsiBlockFaceSixteenths(tessellator, block, 0, d, d1, d2, j, k))
+	{
+		restoreNaturalTextureTransform();
+		return;
+	}
+#endif
 	tess_coord_t d3 = ((tess_coord_t)j + (tess_coord_t)block->minX * 16.0f) / 256.0f;
 	tess_coord_t d4 = (((tess_coord_t)j + (tess_coord_t)block->maxX * 16.0f) - kAtlasUvGuard) / 256.0f;
 	tess_coord_t d5 = ((tess_coord_t)k + (tess_coord_t)block->minZ * 16.0f) / 256.0f;
@@ -4290,6 +4416,14 @@ void RenderBlocks::renderTopFace(Block *block, tess_coord_t d, tess_coord_t d1, 
 	}
 	int_t j = (i & 0xf) << 4;
 	int_t k = i & 0xf0;
+#if defined(DSI_PLATFORM)
+	if (!enableAO && overrideBlockTexture < 0 && !flipTexture && topFaceRotation == 0 &&
+		dsiBlockFaceSixteenths(tessellator, block, 1, d, d1, d2, j, k))
+	{
+		restoreNaturalTextureTransform();
+		return;
+	}
+#endif
 	tess_coord_t d3 = ((tess_coord_t)j + (tess_coord_t)block->minX * 16.0f) / 256.0f;
 	tess_coord_t d4 = (((tess_coord_t)j + (tess_coord_t)block->maxX * 16.0f) - kAtlasUvGuard) / 256.0f;
 	tess_coord_t d5 = ((tess_coord_t)k + (tess_coord_t)block->minZ * 16.0f) / 256.0f;
@@ -4409,6 +4543,14 @@ void RenderBlocks::renderEastFace(Block *block, tess_coord_t d, tess_coord_t d1,
 	}
 	int_t j = (i & 0xf) << 4;
 	int_t k = i & 0xf0;
+#if defined(DSI_PLATFORM)
+	if (!enableAO && overrideBlockTexture < 0 && !flipTexture && eastFaceRotation == 0 &&
+		dsiBlockFaceSixteenths(tessellator, block, 2, d, d1, d2, j, k))
+	{
+		restoreNaturalTextureTransform();
+		return;
+	}
+#endif
 	tess_coord_t d3 = ((tess_coord_t)j + (tess_coord_t)block->minX * 16.0f) / 256.0f;
 	tess_coord_t d4 = (((tess_coord_t)j + (tess_coord_t)block->maxX * 16.0f) - kAtlasUvGuard) / 256.0f;
 	tess_coord_t d5 = ((tess_coord_t)(k + 16) - (tess_coord_t)block->maxY * 16.0f) / 256.0f;
@@ -4530,6 +4672,14 @@ void RenderBlocks::renderWestFace(Block *block, tess_coord_t d, tess_coord_t d1,
 	}
 	int_t j = (i & 0xf) << 4;
 	int_t k = i & 0xf0;
+#if defined(DSI_PLATFORM)
+	if (!enableAO && overrideBlockTexture < 0 && !flipTexture && westFaceRotation == 0 &&
+		dsiBlockFaceSixteenths(tessellator, block, 3, d, d1, d2, j, k))
+	{
+		restoreNaturalTextureTransform();
+		return;
+	}
+#endif
 	tess_coord_t d3 = ((tess_coord_t)j + (tess_coord_t)block->minX * 16.0f) / 256.0f;
 	tess_coord_t d4 = (((tess_coord_t)j + (tess_coord_t)block->maxX * 16.0f) - kAtlasUvGuard) / 256.0f;
 	tess_coord_t d5 = ((tess_coord_t)(k + 16) - (tess_coord_t)block->maxY * 16.0f) / 256.0f;
@@ -4651,6 +4801,14 @@ void RenderBlocks::renderNorthFace(Block *block, tess_coord_t d, tess_coord_t d1
 	}
 	int_t j = (i & 0xf) << 4;
 	int_t k = i & 0xf0;
+#if defined(DSI_PLATFORM)
+	if (!enableAO && overrideBlockTexture < 0 && !flipTexture && northFaceRotation == 0 &&
+		dsiBlockFaceSixteenths(tessellator, block, 4, d, d1, d2, j, k))
+	{
+		restoreNaturalTextureTransform();
+		return;
+	}
+#endif
 	tess_coord_t d3 = ((tess_coord_t)j + (tess_coord_t)block->minZ * 16.0f) / 256.0f;
 	tess_coord_t d4 = (((tess_coord_t)j + (tess_coord_t)block->maxZ * 16.0f) - kAtlasUvGuard) / 256.0f;
 	tess_coord_t d5 = ((tess_coord_t)(k + 16) - (tess_coord_t)block->maxY * 16.0f) / 256.0f;
@@ -4772,6 +4930,14 @@ void RenderBlocks::renderSouthFace(Block *block, tess_coord_t d, tess_coord_t d1
 	}
 	int_t j = (i & 0xf) << 4;
 	int_t k = i & 0xf0;
+#if defined(DSI_PLATFORM)
+	if (!enableAO && overrideBlockTexture < 0 && !flipTexture && southFaceRotation == 0 &&
+		dsiBlockFaceSixteenths(tessellator, block, 5, d, d1, d2, j, k))
+	{
+		restoreNaturalTextureTransform();
+		return;
+	}
+#endif
 	tess_coord_t d3 = ((tess_coord_t)j + (tess_coord_t)block->minZ * 16.0f) / 256.0f;
 	tess_coord_t d4 = (((tess_coord_t)j + (tess_coord_t)block->maxZ * 16.0f) - kAtlasUvGuard) / 256.0f;
 	tess_coord_t d5 = ((tess_coord_t)(k + 16) - (tess_coord_t)block->maxY * 16.0f) / 256.0f;

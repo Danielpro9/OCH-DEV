@@ -448,8 +448,10 @@ void GuiMainMenu::initGui()
     row5Y = std::min<int_t>(row4Y + 12, maxRow5Y);
 
     controlList.push_back(new GuiButton(1, width / 2 - 100, y, tr->translateKey("menu.singleplayer")));
-#if !defined(DSI_NTR_BUILD)
+#if (!defined(DSI_NTR_BUILD) || defined(DSI_NTR_NET))
     controlList.push_back(multiplayerButton = new GuiButton(2, width / 2 - 100, y + stride, tr->translateKey("menu.multiplayer")));
+#endif
+#if !defined(DSI_NTR_BUILD) // no texture packs on the plain DS (4 MB)
     controlList.push_back(new GuiButton(3, width / 2 - 100, y + stride * 2, tr->translateKey("menu.mods")));
 #endif
 
@@ -910,7 +912,7 @@ void GuiMainMenu::actionPerformed(GuiButton *button)
 #if PLATFORM_DSI
     // Local (DS-to-DS wireless) or online (server list); either one switches its
     // Wi-Fi mode on only when chosen.
-#if !defined(DSI_NTR_BUILD)
+#if (!defined(DSI_NTR_BUILD) || defined(DSI_NTR_NET))
     if (button->id == 2) mc->displayGuiScreen(new GuiDsiMultiplayerChoice(this));
 #endif
 #else

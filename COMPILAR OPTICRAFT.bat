@@ -5,11 +5,12 @@ REM  OptiCraft - compilar las ROMs de Nintendo DSi y de Nintendo DS con un clic.
 REM
 REM  Doble clic: compila las DOS ROMs:
 REM     bin\OptiCraftDsi.nds   (DSi / 3DS en modo DSi, TWiLight Menu++)
-REM     bin\OptiCraftDs.nds    (DS original / modo NTR, 4 MB)
+REM     bin\OptiCraftDs.nds    (DS original / modo NTR, 4 MB, sin red: mas RAM libre)
+REM     bin\OptiCraftDsNet.nds (DS original / modo NTR con Wi-Fi: LAN y Multijugador)
 REM
 REM  Desde una ventana de comandos, dentro de esta carpeta:
 REM     "COMPILAR OPTICRAFT.bat" dsi     solo la ROM de DSi
-REM     "COMPILAR OPTICRAFT.bat" ds      solo la ROM de DS (NTR)
+REM     "COMPILAR OPTICRAFT.bat" ds      solo las 2 ROMs de DS (NTR: sin red y con red)
 REM     "COMPILAR OPTICRAFT.bat" clean   borra la compilacion anterior
 REM
 REM  Lo unico que necesita el PC es Docker Desktop. Si no esta instalado, este
@@ -29,6 +30,7 @@ cd /d "%~dp0"
 set "IMAGE=skylyrac/blocksds:slim-latest"
 set "MIRROR=mirror.gcr.io/skylyrac/blocksds:slim-latest"
 set "NTR_ARGS=VARIANT_NAME=OptiCraftDs NTR_COMPAT=1 OPT=-Os EXTRA_DEFINES='-DDSI_NTR_BUILD=1 -DNO_NETWORK -DDSI_SAMPLE_PROFILER=0'"
+set "NTR_NET_ARGS=VARIANT_NAME=OptiCraftDsNet NTR_COMPAT=1 NTR_NET=1 OPT=-Os EXTRA_DEFINES='-DDSI_NTR_BUILD=1 -DDSI_SAMPLE_PROFILER=0'"
 set "BUILD_DSI=1"
 set "BUILD_DS=1"
 set "FAILED="
@@ -86,30 +88,38 @@ exit /b 0
 REM ---------------------------------------------------------------------------
 :build_ds
 echo.
-echo === Compilando la ROM de DS original (OptiCraftDs.nds, modo NTR) ===
-if exist "src\dsi\OptiCraftDs.nds" del /q "src\dsi\OptiCraftDs.nds"
-docker run --rm -v "%CD%:/repo" -w /repo/src/dsi %IMAGE% bash -lc "make -j%NUMBER_OF_PROCESSORS% -f Makefile.game %NTR_ARGS%"
-if not exist "src\dsi\OptiCraftDs.nds" (
-    echo [ERROR] No se genero OptiCraftDs.nds.
+echo === Compilando la ROM de DS original SIN red (OptiCraftDs.nds, modo NTR) ===
+call :build_one_ds OptiCraftDs "%NTR_ARGS%"
+echo.
+echo === Compilando la ROM de DS original CON red (OptiCraftDsNet.nds: LAN / Multijugador) ===
+call :build_one_ds OptiCraftDsNet "%NTR_NET_ARGS%"
+exit /b 0
+
+:build_one_ds
+set "DSNAME=%~1"
+if exist "src\dsi\%DSNAME%.nds" del /q "src\dsi\%DSNAME%.nds"
+docker run --rm -v "%CD%:/repo" -w /repo/src/dsi %IMAGE% bash -lc "make -j%NUMBER_OF_PROCESSORS% -f Makefile.game %~2"
+if not exist "src\dsi\%DSNAME%.nds" (
+    echo [ERROR] No se genero %DSNAME%.nds.
     set "FAILED=1"
     exit /b 1
 )
 if exist "assets.pak" goto :pack_ds
-copy /y "src\dsi\OptiCraftDs.nds" "bin\OptiCraftDs_sin_datos.nds" >nul
+copy /y "src\dsi\%DSNAME%.nds" "bin\%DSNAME%_sin_datos.nds" >nul
 echo [AVISO] No hay assets.pak junto a este .bat: la ROM de DS se genero SIN
-echo         texturas ni sonidos (bin\OptiCraftDs_sin_datos.nds) y en la consola
+echo         texturas ni sonidos (bin\%DSNAME%_sin_datos.nds) y en la consola
 echo         mostrara un mensaje de error. Copia tu assets.pak a esta carpeta y
 echo         ejecuta otra vez: "COMPILAR OPTICRAFT.bat" ds
 exit /b 0
 :pack_ds
-echo Metiendo assets.pak dentro de la ROM de DS...
-docker run --rm -v "%CD%:/repo" -w /repo %IMAGE% perl scripts/pack_ds_rom.pl src/dsi/OptiCraftDs.nds assets.pak bin/OptiCraftDs.nds
-if not exist "bin\OptiCraftDs.nds" (
-    echo [ERROR] No se pudo meter assets.pak en la ROM de DS.
+echo Metiendo assets.pak dentro de %DSNAME%.nds...
+docker run --rm -v "%CD%:/repo" -w /repo %IMAGE% perl scripts/pack_ds_rom.pl src/dsi/%DSNAME%.nds assets.pak bin/%DSNAME%.nds
+if not exist "bin\%DSNAME%.nds" (
+    echo [ERROR] No se pudo meter assets.pak en %DSNAME%.nds.
     set "FAILED=1"
     exit /b 1
 )
-echo [OK] bin\OptiCraftDs.nds (con texturas y sonidos)
+echo [OK] bin\%DSNAME%.nds (con texturas y sonidos)
 exit /b 0
 
 REM ---------------------------------------------------------------------------

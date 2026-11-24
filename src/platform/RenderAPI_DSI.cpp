@@ -3250,7 +3250,7 @@ constexpr std::int32_t kDsiClusterSplitV16 = 8 * 16;
 // never drop a visible face. 64-bit products: positions are 16-bit values
 // widened to int32, so a product of two differences can exceed int32 in
 // principle even though section-local terrain never gets close.
-int dsiClassifyQuadFace(const std::int32_t p[4][3], std::int32_t& outPlane)
+PLATFORM_NTR_ARM_CODE int dsiClassifyQuadFace(const std::int32_t p[4][3], std::int32_t& outPlane)
 {
 	// A face needs all four corners on one plane coordinate; for those the
 	// other two components of the normal are zero by construction and the
@@ -3897,7 +3897,7 @@ constexpr std::uint16_t kDsiQuadDropped = 0xFFFFu;
 // compile's own first sweep and dsiFastCompileQuad(), which runs it as each
 // quad is emitted.
 template <bool kFast>
-inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, DsiGroups& table, const std::uint8_t* quad)
+PLATFORM_NTR_HOT_CODE inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, DsiGroups& table, const std::uint8_t* quad)
 {
 	DsiQuadInfo info;
 	dsiInspectQuad<kFast>(mesh, quad, table.cullable, table.tileEpoch, info);
@@ -4142,7 +4142,7 @@ void dsiFastCompileBegin(RenderCapturedMesh& acc, bool cullable, int expectedVer
 	dsiCompileInitTable(acc, cullable);
 }
 
-void dsiFastCompileQuad(RenderCapturedMesh& acc, const std::int32_t* quadWords)
+PLATFORM_NTR_HOT_CODE void dsiFastCompileQuad(RenderCapturedMesh& acc, const std::int32_t* quadWords)
 {
 	// Colours are looked up against the lightmap of the moment; a mesh whose
 	// quads saw more than one is recoloured when first drawn (any stale
@@ -4196,7 +4196,7 @@ void dsiFastCompileSeal(RenderCapturedMesh& acc, int& stage, int& cursor)
 // stage 1 below is kept in sync by hand with drawCapturedMeshFast()'s own
 // identical loop (same existing precedent this file already follows for that
 // pair) -- see that copy's own comments for why each branch exists.
-bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, int vertexBudget,
+PLATFORM_NTR_ARM_CODE bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, int vertexBudget,
 	int& stage, int& cursor, int& retryCount, bool groupFaces)
 {
 	if (mesh.empty())

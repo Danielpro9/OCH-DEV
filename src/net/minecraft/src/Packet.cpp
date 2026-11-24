@@ -7,9 +7,13 @@
 
 #include <iostream>
 #include <chrono>
-#include <locale>
 #include <mutex>
+// Nothing here converts encodings; the plain DS's slim <locale> (src/dsi/
+// ntr_std, "net" ROM) has no <codecvt> to pair with.
+#if !defined(DSI_NTR_BUILD)
+#include <locale>
 #include <codecvt>
+#endif
 #include "PacketCounter.h"
 #include "java/IOUtil.h"
 #include "Packet0KeepAlive.h"

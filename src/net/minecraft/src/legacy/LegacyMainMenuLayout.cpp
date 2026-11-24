@@ -14,7 +14,9 @@ constexpr int_t LEGACY_MENU_MIN_BUTTON_HEIGHT = 16;
 
 int_t legacyMainMenuButtonCount(bool hideQuitButton)
 {
-#if defined(DSI_NTR_BUILD)
+#if defined(DSI_NTR_BUILD) && defined(DSI_NTR_NET)
+    return hideQuitButton ? 4 : 5; // Multiplayer, no Texture Packs
+#elif defined(DSI_NTR_BUILD)
     return hideQuitButton ? 3 : 4; // no Multiplayer / Texture Packs on plain DS
 #else
     return hideQuitButton ? 5 : 6;

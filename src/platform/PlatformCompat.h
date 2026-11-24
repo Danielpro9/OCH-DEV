@@ -35,6 +35,27 @@
 #ifndef PLATFORM_FAST_RODATA
 #define PLATFORM_FAST_RODATA
 #endif
+// The plain DS (NTR) build is Thumb and -Os for its 4 MB, and its ITCM holds
+// only ~4.7 KB (soft-float helpers, IRQ code) of 32 KB. The few loops that
+// set how fast a chunk section meshes or a chunk generates go there in ARM
+// state: no instruction cache misses, and ARM does the 64-bit products and
+// the shifts/masks of the packing inline (Thumb-1 calls a helper per 64-bit
+// multiply). The DSi builds these files in ARM already and its ITCM is full:
+// nothing changes there.
+// PLATFORM_NTR_HOT_CODE: ARM in ITCM (~22 KB of the ~27 KB free go to the
+// mesher; a function that does not fit is a link error, not a fault).
+// PLATFORM_NTR_ARM_CODE: ARM in main RAM, for the next tier.
+// Mesh lab, NTR objects, six sections, same GX output (hash 3276358696):
+// 9.35M -> 7.96M instructions, ~12.0M -> ~10.1M cycles with the cache model.
+#if defined(DSI_PLATFORM) && defined(DSI_NTR_BUILD)
+#define PLATFORM_NTR_HOT_CODE                                                               \
+	__attribute__((target("arm"),                                                          \
+		__section__(".itcm.text.ntrhot." __FILE__ "." LIBNDS_STRINGIFY(__LINE__)), __long_call__))
+#define PLATFORM_NTR_ARM_CODE __attribute__((target("arm")))
+#else
+#define PLATFORM_NTR_HOT_CODE
+#define PLATFORM_NTR_ARM_CODE
+#endif
 
 #ifdef WII_PLATFORM
 #include <ogc/lwp_watchdog.h>

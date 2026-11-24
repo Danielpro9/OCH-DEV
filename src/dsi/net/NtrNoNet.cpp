@@ -1,7 +1,7 @@
 // Plain DS (DSI_NTR_BUILD): the LAN/Wi-Fi code is not in the 4 MB image
 // (Makefile.game leaves src/dsi/net/Dsi*.cpp out). The calls the shared game
 // code still makes land here and do nothing; no menu reaches the network.
-#if defined(DSI_NTR_BUILD)
+#if defined(DSI_NTR_BUILD) && !defined(DSI_NTR_NET)
 
 #include "dsi/net/DsiLanHooks.h"
 #include "dsi/net/DsiLanSync.h"

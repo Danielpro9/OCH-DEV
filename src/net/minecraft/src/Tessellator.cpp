@@ -6,6 +6,7 @@
 
 #include "platform/Log.h"
 #include "platform/PlatformTuning.h"
+#include "platform/PlatformCompat.h"
 #include <cstring>
 #include <stdexcept>
 
@@ -691,7 +692,7 @@ std::int32_t Tessellator::packOpaqueColorWord(int_t red, int_t green, int_t blue
 	return JavaArithmetic::intFromBits((r << 24) | (g << 16) | (b << 8) | 0xffu);
 }
 
-bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
+PLATFORM_NTR_HOT_CODE bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
 	std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1, std::uint32_t tileTag,
 	const std::int32_t *cornerColors, const std::int32_t *cornerBrightness)
 {

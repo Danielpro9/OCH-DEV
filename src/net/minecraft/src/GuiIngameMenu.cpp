@@ -56,7 +56,11 @@ bool GuiIngameMenu::usesSpecializedMenuNavigation() const
 // that gets shared); once the room is open it shows how many players joined.
 bool GuiIngameMenu::dsiLanButtonShown() const
 {
+#if defined(DSI_NTR_BUILD) && !defined(DSI_NTR_NET)
+	return false; // plain DS "nonet" ROM: no LAN stack in it
+#else
 	return mc != nullptr && !mc->isMultiplayerWorld();
+#endif
 }
 
 std::string GuiIngameMenu::dsiLanButtonLabel() const
@@ -256,7 +260,7 @@ void GuiIngameMenu::actionPerformed(GuiButton *button)
 		mc->displayGuiScreen(new GuiStats(this, mc->statFileWriter));
 	}
 #endif
-#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
+#if PLATFORM_DSI && (!defined(DSI_NTR_BUILD) || defined(DSI_NTR_NET))
 	if (button->id == 7)
 	{
 		mc->displayGuiScreen(new GuiDsiLanHost(this));

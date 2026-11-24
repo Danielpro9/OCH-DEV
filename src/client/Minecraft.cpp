@@ -1166,7 +1166,7 @@ void Minecraft::run()
                     DsiLocalLink::tick();
                 }
                 // Online: read, parse and flush the socket every frame (not per tick).
-#if !defined(DSI_NTR_BUILD)
+#if (!defined(DSI_NTR_BUILD) || defined(DSI_NTR_NET))
                 NetworkManager::dsiFramePump();
 #endif
                 {
@@ -2017,7 +2017,7 @@ void Minecraft::flushDeferredWorldDeletes()
             // WorldClient only borrows NetClientHandler. Once its old world is gone,
             // the multiplayer controller can release the handler, join its network
             // threads, and finally destroy the native socket at this safe point.
-#if !defined(DSI_NTR_BUILD)
+#if (!defined(DSI_NTR_BUILD) || defined(DSI_NTR_NET))
             if (dynamic_cast<PlayerControllerMP *>(playerController) != nullptr)
             {
                 delete playerController;

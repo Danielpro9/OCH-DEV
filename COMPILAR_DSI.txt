@@ -12,9 +12,10 @@ Lo que necesitas (una sola vez):
      copiado junto a "COMPILAR OPTICRAFT.bat". No se incluye en el proyecto.
 
 Compilar:
-  - Doble clic en "COMPILAR OPTICRAFT.bat". Compila las dos ROMs:
+  - Doble clic en "COMPILAR OPTICRAFT.bat". Compila las tres ROMs:
        bin\OptiCraftDsi.nds   DSi (y 3DS en modo DSi)
-       bin\OptiCraftDs.nds    DS original (modo NTR), con assets.pak dentro
+       bin\OptiCraftDs.nds    DS original (modo NTR), sin red (mas RAM libre), con assets.pak dentro
+       bin\OptiCraftDsNet.nds DS original (modo NTR) con Wi-Fi: LAN y Multijugador
   - La primera vez descarga la imagen de compilacion (grande, tarda varios
     minutos). Las siguientes veces solo recompila lo que cambio.
   - Si no hay assets.pak, la ROM de DS sale como bin\OptiCraftDs_sin_datos.nds.
@@ -35,7 +36,9 @@ Linux / macOS (sin .bat), desde la carpeta src/dsi con Docker:
     bash -lc "make -j4 -f Makefile.game"                                  # DSi
   docker run --rm -v "$PWD/../..:/repo" -w /repo/src/dsi skylyrac/blocksds:slim-latest \
     bash -lc "make -j4 -f Makefile.game VARIANT_NAME=OptiCraftDs NTR_COMPAT=1 OPT=-Os \
-    EXTRA_DEFINES='-DDSI_NTR_BUILD=1 -DNO_NETWORK -DDSI_SAMPLE_PROFILER=0'"  # DS
+    EXTRA_DEFINES='-DDSI_NTR_BUILD=1 -DNO_NETWORK -DDSI_SAMPLE_PROFILER=0'"  # DS sin red
+  ... make -j4 -f Makefile.game VARIANT_NAME=OptiCraftDsNet NTR_COMPAT=1 NTR_NET=1 OPT=-Os \
+    EXTRA_DEFINES='-DDSI_NTR_BUILD=1 -DDSI_SAMPLE_PROFILER=0'"  # DS con red
   python3 scripts/pack_ds_rom.py src/dsi/OptiCraftDs.nds assets.pak OptiCraftDs.nds
   (o: perl scripts/pack_ds_rom.pl ...)
 
