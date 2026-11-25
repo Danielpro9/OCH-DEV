@@ -1381,7 +1381,8 @@ std::uint32_t Chunk::getBlockSectionRevision(int_t sectionY) const
 	return sectionY >= 0 && sectionY < SECTION_COUNT ? blockSectionRevision[sectionY] : 0u;
 }
 
-int_t Chunk::getSavedLightValue(EnumSkyBlock *enumskyblock, int_t i, int_t j, int_t k)
+// Plain DS: ARM in ITCM -- the light read of the mesher and of the light updates.
+PLATFORM_NTR_HOT_CODE int_t Chunk::getSavedLightValue(EnumSkyBlock *enumskyblock, int_t i, int_t j, int_t k)
 {
 	if (!isValidLocalPosition(i, j, k))
 		return enumskyblock != nullptr ? enumskyblock->defaultLightValue : 0;

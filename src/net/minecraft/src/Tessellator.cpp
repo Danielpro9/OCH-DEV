@@ -99,7 +99,7 @@ void Tessellator::ensureRawBufferCapacity(int_t additionalInts)
 	while (newSize < requiredSize)
 		newSize *= 2;
 
-	int_t *newBuffer = new int_t[newSize]();
+	int_t *newBuffer = new int_t[newSize];
 	if (rawBufferIndex > 0)
 		std::memcpy(newBuffer, rawBuffer, (size_t)rawBufferIndex * sizeof(int_t));
 	delete[] rawBuffer;
@@ -258,8 +258,7 @@ bool Tessellator::compileFastPreconverted(RenderCapturedMesh &acc, bool cullable
     if (!acc.dsiPrecompiled)
         dsiFastCompileBegin(acc, cullable, expectedVertices);
     const std::int32_t *quad = fastPreconvertedData.get();
-    for (int_t v = 0; v < fastPreconvertedVertexCount; v += 4, quad += 32)
-        dsiFastCompileQuad(acc, quad);
+    dsiFastCompileQuads(acc, quad, fastPreconvertedVertexCount);
     vertexCount += fastPreconvertedVertexCount;
     fastPreconvertedSize = 0;
     fastPreconvertedVertexCount = 0;
@@ -439,7 +438,7 @@ void Tessellator::reset()
 				while (newSize < s_peakInts * 2)
 					newSize *= 2;
 				delete[] rawBuffer;
-				rawBuffer = new int_t[newSize]();
+				rawBuffer = new int_t[newSize];
 				bufferSize = newSize;
 			}
 			s_peakInts = 0;

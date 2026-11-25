@@ -82,7 +82,7 @@ bool dsiGetMinimap() { return g_dsiMinimap; }
 void dsiSetMinimap(bool enabled) { g_dsiMinimap = enabled; }
 
 // See dsi/DsiEarlyInit.h (dsiMeshStepExpired()); set by the slack scheduler.
-std::uint64_t g_dsiMeshStepDeadlineUs = 0;
+PLATFORM_FAST_RODATA std::uint64_t g_dsiMeshStepDeadlineUs; // DTCM: read on every mesher step check
 std::uint64_t g_dsiMeshStepStartUs = 0;
 
 namespace
@@ -3892,6 +3892,24 @@ std::uint32_t dsiTileSwitch(DsiGroups& table, const DsiQuadInfo& info)
 constexpr std::uint16_t kDsiQuadDropped = 0xFFFFu;
 
 
+// Grows a compile buffer keeping only its first `used` words, with one memcpy.
+// vector::reserve() moves the elements one at a time through the custom
+// allocator's construct() (a loop of ~6 instructions a word, plus a miss per
+// line on both sides): in an emulated NTR build it was ~4% of a section.
+static void dsiGrowWords(RenderWordVector& v, std::size_t used, std::size_t newSize)
+{
+	RenderWordVector grown;
+	grown.resize(newSize); // RenderNoInitAllocator: not cleared
+	if (used > 0)
+		std::memcpy(grown.data(), v.data(), used * sizeof(std::uint32_t));
+	v.swap(grown);
+}
+
+// Vertices of the sections compiled lately (a slow running average): the first
+// size a new section's buffers start at, instead of 64 quads grown +50% at a
+// time to its real size (terrain streaming in is all first builds).
+static int s_dsiTypicalFastVertices = 0;
+
 // One quad of the first sweep: classified, its record written to
 // compileRecords (or marked dropped) and its group sized. Shared by the
 // compile's own first sweep and dsiFastCompileQuad(), which runs it as each
@@ -3911,12 +3929,12 @@ PLATFORM_NTR_HOT_CODE inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, Ds
 			const std::size_t grown = mesh.compileRecords.size() + mesh.compileRecords.size() / 2u + kDsiMaxQuadRecordWords;
 			if (!dsiHeapCanTake(grown * sizeof(std::uint32_t) + 256u))
 				return;
-			// reserve() first: resize() alone grows the capacity to at least twice the old
-			// size, more than was just checked for (log 8b287ddc: new(24024) still failed).
-			mesh.compileRecords.reserve(grown);
-			mesh.compileRecords.resize(grown);
+			// Exactly this size (resize() alone could double the capacity, more
+			// than was just checked for: log 8b287ddc, new(24024) still failed).
+			dsiGrowWords(mesh.compileRecords, mesh.compileRecordEnd, grown);
 #else
-			mesh.compileRecords.resize(mesh.compileRecords.size() * 2u + kDsiMaxQuadRecordWords);
+			dsiGrowWords(mesh.compileRecords, mesh.compileRecordEnd,
+				mesh.compileRecords.size() * 2u + kDsiMaxQuadRecordWords);
 #endif
 		}
 		const std::uint32_t words = dsiEmitCompactQuad<kFast>(mesh, quad, dsiTileSwitch(table, info),
@@ -4127,6 +4145,8 @@ void dsiFastCompileBegin(RenderCapturedMesh& acc, bool cullable, int expectedVer
 	acc.tileTagged = true;
 	acc.dsiPrecompiled = true;
 	acc.dsiLightGen = g_lightmapGeneration;
+	if (expectedVertices <= 0)
+		expectedVertices = s_dsiTypicalFastVertices;
 	const std::size_t quads = expectedVertices > 0 ? (std::size_t)(expectedVertices >> 2) : 64u;
 #if defined(DSI_NTR_BUILD)
 	{
@@ -4159,8 +4179,25 @@ PLATFORM_NTR_HOT_CODE void dsiFastCompileQuad(RenderCapturedMesh& acc, const std
 	acc.vertexCount += 4;
 }
 
+// The whole batch in one ITCM call. noinline: with LTO the per-quad function
+// above was inlined into Tessellator::compileFastPreconverted() and lost its
+// ITCM section -- ~11% of an NTR section build ran as Thumb from main RAM.
+__attribute__((noinline)) PLATFORM_NTR_HOT_CODE void dsiFastCompileQuads(RenderCapturedMesh& acc,
+	const std::int32_t* quadWords, int vertexCount)
+{
+	for (int v = 0; v < vertexCount; v += 4, quadWords += 32)
+		dsiFastCompileQuad(acc, quadWords);
+}
+
 void dsiFastCompileSeal(RenderCapturedMesh& acc, int& stage, int& cursor)
 {
+	if (acc.vertexCount > 0)
+	{
+		// 3/4 old + 1/4 new, capped (one huge section must not make every
+		// later small one reserve its size).
+		int v = acc.vertexCount > 6000 ? 6000 : acc.vertexCount;
+		s_dsiTypicalFastVertices = s_dsiTypicalFastVertices == 0 ? v : (s_dsiTypicalFastVertices * 3 + v) >> 2;
+	}
 	if (acc.dsiGroups.empty())
 	{
 		stage = 2;

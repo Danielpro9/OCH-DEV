@@ -1,4 +1,5 @@
 #include "ChunkCache.h"
+#include "platform/PlatformCompat.h"
 
 #include <cstdint>
 #include <limits>
@@ -294,7 +295,8 @@ int_t ChunkCache::getSkyBlockTypeBrightnessForBlockId(EnumSkyBlock *type, int_t 
 	return getSpecialBlockBrightness(type, i, j, k);
 }
 
-int_t ChunkCache::getSpecialBlockBrightness(EnumSkyBlock *type, int_t i, int_t j, int_t k)
+// Plain DS: ARM in ITCM (PLATFORM_NTR_HOT_CODE): every non-greedy face asks it.
+PLATFORM_NTR_HOT_CODE int_t ChunkCache::getSpecialBlockBrightness(EnumSkyBlock *type, int_t i, int_t j, int_t k)
 {
 	if (type == nullptr)
 		return 0;

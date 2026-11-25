@@ -422,6 +422,7 @@ struct RenderCapturedMesh
 // mesh at the compile's second sweep (stage 1, cursor = vertexCount).
 void dsiFastCompileBegin(RenderCapturedMesh& acc, bool cullable, int expectedVertices);
 void dsiFastCompileQuad(RenderCapturedMesh& acc, const std::int32_t* quadWords);
+void dsiFastCompileQuads(RenderCapturedMesh& acc, const std::int32_t* quadWords, int vertexCount);
 void dsiFastCompileSeal(RenderCapturedMesh& acc, int& stage, int& cursor);
 #endif
 

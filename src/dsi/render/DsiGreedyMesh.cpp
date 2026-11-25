@@ -2,6 +2,7 @@
 
 #ifdef DSI_PLATFORM
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
@@ -65,11 +66,20 @@ static bool isOpaque(ChunkCache &cc, int_t x, int_t y, int_t z)
 	return isOpaqueBlockId(cc.getBlockId(x, y, z));
 }
 
+// red, green, blue and valid share one aligned word: compared as one (a's
+// valid set and the words equal means b's is set too).
+static_assert(offsetof(FaceKey, red) % 4 == 0 && offsetof(FaceKey, valid) == offsetof(FaceKey, red) + 3,
+	"FaceKey colour/valid word");
+static inline std::uint32_t faceKeyColourWord(const FaceKey &k)
+{
+	std::uint32_t w;
+	std::memcpy(&w, &k.red, sizeof(w));
+	return w;
+}
 static bool sameKey(const FaceKey &a, const FaceKey &b)
 {
-	return a.valid && b.valid && a.texture == b.texture &&
-	       a.brightness == b.brightness &&
-	       a.red == b.red && a.green == b.green && a.blue == b.blue;
+	return a.valid && a.texture == b.texture && a.brightness == b.brightness &&
+	       faceKeyColourWord(a) == faceKeyColourWord(b);
 }
 
 // A section's block ids and the answers that depend only on them, read once per
@@ -576,7 +586,7 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 }
 
 // End of a fill, once every row is in: the rows that need their neighbours.
-void fillSlabFinish(SectionSlab &slab, ChunkCache &cc)
+PLATFORM_NTR_HOT_CODE void fillSlabFinish(SectionSlab &slab, ChunkCache &cc)
 {
 	ChunkSlot slots[3][3];
 	resolveSlabSlots(cc, slab.ox, slab.oy, slab.oz, slots);
@@ -1001,7 +1011,7 @@ int g_tileUvHeight = 0;
 
 static void tileAtlasUv(int_t texture, tess_coord_t &u0, tess_coord_t &u1, tess_coord_t &v0, tess_coord_t &v1);
 
-static bool tileUvT16(int textureId, int_t texture, TileUvT16 &out)
+PLATFORM_NTR_HOT_CODE static bool tileUvT16(int textureId, int_t texture, TileUvT16 &out)
 {
 	int width = 0;
 	int height = 0;
@@ -2015,7 +2025,10 @@ struct DsiGreedyResume
 	std::uint32_t faceRows[16];
 	std::uint32_t smoothRows[16]; // faces written on their own (gradient)
 };
-static DsiGreedyResume g_greedyResume;
+// In DTCM (as is the face mask below): rewritten on every slice of every
+// face, they led the mesher's static data-cache misses in an emulated build
+// (with the ARM946E-S's 4 KB D-cache), and DTCM never misses.
+PLATFORM_FAST_RODATA static DsiGreedyResume g_greedyResume;
 static SmoothCorners g_greedySmoothCorners[16 * 16];
 std::uint32_t g_dsiGreedyBuildSerial = 0;
 bool g_dsiGreedyPaused = false;
@@ -2041,7 +2054,7 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	// it only runs from WorldRendererDsi's build step on the main thread, and
 	// nothing it calls builds a mesh. A slice only reads the entries it wrote
 	// itself (validRows below), so no state carries over between calls.
-	static FaceKey mask[16 * 16];
+	PLATFORM_FAST_RODATA static FaceKey mask[16 * 16];
 	bool emittedAny = false;
 
 	// The section's origin (sections are 16-aligned) and whether this call is
