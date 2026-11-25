@@ -169,6 +169,12 @@ static bool isTileAtlasResource(const std::string &name)
 // textures below stay as they are: nothing else is resident with them.
 // World textures that must never be abandoned to the checkerboard: they fail
 // only for lack of (fragmented) VRAM, and they reload from the SD card.
+#if defined(DSI_NTR_BUILD)
+// Set by loadTextureStreamInto() around the one setupTexture() whose image is
+// thrown away right after it (see setupTexture()).
+static bool g_dsiUploadSourceDisposable = false;
+#endif
+
 static bool dsiIsReloadableWorldTexture(const std::string &s)
 {
 	return s.compare(0, 5, "/mob/") == 0 || s.compare(0, 7, "/armor/") == 0 ||
@@ -1012,8 +1018,16 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 		// a fix).
 		if (terrainMedianCut || itemsMedianCut)
 			dsiRequestMedianCutPaletteForNextUpload();
+#if defined(DSI_NTR_BUILD)
+		g_dsiUploadSourceDisposable = image != nullptr && uploadImage == image.get();
+#endif
 		setupTexture(uploadImage, texture, isTileAtlasResource(s), isTerrainAlphaFixResource(s),
 			!terrainMedianCut && !itemsMedianCut && (isTileAtlasResource(s) || dsiNeedsRealAlphaTransparency(s)));
+#if defined(DSI_NTR_BUILD)
+		g_dsiUploadSourceDisposable = false;
+		if (image != nullptr && uploadImage == image.get())
+			image.reset(); // its pixels are the 16-bit image now: nothing may read them
+#endif
 		if (terrainMedianCut && renderTextureIsValid(texture))
 		{
 			// Tiled greedy merges draw from one small repeating texture per tile
@@ -1252,7 +1266,13 @@ int_t RenderEngine::getTexture(const std::string &s)
 				// the achievement toast) never give up: they fail only for a
 				// transient lack of VRAM, and giving up left a checkerboard
 				// bound for the rest of the session. Retry them slowly.
-				const bool dsiNeverGiveUp = dsiIsReloadableWorldTexture(s);
+				// The terrain and item atlases too: without them the world is a
+				// checkerboard for the rest of the session, and their failure
+				// is a fragmented heap that a later retry often finds better
+				// (log 6ca48105: terrain.png gave up after three).
+				const std::string dsiRetryPath = normalizedTexturePath(s);
+				const bool dsiNeverGiveUp = dsiIsReloadableWorldTexture(s) ||
+					dsiRetryPath == "/terrain.png" || dsiRetryPath == "/gui/items.png";
 				if (dsiNeverGiveUp)
 					failedIt->second = TEXTURE_RETRY_INTERVAL * 2;
 				else if (++dsiTextureRetryAttempts[s] >= DSI_TEXTURE_MAX_RETRIES)
@@ -1664,6 +1684,14 @@ void RenderEngine::setupTexture(BufferedImage *bufferedimage, int_t texture, boo
 		renderTextureParameters(blurTexture, nativeMaxLevel > 0, clampTexture);
 #if PLATFORM_TEXTURE_QUALITY_CONTROLS
 		renderApplyTextureQuality(blurTexture, nativeMaxLevel, Config::isMipmapLinear(), Config::getAnisotropicFilterLevel());
+#endif
+#if defined(DSI_NTR_BUILD)
+		// A freshly decoded image nobody reads again (loadTextureStreamInto())
+		// and no mip chain to build from it: converted in its own buffer, no
+		// second 128 KB block for a 256x256 sheet (log 6ca48105).
+		if (g_dsiUploadSourceDisposable && !useMipmaps)
+			renderTextureImageRgbaInPlace(width, height, pixelData);
+		else
 #endif
 		renderTextureImageRgba(0, width, height, pixelData);
 	}

@@ -519,6 +519,9 @@ void renderDeleteTextures(int count, const int *textures);
 void renderTextureSubImageRgba(int level, int x, int y, int width, int height, const void *pixels);
 void renderTextureImageRgba(int level, int width, int height, const void *pixels);
 #if defined(DSI_PLATFORM)
+// DS/DSi: level 0 converted inside the caller's RGBA buffer, which it gives up
+// (see RenderAPI_DSI.cpp).
+void renderTextureImageRgbaInPlace(int width, int height, void *pixels);
 // DS/DSi: load level 0 scanline by scanline (see RenderAPI_DSI.cpp).
 void renderTextureImageBeginRows(int width, int height);
 void renderTextureImageRow(int y, const void *rgbaRow, int width);

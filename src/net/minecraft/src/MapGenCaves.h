@@ -160,6 +160,18 @@ private:
     // One past the cache: the scratch record a column without tunnels is
     // planned into (never cached, never indexed).
     CaveSourceRecord sourceRecords[kCaveSourceRecords + 1];
+    // Columns planned and found to have no tunnel (14 in 15), direct-mapped by
+    // position: each target chunk asks the 17x17 columns around it, so every
+    // empty column was planned again (a Random seeded and drawn) for each of
+    // the up to 289 targets in its reach. Cleared when the world seed changes.
+    struct EmptyColumn { std::int32_t x, z; };
+#if defined(DSI_NTR_BUILD)
+    static constexpr int kEmptyColumns = 256;
+#else
+    static constexpr int kEmptyColumns = 1024;
+#endif
+    std::vector<EmptyColumn> emptyColumns;
+    long_t emptyColumnsSeed = 0;
     unsigned recordClock = 0;
     unsigned sweepId = 0;
     bool recordsSeedValid = false;
@@ -193,6 +205,25 @@ private:
                               std::int32_t yaw, std::int32_t pitch, int_t startStep, int_t endStep,
                               bool &isLargeNode, CaveFixedBranch &branch, const Emit &emit);
     std::vector<CaveNodeRecord> walkScratch;
+    // Nodes of recently walked fixed-point segments: one segment is replayed
+    // for every target chunk it can reach and again on every resume of a
+    // paused replay, and each replay walked it again (six 24-bit draws and a
+    // sine a step) -- ~20% of a cave-heavy Java chunk's generation in an
+    // emulated DSi profile. Keyed by every input of the walk, so a hit is the
+    // walk's own output.
+    struct CaveWalkCacheEntry
+    {
+        bool valid = false;
+        unsigned lastUse = 0;
+        long_t seed = 0;
+        std::int32_t startX = 0, startY = 0, startZ = 0, startYaw = 0, startPitch = 0;
+        std::int32_t widthBits = 0;
+        std::int16_t startStep = 0, endStep = 0;
+        std::vector<CaveNodeRecord> nodes;
+    };
+    std::vector<CaveWalkCacheEntry> walkCache;
+    unsigned walkCacheClock = 0;
+    const CaveNodeRecord *walkedNodes(const CaveSegmentRecord &segment);
     std::uint32_t recordCaveNode(CaveSourceRecord &record, long_t seed,
                                  MapGenCaveReal x, MapGenCaveReal y, MapGenCaveReal z,
                                  float width, float yaw, float pitch, int_t startStep,

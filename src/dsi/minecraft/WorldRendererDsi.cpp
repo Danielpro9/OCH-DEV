@@ -349,6 +349,10 @@ struct DsiMeshBuildProfile
 	// 6 crops, everything else in slot 7).
 	std::uint64_t typeUs[8] = {};
 	std::uint32_t typeCount[8] = {};
+	// Time per block id in the per-block pass (us), for the top-five line:
+	// which blocks make a section's "blocks" share (Java worlds: ~25 ms a
+	// section against ~3 in simplified ones, log e966b480).
+	std::uint32_t idUs[256] = {};
 	std::uint32_t steps = 0;
 	std::uint32_t published = 0;
 	std::uint32_t greedyFacesBefore = 0;
@@ -483,6 +487,28 @@ void WorldRenderer::updateRenderer()
 			(unsigned)(profile.typeCount[6] / 128u), (unsigned long long)(profile.typeUs[6] / 128u),
 			(unsigned)((profile.typeCount[3] + profile.typeCount[5] + profile.typeCount[7]) / 128u),
 			(unsigned long long)((profile.typeUs[3] + profile.typeUs[5] + profile.typeUs[7]) / 128u));
+		{
+			int top[5] = {-1, -1, -1, -1, -1};
+			for (int id = 0; id < 256; ++id)
+			{
+				if (profile.idUs[id] == 0)
+					continue;
+				for (int k = 0; k < 5; ++k)
+					if (top[k] < 0 || profile.idUs[id] > profile.idUs[top[k]])
+					{
+						for (int m = 4; m > k; --m)
+							top[m] = top[m - 1];
+						top[k] = id;
+						break;
+					}
+			}
+			char text[112];
+			int len = 0;
+			for (int k = 0; k < 5 && top[k] >= 0 && len < (int)sizeof(text) - 20; ++k)
+				len += std::snprintf(text + len, sizeof(text) - len, " %d:%uus", top[k], (unsigned)(profile.idUs[top[k]] / 128u));
+			text[len] = '\0';
+			MC_LOG_INFO("dsi.perf", "section blocks by id (128, us per section):%s\n", len > 0 ? text : " none");
+		}
 		profile = DsiMeshBuildProfile{};
 	}
 }
@@ -1349,6 +1375,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						const std::uint64_t dsiTypeEndUs = PlatformCompat::getMonotonicMicros();
 						g_dsiMeshBuildProfile.typeUs[dsiSlot] += dsiTypeEndUs - dsiTypeStartUs;
 						++g_dsiMeshBuildProfile.typeCount[dsiSlot];
+						g_dsiMeshBuildProfile.idUs[id & 255] += static_cast<std::uint32_t>(dsiTypeEndUs - dsiTypeStartUs);
 						// The deadline after every block that was drawn (with
 						// the time just read), not only every 16 cells: a
 						// smooth-lit cube or a fluid block is 0.3-0.9 ms, and

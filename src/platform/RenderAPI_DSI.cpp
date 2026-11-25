@@ -390,9 +390,71 @@ void markPolyDirty() { g_poly.dirty = true; }
 // ARGB1555, or -- once compact() finds 255 colours or fewer, which is lossless --
 // as 8-bit indices into a palette (index 0 = every transparent pixel): a 256x256
 // atlas is then 64 KB instead of 128 KB (and 256 KB as the RGBA8 it once was).
+// Allocator of a texture's 16-bit CPU copy. Default-initialises (resize()
+// leaves the words as they are) and, between dsiArgbLend() and
+// dsiArgbEndLend(), hands the first allocation that fits a buffer the caller
+// lent instead of asking the heap: renderTextureImageRgbaInPlace() lends the
+// decoded RGBA image it converts in place, so a 256x256 sheet no longer needs
+// a second 128 KB block in one piece (plain DS, log 6ca48105: "new(131072)
+// failed" with 620-880 KB free in ~100 pieces, and terrain.png gave up).
+// Freeing the lent buffer is a no-op; the lender owns it.
+namespace
+{
+void* g_argbLend = nullptr;
+std::size_t g_argbLendBytes = 0;
+void* g_argbLent = nullptr; // the lent buffer, while a vector holds it
+}
+template <typename T>
+struct DsiLendAllocator : std::allocator<T>
+{
+	template <typename U>
+	struct rebind
+	{
+		using other = DsiLendAllocator<U>;
+	};
+	DsiLendAllocator() noexcept = default;
+	template <typename U>
+	DsiLendAllocator(const DsiLendAllocator<U>&) noexcept {}
+	T* allocate(std::size_t n)
+	{
+		if (g_argbLend != nullptr && n * sizeof(T) <= g_argbLendBytes)
+		{
+			T* p = static_cast<T*>(g_argbLend);
+			g_argbLent = g_argbLend;
+			g_argbLend = nullptr;
+			return p;
+		}
+		return std::allocator<T>::allocate(n);
+	}
+	void deallocate(T* p, std::size_t n)
+	{
+		if (p != nullptr && static_cast<void*>(p) == g_argbLent)
+		{
+			g_argbLent = nullptr;
+			return;
+		}
+		std::allocator<T>::deallocate(p, n);
+	}
+	template <typename U>
+	void construct(U* p) noexcept
+	{
+		::new (static_cast<void*>(p)) U;
+	}
+	template <typename U, typename... Args>
+	void construct(U* p, Args&&... args)
+	{
+		::new (static_cast<void*>(p)) U(std::forward<Args>(args)...);
+	}
+};
+template <typename T, typename U>
+bool operator==(const DsiLendAllocator<T>&, const DsiLendAllocator<U>&) { return true; }
+template <typename T, typename U>
+bool operator!=(const DsiLendAllocator<T>&, const DsiLendAllocator<U>&) { return false; }
+using DsiArgbVector = std::vector<std::uint16_t, DsiLendAllocator<std::uint16_t>>;
+
 struct DsiPixelCopy
 {
-	std::vector<std::uint16_t> argb;
+	DsiArgbVector argb;
 	std::vector<std::uint8_t> index;
 	std::vector<std::uint16_t> palette;
 
@@ -401,7 +463,7 @@ struct DsiPixelCopy
 	std::uint16_t operator[](std::size_t i) const { return argb.empty() ? palette[index[i]] : argb[i]; }
 	void clear()
 	{
-		std::vector<std::uint16_t>().swap(argb);
+		DsiArgbVector().swap(argb);
 		std::vector<std::uint8_t>().swap(index);
 		std::vector<std::uint16_t>().swap(palette);
 	}
@@ -439,7 +501,7 @@ struct DsiPixelCopy
 		index.swap(idx);
 		pal.shrink_to_fit();
 		palette.swap(pal);
-		std::vector<std::uint16_t>().swap(argb);
+		DsiArgbVector().swap(argb);
 		return true;
 	}
 	void set(std::size_t i, std::uint16_t c)
@@ -725,30 +787,72 @@ static bool dsiVramWriteIndexRect(int name, int texWidth, int x0, int y0, int w,
 // the index image just uploaded, drop the CPU copy of it (64 KB for 256x256).
 static void dsiMoveIndexImageToVram(int name, DsiTexture& tex)
 {
-	if (!tex.medianCutPalette || !tex.quantizedCopy || !tex.allocated || !tex.paletted || tex.pendingUploadFlush)
+	if (!tex.allocated || !tex.paletted || tex.pendingUploadFlush)
 		return;
 	const std::size_t pixels = static_cast<std::size_t>(tex.width) * tex.height;
-	if (tex.rgba.index.size() != pixels || (tex.width & 15) != 0 || (tex.height & 15) != 0)
+	if ((tex.width & 15) != 0 || (tex.height & 15) != 0)
 		return;
-	// Spot-check blocks spread over the image (the corners, the middle, a
-	// diagonal): a texture somewhere else than glGetTexturePointer() says, or
-	// banks laid out differently, keeps the CPU copy as before.
 	std::uint8_t block[16 * 16];
 	const int bw = tex.width / 16, bh = tex.height / 16;
-	for (int k = 0; k < 9; ++k)
+	if (tex.medianCutPalette)
 	{
-		const int bx = (k == 8 ? bw / 2 : (k * 5) % bw), by = (k == 8 ? bh / 2 : (k * 7 + k / 2) % bh);
-		if (!dsiVramIndexRect(name, tex.width, bx * 16, by * 16, 16, 16, block))
+		if (!tex.quantizedCopy || tex.rgba.index.size() != pixels)
 			return;
-		for (int y = 0; y < 16; ++y)
-			if (std::memcmp(block + y * 16, &tex.rgba.index[static_cast<std::size_t>(by * 16 + y) * tex.width + bx * 16], 16) != 0)
-			{
-				MC_LOG_WARN("dsi", "texture %d: VRAM readback differs at block %d,%d -- CPU copy kept\n", name, bx, by);
+		// Spot-check blocks spread over the image (the corners, the middle, a
+		// diagonal): a texture somewhere else than glGetTexturePointer() says, or
+		// banks laid out differently, keeps the CPU copy as before.
+		for (int k = 0; k < 9; ++k)
+		{
+			const int bx = (k == 8 ? bw / 2 : (k * 5) % bw), by = (k == 8 ? bh / 2 : (k * 7 + k / 2) % bh);
+			if (!dsiVramIndexRect(name, tex.width, bx * 16, by * 16, 16, 16, block))
 				return;
-			}
+			for (int y = 0; y < 16; ++y)
+				if (std::memcmp(block + y * 16, &tex.rgba.index[static_cast<std::size_t>(by * 16 + y) * tex.width + bx * 16], 16) != 0)
+				{
+					MC_LOG_WARN("dsi", "texture %d: VRAM readback differs at block %d,%d -- CPU copy kept\n", name, bx, by);
+					return;
+				}
+		}
+		std::vector<std::uint8_t>().swap(tex.rgba.index);
+		std::vector<std::uint8_t>().swap(tex.indexCache);
 	}
-	std::vector<std::uint8_t>().swap(tex.rgba.index);
-	std::vector<std::uint8_t>().swap(tex.indexCache);
+	else
+	{
+		// Any other 8-bit texture uploaded through its stable palette (the HUD
+		// sheets: two 64 KB copies for the whole session, log 6ca48105). VRAM
+		// index i is stablePalette[i] (0 = transparent): the copy's palette
+		// becomes that one and readers decode VRAM -- the colours the top
+		// screen shows. Checked first over every block: VRAM's transparent
+		// texels must be exactly the copy's (the right place, the right image).
+		// 64x64 and up only: those are the 8-bit (GL_RGB256) uploads; a small
+		// texture can be 2- or 4-bit, and saves little anyway.
+		if (pixels < 64u * 64u || tex.stablePalette.size() < 2 || tex.stablePalette.size() > 256 || tex.rgba.empty())
+			return;
+		for (int k = 0; k < bw * bh; ++k)
+		{
+			const int bx = k % bw, by = k / bw;
+			if (!dsiVramIndexRect(name, tex.width, bx * 16, by * 16, 16, 16, block))
+				return;
+			for (int y = 0; y < 16; ++y)
+				for (int x = 0; x < 16; ++x)
+				{
+					const std::size_t i = static_cast<std::size_t>(by * 16 + y) * tex.width + bx * 16 + x;
+					const bool opaque = (tex.rgba[i] & 0x8000u) != 0;
+					const std::uint8_t v = block[y * 16 + x];
+					if (opaque != (v != 0) || v >= tex.stablePalette.size())
+					{
+						MC_LOG_WARN("dsi", "texture %d: VRAM readback differs at block %d,%d -- CPU copy kept\n", name, bx, by);
+						return;
+					}
+				}
+		}
+		std::vector<std::uint16_t> pal(tex.stablePalette.size(), 0);
+		for (std::size_t p = 1; p < pal.size(); ++p)
+			pal[p] = static_cast<std::uint16_t>(tex.stablePalette[p] | 0x8000u);
+		DsiArgbVector().swap(tex.rgba.argb);
+		std::vector<std::uint8_t>().swap(tex.rgba.index);
+		tex.rgba.palette.swap(pal);
+	}
 	tex.vramName = name;
 	++g_vramIndexEpoch;
 	MC_LOG_INFO("dsi", "texture %d %dx%d: index image kept in VRAM only (-%u KB RAM)\n", name, tex.width, tex.height,
@@ -1423,7 +1527,7 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 		// The source colours are not read again: the CPU copy becomes the
 		// index image itself (see DsiTexture::quantizedCopy).
 		tex.rgba.argb.clear();
-		std::vector<std::uint16_t>().swap(tex.rgba.argb);
+		DsiArgbVector().swap(tex.rgba.argb);
 		tex.rgba.index.swap(tex.indexCache);
 		std::vector<std::uint8_t>().swap(tex.indexCache);
 		tex.rgba.palette.assign(tex.stablePalette.size(), 0);
@@ -5512,6 +5616,19 @@ void renderTextureSubImageRgba(int level, int x, int y, int width, int height, c
 		return;
 
 #if defined(DSI_NTR_BUILD)
+	if (tex->vramName != 0 && !tex->medianCutPalette)
+	{
+		// A plain 8-bit texture moved to VRAM (dsiMoveIndexImageToVram()) that
+		// gets patched after all: its indices come back from VRAM and the
+		// patch takes the ordinary path below.
+		const std::size_t pixels = static_cast<std::size_t>(tex->width) * tex->height;
+		std::vector<std::uint8_t> back(pixels);
+		if (!dsiVramIndexRect(tex->vramName, tex->width, 0, 0, tex->width, tex->height, back.data()))
+			return;
+		tex->rgba.index.swap(back);
+		tex->vramName = 0;
+		++g_vramIndexEpoch;
+	}
 	if (tex->vramName != 0)
 	{
 		// The index image is only in VRAM: map the patch to palette indices
@@ -5641,6 +5758,49 @@ void renderTextureImageRgba(int level, int width, int height, const void* pixels
 	tex->rgba.argb.resize((std::size_t)width * height);
 	convertRgba8ToDs(static_cast<const std::uint8_t*>(pixels), tex->rgba.argb.data(), width * height);
 	renderTextureFinishFullLoad(tex, width, height);
+}
+
+// The level-0 image converted in the caller's own RGBA buffer, which is lent to
+// the 16-bit copy for the length of the load (see DsiLendAllocator): no second
+// block of width*height*2 bytes. The buffer's contents are the 16-bit image
+// afterwards; the caller must be done with it (RenderEngine::setupTexture()
+// only does this for a freshly decoded image with no mipmaps). A copy that is
+// still the lent buffer when the load is over (a texture kept as ARGB1555) is
+// moved to its own block, or dropped if there is none: VRAM has the texture.
+void renderTextureImageRgbaInPlace(int width, int height, void* pixels)
+{
+	DsiTexture* tex = textureSlot(g_boundTexture);
+	if (!tex)
+		return;
+	tex->width = width;
+	tex->height = height;
+	tex->rgba.clear();
+	tex->quantizedCopy = false;
+	tex->vramName = 0;
+	const std::size_t count = (std::size_t)width * height;
+	g_argbLend = pixels;
+	g_argbLendBytes = count * 4u;
+	tex->rgba.argb.resize(count);
+	g_argbLend = nullptr;
+	g_argbLendBytes = 0;
+	// dst[i] (2 bytes at 2i) never overtakes src (4 bytes at 4i): in place is safe.
+	convertRgba8ToDs(static_cast<const std::uint8_t*>(pixels), tex->rgba.argb.data(), (int)count);
+	renderTextureFinishFullLoad(tex, width, height);
+	if (g_argbLent != nullptr && static_cast<void*>(tex->rgba.argb.data()) == g_argbLent)
+	{
+		try
+		{
+			DsiArgbVector own(tex->rgba.argb.begin(), tex->rgba.argb.end());
+			tex->rgba.argb.swap(own);
+		}
+		catch (...)
+		{
+			MC_LOG_WARN("dsi", "texture %d %dx%d: no block for its 16-bit CPU copy, kept in VRAM only\n",
+				g_boundTexture, width, height);
+			DsiArgbVector().swap(tex->rgba.argb);
+		}
+	}
+	g_argbLent = nullptr;
 }
 
 // Streaming load of a texture whose RGBA image is never held: the caller feeds

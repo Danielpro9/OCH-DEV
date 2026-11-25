@@ -1049,11 +1049,24 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
     // caves), and those are answered from the scratch record without touching
     // the cache -- caching them pushed recorded tunnel systems out and made
     // every sweep re-index the cache.
+    if (emptyColumns.size() != kEmptyColumns || emptyColumnsSeed != worldSeed)
+    {
+        emptyColumns.assign(kEmptyColumns, EmptyColumn{INT32_MIN, INT32_MIN});
+        emptyColumnsSeed = worldSeed;
+    }
+    EmptyColumn &emptySlot = emptyColumns[static_cast<std::uint32_t>(sourceX * 73856093 ^ sourceZ * 19349663) &
+        static_cast<std::uint32_t>(kEmptyColumns - 1)];
+    const bool knownEmpty = emptySlot.x == sourceX && emptySlot.z == sourceZ;
     pendingJobs.clear();
-    planOnly = true;
-    rand.setSeed(sourceSeed(sourceX, sourceZ, worldSeed));
-    generateChunk(world, sourceX, sourceZ, sourceX, sourceZ, nullptr);
-    planOnly = false;
+    if (!knownEmpty)
+    {
+        planOnly = true;
+        rand.setSeed(sourceSeed(sourceX, sourceZ, worldSeed));
+        generateChunk(world, sourceX, sourceZ, sourceX, sourceZ, nullptr);
+        planOnly = false;
+        if (pendingJobs.empty())
+            emptySlot = EmptyColumn{sourceX, sourceZ};
+    }
     if (pendingJobs.empty())
     {
         CaveSourceRecord &scratch = sourceRecords[kCaveSourceRecords];
@@ -1242,6 +1255,57 @@ bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudge
 // generateCaveNode()'s target-dependent half, over a recorded segment: the
 // same reach test (stop, children included), node box test (skip), carve
 // (skip on water) and large-node stop, in the same order on the same values.
+// The plain DS keeps only a few walks (its 4 MB); the DSi keeps the dozens a
+// cave system spread over the loaded area has.
+#if defined(DSI_NTR_BUILD)
+#define DSI_CAVE_WALK_CACHE 8
+#elif defined(DSI_PLATFORM)
+#define DSI_CAVE_WALK_CACHE 64
+#else
+#define DSI_CAVE_WALK_CACHE 64
+#endif
+
+const MapGenCaves::CaveNodeRecord *MapGenCaves::walkedNodes(const CaveSegmentRecord &segment)
+{
+    std::int32_t widthBits;
+    std::memcpy(&widthBits, &segment.width, sizeof(widthBits));
+    if (walkCache.size() != DSI_CAVE_WALK_CACHE)
+        walkCache.resize(DSI_CAVE_WALK_CACHE);
+    CaveWalkCacheEntry *slot = nullptr;
+    for (CaveWalkCacheEntry &e : walkCache)
+    {
+        if (e.valid && e.seed == segment.seed && e.startX == segment.startX && e.startY == segment.startY &&
+            e.startZ == segment.startZ && e.startYaw == segment.startYaw && e.startPitch == segment.startPitch &&
+            e.widthBits == widthBits && e.startStep == segment.startStep && e.endStep == segment.endStep)
+        {
+            e.lastUse = ++walkCacheClock;
+            return e.nodes.data();
+        }
+        if (slot == nullptr || !e.valid || (slot->valid && e.lastUse < slot->lastUse))
+            slot = &e;
+    }
+    slot->valid = false;
+    slot->nodes.clear();
+    bool isLargeNode = false;
+    CaveFixedBranch branch;
+    std::vector<CaveNodeRecord> &out = slot->nodes;
+    walkCaveSegmentFixed(segment.seed, segment.startX, segment.startY, segment.startZ, segment.width,
+        segment.startYaw, segment.startPitch, segment.startStep, segment.endStep, isLargeNode, branch,
+        [&out](const CaveNodeRecord &node) { out.push_back(node); });
+    slot->seed = segment.seed;
+    slot->startX = segment.startX;
+    slot->startY = segment.startY;
+    slot->startZ = segment.startZ;
+    slot->startYaw = segment.startYaw;
+    slot->startPitch = segment.startPitch;
+    slot->widthBits = widthBits;
+    slot->startStep = segment.startStep;
+    slot->endStep = segment.endStep;
+    slot->valid = true;
+    slot->lastUse = ++walkCacheClock;
+    return out.data();
+}
+
 template <class OverBudget>
 MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
     const CaveSourceRecord &record, std::uint32_t segmentIndex, std::uint32_t &firstNode,
@@ -1284,15 +1348,7 @@ MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
     const std::int64_t maxDistanceSquaredQ32 = fixedNodes ? maxDistanceQ16 * maxDistanceQ16 : 0;
     const CaveNodeRecord *nodes = nullptr;
     if (fixedNodes)
-    {
-        walkScratch.clear();
-        bool isLargeNode = false;
-        CaveFixedBranch branch;
-        walkCaveSegmentFixed(segment.seed, segment.startX, segment.startY, segment.startZ, segment.width,
-            segment.startYaw, segment.startPitch, segment.startStep, segment.endStep, isLargeNode, branch,
-            [this](const CaveNodeRecord &node) { walkScratch.push_back(node); });
-        nodes = walkScratch.data();
-    }
+        nodes = walkedNodes(segment);
     else
     {
         nodes = record.nodes.data() + segment.firstNode;
