@@ -744,6 +744,34 @@ PLATFORM_NTR_HOT_CODE bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t si
 	if (!inV16(x0) || !inV16(x1) || !inV16(y0) || !inV16(y1) || !inV16(z0) || !inV16(z1))
 		return false;
 
+	// Straight to GX records when the chunk builder is compiling as it goes:
+	// the 32 words below would only be read back once by the batch compile.
+	// Whatever is still waiting in the batch goes first, so the records keep
+	// the order the faces were emitted in (pass 1 draws in that order).
+#if !defined(DSI_NO_DIRECT_EMIT)
+	if (tileTag == 0 && dsiFastCompileTarget != nullptr)
+	{
+		if (fastPreconvertedVertexCount > 0)
+			drainFastToTarget();
+		RenderCapturedMesh &acc = *dsiFastCompileTarget;
+		if (!acc.dsiPrecompiled)
+			dsiFastCompileBegin(acc, dsiFastCompileCullable, dsiFastCompileExpected);
+		DsiDirectQuad q;
+		q.side = side;
+		q.x0 = x0; q.x1 = x1; q.y0 = y0; q.y1 = y1; q.z0 = z0; q.z1 = z1;
+		q.u0 = u0; q.u1 = u1; q.v0 = v0; q.v1 = v1;
+		q.color = color;
+		q.brightness = brightness;
+		q.colors = cornerColors;
+		q.brights = cornerBrightness;
+		dsiFastCompileDirect(acc, q);
+		*dsiFastCompileCount += 4;
+		addedVertices += 4;
+		hasTexture = true;
+		return true;
+	}
+#endif
+
 	// dsiFastFaceLayout()'s six layouts, on the integer corners.
 	struct Corner { std::int32_t x, y, z, u, v; };
 	Corner c[4];

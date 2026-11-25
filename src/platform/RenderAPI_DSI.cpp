@@ -3431,12 +3431,24 @@ inline std::uint32_t dsiLitColor15(std::uint32_t lm, unsigned r8, unsigned g8, u
 	return static_cast<std::uint32_t>(RGB15(r >> 3, g >> 3, b >> 3));
 }
 
+std::uint32_t dsiCompiledColorWords(const std::uint8_t rgba[4], bool hasBrightness, std::int32_t packed);
+
 std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
 {
 	std::uint8_t rgba[4] = {255, 255, 255, 255};
 	if (mesh.hasColor)
 		std::memcpy(rgba, vertex + mesh.colorOffset, sizeof(rgba));
-	if (!mesh.hasBrightness || g_lightmapSide != 16)
+	std::int32_t packed = 0;
+	if (mesh.hasBrightness)
+		std::memcpy(&packed, vertex + mesh.brightnessOffset, sizeof(packed));
+	return dsiCompiledColorWords(rgba, mesh.hasBrightness, packed);
+}
+
+// The same answer from the words themselves (the direct emitter has no
+// vertex to point at).
+std::uint32_t dsiCompiledColorWords(const std::uint8_t rgba[4], bool hasBrightness, std::int32_t packed)
+{
+	if (!hasBrightness || g_lightmapSide != 16)
 	{
 		// Lighting off (no lightmap table): the vertex's own colour, five bits
 		// a channel -- nothing to look up.
@@ -3445,8 +3457,6 @@ std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::
 	// Lighting on: the 16x16 table entry for the packed (sky << 20) |
 	// (block << 4) word, in integers -- the same cell lightmapColorAt()
 	// picks with two soft-float conversions and a float multiply per axis.
-	std::int32_t packed = 0;
-	std::memcpy(&packed, vertex + mesh.brightnessOffset, sizeof(packed));
 	// Neighbouring vertices mostly repeat the last one's colour and light:
 	// one remembered answer skips the palette hash probe and the combine.
 	static std::uint32_t s_lastRgb = 0xFFFFFFFFu;
@@ -3990,8 +4000,11 @@ static int s_dsiTypicalFastVertices = 0;
 // compileRecords (or marked dropped) and its group sized. Shared by the
 // compile's own first sweep and dsiFastCompileQuad(), which runs it as each
 // quad is emitted.
+// Main RAM (ARM), not ITCM: the emitted terrain quads now compile through
+// dsiFastCompileDirect(); this only sees tiled and float-path quads and the
+// slow meshes' compile.
 template <bool kFast>
-PLATFORM_NTR_HOT_CODE inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, DsiGroups& table, const std::uint8_t* quad)
+PLATFORM_NTR_ARM_CODE inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, DsiGroups& table, const std::uint8_t* quad)
 {
 	DsiQuadInfo info;
 	dsiInspectQuad<kFast>(mesh, quad, table.cullable, table.tileEpoch, info);
@@ -4238,7 +4251,7 @@ void dsiFastCompileBegin(RenderCapturedMesh& acc, bool cullable, int expectedVer
 	dsiCompileInitTable(acc, cullable);
 }
 
-PLATFORM_NTR_HOT_CODE void dsiFastCompileQuad(RenderCapturedMesh& acc, const std::int32_t* quadWords)
+PLATFORM_NTR_ARM_CODE void dsiFastCompileQuad(RenderCapturedMesh& acc, const std::int32_t* quadWords)
 {
 	// Colours are looked up against the lightmap of the moment; a mesh whose
 	// quads saw more than one is recoloured when first drawn (any stale
@@ -4255,14 +4268,290 @@ PLATFORM_NTR_HOT_CODE void dsiFastCompileQuad(RenderCapturedMesh& acc, const std
 	acc.vertexCount += 4;
 }
 
-// The whole batch in one ITCM call. noinline: with LTO the per-quad function
+// The whole batch in one ARM call (the cold path now: see dsiCompileOneQuad()). noinline: with LTO the per-quad function
 // above was inlined into Tessellator::compileFastPreconverted() and lost its
 // ITCM section -- ~11% of an NTR section build ran as Thumb from main RAM.
-__attribute__((noinline)) PLATFORM_NTR_HOT_CODE void dsiFastCompileQuads(RenderCapturedMesh& acc,
+__attribute__((noinline)) PLATFORM_NTR_ARM_CODE void dsiFastCompileQuads(RenderCapturedMesh& acc,
 	const std::int32_t* quadWords, int vertexCount)
 {
 	for (int v = 0; v < vertexCount; v += 4, quadWords += 32)
 		dsiFastCompileQuad(acc, quadWords);
+}
+
+namespace
+{
+// The GX vertex command each corner after the first gets for a side's corner
+// order (dsiEmitFlatQuad()'s rule: z shared -> XY, else y -> XZ, else x ->
+// YZ), fixed per side since width and height are positive: every layout
+// keeps z or y from the corner before, so YZ never comes up. (GX command
+// ids: FIFO_VERTEX_XY/XZ = 0x25/0x26, GFX_VERTEX_XY at 0x04000494; the libnds
+// macros are not constant expressions.)
+constexpr std::uint8_t kVtxXY = 0x25, kVtxXZ = 0x26;
+constexpr std::uint8_t kDirectVtxCmd[6][3] = {
+	{kVtxXZ, kVtxXY, kVtxXZ},
+	{kVtxXZ, kVtxXY, kVtxXZ},
+	{kVtxXY, kVtxXY, kVtxXY},
+	{kVtxXY, kVtxXY, kVtxXY},
+	{kVtxXZ, kVtxXY, kVtxXZ},
+	{kVtxXZ, kVtxXY, kVtxXZ},
+};
+// dsiClassifyQuadFace()'s answer per side, worked out once from a real quad
+// (-1 = not yet).
+std::int8_t g_directSideFace[6] = {-1, -1, -1, -1, -1, -1};
+
+} // namespace
+
+// The compiled colour of one (colour, brightness) word pair; the last pair
+// is remembered here too, ahead of dsiCompiledColorWords()'s own memo (a
+// whole run of faces shares it, and this skips the call and byte unpack).
+inline std::uint32_t dsiDirectColor(std::int32_t cw, std::int32_t bw)
+{
+	static std::int32_t s_cw = 0, s_bw = 0;
+	static std::uint32_t s_gen = 0xFFFFFFFFu, s_side = 0xFFFFFFFFu, s_col = 0;
+	if (cw == s_cw && bw == s_bw && s_gen == g_lightmapGeneration && s_side == (std::uint32_t)g_lightmapSide)
+		return s_col;
+	std::uint8_t rgba[4];
+	std::memcpy(rgba, &cw, 4);
+	s_col = dsiCompiledColorWords(rgba, true, bw);
+	s_cw = cw;
+	s_bw = bw;
+	s_gen = g_lightmapGeneration;
+	s_side = (std::uint32_t)g_lightmapSide;
+	return s_col;
+}
+
+inline std::uint32_t dsiPack16(std::int32_t a, std::int32_t b)
+{
+	return static_cast<std::uint32_t>(static_cast<std::uint16_t>(a)) |
+		(static_cast<std::uint32_t>(static_cast<std::uint16_t>(b)) << 16);
+}
+
+PLATFORM_NTR_HOT_CODE void dsiFastCompileDirect(RenderCapturedMesh& acc, const DsiDirectQuad& q)
+{
+	const int side = q.side;
+	const std::int32_t x0 = q.x0, x1 = q.x1, y0 = q.y0, y1 = q.y1, z0 = q.z0, z1 = q.z1;
+
+	// Colours: one compiled word per corner.
+	std::uint32_t col[4];
+	std::uint8_t alphaFirst, alphaLast;
+	bool flat;
+	if (q.colors == nullptr && q.brights == nullptr)
+	{
+		col[0] = dsiDirectColor(q.color, q.brightness);
+		alphaFirst = alphaLast = static_cast<std::uint8_t>(static_cast<std::uint32_t>(q.color) >> 24);
+		flat = true;
+	}
+	else
+	{
+		for (int k = 0; k < 4; ++k)
+			col[k] = dsiDirectColor(q.colors != nullptr ? q.colors[k] : q.color,
+				q.brights != nullptr ? q.brights[k] : q.brightness);
+		alphaFirst = static_cast<std::uint8_t>(static_cast<std::uint32_t>(q.colors != nullptr ? q.colors[0] : q.color) >> 24);
+		alphaLast = static_cast<std::uint8_t>(static_cast<std::uint32_t>(q.colors != nullptr ? q.colors[3] : q.color) >> 24);
+		flat = col[1] == col[0] && col[2] == col[0] && col[3] == col[0];
+	}
+
+	// dsiFastCompileQuad()'s bookkeeping.
+	if (acc.vertexCount == 0)
+	{
+		acc.dsiLightGen = g_lightmapGeneration;
+		acc.dsiPreAlphaFirst = alphaFirst;
+	}
+	else if (acc.dsiLightGen != g_lightmapGeneration)
+	{
+		acc.dsiLightGen = g_lightmapGeneration - 1u;
+	}
+	acc.dsiPreAlphaLast = alphaLast;
+	acc.vertexCount += 4;
+
+	// dsiCompileOneQuad()'s record buffer growth.
+	if (acc.compileRecords.size() < (std::size_t)acc.compileRecordEnd + kDsiMaxQuadRecordWords)
+	{
+#if defined(DSI_NTR_BUILD)
+		const std::size_t grown = acc.compileRecords.size() + acc.compileRecords.size() / 2u + kDsiMaxQuadRecordWords;
+		if (!dsiHeapCanTake(grown * sizeof(std::uint32_t) + 256u))
+			return;
+		dsiGrowWords(acc.compileRecords, acc.compileRecordEnd, grown);
+#else
+		dsiGrowWords(acc.compileRecords, acc.compileRecordEnd,
+			acc.compileRecords.size() * 2u + kDsiMaxQuadRecordWords);
+#endif
+	}
+	std::uint32_t* const out = acc.compileRecords.data() + acc.compileRecordEnd;
+
+	// The four texcoord words a face can use.
+	const std::uint32_t uv00 = dsiPack16(q.u0, q.v0), uv01 = dsiPack16(q.u0, q.v1);
+	const std::uint32_t uv10 = dsiPack16(q.u1, q.v0), uv11 = dsiPack16(q.u1, q.v1);
+
+	// Tessellator::addAxisAlignedFaceSixteenthsDsi()'s six corner layouts,
+	// as the words dsiEmitFlatQuad() makes of them: corner 0's VTX_16 pair,
+	// then each later corner's one-word VTX_XY/XZ (kDirectVtxCmd), and the
+	// four texcoords. The plane and bounds come with the layout.
+	std::uint32_t v0xy, v0z, w1, w2, w3, t0, t1, t2, t3;
+	std::int32_t plane;
+	std::int32_t lo[3] = {x0, y0, z0};
+	std::int32_t hi[3] = {x1, y1, z1};
+	switch (side)
+	{
+	case 0: // (x0,y0,z1) (x0,y0,z0) (x1,y0,z0) (x1,y0,z1)
+		v0xy = dsiPack16(x0, y0); v0z = static_cast<std::uint16_t>(z1);
+		w1 = dsiPack16(x0, z0); w2 = dsiPack16(x1, y0); w3 = dsiPack16(x1, z1);
+		t0 = uv01; t1 = uv00; t2 = uv10; t3 = uv11;
+		plane = y0; lo[1] = hi[1] = y0;
+		break;
+	case 1: // (x1,y1,z1) (x1,y1,z0) (x0,y1,z0) (x0,y1,z1)
+		v0xy = dsiPack16(x1, y1); v0z = static_cast<std::uint16_t>(z1);
+		w1 = dsiPack16(x1, z0); w2 = dsiPack16(x0, y1); w3 = dsiPack16(x0, z1);
+		t0 = uv11; t1 = uv10; t2 = uv00; t3 = uv01;
+		plane = y1; lo[1] = hi[1] = y1;
+		break;
+	case 2: // (x0,y1,z0) (x1,y1,z0) (x1,y0,z0) (x0,y0,z0)
+		v0xy = dsiPack16(x0, y1); v0z = static_cast<std::uint16_t>(z0);
+		w1 = dsiPack16(x1, y1); w2 = dsiPack16(x1, y0); w3 = dsiPack16(x0, y0);
+		t0 = uv10; t1 = uv00; t2 = uv01; t3 = uv11;
+		plane = z0; lo[2] = hi[2] = z0;
+		break;
+	case 3: // (x0,y1,z1) (x0,y0,z1) (x1,y0,z1) (x1,y1,z1)
+		v0xy = dsiPack16(x0, y1); v0z = static_cast<std::uint16_t>(z1);
+		w1 = dsiPack16(x0, y0); w2 = dsiPack16(x1, y0); w3 = dsiPack16(x1, y1);
+		t0 = uv00; t1 = uv01; t2 = uv11; t3 = uv10;
+		plane = z1; lo[2] = hi[2] = z1;
+		break;
+	case 4: // (x0,y1,z1) (x0,y1,z0) (x0,y0,z0) (x0,y0,z1)
+		v0xy = dsiPack16(x0, y1); v0z = static_cast<std::uint16_t>(z1);
+		w1 = dsiPack16(x0, z0); w2 = dsiPack16(x0, y0); w3 = dsiPack16(x0, z1);
+		t0 = uv10; t1 = uv00; t2 = uv01; t3 = uv11;
+		plane = x0; lo[0] = hi[0] = x0;
+		break;
+	default: // (x1,y0,z1) (x1,y0,z0) (x1,y1,z0) (x1,y1,z1)
+		v0xy = dsiPack16(x1, y0); v0z = static_cast<std::uint16_t>(z1);
+		w1 = dsiPack16(x1, z0); w2 = dsiPack16(x1, y1); w3 = dsiPack16(x1, z1);
+		t0 = uv01; t1 = uv11; t2 = uv10; t3 = uv00;
+		plane = x1; lo[0] = hi[0] = x1;
+		break;
+	}
+	const std::uint8_t* cmd = kDirectVtxCmd[side];
+
+	std::uint32_t words;
+	if (flat)
+	{
+		// dsiEmitFlatQuad()'s 13 words.
+		out[0] = FIFO_COMMAND_PACK(FIFO_COLOR, FIFO_TEX_COORD, FIFO_VERTEX16, FIFO_TEX_COORD);
+		out[1] = col[0];
+		out[2] = t0;
+		out[3] = v0xy;
+		out[4] = v0z;
+		out[5] = t1;
+		out[6] = FIFO_COMMAND_PACK(cmd[0], FIFO_TEX_COORD, cmd[1], FIFO_TEX_COORD);
+		out[7] = w1;
+		out[8] = t2;
+		out[9] = w2;
+		out[10] = t3;
+		out[11] = FIFO_COMMAND_PACK(cmd[2], 0, 0, 0);
+		out[12] = w3;
+		words = 13;
+	}
+	else
+	{
+		// dsiEmitAlignedQuad() without a texture switch: a COLOR wherever the
+		// compiled colour changes, then TEX_COORD and the vertex.
+		const std::uint32_t tex[4] = {t0, t1, t2, t3};
+		const std::uint32_t vtx[4] = {0u, w1, w2, w3};
+		std::uint32_t headerAt = 0, header = 0;
+		unsigned inHeader = 4;
+		bool headerOpen = false;
+		words = 0;
+		auto command = [&](std::uint32_t id)
+		{
+			if (inHeader == 4)
+			{
+				if (headerOpen)
+					out[headerAt] = header;
+				headerOpen = true;
+				headerAt = words++;
+				header = 0;
+				inHeader = 0;
+			}
+			header |= id << (8u * inHeader);
+			++inHeader;
+		};
+		for (int k = 0; k < 4; ++k)
+		{
+			if (k == 0 || col[k] != col[k - 1])
+			{
+				command(FIFO_COLOR);
+				out[words++] = col[k];
+			}
+			command(FIFO_TEX_COORD);
+			out[words++] = tex[k];
+			if (k == 0)
+			{
+				command(FIFO_VERTEX16);
+				out[words++] = v0xy;
+				out[words++] = v0z;
+			}
+			else
+			{
+				command(cmd[k - 1]);
+				out[words++] = vtx[k];
+			}
+		}
+		if (headerOpen)
+			out[headerAt] = header;
+	}
+	acc.compileRecordEnd += words;
+
+	// dsiInspectQuad()'s face, cluster and cell for these corners.
+	DsiGroups& table = acc.dsiGroups[0];
+	int face = kDsiFaceOther;
+	int cluster = 0;
+	if (table.cullable)
+	{
+		face = g_directSideFace[side];
+		if (face < 0)
+		{
+			// Classified once per side from a real quad of it.
+			std::int32_t pc[4][3];
+			auto unpack = [](std::uint32_t w, std::int32_t& a, std::int32_t& b)
+			{
+				a = static_cast<std::int16_t>(w & 0xFFFFu);
+				b = static_cast<std::int16_t>(w >> 16);
+			};
+			unpack(v0xy, pc[0][0], pc[0][1]);
+			pc[0][2] = static_cast<std::int16_t>(v0z);
+			const std::uint32_t wk[3] = {w1, w2, w3};
+			for (int k = 1; k < 4; ++k)
+			{
+				pc[k][0] = pc[k - 1][0]; pc[k][1] = pc[k - 1][1]; pc[k][2] = pc[k - 1][2];
+				if (cmd[k - 1] == kVtxXY)
+					unpack(wk[k - 1], pc[k][0], pc[k][1]);
+				else
+					unpack(wk[k - 1], pc[k][0], pc[k][2]);
+			}
+			std::int32_t ignored = 0;
+			face = dsiClassifyQuadFace(pc, ignored);
+			g_directSideFace[side] = static_cast<std::int8_t>(face);
+		}
+		cluster = (lo[0] >= kDsiClusterSplitV16 ? 1 : 0) | (lo[1] >= kDsiClusterSplitV16 ? 2 : 0) |
+			(lo[2] >= kDsiClusterSplitV16 ? 4 : 0);
+	}
+	const int cell = face * DsiGroups::kClusterCount + cluster;
+	const int group = cell; // untiled
+	acc.compileQuadMeta.push_back(static_cast<std::uint16_t>((group << 8) | words));
+	table.endWord[group] += words;
+	++table.quadCount[group];
+	if (face != kDsiFaceOther)
+	{
+		if (plane < table.planeMin[cell]) table.planeMin[cell] = static_cast<std::int16_t>(plane);
+		if (plane > table.planeMax[cell]) table.planeMax[cell] = static_cast<std::int16_t>(plane);
+	}
+	std::int16_t* cmin = table.clusterMin[cluster];
+	std::int16_t* cmax = table.clusterMax[cluster];
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (lo[axis] < cmin[axis]) cmin[axis] = static_cast<std::int16_t>(lo[axis]);
+		if (hi[axis] > cmax[axis]) cmax[axis] = static_cast<std::int16_t>(hi[axis]);
+	}
 }
 
 void dsiFastCompileSeal(RenderCapturedMesh& acc, int& stage, int& cursor)

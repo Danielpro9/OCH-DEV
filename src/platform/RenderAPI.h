@@ -424,6 +424,23 @@ void dsiFastCompileBegin(RenderCapturedMesh& acc, bool cullable, int expectedVer
 void dsiFastCompileQuad(RenderCapturedMesh& acc, const std::int32_t* quadWords);
 void dsiFastCompileQuads(RenderCapturedMesh& acc, const std::int32_t* quadWords, int vertexCount);
 void dsiFastCompileSeal(RenderCapturedMesh& acc, int& stage, int& cursor);
+// One untiled axis-aligned face compiled straight from its integer corners
+// (Tessellator::addAxisAlignedFaceSixteenthsDsi()'s layouts), with no 32-word
+// vertex copy written and read back, no corner min/max and no face
+// classification: the record, group and bounds the Quad path would make
+// from those words, bit for bit. side 0-5; x0..z1 v16 (already translated);
+// u/v t16; colors/brights: one word per corner in written order, or null
+// for color/brightness on all four.
+struct DsiDirectQuad
+{
+	int side;
+	std::int32_t x0, x1, y0, y1, z0, z1;
+	std::int32_t u0, u1, v0, v1;
+	std::int32_t color, brightness;
+	const std::int32_t* colors;
+	const std::int32_t* brights;
+};
+void dsiFastCompileDirect(RenderCapturedMesh& acc, const DsiDirectQuad& q);
 #endif
 
 struct RenderStaticMesh
