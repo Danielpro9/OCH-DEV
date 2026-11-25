@@ -38,6 +38,27 @@ bool g_wifiFailed = false;
 std::string g_lastError;
 unsigned g_bytesSent = 0, g_bytesReceived = 0;
 
+// dswifi reports ASSOCSTATUS_CANNOTCONNECT transiently: a freshly enabled
+// radio (the first try after boot, or after releaseWifi() on a disconnect)
+// often fails one scan and then associates on the next AutoConnect. Seen in
+// a DSi log: the menu's attempt failed, the join a second later worked, and
+// after a server drop every reconnect said "Wi-Fi is not connected".
+constexpr int kAutoConnectRetries = 3;
+int g_autoConnectRetries = 0;
+
+// True when a CANNOTCONNECT was absorbed by a fresh AutoConnect.
+bool retryAutoConnect()
+{
+    if (g_autoConnectRetries >= kAutoConnectRetries)
+        return false;
+    ++g_autoConnectRetries;
+    MC_LOG_WARN("network", "DSi: WiFi could not connect, retry %d/%d\n", g_autoConnectRetries,
+        kAutoConnectRetries);
+    Wifi_DisconnectAP();
+    Wifi_AutoConnect();
+    return true;
+}
+
 } // namespace
 
 void DsiNetworkSocket::startWifi()
@@ -53,6 +74,7 @@ void DsiNetworkSocket::startWifi()
     }
     g_wifiAttempted = true;
     g_wifiFailed = false;
+    g_autoConnectRetries = 0;
     // See ensureWifiReady() below for the ARM7 gate.
     fifoSendValue32(DSI_ARM7_WIFI_REQUESTED_CHANNEL, 1);
     if (!g_wifiInitialized)
@@ -91,6 +113,8 @@ DsiNetworkSocket::WifiState DsiNetworkSocket::wifiState()
     }
     if (status == ASSOCSTATUS_CANNOTCONNECT)
     {
+        if (retryAutoConnect())
+            return WifiState::Connecting;
         g_wifiFailed = true;
         MC_LOG_ERROR("network", "DSi: WiFi cannot connect (no saved settings reach a network?)\n");
         return WifiState::Failed;
@@ -136,10 +160,17 @@ bool DsiNetworkSocket::ensureWifiReady()
         return true;
     if (g_wifiAttempted)
     {
-        // Started by the server list (startWifi()): wait for it below.
+        // Started by the server list (startWifi()): wait for it below. A
+        // failed menu attempt is not final: power the radio down and try
+        // once more from scratch (the join is what the player asked for).
+        if (g_wifiFailed && g_lastError.compare(0, 7, "Restart") != 0)
+            releaseWifi();
+    }
+    if (g_wifiAttempted)
+    {
         if (g_wifiFailed)
             return false;
-        constexpr int kMaxVblanks = 60 * 10;
+        constexpr int kMaxVblanks = 60 * 10 * (kAutoConnectRetries + 1);
         for (int i = 0; i < kMaxVblanks; i++)
         {
             const WifiState state = wifiState();
@@ -162,6 +193,8 @@ bool DsiNetworkSocket::ensureWifiReady()
         return false;
     }
     g_wifiAttempted = true;
+    g_wifiFailed = false;
+    g_autoConnectRetries = 0;
 
     // Tells the ARM7 side (main_arm7.c) it is now actually worth spending
     // cycles on Wifi_Update() every vblank -- see DsiArm7WifiGate.h's own
@@ -194,7 +227,7 @@ bool DsiNetworkSocket::ensureWifiReady()
     // implementation uses -- long enough for a real association, short
     // enough not to leave "Connecting..." on screen forever if the
     // console's saved WFC settings do not actually reach a network.
-    constexpr int kMaxVblanks = 60 * 10;
+    constexpr int kMaxVblanks = 60 * 10 * (kAutoConnectRetries + 1);
     for (int i = 0; i < kMaxVblanks; i++)
     {
         const int status = Wifi_AssocStatus();
@@ -203,6 +236,11 @@ bool DsiNetworkSocket::ensureWifiReady()
             g_wifiReady = true;
             MC_LOG_INFO("network", "DSi: WiFi associated\n");
             return true;
+        }
+        if (status == ASSOCSTATUS_CANNOTCONNECT && retryAutoConnect())
+        {
+            cothread_yield_irq(IRQ_VBLANK);
+            continue;
         }
         if (status == ASSOCSTATUS_CANNOTCONNECT)
         {
@@ -452,16 +490,26 @@ bool DsiNetworkSocket::recvAvailable(std::vector<byte_t> &out)
             continue;
         }
         if (count == 0)
-            return gotAny; // orderly close by the peer (after what it still sent)
+        {
+            // orderly close by the peer (after what it still sent)
+            if (!gotAny)
+                MC_LOG_WARN("network", "DSi: peer closed the TCP stream (assoc=%d)\n", Wifi_AssocStatus());
+            return gotAny;
+        }
         break;
     }
     if (gotAny)
         return true;
-    const int count = -1;
 
     // EWOULDBLOCK/EAGAIN: nothing available right now, not an error --
     // the normal case for a non-blocking socket polled once per tick.
-    return errno == EWOULDBLOCK || errno == EAGAIN;
+    // EINTR/ENOBUFS/ENOMEM: lwIP short of buffers for a moment, try again
+    // next tick instead of dropping a long session.
+    const int err = errno;
+    if (err == EWOULDBLOCK || err == EAGAIN || err == EINTR || err == ENOBUFS || err == ENOMEM)
+        return true;
+    MC_LOG_WARN("network", "DSi: recv failed errno=%d assoc=%d\n", err, Wifi_AssocStatus());
+    return false;
 }
 
 bool DsiNetworkSocket::legacyPing(const std::string &host, int port, std::string &response)

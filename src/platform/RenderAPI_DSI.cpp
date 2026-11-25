@@ -818,40 +818,12 @@ static void dsiMoveIndexImageToVram(int name, DsiTexture& tex)
 	}
 	else
 	{
-		// Any other 8-bit texture uploaded through its stable palette (the HUD
-		// sheets: two 64 KB copies for the whole session, log 6ca48105). VRAM
-		// index i is stablePalette[i] (0 = transparent): the copy's palette
-		// becomes that one and readers decode VRAM -- the colours the top
-		// screen shows. Checked first over every block: VRAM's transparent
-		// texels must be exactly the copy's (the right place, the right image).
-		// 64x64 and up only: those are the 8-bit (GL_RGB256) uploads; a small
-		// texture can be 2- or 4-bit, and saves little anyway.
-		if (pixels < 64u * 64u || tex.stablePalette.size() < 2 || tex.stablePalette.size() > 256 || tex.rgba.empty())
-			return;
-		for (int k = 0; k < bw * bh; ++k)
-		{
-			const int bx = k % bw, by = k / bw;
-			if (!dsiVramIndexRect(name, tex.width, bx * 16, by * 16, 16, 16, block))
-				return;
-			for (int y = 0; y < 16; ++y)
-				for (int x = 0; x < 16; ++x)
-				{
-					const std::size_t i = static_cast<std::size_t>(by * 16 + y) * tex.width + bx * 16 + x;
-					const bool opaque = (tex.rgba[i] & 0x8000u) != 0;
-					const std::uint8_t v = block[y * 16 + x];
-					if (opaque != (v != 0) || v >= tex.stablePalette.size())
-					{
-						MC_LOG_WARN("dsi", "texture %d: VRAM readback differs at block %d,%d -- CPU copy kept\n", name, bx, by);
-						return;
-					}
-				}
-		}
-		std::vector<std::uint16_t> pal(tex.stablePalette.size(), 0);
-		for (std::size_t p = 1; p < pal.size(); ++p)
-			pal[p] = static_cast<std::uint16_t>(tex.stablePalette[p] | 0x8000u);
-		DsiArgbVector().swap(tex.rgba.argb);
-		std::vector<std::uint8_t>().swap(tex.rgba.index);
-		tex.rgba.palette.swap(pal);
+		// Only the median-cut atlases. Other 8-bit textures (the HUD sheets,
+		// the menu panorama and title) kept in VRAM only were read back texel
+		// by texel by the bottom-screen canvas, unlocking texture VRAM while
+		// the 3D engine drew: buttons lost their frames and the top screen
+		// showed bars (build 796ca71). Their CPU copies stay.
+		return;
 	}
 	tex.vramName = name;
 	++g_vramIndexEpoch;
@@ -5616,7 +5588,7 @@ void renderTextureSubImageRgba(int level, int x, int y, int width, int height, c
 		return;
 
 #if defined(DSI_NTR_BUILD)
-	if (tex->vramName != 0 && !tex->medianCutPalette)
+	if (tex->vramName != 0 && !tex->medianCutPalette) // (no longer happens: see dsiMoveIndexImageToVram())
 	{
 		// A plain 8-bit texture moved to VRAM (dsiMoveIndexImageToVram()) that
 		// gets patched after all: its indices come back from VRAM and the
