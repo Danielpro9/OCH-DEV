@@ -54,6 +54,12 @@ namespace
 	}
 }
 
+// mapFeaturesEnabled, but constant false where the platform never generates
+// structures (plain DS): every structure call site goes through it, so the
+// village, mineshaft and stronghold code drops out of the link (~45 KB of the
+// DS's 4 MB) instead of sitting behind a runtime test that is always false.
+#define DSI_STRUCTURES_ON (PLATFORM_GENERATE_MAP_FEATURES != 0 && mapFeaturesEnabled)
+
 ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool mapFeaturesEnabledValue,
 	bool isolatedBiomeSource)
 	: rand(seed)
@@ -118,7 +124,7 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 	// Every call site guards on mapFeaturesEnabled (or, for findClosestStructure,
 	// on the pointer itself), so leaving these null when the profile disables map
 	// features also keeps their persistent structure maps out of the heap.
-	if (mapFeaturesEnabled)
+	if (DSI_STRUCTURES_ON)
 	{
 		mineshaftGenerator = new MapGenMineshaft();
 		villageGenerator = new MapGenVillage(0);
@@ -597,7 +603,7 @@ bool ChunkProviderGenerate::generateStructuresStep(int_t chunkX, int_t chunkZ, b
 
 int_t ChunkProviderGenerate::structureGenerators(MapGenStructure *out[3]) const
 {
-	if (!mapFeaturesEnabled)
+	if (!DSI_STRUCTURES_ON)
 		return 0;
 	// Same order the three separate sweeps ran in.
 	out[0] = mineshaftGenerator;
@@ -623,7 +629,7 @@ void ChunkProviderGenerate::generateStructures(int_t chunkX, int_t chunkZ, byte_
 void ChunkProviderGenerate::trimStructureStarts(int_t chunkX, int_t chunkZ)
 {
 #if PLATFORM_STRUCTURE_START_RETENTION_BLOCKS > 0
-	if (!mapFeaturesEnabled)
+	if (!DSI_STRUCTURES_ON)
 		return;
 	const int_t centerX = JavaArithmetic::intAdd(JavaArithmetic::intMul(chunkX, 16), 8);
 	const int_t centerZ = JavaArithmetic::intAdd(JavaArithmetic::intMul(chunkZ, 16), 8);
@@ -1033,10 +1039,10 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		{
 			generationTask.sourceCursor = 0;
 #if PLATFORM_CHUNK_LOCAL_DECORATION
-			generationTask.stage = mapFeaturesEnabled ? GenerationStage::Structures :
+			generationTask.stage = DSI_STRUCTURES_ON ? GenerationStage::Structures :
 				(useJavaTerrain ? GenerationStage::BuildChunk : GenerationStage::Decorate);
 #else
-			generationTask.stage = mapFeaturesEnabled ? GenerationStage::Structures : GenerationStage::BuildChunk;
+			generationTask.stage = DSI_STRUCTURES_ON ? GenerationStage::Structures : GenerationStage::BuildChunk;
 #endif
 		}
 		break;
@@ -1392,7 +1398,7 @@ void ChunkProviderGenerate::populate(IChunkProvider *ichunkprovider, int_t i, in
 	rand.setSeed(JavaArithmetic::longFromBits(populateSeedBits));
 
 	bool villageGenerated = false;
-	if (mapFeaturesEnabled)
+	if (DSI_STRUCTURES_ON)
 	{
 		mineshaftGenerator->generateStructuresInChunk(worldObj, rand, i, j);
 		villageGenerated = villageGenerator->generateStructuresInChunk(worldObj, rand, i, j);
@@ -1508,7 +1514,7 @@ std::vector<SpawnListEntry> *ChunkProviderGenerate::getPossibleCreatures(const E
 
 ChunkPosition *ChunkProviderGenerate::findClosestStructure(World *world, const jstring &name, int_t x, int_t y, int_t z)
 {
-    if (name == "Stronghold" && strongholdGenerator != nullptr)
+    if (PLATFORM_GENERATE_MAP_FEATURES != 0 && name == "Stronghold" && strongholdGenerator != nullptr)
         return strongholdGenerator->getNearestInstance(world, x, y, z);
     return nullptr;
 }

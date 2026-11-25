@@ -25,6 +25,10 @@ struct PcLegacyTerrainStaging;
 class WorldRenderer
 {
 public:
+#if PLATFORM_DSI
+	// RAM held by this renderer's published meshes (RenderGlobal::dsiMeshRamBytes()).
+	std::size_t dsiMeshRamBytes() const;
+#endif
 	WorldRenderer(World *world, std::vector<TileEntity *> *tileEntities, int_t posX, int_t posY, int_t posZ, int_t size, int_t glListId);
 	~WorldRenderer();
 

@@ -41,6 +41,11 @@ class EntityFX;
 class RenderGlobal : public IWorldAccess
 {
 public:
+#if PLATFORM_DSI
+	// RAM held by the published section meshes (both passes, both forms):
+	// the memtrend log line's meshKB.
+	std::size_t dsiMeshRamBytes() const;
+#endif
 	RenderGlobal(Minecraft *minecraft, RenderEngine *renderengine);
 	~RenderGlobal();
 

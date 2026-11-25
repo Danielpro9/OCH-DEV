@@ -2501,9 +2501,10 @@ void Minecraft::runTick()
                         (int)dsiSinTableBad, dsiGetStackLowWater(),
                         static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())));
 
-                MC_LOG_INFO("dsi.perf", "memtrend heap=%u/%uKB inUse=%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u stackLow=0x%08lx(%s)\n",
+                MC_LOG_INFO("dsi.perf", "memtrend heap=%u/%uKB inUse=%uKB meshKB=%u vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u stackLow=0x%08lx(%s)\n",
                     (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
                     s_dsiInUseKb,
+                    (unsigned)((renderGlobal != nullptr ? renderGlobal->dsiMeshRamBytes() : 0u) / 1024u),
                     (unsigned)(dsiTotalTextureVramBytes() / 1024u),
                     (int)theWorld->getLoadedChunkCount(),
                     (unsigned)theWorld->loadedEntityList.size(),

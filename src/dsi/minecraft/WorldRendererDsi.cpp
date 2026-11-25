@@ -2014,3 +2014,17 @@ std::uint8_t WorldRenderer::dsiVisibleFacesFrom(int_t face) const
 }
 
 #endif // DSI_PLATFORM
+
+std::size_t WorldRenderer::dsiMeshRamBytes() const
+{
+	auto meshBytes = [](const RenderCapturedMesh &m) -> std::size_t
+	{
+		return m.raw.capacity() * sizeof(std::int32_t) + m.compiledCommands.capacity() * sizeof(std::uint32_t) +
+			m.compileRecords.capacity() * sizeof(std::uint32_t) + m.compileQuadMeta.capacity() * sizeof(std::uint16_t) +
+			m.dsiGroups.capacity() * sizeof(DsiCompiledGroups);
+	};
+	std::size_t total = 0;
+	for (int p = 0; p < 2; ++p)
+		total += meshBytes(dsiLiveMesh[p].captured) + meshBytes(dsiLiveMeshFast[p].captured);
+	return total;
+}

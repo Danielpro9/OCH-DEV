@@ -8,9 +8,11 @@
 #include "World.h"
 #include "WorldChunkManager.h"
 #include "java/Arithmetic.h"
+#include "platform/PlatformTuning.h"
 
 ChunkProviderFlat::ChunkProviderFlat(World *world, long_t seed, bool structures) :
-	worldObj(world), random(seed), useStructures(structures), villageGen(new MapGenVillage(1))
+	worldObj(world), random(seed), useStructures(structures && PLATFORM_GENERATE_MAP_FEATURES != 0),
+	villageGen(PLATFORM_GENERATE_MAP_FEATURES != 0 ? new MapGenVillage(1) : nullptr)
 {
 }
 
@@ -57,7 +59,7 @@ Chunk *ChunkProviderFlat::provideChunk(int_t x, int_t z)
 	generate(blocks);
 	Chunk *chunk = new Chunk(worldObj, blocks, x, z);
 
-	if (useStructures)
+	if (PLATFORM_GENERATE_MAP_FEATURES != 0 && useStructures)
 		villageGen->generate(this, worldObj, x, z, blocks.data());
 
 	std::vector<BiomeGenBase *> biomes;
@@ -83,7 +85,7 @@ void ChunkProviderFlat::populate(IChunkProvider *, int_t x, int_t z)
 	const long_t oddZ = JavaArithmetic::longAdd(JavaArithmetic::longMul(random.nextLong() / 2LL, 2LL), 1LL);
 	const long_t coordSeed = JavaArithmetic::longAdd(JavaArithmetic::longMul((long_t)x, oddX), JavaArithmetic::longMul((long_t)z, oddZ));
 	random.setSeed(JavaArithmetic::longFromBits((ulong_t)coordSeed ^ (ulong_t)worldObj->getRandomSeed()));
-	if (useStructures)
+	if (PLATFORM_GENERATE_MAP_FEATURES != 0 && useStructures)
 		villageGen->generateStructuresInChunk(worldObj, random, x, z);
 }
 

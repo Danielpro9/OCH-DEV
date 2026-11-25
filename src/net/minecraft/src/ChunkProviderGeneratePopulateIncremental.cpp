@@ -104,7 +104,7 @@ bool ChunkProviderGenerate::advancePopulateTask()
             // actually be diagnosed instead of guessed at.
             profilePhase = PlatformPopulatePhase::Structures;
 #if PLATFORM_DSI
-            if (mapFeaturesEnabled)
+            if (PLATFORM_GENERATE_MAP_FEATURES != 0 && mapFeaturesEnabled) // constant false on the plain DS: see DSI_STRUCTURES_ON
             {
                 // A structure piece a step (MapGenStructure::
                 // dsiPlaceStructuresStep()), the three generators in vanilla's
@@ -135,7 +135,7 @@ bool ChunkProviderGenerate::advancePopulateTask()
             task.stage = PopulateStage::WaterLake;
             break;
 #endif
-            if (mapFeaturesEnabled)
+            if (PLATFORM_GENERATE_MAP_FEATURES != 0 && mapFeaturesEnabled) // constant false on the plain DS: see DSI_STRUCTURES_ON
             {
                 mineshaftGenerator->generateStructuresInChunk(worldObj, random, task.chunkX, task.chunkZ);
                 task.villageGenerated = villageGenerator->generateStructuresInChunk(

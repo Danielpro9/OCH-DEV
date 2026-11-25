@@ -288,12 +288,14 @@ unsigned g_dsiUndergroundFrame = 0;
 // that cannot happen yet (neighbours past the loaded area) is not waited for,
 // and no rebuild waits more than DSI_REBUILD_DECORATION_WAIT_US.
 #define DSI_REBUILD_DECORATION_WAIT_US 3000000ULL
-inline bool dsiRebuildAwaitsDecoration(World *world, WorldRenderer *renderer, std::uint64_t nowUs)
+#define DSI_FIRST_RING_DECORATION_WAIT_US 600000ULL
+inline bool dsiRebuildAwaitsDecoration(World *world, WorldRenderer *renderer, std::uint64_t nowUs,
+	std::uint64_t maxWaitUs = DSI_REBUILD_DECORATION_WAIT_US)
 {
 	if (world == nullptr || renderer == nullptr || renderer->dsiDecorationSettled)
 		return false;
 	if (renderer->dsiDecorationHoldSinceUs != 0 && g_dsiUndergroundFrame - renderer->dsiDecorationCheckFrame < 4u)
-		return nowUs - renderer->dsiDecorationHoldSinceUs < DSI_REBUILD_DECORATION_WAIT_US;
+		return nowUs - renderer->dsiDecorationHoldSinceUs < maxWaitUs;
 	renderer->dsiDecorationCheckFrame = g_dsiUndergroundFrame;
 	const int_t chunkX = renderer->posX >> 4;
 	const int_t chunkZ = renderer->posZ >> 4;
@@ -321,7 +323,7 @@ inline bool dsiRebuildAwaitsDecoration(World *world, WorldRenderer *renderer, st
 	}
 	if (renderer->dsiDecorationHoldSinceUs == 0)
 		renderer->dsiDecorationHoldSinceUs = nowUs;
-	return nowUs - renderer->dsiDecorationHoldSinceUs < DSI_REBUILD_DECORATION_WAIT_US;
+	return nowUs - renderer->dsiDecorationHoldSinceUs < maxWaitUs;
 }
 
 inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ,
@@ -3109,13 +3111,20 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			// decoration the same way (structures, springs: up to
 			// DSI_REBUILD_DECORATION_WAIT_US), so it is built once, finished,
 			// instead of once bare and again when its decoration lands. The
-			// chunk the player is in and the ring around it never wait.
+			// chunk the player is in never waits; the ring around it, briefly.
 			if (!settling && !showsMesh && !active && !renderer->urgentRebuild)
 			{
 				const int_t firstRingX = (renderer->posXPlus - eyeX) >> 4, firstRingZ = (renderer->posZPlus - eyeZ) >> 4;
 				const int_t firstRing = std::max(firstRingX < 0 ? -firstRingX : firstRingX,
 					firstRingZ < 0 ? -firstRingZ : firstRingZ);
-				if (firstRing >= 2 && dsiRebuildAwaitsDecoration(worldObj, renderer, nowUs))
+				// The ring next to the player waits too, briefly: on the plain
+				// DS's 3x3 window every chunk is in it, so every section was
+				// meshed bare and again when its decoration landed (rebuilds
+				// were 60-91% of meshing, most of them that, log 6ca48105).
+				// Only while a decoration that reaches this chunk is due
+				// inside the loaded area; past the wait it is meshed anyway.
+				if (firstRing >= 1 && dsiRebuildAwaitsDecoration(worldObj, renderer, nowUs,
+						firstRing >= 2 ? DSI_REBUILD_DECORATION_WAIT_US : DSI_FIRST_RING_DECORATION_WAIT_US))
 					settling = true;
 			}
 			// A rebuild of a section the camera's section walk cannot reach
@@ -4552,5 +4561,19 @@ void RenderGlobal::renderAllRenderLists(int_t pass, double partialTick)
 	}
 	if (mc != nullptr && mc->entityRenderer != nullptr)
 		mc->entityRenderer->disableLightmap(partialTick);
+}
+#endif
+
+#if PLATFORM_DSI
+std::size_t RenderGlobal::dsiMeshRamBytes() const
+{
+	std::size_t total = 0;
+	if (worldRenderers == nullptr)
+		return 0;
+	const int_t count = renderChunksWide * renderChunksTall * renderChunksDeep;
+	for (int_t i = 0; i < count; ++i)
+		if (worldRenderers[i] != nullptr)
+			total += worldRenderers[i]->dsiMeshRamBytes();
+	return total;
 }
 #endif
