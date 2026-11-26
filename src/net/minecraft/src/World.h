@@ -250,6 +250,11 @@ public:
 	// per-block counter above cannot explain. Up to 8 callers.
 	struct DsiRangeMarkSite { std::uintptr_t addr; unsigned short count; };
 	static DsiRangeMarkSite dsiTickRangeSites[8];
+	// Same, for blocks set to air through the notifying setters (the tick
+	// marks by block id showed tens of thousands of air marks a window while
+	// the player stood still).
+	static DsiRangeMarkSite dsiAirSetSites[8];
+	static void dsiNoteSite(DsiRangeMarkSite *sites, std::uintptr_t site);
 #endif
 	class PlayerEditMarkScope
 	{

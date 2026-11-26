@@ -485,6 +485,13 @@ void WorldRenderer::updateRenderer()
 			text[len] = '\0';
 			MC_LOG_INFO("dsi.perf", "tick range marks by caller (addr:count):%s\n", len > 0 ? text : " none");
 			std::memset(World::dsiTickRangeSites, 0, sizeof(World::dsiTickRangeSites));
+			len = 0;
+			for (int k = 0; k < 8 && World::dsiAirSetSites[k].count != 0 && len < (int)sizeof(text) - 20; ++k)
+				len += std::snprintf(text + len, sizeof(text) - len, " %lx:%u",
+					(unsigned long)World::dsiAirSetSites[k].addr, (unsigned)World::dsiAirSetSites[k].count);
+			text[len] = '\0';
+			MC_LOG_INFO("dsi.perf", "air sets by caller (addr:count):%s\n", len > 0 ? text : " none");
+			std::memset(World::dsiAirSetSites, 0, sizeof(World::dsiAirSetSites));
 		}
 		MC_LOG_INFO("dsi.perf", "section blocks by type (128): cube=%u/%lluus cross=%u/%lluus torch=%u/%lluus fluid=%u/%lluus crops=%u/%lluus other=%u/%lluus (count/us per section)\n",
 			(unsigned)(profile.typeCount[0] / 128u), (unsigned long long)(profile.typeUs[0] / 128u),

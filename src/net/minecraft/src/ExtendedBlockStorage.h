@@ -47,6 +47,15 @@ public:
 			blockId |= blockMSBArray->get(x, y, z) << 8;
 		return normalizeStoredBlockId(blockId);
 	}
+	// The id of storage cell `index` ([y << 8 | z << 4 | x]), either form.
+	int_t idAtIndex(int_t index) const
+	{
+		return getExtBlockID(index & 15, index >> 8, (index >> 4) & 15);
+	}
+	// Whether every id in the section has table[id] set: the 4096 bytes of a
+	// plain section, or just the palette of a packed one (a palette may hold an
+	// id no cell uses any more, which can only make this answer false).
+	bool allIdsIn(const bool table[256]) const;
 	void setExtBlockID(int_t x, int_t y, int_t z, int_t blockId);
 #if defined(DSI_NTR_BUILD)
 	// Plain DS (4 MB): a section of at most 16 distinct block ids (every one the
@@ -61,6 +70,19 @@ public:
 	size_t packedIdBytes() const { return packedIds != nullptr ? 2048u : 0u; }
 	// The 16 ids of row `row` (index y << 4 | z) of a packed section.
 	void unpackRow(int_t row, byte_t *dst16) const;
+	// Row `row` of a packed section when its 16 cells hold one id: true and
+	// that id, from two word loads (no decode). Most rows underground and at
+	// the top of the terrain are one id (stone, air).
+	bool packedRowUniform(int_t row, int_t &id) const
+	{
+		const std::uint32_t *w = reinterpret_cast<const std::uint32_t *>(packedIds.get() + (size_t)(row << 3));
+		const std::uint32_t a = w[0];
+		if (a != w[1] || ((a ^ (a >> 4)) & 0x0F0F0F0Fu) != 0u || ((a ^ (a >> 8)) & 0x00FF00FFu) != 0u ||
+			((a ^ (a >> 16)) & 0x0000FFFFu) != 0u)
+			return false;
+		id = idPalette[a & 15u];
+		return true;
+	}
 	// The plain array for reading: the section's own, or a scratch decoded from
 	// the packed form (valid until the next call, one section at a time).
 	const std::vector<byte_t> &readBlockIds() const;

@@ -1779,6 +1779,10 @@ bool World::setBlockWithNotify(int x, int y, int z, int blockId)
 {
     if (setBlock(x, y, z, blockId))
     {
+#if PLATFORM_DSI
+        if (blockId == 0 && dsiMarkReason == 0 && !isMarkingFromPlayerEdit())
+            dsiNoteSite(dsiAirSetSites, reinterpret_cast<std::uintptr_t>(__builtin_return_address(0)));
+#endif
         noteBlockEdit(x, y, z);
         if (!chunkLocalDecoration.isActive())
             notifyBlockChange(x, y, z, blockId);
@@ -1792,6 +1796,10 @@ bool World::setBlockAndMetadataWithNotify(int x, int y, int z, int blockId, int 
 {
     if (setBlockAndMetadata(x, y, z, blockId, metadata))
     {
+#if PLATFORM_DSI
+        if (blockId == 0 && dsiMarkReason == 0 && !isMarkingFromPlayerEdit())
+            dsiNoteSite(dsiAirSetSites, reinterpret_cast<std::uintptr_t>(__builtin_return_address(0)));
+#endif
         noteBlockEdit(x, y, z);
         if (!chunkLocalDecoration.isActive())
             notifyBlockChange(x, y, z, blockId);
@@ -1804,6 +1812,21 @@ bool World::setBlockAndMetadataWithNotify(int x, int y, int z, int blockId, int 
 #if PLATFORM_DSI
 unsigned short World::dsiTickMarkIds[256];
 World::DsiRangeMarkSite World::dsiTickRangeSites[8];
+World::DsiRangeMarkSite World::dsiAirSetSites[8];
+
+void World::dsiNoteSite(DsiRangeMarkSite *sites, std::uintptr_t site)
+{
+    for (int s = 0; s < 8; ++s)
+    {
+        if (sites[s].addr == site || sites[s].count == 0)
+        {
+            sites[s].addr = site;
+            if (sites[s].count != 0xFFFF)
+                ++sites[s].count;
+            return;
+        }
+    }
+}
 #endif
 
 void World::markBlockNeedsUpdate(int x, int y, int z)
@@ -1864,22 +1887,7 @@ void World::markBlocksDirty(int minX, int minY, int minZ, int maxX, int maxY, in
 #if PLATFORM_DSI
     if (dsiMarkReason == 0 && !isMarkingFromLighting() && !isMarkingFromPlayerEdit())
     {
-        const std::uintptr_t site = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
-        int slot = -1;
-        for (int s = 0; s < 8; ++s)
-        {
-            if (dsiTickRangeSites[s].addr == site || dsiTickRangeSites[s].count == 0)
-            {
-                slot = s;
-                break;
-            }
-        }
-        if (slot >= 0)
-        {
-            dsiTickRangeSites[slot].addr = site;
-            if (dsiTickRangeSites[slot].count != 0xFFFF)
-                ++dsiTickRangeSites[slot].count;
-        }
+        dsiNoteSite(dsiTickRangeSites, reinterpret_cast<std::uintptr_t>(__builtin_return_address(0)));
     }
 #endif
     for (size_t i = 0; i < worldAccesses.size(); i++)

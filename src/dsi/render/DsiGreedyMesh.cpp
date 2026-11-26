@@ -226,14 +226,12 @@ bool sectionBuriedImpl(ChunkCache &cc, int ox, int oy, int oz)
 	const ExtendedBlockStorage *self = cc.getResidentBlockStorageAt(ox, oy, oz);
 	if (self == nullptr || self->getIsEmpty())
 		return false;
-	const byte_t *ids = self->plainBlockIds();
-	if (ids == nullptr)
+	// Packed sections too (plain DS: most sections underground are, 4 bits a
+	// block): their palette answers for every cell. Only plain ones used to be
+	// looked at, so on the DS no buried section was ever skipped and each went
+	// through all six greedy directions to find no face.
+	if (!self->allIdsIn(t.inside))
 		return false;
-	for (int_t i = 0; i < 4096; ++i)
-	{
-		if (!t.inside[static_cast<std::uint8_t>(ids[i])])
-			return false;
-	}
 
 	// Far side of each face. Layer index [y << 8 | z << 4 | x] of the
 	// neighbouring storage; a missing storage in a resident chunk is air.
@@ -253,7 +251,11 @@ bool sectionBuriedImpl(ChunkCache &cc, int ox, int oy, int oz)
 			return false;
 		const byte_t *fids = far->plainBlockIds();
 		if (fids == nullptr)
-			return false;
+		{
+			// Packed: all-opaque palette settles it; otherwise the face's cells.
+			if (far->allIdsIn(t.opaque))
+				continue;
+		}
 		for (int_t a = 0; a < 16; ++a)
 		{
 			for (int_t b = 0; b < 16; ++b)
@@ -265,7 +267,8 @@ bool sectionBuriedImpl(ChunkCache &cc, int ox, int oy, int oz)
 					index = (a << 8) | ((face == 2 ? 15 : 0) << 4) | b;       // z fixed; a = y, b = x
 				else
 					index = (a << 8) | (b << 4) | (face == 4 ? 15 : 0);       // x fixed; a = y, b = z
-				if (!t.opaque[static_cast<std::uint8_t>(fids[index])])
+				const int_t id = fids != nullptr ? static_cast<std::uint8_t>(fids[index]) : far->idAtIndex(index);
+				if (id < 0 || id > 255 || !t.opaque[id])
 					return false;
 			}
 		}
@@ -466,15 +469,35 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 			// Plain DS: a section whose ids are packed (4 bits a block) hands its row over
 			// decoded, so the 16-byte fast path below still applies.
 			alignas(4) byte_t packedRow[16];
+			bool uniformMid = false; // the 16 middle ids all equal
+			bool packedUniform = false;
 			if (plainRow == nullptr && inWorld && mid.resident && mid.storage[layer] != nullptr &&
 				mid.storage[layer]->isPacked())
 			{
-				mid.storage[layer]->unpackRow(((wy & 15) << 4) | bz, packedRow);
-				plainRow = packedRow;
+				int_t uniformId = 0;
+				if (mid.storage[layer]->packedRowUniform(((wy & 15) << 4) | bz, uniformId))
+				{
+					// One id across the row: written without decoding it.
+					const std::uint8_t v = static_cast<std::uint8_t>(uniformId > 254 ? 254 : uniformId);
+					for (int_t k = 1; k <= 16; ++k)
+						row[k] = v;
+					uniformMid = true;
+					packedUniform = true;
+				}
+				else
+				{
+					mid.storage[layer]->unpackRow(((wy & 15) << 4) | bz, packedRow);
+					plainRow = packedRow;
+				}
 			}
-#endif
+#else
 			bool uniformMid = false; // the 16 middle ids all equal
-			if (plainRow != nullptr)
+			const bool packedUniform = false;
+#endif
+			if (packedUniform)
+			{
+			}
+			else if (plainRow != nullptr)
 			{
 				// The id bytes are word aligned (row offsets are multiples of 16
 				// in a heap array); the slab row is not, so it is written by

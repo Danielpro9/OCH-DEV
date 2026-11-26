@@ -68,6 +68,33 @@ ExtendedBlockStorage::ExtendedBlockStorage(int_t yBaseIn, std::vector<byte_t> bl
 	validateNibbleArraySize(skylightArray);
 }
 
+bool ExtendedBlockStorage::allIdsIn(const bool table[256]) const
+{
+#if defined(DSI_NTR_BUILD)
+	if (packedIds != nullptr)
+	{
+		for (unsigned k = 0; k < idPaletteSize; ++k)
+			if (!table[idPalette[k]])
+				return false;
+		return true;
+	}
+#endif
+	if (const byte_t *ids = plainBlockIds())
+	{
+		for (int_t i = 0; i < BLOCK_COUNT; ++i)
+			if (!table[static_cast<ubyte_t>(ids[i])])
+				return false;
+		return true;
+	}
+	for (int_t i = 0; i < BLOCK_COUNT; ++i)
+	{
+		const int_t id = idAtIndex(i);
+		if (id < 0 || id > 255 || !table[id])
+			return false;
+	}
+	return true;
+}
+
 #if defined(DSI_NTR_BUILD)
 #include <cstdlib>
 #include <new>
