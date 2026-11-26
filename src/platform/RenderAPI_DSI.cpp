@@ -300,6 +300,10 @@ static __attribute__((noinline)) bool dsiHeapCanTake(std::size_t bytes)
 // Consumed by the next renderTextureBeginUpload(): see dsiRequestMedianCutPaletteForNextUpload().
 bool g_dsiNextUploadMedianCut = false;
 
+// The POLYGON_ATTR word applyPolyFormatIfDirty() last wrote (the two-sided
+// face group switches culling off and back around itself).
+u32 g_dsiPolyBits = 0;
+
 void applyPolyFormatIfDirty()
 {
 	if (!g_poly.dirty)
@@ -367,6 +371,7 @@ void applyPolyFormatIfDirty()
 	if (g_poly.depthTestEqual)
 		bits |= POLY_DEPTH_TEST_EQUAL;
 
+	g_dsiPolyBits = bits;
 	glPolyFmt(bits);
 }
 
@@ -3302,7 +3307,9 @@ namespace
 {
 
 using DsiGroups = DsiCompiledGroups;
-constexpr int kDsiFaceOther = DsiGroups::kFaceCount - 1;
+constexpr int kDsiFaceOther = 6;     // not axis-aligned: always drawn, culled by the GPU
+constexpr int kDsiFaceTwoSided = 7;  // two-sided quads (kDsiTwoSidedQuadTag): drawn with culling off
+static_assert(DsiGroups::kFaceCount == 8, "face groups: 6 axis faces, other, two-sided");
 // Half a section (8 blocks) in v16 units: the cluster split point per axis.
 constexpr std::int32_t kDsiClusterSplitV16 = 8 * 16;
 
@@ -3645,7 +3652,17 @@ void dsiInspectQuad(const RenderCapturedMesh& mesh, const std::uint8_t* quad, bo
 		std::int32_t tagWord = 0;
 		dsiLoadWords<kFast>(&tagWord, quad + kDsiTileTagOffset, 1);
 		const std::uint32_t tag = static_cast<std::uint32_t>(tagWord);
-		if (tag != 0)
+		if (tag == kDsiTwoSidedQuadTag)
+		{
+			// Only emitted into cullable builds; anywhere else it would be
+			// drawn culled from one side, so it stays an ordinary quad there.
+			if (cullable)
+			{
+				info.face = kDsiFaceTwoSided;
+				info.cell = info.face * DsiGroups::kClusterCount + info.cluster;
+			}
+		}
+		else if (tag != 0)
 		{
 			// Depends only on the tag and the epoch the compile snapshotted,
 			// never on the cache's live state, so both sweeps decide alike: a
@@ -4032,7 +4049,7 @@ PLATFORM_NTR_ARM_CODE inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, Ds
 		mesh.compileQuadMeta.push_back(static_cast<std::uint16_t>((info.group << 8) | words));
 		table.endWord[info.group] += words;
 		++table.quadCount[info.group];
-		if (info.face != kDsiFaceOther)
+		if (info.face < kDsiFaceOther)
 		{
 			table.planeMin[info.cell] = static_cast<std::int16_t>(std::min<std::int32_t>(table.planeMin[info.cell], info.plane));
 			table.planeMax[info.cell] = static_cast<std::int16_t>(std::max<std::int32_t>(table.planeMax[info.cell], info.plane));
@@ -4540,7 +4557,7 @@ PLATFORM_NTR_HOT_CODE void dsiFastCompileDirect(RenderCapturedMesh& acc, const D
 	acc.compileQuadMeta.push_back(static_cast<std::uint16_t>((group << 8) | words));
 	table.endWord[group] += words;
 	++table.quadCount[group];
-	if (face != kDsiFaceOther)
+	if (face < kDsiFaceOther)
 	{
 		if (plane < table.planeMin[cell]) table.planeMin[cell] = static_cast<std::int16_t>(plane);
 		if (plane > table.planeMax[cell]) table.planeMax[cell] = static_cast<std::int16_t>(plane);
@@ -5040,6 +5057,7 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 		clusterVisible[c] = !cull || !g_sectionCull.frustum || dsiClusterInFrustum(table, c);
 
 	int sentQuads = 0;
+	bool twoSidedOn = false;
 	for (int part = 0; part < 2; ++part)
 	{
 		if (part == 1 && !(table.hasTilePart && dsiTilePartDrawable(table)))
@@ -5057,7 +5075,7 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 				const int face = cell / DsiGroups::kClusterCount;
 				const bool inFrustum = clusterVisible[cell % DsiGroups::kClusterCount];
 				bool facing = true;
-				if (cull && inFrustum && g_sectionCull.faceCull && face != kDsiFaceOther)
+				if (cull && inFrustum && g_sectionCull.faceCull && face < kDsiFaceOther)
 				{
 					// The cell's faces lie in planes [planeMin, planeMax] along
 					// axis face>>1. A +direction face is front-facing only from
@@ -5070,6 +5088,18 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 						: g_sectionCull.eye[axis] - g_sectionCull.eyeMargin < table.planeMax[cell];
 				}
 
+				if (inFrustum && facing && face == kDsiFaceTwoSided && !twoSidedOn)
+				{
+					// The two-sided groups come last in part 0: what is queued
+					// goes first, then culling is turned off for the next
+					// BEGIN (POLYGON_ATTR latches there) and put back after.
+					if (runOpen)
+						burst.send(words + runBegin, runEnd - runBegin);
+					runOpen = false;
+					burst.end();
+					GFX_POLY_FORMAT = g_dsiPolyBits | POLY_CULL_NONE;
+					twoSidedOn = true;
+				}
 				if (inFrustum && facing)
 				{
 					if (runOpen && runEnd == groupBegin)
@@ -5101,6 +5131,12 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 		}
 		if (runOpen)
 			burst.send(words + runBegin, runEnd - runBegin);
+		if (twoSidedOn)
+		{
+			burst.end();
+			GFX_POLY_FORMAT = g_dsiPolyBits;
+			twoSidedOn = false;
+		}
 
 		if (part == 1 && burst.bursts != burstsBefore)
 		{

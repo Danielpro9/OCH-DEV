@@ -691,18 +691,10 @@ std::int32_t Tessellator::packOpaqueColorWord(int_t red, int_t green, int_t blue
 	return JavaArithmetic::intFromBits((r << 24) | (g << 16) | (b << 8) | 0xffu);
 }
 
-PLATFORM_NTR_HOT_CODE bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
-	std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1, std::uint32_t tileTag,
-	const std::int32_t *cornerColors, const std::int32_t *cornerBrightness)
+// The translation, in sixteenths, re-derived only when the float offsets
+// change (once per section build).
+bool Tessellator::dsiRefreshSixteenthsOffset()
 {
-	// tryAddAxisAlignedFaceFastPreconverted()'s eligibility, plus the positive
-	// extent addAxisAlignedFaceWithUVFast() asks for.
-	if (!dsiTerrainFastEmit || !isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
-		side < 0 || side > 5 || convertQuadsToTriangles || width <= 0 || height <= 0)
-		return false;
-
-	// The translation, in sixteenths, re-derived only when the float offsets
-	// change (once per section build).
 	const float offsets[3] = {(float)xOffset, (float)yOffset, (float)zOffset};
 	std::uint32_t offsetBits[3];
 	std::memcpy(offsetBits, offsets, sizeof(offsetBits));
@@ -724,7 +716,57 @@ PLATFORM_NTR_HOT_CODE bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t si
 				dsiSixteenthsOffsetExact = false;
 		}
 	}
-	if (!dsiSixteenthsOffsetExact)
+	return dsiSixteenthsOffsetExact;
+}
+
+bool Tessellator::addTwoSidedQuadPairDsi(const std::int32_t a[4][5], const std::int32_t b[4][5])
+{
+	if (!dsiTerrainFastEmit || dsiFastCompileTarget == nullptr || !dsiFastCompileCullable || !isDrawing ||
+		drawMode != 7 || hasNormals || !hasColor || !hasBrightness || convertQuadsToTriangles)
+		return false;
+	if (!dsiRefreshSixteenthsOffset())
+		return false;
+	const std::int32_t (*quads[2])[5] = {a, b};
+	for (int q = 0; q < 2; ++q)
+		for (int k = 0; k < 4; ++k)
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				const std::int32_t v = quads[q][k][axis];
+				if (v <= -(1 << 22) || v >= (1 << 22))
+					return false;
+				const std::int32_t w = v + dsiSixteenthsOffset[axis];
+				if (w < -32768 || w > 32767)
+					return false;
+			}
+	for (int q = 0; q < 2; ++q)
+	{
+		std::int32_t *dst = appendFastQuadWords();
+		for (int k = 0; k < 4; ++k)
+		{
+			const std::int32_t *c = quads[q][k];
+			writeFastTerrainVertex(dst, c[0] + dsiSixteenthsOffset[0], c[1] + dsiSixteenthsOffset[1],
+				c[2] + dsiSixteenthsOffset[2], c[3], c[4], color, brightness);
+			dst[6] = (int_t)kDsiTwoSidedQuadTag;
+			dst += 8;
+		}
+	}
+	addedVertices += 8;
+	fastPreconvertedVertexCount += 8;
+	hasTexture = true;
+	return true;
+}
+
+PLATFORM_NTR_HOT_CODE bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
+	std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1, std::uint32_t tileTag,
+	const std::int32_t *cornerColors, const std::int32_t *cornerBrightness)
+{
+	// tryAddAxisAlignedFaceFastPreconverted()'s eligibility, plus the positive
+	// extent addAxisAlignedFaceWithUVFast() asks for.
+	if (!dsiTerrainFastEmit || !isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
+		side < 0 || side > 5 || convertQuadsToTriangles || width <= 0 || height <= 0)
+		return false;
+
+	if (!dsiRefreshSixteenthsOffset())
 		return false;
 
 	// Same extents addAxisAlignedFaceWithUVFast() derives from width/height.

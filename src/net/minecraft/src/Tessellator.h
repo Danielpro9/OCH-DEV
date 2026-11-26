@@ -134,6 +134,14 @@ public:
 	bool addAxisAlignedFaceSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
 		std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1, std::uint32_t tileTag = 0,
 		const std::int32_t *cornerColors = nullptr, const std::int32_t *cornerBrightness = nullptr);
+	// Two quads written once each into the pre-converted stream, tagged
+	// two-sided (kDsiTwoSidedQuadTag): a crossed plant's two planes, drawn with
+	// culling off instead of a second, reversed copy of each (half the
+	// polygons and vertices). Corners as x, y, z (sixteenths of a block,
+	// before the translation), u, v (t16), in the order the float path writes
+	// a plane's front quad. Both or neither: false, nothing written, unless
+	// the chunk builder is compiling a cullable (opaque) pass as it emits.
+	bool addTwoSidedQuadPairDsi(const std::int32_t a[4][5], const std::int32_t b[4][5]);
 	// The colour word setColorOpaque() stores, for cornerColors above: one per
 	// written vertex, in the order the face's four corners are written
 	// (cornerBrightness likewise: a brightness word per vertex, as
@@ -226,6 +234,8 @@ private:
 	int_t fastPreconvertedVertexCount = 0;
 	// The translation in sixteenths of a block, for the float offsets it was
 	// worked out from (bit patterns), when it is a whole number of them.
+	// Brings dsiSixteenthsOffset up to date; false when it is not exact.
+	bool dsiRefreshSixteenthsOffset();
 	std::uint32_t dsiSixteenthsOffsetBits[3] = {0u, 0u, 0u};
 	int_t dsiSixteenthsOffset[3] = {0, 0, 0};
 	bool dsiSixteenthsOffsetExact = true;

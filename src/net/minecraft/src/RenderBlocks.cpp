@@ -2241,6 +2241,72 @@ void RenderBlocks::renderTorchAtAngle(Block *block, tess_coord_t d, tess_coord_t
 	tessellator->addVertexWithUV(d9, y + 1.0f, z - d13, f1, f2);
 }
 
+#ifdef DSI_PLATFORM
+// A crossed plant in a section build as its two planes, once each, drawn
+// two-sided (Tessellator::addTwoSidedQuadPairDsi()): 2 quads instead of 4, in
+// the pre-converted stream instead of 16 float vertices. Corners on
+// sixteenths (the v16 grid the float path's quads end up on anyway): the
+// planes run 1/16 to 15/16 across the cell, as the float path's 0.05..0.95
+// does to within its rounding. The back of a plane shows its texture
+// mirrored, which a plant's sprite does not give away.
+static bool dsiCrossedSquaresTwoSided(Tessellator *t, int_t texture, tess_coord_t d, tess_coord_t d1, tess_coord_t d2)
+{
+	if (!t->dsiTerrainFastEmit || t->dsiFastCompileTarget == nullptr || !t->dsiFastCompileCullable)
+		return false;
+	int width = 0, height = 0;
+	if (!dsiResidentTextureSize(ConnectedTextures::peekTerrainTextureId(), width, height) ||
+		width != 256 || height != 256)
+		return false;
+	auto sixteenths = [](tess_coord_t v) -> std::int32_t
+	{
+		const float s = (float)v * 16.0f;
+		return (std::int32_t)(s >= 0.0f ? s + 0.5f : s - 0.5f);
+	};
+	const std::int32_t bx = sixteenths(d), by = sixteenths(d1), bz = sixteenths(d2);
+	const std::int32_t tu = (texture & 0xf) << 4, tv = texture & 0xf0; // texels
+	const std::int32_t u0 = 16 * tu, u1 = 16 * (tu + 16) - 1;
+	const std::int32_t v0 = 16 * tv, v1 = 16 * (tv + 16) - 1;
+	const std::int32_t x0 = bx + 1, x1 = bx + 15, z0 = bz + 1, z1 = bz + 15, y0 = by, y1 = by + 16;
+	const std::int32_t a[4][5] = {{x0, y1, z0, u0, v0}, {x0, y0, z0, u0, v1}, {x1, y0, z1, u1, v1}, {x1, y1, z1, u1, v0}};
+	const std::int32_t b[4][5] = {{x0, y1, z1, u0, v0}, {x0, y0, z1, u0, v1}, {x1, y0, z0, u1, v1}, {x1, y1, z0, u1, v0}};
+	return t->addTwoSidedQuadPairDsi(a, b);
+}
+#endif
+
+#ifdef DSI_PLATFORM
+// renderCropsCrossed()'s four planes (x and z at 1/4 and 3/4 of the cell)
+// once each, two-sided: 4 quads instead of 8. Same conditions as above.
+static bool dsiCropsTwoSided(Tessellator *t, int_t texture, tess_coord_t d, tess_coord_t d1, tess_coord_t d2)
+{
+	if (!t->dsiTerrainFastEmit || t->dsiFastCompileTarget == nullptr || !t->dsiFastCompileCullable)
+		return false;
+	int width = 0, height = 0;
+	if (!dsiResidentTextureSize(ConnectedTextures::peekTerrainTextureId(), width, height) ||
+		width != 256 || height != 256)
+		return false;
+	auto sixteenths = [](tess_coord_t v) -> std::int32_t
+	{
+		const float s = (float)v * 16.0f;
+		return (std::int32_t)(s >= 0.0f ? s + 0.5f : s - 0.5f);
+	};
+	const std::int32_t bx = sixteenths(d), by = sixteenths(d1), bz = sixteenths(d2);
+	const std::int32_t tu = (texture & 0xf) << 4, tv = texture & 0xf0;
+	const std::int32_t u0 = 16 * tu, u1 = 16 * (tu + 16) - 1;
+	const std::int32_t v0 = 16 * tv, v1 = 16 * (tv + 16) - 1;
+	const std::int32_t y0 = by, y1 = by + 16;
+	const std::int32_t xa = bx + 4, xb = bx + 12, za = bz + 4, zb = bz + 12;
+	const std::int32_t xl = bx, xh = bx + 16, zl = bz, zh = bz + 16;
+	const std::int32_t p1[4][5] = {{xa, y1, zl, u0, v0}, {xa, y0, zl, u0, v1}, {xa, y0, zh, u1, v1}, {xa, y1, zh, u1, v0}};
+	const std::int32_t p2[4][5] = {{xb, y1, zh, u0, v0}, {xb, y0, zh, u0, v1}, {xb, y0, zl, u1, v1}, {xb, y1, zl, u1, v0}};
+	const std::int32_t p3[4][5] = {{xl, y1, za, u0, v0}, {xl, y0, za, u0, v1}, {xh, y0, za, u1, v1}, {xh, y1, za, u1, v0}};
+	const std::int32_t p4[4][5] = {{xh, y1, zb, u0, v0}, {xh, y0, zb, u0, v1}, {xl, y0, zb, u1, v1}, {xl, y1, zb, u1, v0}};
+	if (!t->addTwoSidedQuadPairDsi(p1, p2))
+		return false;
+	t->addTwoSidedQuadPairDsi(p3, p4); // same block, same checks: cannot fail where the first did not
+	return true;
+}
+#endif
+
 void RenderBlocks::renderCrossedSquares(Block *block, int_t i, tess_coord_t d, tess_coord_t d1, tess_coord_t d2)
 {
 	Tessellator *tessellator = &Tessellator::instance;
@@ -2249,6 +2315,10 @@ void RenderBlocks::renderCrossedSquares(Block *block, int_t i, tess_coord_t d, t
 	{
 		j = overrideBlockTexture;
 	}
+#ifdef DSI_PLATFORM
+	if (dsiCrossedSquaresTwoSided(tessellator, j, d, d1, d2))
+		return;
+#endif
 	int_t k = (j & 0xf) << 4;
 	int_t l = j & 0xf0;
 	tess_coord_t d3 = (float)k / 256.0f;
@@ -2290,6 +2360,10 @@ void RenderBlocks::renderCropsCrossed(Block *block, int_t i, tess_coord_t d, tes
 	{
 		j = overrideBlockTexture;
 	}
+#ifdef DSI_PLATFORM
+	if (dsiCropsTwoSided(tessellator, j, d, d1, d2))
+		return;
+#endif
 	int_t k = (j & 0xf) << 4;
 	int_t l = j & 0xf0;
 	tess_coord_t d3 = (float)k / 256.0f;

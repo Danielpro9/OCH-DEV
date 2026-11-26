@@ -471,13 +471,20 @@ void WorldRenderer::updateRenderer()
 						break;
 					}
 			}
-			char text[96];
+			char text[160];
 			int len = 0;
 			for (int k = 0; k < 5 && top[k] >= 0 && len < (int)sizeof(text) - 16; ++k)
 				len += std::snprintf(text + len, sizeof(text) - len, " %d:%u", top[k], (unsigned)World::dsiTickMarkIds[top[k]]);
 			text[len] = '\0';
 			MC_LOG_INFO("dsi.perf", "tick marks by block id (id:count):%s\n", len > 0 ? text : " none");
 			std::memset(World::dsiTickMarkIds, 0, sizeof(World::dsiTickMarkIds));
+			len = 0;
+			for (int k = 0; k < 8 && World::dsiTickRangeSites[k].count != 0 && len < (int)sizeof(text) - 20; ++k)
+				len += std::snprintf(text + len, sizeof(text) - len, " %lx:%u",
+					(unsigned long)World::dsiTickRangeSites[k].addr, (unsigned)World::dsiTickRangeSites[k].count);
+			text[len] = '\0';
+			MC_LOG_INFO("dsi.perf", "tick range marks by caller (addr:count):%s\n", len > 0 ? text : " none");
+			std::memset(World::dsiTickRangeSites, 0, sizeof(World::dsiTickRangeSites));
 		}
 		MC_LOG_INFO("dsi.perf", "section blocks by type (128): cube=%u/%lluus cross=%u/%lluus torch=%u/%lluus fluid=%u/%lluus crops=%u/%lluus other=%u/%lluus (count/us per section)\n",
 			(unsigned)(profile.typeCount[0] / 128u), (unsigned long long)(profile.typeUs[0] / 128u),
@@ -593,6 +600,7 @@ void WorldRenderer::dsiResetBuildState()
 	dsiBuildSlabReady = false;
 	dsiBuildHasPass1 = false;
 	dsiBuildHasIce = false;
+	dsiBuildHasSnow = false;
 	dsiBuildChunkLit = false;
 	dsiBuildDirtyDuringBuild = false;
 	dsiStepDidWork = false;
@@ -1366,8 +1374,16 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 #if PLATFORM_ENABLE_GREEDY_MESH
 						if (id == 78 && dsiAllowGreedyMesh &&
 							dsi_fast_snow_layer(chunkcache, (int)x, (int)y, (int)z,
-								dsiHaveSectionView ? &dsiSectionView : nullptr, (int)x0, (int)y0, (int)z0))
+								dsiHaveSectionView ? &dsiSectionView : nullptr, (int)x0, (int)y0, (int)z0,
+								dsiBuildPass == 0))
+						{
 							stepDrew = true;
+							if (dsiBuildPass == 0)
+							{
+								dsi_note_snow_top((int)x0, (int)y0, (int)z0, (int)lx, (int)ly, (int)lz, !dsiBuildHasSnow);
+								dsiBuildHasSnow = true;
+							}
+						}
 						else
 #endif
 						stepDrew |= renderblocks.renderBlockByRenderType(block, x, y, z);
@@ -1400,6 +1416,15 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			// The water tops go four layers a step with the deadline looked
 			// at in between: a section of open sea merged all sixteen in one
 			// go, 25-31 ms past a 5-7 ms step (log bd981759).
+			// The snow tops the loop left out, merged once it has walked
+			// every cell (dsi_greedy_mesh_snow()).
+			if (dsiBuildPass == 0 && dsiBuildHasSnow && dsiBuildCursor >= totalBlocks && dsiBuildWaterLayer == 0)
+			{
+				stepDrew |= dsi_greedy_mesh_snow(chunkcache, (int)x0, (int)y0, (int)z0,
+					dsiHaveSectionView ? &dsiSectionView : nullptr);
+				dsiDrainFastStream();
+				dsiBuildWaterLayer = 16;
+			}
 			if (dsiBuildPass == 1 && dsiBuildHasIce && dsiAllowGreedyMesh && dsiBuildCursor >= totalBlocks)
 			{
 				if (dsiBuildWaterLayer == 0)

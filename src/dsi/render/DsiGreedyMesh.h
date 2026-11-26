@@ -148,8 +148,16 @@ bool dsi_greedy_mesh_water(ChunkCache& cc, int x0, int y0, int z0, const DsiGree
 
 // A snow layer drawn on integer sixteenths (flat lighting only). False: not
 // drawn, take RenderBlocks' path.
+// skipTop: leave the top face to dsi_greedy_mesh_snow() (drawn merged at
+// the end of the opaque pass).
 bool dsi_fast_snow_layer(ChunkCache& cc, int x, int y, int z, const DsiGreedySectionView* view,
-	int x0, int y0, int z0);
+	int x0, int y0, int z0, bool skipTop = false);
+// The tops dsi_fast_snow_layer(skipTop) left out, merged per layer height
+// and brightness: a snowy biome has a layer on nearly every surface column,
+// one quad each until now (a section of them ran out the GPU's vertices).
+bool dsi_greedy_mesh_snow(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedySectionView* view);
+// The per-block pass hands each such top over (first: the section's first).
+void dsi_note_snow_top(int x0, int y0, int z0, int lx, int ly, int lz, bool first);
 
 // Number of face directions dsi_greedy_mesh_face accepts.
 enum { DSI_GREEDY_FACE_COUNT = 6 };

@@ -1803,6 +1803,7 @@ bool World::setBlockAndMetadataWithNotify(int x, int y, int z, int blockId, int 
 
 #if PLATFORM_DSI
 unsigned short World::dsiTickMarkIds[256];
+World::DsiRangeMarkSite World::dsiTickRangeSites[8];
 #endif
 
 void World::markBlockNeedsUpdate(int x, int y, int z)
@@ -1860,6 +1861,27 @@ void World::markBlockAsNeedsUpdate(int x, int y, int z)
 
 void World::markBlocksDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ)
 {
+#if PLATFORM_DSI
+    if (dsiMarkReason == 0 && !isMarkingFromLighting() && !isMarkingFromPlayerEdit())
+    {
+        const std::uintptr_t site = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
+        int slot = -1;
+        for (int s = 0; s < 8; ++s)
+        {
+            if (dsiTickRangeSites[s].addr == site || dsiTickRangeSites[s].count == 0)
+            {
+                slot = s;
+                break;
+            }
+        }
+        if (slot >= 0)
+        {
+            dsiTickRangeSites[slot].addr = site;
+            if (dsiTickRangeSites[slot].count != 0xFFFF)
+                ++dsiTickRangeSites[slot].count;
+        }
+    }
+#endif
     for (size_t i = 0; i < worldAccesses.size(); i++)
     {
         worldAccesses[i]->markBlockRangeNeedsUpdate(minX, minY, minZ, maxX, maxY, maxZ);

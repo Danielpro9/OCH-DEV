@@ -210,7 +210,9 @@ struct RenderInterleavedMesh
 //   part    0 = quads textured from the bound atlas; 1 = quads that switch to
 //             their own per-tile repeating texture (tiled greedy merges --
 //             each such group opens with a TEX_FORMAT switch)
-//   face    0..5 = outward normal +X,-X,+Y,-Y,+Z,-Z; 6 = not axis-aligned
+//   face    0..5 = outward normal +X,-X,+Y,-Y,+Z,-Z; 6 = not axis-aligned;
+//           7 = two-sided (crossed plants: one quad per plane, drawn with
+//           back-face culling off for just that run)
 //   cluster 0..7 = 2x2x2 octant of the section the quad's min corner is in
 // so drawCapturedMeshFast() can drop whole groups that face away from the
 // eye or whose cluster lies outside the view frustum before any DMA. Face
@@ -218,7 +220,7 @@ struct RenderInterleavedMesh
 // groups stay contiguous and merge into few DMA bursts.
 struct DsiCompiledGroups
 {
-    static const int kFaceCount = 7;
+    static const int kFaceCount = 8;
     static const int kClusterCount = 8;
     static const int kCellCount = kFaceCount * kClusterCount; // face * kClusterCount + cluster
     static const int kGroupCount = 2 * kCellCount;            // part * kCellCount + cell
@@ -441,6 +443,11 @@ struct DsiDirectQuad
 	const std::int32_t* brights;
 };
 void dsiFastCompileDirect(RenderCapturedMesh& acc, const DsiDirectQuad& q);
+// Word 6 (the tile tag) of a fast-stream vertex whose quad is two-sided: a
+// crossed plant's plane written once instead of once per side. Only written
+// into a cullable (opaque, grouped) build, whose draw turns culling off for
+// the two-sided face group (dsiDrawCompiledGroups()).
+constexpr std::uint32_t kDsiTwoSidedQuadTag = 0x80000000u;
 #endif
 
 struct RenderStaticMesh

@@ -1876,7 +1876,7 @@ bool dsi_greedy_mesh_ice(ChunkCache &cc, int x0, int y0, int z0, const DsiGreedy
 }
 
 bool dsi_fast_snow_layer(ChunkCache &cc, int x, int y, int z, const DsiGreedySectionView *view,
-	int x0, int y0, int z0)
+	int x0, int y0, int z0, bool skipTop)
 {
 	// RenderBlocks' float path was ~290 us a layer, and a snowy biome has one
 	// on nearly every surface column (log 9025c4b6: 59 a section, 17 ms).
@@ -1894,10 +1894,13 @@ bool dsi_fast_snow_layer(ChunkCache &cc, int x, int y, int z, const DsiGreedySec
 	const bool lighting = dsiGetLighting();
 	static const unsigned char kShade[6] = {127, 255, 204, 204, 153, 153};
 	Tessellator &t = Tessellator::instance;
-	t.setBrightness(lighting ? snow->getMixedBrightnessForBlock(&cc, x, y, z) & 0x00FFFFFF : 0x00F000F0);
-	t.setColorOpaque(255, 255, 255);
-	if (!t.addAxisAlignedFaceSixteenthsDsi(1, x * 16, y * 16 + h - 16, z * 16, 16, 16, uv.u0, uv.u1, uv.v0, uv.v1))
-		return false;
+	if (!skipTop)
+	{
+		t.setBrightness(lighting ? snow->getMixedBrightnessForBlock(&cc, x, y, z) & 0x00FFFFFF : 0x00F000F0);
+		t.setColorOpaque(255, 255, 255);
+		if (!t.addAxisAlignedFaceSixteenthsDsi(1, x * 16, y * 16 + h - 16, z * 16, 16, 16, uv.u0, uv.u1, uv.v0, uv.v1))
+			return false;
+	}
 	const std::int32_t sideV0 = uv.v1 - ((uv.v1 - uv.v0) * h) / 16;
 	for (int_t face = 0; face < 6; ++face)
 	{
@@ -1919,6 +1922,131 @@ bool dsi_fast_snow_layer(ChunkCache &cc, int x, int y, int z, const DsiGreedySec
 			t.addAxisAlignedFaceSixteenthsDsi(face, x * 16, y * 16, z * 16, 16, h, uv.u0, uv.u1, sideV0, uv.v1);
 	}
 	return true;
+}
+
+// Snow cells the per-block pass handed over (dsi_note_snow_top()), for the
+// section it last noted them in: the merge then visits only those instead of
+// all 4096 cells. One section at a time (another build stepping in between
+// shows as a different origin and the merge scans instead).
+namespace
+{
+std::uint16_t g_snowRows[16][16]; // [ly][lz] bit lx
+int g_snowOrigin[3] = {0x7fffffff, 0, 0};
+bool g_snowRowsValid = false;
+}
+
+void dsi_note_snow_top(int x0, int y0, int z0, int lx, int ly, int lz, bool first)
+{
+	if (first || g_snowOrigin[0] != x0 || g_snowOrigin[1] != y0 || g_snowOrigin[2] != z0)
+	{
+		if (!first)
+		{
+			g_snowRowsValid = false; // a note for another section: give up on the list
+			g_snowOrigin[0] = 0x7fffffff;
+			return;
+		}
+		std::memset(g_snowRows, 0, sizeof(g_snowRows));
+		g_snowOrigin[0] = x0; g_snowOrigin[1] = y0; g_snowOrigin[2] = z0;
+		g_snowRowsValid = true;
+	}
+	g_snowRows[ly & 15][lz & 15] |= (std::uint16_t)(1u << (lx & 15));
+}
+
+bool dsi_greedy_mesh_snow(ChunkCache &cc, int x0, int y0, int z0, const DsiGreedySectionView *view)
+{
+	const bool useRows = g_snowRowsValid && g_snowOrigin[0] == x0 && g_snowOrigin[1] == y0 && g_snowOrigin[2] == z0;
+	g_snowRowsValid = false;
+	g_snowOrigin[0] = 0x7fffffff;
+	// dsi_fast_snow_layer()'s conditions: where it ran, it left the top here.
+	if (g_dsiGreedySmooth || Block::snow == nullptr)
+		return false;
+	Block *snow = Block::snow;
+	const int atlas = ConnectedTextures::peekTerrainTextureId();
+	const int_t texture = snow->getBlockTextureFromSideAndMetadata(1, 0);
+	TileUvT16 uv;
+	if (!tileUvT16(atlas, texture, uv))
+		return false;
+	const bool tiled = DSI_GREEDY_TILED_TEXTURES && atlas > 0 && dsiEnsureTerrainTile(atlas, (int)texture);
+	// Without its repeating tile the merge stretches the atlas tile, as the
+	// greedy pass does, and so stops at the same 2 x 2.
+	const int_t maxMerge = tiled ? 16 : DSI_GREEDY_MAX_MERGE;
+	const bool lighting = dsiGetLighting();
+	const int_t snowId = snow->blockID;
+	bool drew = false;
+	for (int_t ly = 0; ly < 16; ++ly)
+	{
+		// Merge key per cell: layer count (the top's height) and brightness.
+		std::int32_t key[256];
+		std::uint32_t validRows[16];
+		bool any = false;
+		for (int_t lz = 0; lz < 16; ++lz)
+		{
+			std::uint32_t valid = 0;
+			std::uint32_t candidates = useRows ? g_snowRows[ly][lz] : 0xFFFFu;
+			for (; candidates != 0; candidates &= candidates - 1u)
+			{
+				const int_t lx = __builtin_ctz(candidates);
+				const int_t x = x0 + lx, y = y0 + ly, z = z0 + lz;
+				if (greedyIdAt(cc, view, x0, y0, z0, x, y, z) != snowId || !cc.hasResidentChunkAtBlock(x, z))
+					continue;
+				const int_t layers = cc.getBlockMetadata(x, y, z) & 7;
+				const int_t light = lighting ? snow->getMixedBrightnessForBlock(&cc, x, y, z) & 0x00FFFFFF : 0x00F000F0;
+				key[lz * 16 + lx] = (std::int32_t)((layers << 24) | light);
+				valid |= 1u << lx;
+			}
+			validRows[lz] = valid;
+			any |= valid != 0;
+		}
+		if (!any)
+			continue;
+		std::uint32_t usedRows[16] = {};
+		for (int_t v = 0; v < 16; ++v)
+		{
+			for (std::uint32_t open = validRows[v] & ~usedRows[v]; open != 0;)
+			{
+				const int_t u = __builtin_ctz(open);
+				const int_t first = v * 16 + u;
+				int_t width = 1;
+				while (width < maxMerge && u + width < 16 &&
+					((validRows[v] & ~usedRows[v]) >> (u + width) & 1u) != 0 && key[first + width] == key[first])
+					++width;
+				int_t height = 1;
+				while (height < maxMerge && v + height < 16)
+				{
+					bool rowMatches = true;
+					for (int_t du = 0; du < width && rowMatches; ++du)
+						rowMatches = ((validRows[v + height] & ~usedRows[v + height]) >> (u + du) & 1u) != 0 &&
+							key[(v + height) * 16 + u + du] == key[first];
+					if (!rowMatches)
+						break;
+					++height;
+				}
+				const std::uint32_t runBits = ((1u << width) - 1u) << u;
+				for (int_t dv = 0; dv < height; ++dv)
+					usedRows[v + dv] |= runBits;
+				open = validRows[v] & ~usedRows[v] & ~((2u << u) - 1u);
+
+				Tessellator &t = Tessellator::instance;
+				t.setBrightness(key[first] & 0x00FFFFFF);
+				t.setColorOpaque(255, 255, 255);
+				const int_t h = (((key[first] >> 24) & 7) + 1) * 2;
+				const int_t x = x0 + u, y = y0 + ly, z = z0 + v;
+				bool ok = false;
+				if (tiled && (width > 1 || height > 1))
+					ok = t.addAxisAlignedFaceTiledSixteenthsDsi(1, x * 16, y * 16 + h - 16, z * 16,
+						width * 16, height * 16, texture);
+				else if (!tiled)
+					ok = t.addAxisAlignedFaceSixteenthsDsi(1, x * 16, y * 16 + h - 16, z * 16,
+						width * 16, height * 16, uv.u0, uv.u1, uv.v0, uv.v1);
+				for (int_t dv = 0; dv < height && !ok; ++dv)
+					for (int_t du = 0; du < width; ++du)
+						t.addAxisAlignedFaceSixteenthsDsi(1, (x + du) * 16, y * 16 + h - 16, (z + dv) * 16, 16, 16,
+							uv.u0, uv.u1, uv.v0, uv.v1);
+				drew = true;
+			}
+		}
+	}
+	return drew;
 }
 
 void dsi_set_greedy_max_merge_override(int maxMergeOrNonPositiveForDefault)

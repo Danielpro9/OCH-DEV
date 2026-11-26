@@ -245,6 +245,11 @@ public:
 	// Block ids of world-tick marks (no reason given, not light, not a player
 	// edit), for the rebuild-cause log line; WorldRendererDsi.cpp clears it.
 	static unsigned short dsiTickMarkIds[256];
+	// Range marks of the same kind (markBlocksDirty() with no reason, not
+	// light, not a player edit), by caller return address: the rebuilds the
+	// per-block counter above cannot explain. Up to 8 callers.
+	struct DsiRangeMarkSite { std::uintptr_t addr; unsigned short count; };
+	static DsiRangeMarkSite dsiTickRangeSites[8];
 #endif
 	class PlayerEditMarkScope
 	{

@@ -247,6 +247,58 @@ int_t ChunkCache::getLightBrightnessForSkyBlocks(int_t i, int_t j, int_t k, int_
 							blockLight = minimumBlockLight;
 						return (skyLight << 20) | (blockLight << 4);
 					}
+					// A block that borrows its neighbours' light (snow layers,
+					// slabs, stairs, farmland): the brightest of the five cells
+					// above and around, each read off its storage section the
+					// same way -- ten chunk-and-section walks otherwise (a
+					// snowy section: ~15% of its build in an emulated profile).
+					// A neighbour outside the cache's chunks takes the general
+					// path below.
+					int_t sky = 0, blk = 0;
+					bool allFast = true;
+					static const signed char kOff[5][3] = {{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}};
+					for (int n = 0; n < 5 && allFast; ++n)
+					{
+						const int_t ni = i + kOff[n][0], nk = k + kOff[n][2];
+						int_t nj = clampedJ + kOff[n][1];
+						if (nj >= WorldHeight::HEIGHT)
+							nj = WorldHeight::MAX_Y;
+						const int_t nlx = JavaArithmetic::intSub(JavaArithmetic::intShr(ni, 4), chunkX);
+						const int_t nlz = JavaArithmetic::intSub(JavaArithmetic::intShr(nk, 4), chunkZ);
+						if (nlx < 0 || nlx >= chunkArrayWidth || nlz < 0 || nlz >= chunkArrayDepth)
+						{
+							allFast = false;
+							break;
+						}
+						const ExtendedBlockStorage *ns =
+							sectionBase[cellIndex(nlx, nlz) * WorldHeight::SECTION_COUNT + (nj >> 4)];
+						// No storage there: open air above the terrain gets
+						// getSpecialBlockBrightness()'s default values; a missing
+						// or placeholder chunk (whose own answer may differ) the
+						// general path.
+						if (ns == nullptr)
+						{
+							Chunk *nc = chunkArray[cellIndex(nlx, nlz)];
+							if (nc == nullptr || nc->isEmptyChunk())
+							{
+								allFast = false;
+								break;
+							}
+						}
+						const int_t nsx = ni & 0xf, nsy = nj & 0xf, nsz = nk & 0xf;
+						const int_t ss = ns != nullptr ? ns->getExtSkylightValue(nsx, nsy, nsz)
+							: EnumSkyBlock::Sky->defaultLightValue;
+						const int_t bb = ns != nullptr ? ns->getExtBlocklightValue(nsx, nsy, nsz)
+							: EnumSkyBlock::Block->defaultLightValue;
+						if (ss > sky) sky = ss;
+						if (bb > blk) blk = bb;
+					}
+					if (allFast)
+					{
+						if (blk < minimumBlockLight)
+							blk = minimumBlockLight;
+						return (sky << 20) | (blk << 4);
+					}
 				}
 			}
 		}

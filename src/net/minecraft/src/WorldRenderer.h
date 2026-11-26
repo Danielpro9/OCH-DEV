@@ -544,6 +544,9 @@ private:
 	bool dsiBuildHasPass1;
 	// Pass 0 met ice: pass 1 meshes it whole at its end (dsi_greedy_mesh_ice()).
 	bool dsiBuildHasIce = false;
+	// Pass 0 left snow-layer tops for dsi_greedy_mesh_snow() at its end
+	// (done once dsiBuildWaterLayer, unused in pass 0, reads 16).
+	bool dsiBuildHasSnow = false;
 	// Water tops merged at pass 1's end, a few layers a step: the next layer
 	// to do (0 before the ice, 16 when done).
 	int_t dsiBuildWaterLayer = 0;
