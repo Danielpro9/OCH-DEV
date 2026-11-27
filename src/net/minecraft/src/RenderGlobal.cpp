@@ -844,6 +844,39 @@ void RenderGlobal::setAllRenderersVisible()
 	}
 }
 
+#if PLATFORM_DSI
+bool dsiPolyFogEnabled();
+// The Ender Dragon high in the sky or far across the island is past the fog
+// and the far plane (2x the fine render distance), so the DS never showed it.
+// Drawn with the view scaled about the eye by limit/distance, it lands at
+// `limit` with the same on-screen size and place (a perspective view does
+// not change under a scale about the eye), and without fog.
+static void dsiRenderFarBoss(Entity *entity, float f)
+{
+	const double ex = entity->lastTickPosX + (entity->posX - entity->lastTickPosX) * f - RenderManager::renderPosX;
+	const double ey = entity->lastTickPosY + (entity->posY - entity->lastTickPosY) * f - RenderManager::renderPosY;
+	const double ez = entity->lastTickPosZ + (entity->posZ - entity->lastTickPosZ) * f - RenderManager::renderPosZ;
+	const float dist = std::sqrt(static_cast<float>(ex * ex + ey * ey + ez * ez));
+	// The model reaches ~12 blocks from its centre.
+	const float limit = static_cast<float>(Config::getRenderDistanceFine()) * 2.0f * 0.85f - 12.0f;
+	const bool fog = dsiPolyFogEnabled();
+	if (fog)
+		renderDisable(RenderCapability::Fog);
+	if (limit > 8.0f && dist > limit)
+	{
+		const float k = limit / dist;
+		renderPushMatrix();
+		renderScale(k, k, k);
+		RenderManager::instance->renderEntity(entity, f);
+		renderPopMatrix();
+	}
+	else
+		RenderManager::instance->renderEntity(entity, f);
+	if (fog)
+		renderEnable(RenderCapability::Fog);
+}
+#endif
+
 void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 {
 	if (renderEntitiesStartupCounter > 0)
@@ -923,7 +956,16 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 	// drawn last frame, otherwise 8% smaller each frame down to the minimum
 	// (and 4% back up when there is room). Each mob drawn costs ~0.8 ms
 	// (log 7fecfe53); a crowd of 25-56 took the frame to 60-186 ms.
+	// Nominal radius: the platform's, or 13 blocks a visible chunk of radius
+	// when that is more (DSi at 2 chunks: 26), up to 28.
+	float dsiNominalRadius = 13.0f * static_cast<float>(PLATFORM_VISIBLE_CHUNK_RADIUS);
+	if (dsiNominalRadius > 28.0f)
+		dsiNominalRadius = 28.0f;
+	if (dsiNominalRadius < PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS)
+		dsiNominalRadius = PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS;
 	static float s_dsiEntityRadius = PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS;
+	if (s_dsiEntityRadius > dsiNominalRadius)
+		s_dsiEntityRadius = dsiNominalRadius;
 	int_t dsiMobsDrawn = 0;
 	static std::vector<Entity *> dsiDrawList;
 	dsiDrawList.clear();
@@ -1008,6 +1050,14 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 #else
 		const bool forceRenderViewEntity = false;
 #endif
+#if PLATFORM_DSI
+		if (entity1->dsiBossOutsideViewFreeze() && !forceRenderViewEntity)
+		{
+			countEntitiesRendered++;
+			dsiDrawList.push_back(entity1);
+			continue;
+		}
+#endif
 		if (forceRenderViewEntity || worldObj->blockExists(MathHelper::floor_double(entity1->posX), l, MathHelper::floor_double(entity1->posZ)))
 		{
 			countEntitiesRendered++;
@@ -1078,7 +1128,10 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 #if PLATFORM_PROFILE_RENDER_PHASES
 		const std::uint32_t cycEntDraw = platformProfileRenderPhaseBegin();
 #endif
-		RenderManager::instance->renderEntity(entity1, f);
+		if (entity1->dsiBossOutsideViewFreeze())
+			dsiRenderFarBoss(entity1, f);
+		else
+			RenderManager::instance->renderEntity(entity1, f);
 #if PLATFORM_PROFILE_RENDER_PHASES
 		platformProfileRenderPhaseEnd(cycEntDraw, PlatformRenderPhase::EntityDraw);
 		platformProfileEntityDraw(cycEntDraw, entity1);
@@ -1093,11 +1146,11 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 		if (s_dsiEntityRadius < DSI_ENTITY_RENDER_RADIUS_MIN)
 			s_dsiEntityRadius = DSI_ENTITY_RENDER_RADIUS_MIN;
 	}
-	else if (s_dsiEntityRadius < PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS)
+	else if (s_dsiEntityRadius < dsiNominalRadius)
 	{
 		s_dsiEntityRadius *= 1.04f;
-		if (s_dsiEntityRadius > PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS)
-			s_dsiEntityRadius = PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS;
+		if (s_dsiEntityRadius > dsiNominalRadius)
+			s_dsiEntityRadius = dsiNominalRadius;
 	}
 #endif
 

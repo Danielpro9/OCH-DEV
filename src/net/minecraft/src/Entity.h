@@ -332,6 +332,9 @@ public:
 	// True for mobs that may be updated at a lower rate while far from the
 	// player (World::updateEntityWithOptionalForce(), DSI_MOB_FAR_BLOCKS).
 	virtual bool dsiThrottleableMob() const { return false; }
+	// The Ender Dragon: drawn wherever it is (RenderGlobal), and frozen while
+	// it is outside the chunks the player sees (World::updateEntityWithOptionalForce).
+	virtual bool dsiBossOutsideViewFreeze() const { return false; }
 	// World::dsiTickEntitiesAhead(): the update this entity already had for
 	// the world's entity tick of this number (it is not updated again then).
 	std::uint32_t dsiTickedAheadFor = 0;

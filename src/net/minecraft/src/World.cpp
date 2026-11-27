@@ -4052,6 +4052,28 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
     }
     
 #if PLATFORM_DSI
+    // The Ender Dragon flies far past the few chunks the DS draws, where the
+    // player loses it. Outside the visible chunk window (radius at least 1)
+    // it holds still -- drawn where it stopped (RenderGlobal) -- until the
+    // player comes near again.
+    if (flag && entity->dsiBossOutsideViewFreeze() && !playerEntities.empty())
+    {
+        const EntityPlayer *viewer = playerEntities[0];
+        int_t radius = PLATFORM_VISIBLE_CHUNK_DIAMETER / 2;
+        if (radius < 1)
+            radius = 1;
+        const int_t dcx = JavaArithmetic::intShr(i, 4) - JavaArithmetic::intShr(MathHelper::floor_double(viewer->posX), 4);
+        const int_t dcz = JavaArithmetic::intShr(j, 4) - JavaArithmetic::intShr(MathHelper::floor_double(viewer->posZ), 4);
+        if (dcx > radius || dcx < -radius || dcz > radius || dcz < -radius)
+        {
+            entity->lastTickPosX = entity->prevPosX = entity->posX;
+            entity->lastTickPosY = entity->prevPosY = entity->posY;
+            entity->lastTickPosZ = entity->prevPosZ = entity->posZ;
+            entity->prevRotationYaw = entity->rotationYaw;
+            entity->prevRotationPitch = entity->rotationPitch;
+            return;
+        }
+    }
     // Kept for a mob whose update is skipped this tick (below): it has not
     // moved, so its interpolation must not restart from where it stands.
     const double dsiKeptLastX = entity->lastTickPosX, dsiKeptLastY = entity->lastTickPosY,

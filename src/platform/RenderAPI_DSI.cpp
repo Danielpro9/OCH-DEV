@@ -5514,6 +5514,8 @@ void renderEnable(RenderCapability capability)
 	}
 }
 
+bool dsiPolyFogEnabled() { return g_poly.fogEnabled; }
+
 void renderDisable(RenderCapability capability)
 {
 	switch (capability)

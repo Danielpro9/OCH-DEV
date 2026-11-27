@@ -14,6 +14,10 @@ class EntityEnderCrystal;
 class EntityDragon : public EntityDragonBase
 {
 public:
+#if PLATFORM_DSI
+    // Dying (deathTicks running) it finishes its death wherever it is.
+    bool dsiBossOutsideViewFreeze() const override { return field_40178_aA == 0; }
+#endif
     explicit EntityDragon(World *world);
     ~EntityDragon() override;
 
