@@ -100,6 +100,7 @@ bool ExtendedBlockStorage::allIdsIn(const bool table[256]) const
 #include <new>
 
 unsigned ExtendedBlockStorage::s_packFailures = 0;
+const ubyte_t ExtendedBlockStorage::s_zeroCell[1] = {0};
 
 namespace
 {
@@ -169,7 +170,7 @@ bool ExtendedBlockStorage::packIds()
 		idPalette[k] = 0;
 	idPaletteSize = (ubyte_t)count;
 	packedIds = std::move(packed);
-	packLog = (signed char)lg;
+	setPackLog(lg);
 	// Self-check before the plain bytes are let go: every row through unpackRow() and a
 	// stride of cells through getExtBlockID() must read back what was packed. A section
 	// that does not stays plain (and the failures are counted for the memdiag line).
@@ -185,7 +186,7 @@ bool ExtendedBlockStorage::packIds()
 	if (!ok)
 	{
 		packedIds.reset();
-		packLog = -1;
+		setPackLog(-1);
 		idPaletteSize = 0;
 		++s_packFailures;
 		return false;
@@ -224,7 +225,7 @@ bool ExtendedBlockStorage::widenPacked()
 		packCells(packed.get() + (size_t)((base >> 8) * bytesPerChunk), lg, slots, 256);
 	}
 	packedIds = std::move(packed);
-	packLog = (signed char)lg;
+	setPackLog(lg);
 	return true;
 }
 
@@ -237,7 +238,7 @@ void ExtendedBlockStorage::unpackIds()
 		unpackRow(r, plain.data() + (size_t)r * 16u);
 	blockLSBArray = std::move(plain);
 	packedIds.reset();
-	packLog = -1;
+	setPackLog(-1);
 	idPaletteSize = 0;
 }
 
@@ -579,7 +580,7 @@ void ExtendedBlockStorage::setBlockLSBArray(std::vector<byte_t> bytes)
 {
 #if defined(DSI_NTR_BUILD)
 	packedIds.reset();
-	packLog = -1;
+	setPackLog(-1);
 	idPaletteSize = 0;
 #endif
 	validateBlockArraySize(bytes);

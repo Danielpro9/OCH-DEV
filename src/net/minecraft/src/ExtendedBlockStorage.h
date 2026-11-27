@@ -214,15 +214,36 @@ private:
 	ubyte_t idPaletteSize = 0;
 	// -1 plain; 0, 1, 2: log2 of the bits a cell (1, 2, 4); 3: one id, no cells.
 	signed char packLog = -1;
+	// Decode without a branch on the width: byte index >> packDiv, cell
+	// (index & packCellMask) << packLog, value & packValMask. One id
+	// (packLog 3): packDiv 12 / masks 0 read palette[0] through a zero byte.
+	const ubyte_t *packedRead = nullptr;
+	ubyte_t packDiv = 0, packCellMask = 0, packValMask = 0;
+	static const ubyte_t s_zeroCell[1];
+	void setPackLog(int lg)
+	{
+		packLog = (signed char)lg;
+		if (lg < 0)
+		{
+			packedRead = nullptr;
+			return;
+		}
+		if (lg == 3)
+		{
+			packedRead = s_zeroCell;
+			packDiv = 12;
+			packCellMask = 0;
+			packValMask = 0;
+			return;
+		}
+		packedRead = packedIds.get();
+		packDiv = (ubyte_t)(3 - lg);
+		packCellMask = (ubyte_t)((1 << (3 - lg)) - 1);
+		packValMask = (ubyte_t)((1u << (1u << lg)) - 1u);
+	}
 	int_t packedIdAt(int_t index) const
 	{
-		const int lg = packLog;
-		if (lg == 3)
-			return idPalette[0];
-		const unsigned perByteLog = 3u - (unsigned)lg;
-		const unsigned byte = packedIds[(size_t)(index >> perByteLog)];
-		const unsigned shift = (unsigned)(index & ((1 << perByteLog) - 1)) << lg;
-		return idPalette[(byte >> shift) & ((1u << (1u << lg)) - 1u)];
+		return idPalette[((unsigned)packedRead[(unsigned)index >> packDiv] >> (((unsigned)index & packCellMask) << packLog)) & packValMask];
 	}
 	bool widenPacked();
 #endif
