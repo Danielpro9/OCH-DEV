@@ -1721,7 +1721,6 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 	// chunk storage has to go after.
 	std::size_t sections = 0, idBytes = 0, metaBytes = 0, blockLightBytes = 0, skyLightBytes = 0, uniformArrays = 0;
 	std::size_t uniformIds = 0, smallPalette = 0, plainIds = 0, packedSections = 0;
-	std::size_t packedByWidth[4] = {}; // packed sections at 0, 1, 2, 4 bits a block
 	for (const Chunk *chunk : chunkList)
 	{
 		if (chunk == nullptr)
@@ -1735,10 +1734,8 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 #if defined(DSI_NTR_BUILD)
 			if (section->isPacked())
 			{
-				const std::size_t b = section->packedIdBytes();
-				idBytes += b;
+				idBytes += section->packedIdBytes();
 				++packedSections;
-				++packedByWidth[b == 0 ? 0 : b <= 512 ? 1 : b <= 1024 ? 2 : 3];
 			}
 			else
 #endif
@@ -1773,13 +1770,12 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 			uniformArrays += (meta.isUniform() ? 1u : 0u) + (blockLight.isUniform() ? 1u : 0u) + (skyLight.isUniform() ? 1u : 0u);
 		}
 	}
-	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u sections=%u ids=%uKB meta=%uKB blight=%uKB sky=%uKB uniform=%u idUniform=%u idPal16=%u idPlain=%u idPacked=%u(b0=%u b1=%u b2=%u b4=%u) idPackFail=%u",
+	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u sections=%u ids=%uKB meta=%uKB blight=%uKB sky=%uKB uniform=%u idUniform=%u idPal16=%u idPlain=%u idPacked=%u idPackFail=%u",
 		(unsigned)chunkMap.size(), (unsigned)chunkList.size(), (unsigned)pendingSaveQueue.size(),
 		(unsigned)loadQueue.size(), (unsigned)populateQueue.size(), (unsigned)generationQueue.size(),
 		(unsigned)droppedChunksSet.size(), (unsigned)sections, (unsigned)(idBytes / 1024u),
 		(unsigned)(metaBytes / 1024u), (unsigned)(blockLightBytes / 1024u), (unsigned)(skyLightBytes / 1024u),
 		(unsigned)uniformArrays, (unsigned)uniformIds, (unsigned)smallPalette, (unsigned)plainIds, (unsigned)packedSections,
-		(unsigned)packedByWidth[0], (unsigned)packedByWidth[1], (unsigned)packedByWidth[2], (unsigned)packedByWidth[3],
 #if defined(DSI_NTR_BUILD)
 		(unsigned)ExtendedBlockStorage::s_packFailures
 #else

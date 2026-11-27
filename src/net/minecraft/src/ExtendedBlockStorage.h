@@ -27,7 +27,7 @@ public:
 	const byte_t *plainBlockIds() const
 	{
 #if defined(DSI_NTR_BUILD)
-		if (packLog >= 0)
+		if (packedIds != nullptr)
 			return nullptr; // see packIds(): readers fall back to getExtBlockID()/unpackRow()
 #endif
 		return blockMSBArray == nullptr ? blockLSBArray.data() : nullptr;
@@ -35,8 +35,12 @@ public:
 	int_t getExtBlockID(int_t x, int_t y, int_t z) const
 	{
 #if defined(DSI_NTR_BUILD)
-		if (packLog >= 0)
-			return packedIdAt(getStorageIndex(x, y, z));
+		if (packedIds != nullptr)
+		{
+			const int_t index = getStorageIndex(x, y, z);
+			const unsigned nibble = (packedIds[(size_t)(index >> 1)] >> ((index & 1) << 2)) & 15u;
+			return (int_t)idPalette[nibble];
+		}
 #endif
 		int_t blockId = blockLSBArray[(size_t)getStorageIndex(x, y, z)] & 0xff;
 		if (blockMSBArray != nullptr)
@@ -54,56 +58,30 @@ public:
 	bool allIdsIn(const bool table[256]) const;
 	void setExtBlockID(int_t x, int_t y, int_t z, int_t blockId);
 #if defined(DSI_NTR_BUILD)
-	// Plain DS (4 MB): a section of at most 16 distinct block ids keeps them as
-	// a palette plus 0, 1, 2 or 4 bits a block -- as few as the palette needs:
-	// one id (solid stone, a layer of water) 0 bytes, two ids 512, three or
-	// four 1 KB, up to sixteen 2 KB, instead of 4 KB. Reads go through
-	// getExtBlockID(); writes use the palette, widening the cells when it
-	// fills; anything that needs the plain byte array (the non-const
-	// func_48692_g(), an id above 255, a 17th id) unpacks the section first.
+	// Plain DS (4 MB): a section of at most 16 distinct block ids (every one the
+	// memdiag of log 6bdffa56 saw) keeps them as a 16-entry palette plus 4 bits a
+	// block, 2 KB instead of 4 KB. Reads go through getExtBlockID(); writes use the
+	// palette while it has room; anything that needs the plain byte array (the
+	// non-const func_48692_g(), an id above 255) unpacks the section first.
 	bool packIds();
 	static unsigned s_packFailures; // sections packIds() self-check refused (memdiag idPackFail)
-	bool isPacked() const { return packLog >= 0; }
-	// Bytes the packed ids hold (0 if not packed, or one id).
-	size_t packedIdBytes() const { return packLog >= 0 && packLog < 3 ? (size_t)(BLOCK_COUNT >> (3 - packLog)) : 0u; }
+	bool isPacked() const { return packedIds != nullptr; }
+	// Bytes the packed ids hold (0 if not packed).
+	size_t packedIdBytes() const { return packedIds != nullptr ? 2048u : 0u; }
 	// The 16 ids of row `row` (index y << 4 | z) of a packed section.
 	void unpackRow(int_t row, byte_t *dst16) const;
 	// Row `row` of a packed section when its 16 cells hold one id: true and
-	// that id, from at most two word loads (no decode). Most rows underground
-	// and at the top of the terrain are one id (stone, air).
+	// that id, from two word loads (no decode). Most rows underground and at
+	// the top of the terrain are one id (stone, air).
 	bool packedRowUniform(int_t row, int_t &id) const
 	{
-		switch (packLog)
-		{
-		case 3:
-			id = idPalette[0];
-			return true;
-		case 2:
-		{
-			const std::uint32_t *w = reinterpret_cast<const std::uint32_t *>(packedIds.get() + (size_t)(row << 3));
-			const std::uint32_t a = w[0];
-			if (a != w[1] || a != (a & 15u) * 0x11111111u)
-				return false;
-			id = idPalette[a & 15u];
-			return true;
-		}
-		case 1:
-		{
-			const std::uint32_t a = *reinterpret_cast<const std::uint32_t *>(packedIds.get() + (size_t)(row << 2));
-			if (a != (a & 3u) * 0x55555555u)
-				return false;
-			id = idPalette[a & 3u];
-			return true;
-		}
-		default:
-		{
-			const std::uint16_t a = *reinterpret_cast<const std::uint16_t *>(packedIds.get() + (size_t)(row << 1));
-			if (a != 0 && a != 0xFFFFu)
-				return false;
-			id = idPalette[a & 1u];
-			return true;
-		}
-		}
+		const std::uint32_t *w = reinterpret_cast<const std::uint32_t *>(packedIds.get() + (size_t)(row << 3));
+		const std::uint32_t a = w[0];
+		if (a != w[1] || ((a ^ (a >> 4)) & 0x0F0F0F0Fu) != 0u || ((a ^ (a >> 8)) & 0x00FF00FFu) != 0u ||
+			((a ^ (a >> 16)) & 0x0000FFFFu) != 0u)
+			return false;
+		id = idPalette[a & 15u];
+		return true;
 	}
 	// The plain array for reading: the section's own, or a scratch decoded from
 	// the packed form (valid until the next call, one section at a time).
@@ -206,46 +184,9 @@ private:
 	int_t tickRefCount;
 	std::vector<byte_t> blockLSBArray;
 #if defined(DSI_NTR_BUILD)
-	// Packed cells: BLOCK_COUNT << packLog >> 3 bytes (null for packLog 3);
-	// blockLSBArray is then empty. UNSIGNED: byte_t is int8_t and >> on it
-	// goes negative.
-	std::unique_ptr<ubyte_t[]> packedIds;
+	std::unique_ptr<ubyte_t[]> packedIds; // 2048 bytes when packed (blockLSBArray is then empty); UNSIGNED: byte_t is int8_t and >> 4 on it goes negative
 	ubyte_t idPalette[16] = {};
 	ubyte_t idPaletteSize = 0;
-	// -1 plain; 0, 1, 2: log2 of the bits a cell (1, 2, 4); 3: one id, no cells.
-	signed char packLog = -1;
-	// Decode without a branch on the width: byte index >> packDiv, cell
-	// (index & packCellMask) << packLog, value & packValMask. One id
-	// (packLog 3): packDiv 12 / masks 0 read palette[0] through a zero byte.
-	const ubyte_t *packedRead = nullptr;
-	ubyte_t packDiv = 0, packCellMask = 0, packValMask = 0;
-	static const ubyte_t s_zeroCell[1];
-	void setPackLog(int lg)
-	{
-		packLog = (signed char)lg;
-		if (lg < 0)
-		{
-			packedRead = nullptr;
-			return;
-		}
-		if (lg == 3)
-		{
-			packedRead = s_zeroCell;
-			packDiv = 12;
-			packCellMask = 0;
-			packValMask = 0;
-			return;
-		}
-		packedRead = packedIds.get();
-		packDiv = (ubyte_t)(3 - lg);
-		packCellMask = (ubyte_t)((1 << (3 - lg)) - 1);
-		packValMask = (ubyte_t)((1u << (1u << lg)) - 1u);
-	}
-	int_t packedIdAt(int_t index) const
-	{
-		return idPalette[((unsigned)packedRead[(unsigned)index >> packDiv] >> (((unsigned)index & packCellMask) << packLog)) & packValMask];
-	}
-	bool widenPacked();
 #endif
 	std::unique_ptr<NibbleArray> blockMSBArray;
 	NibbleArray blockMetadataArray;

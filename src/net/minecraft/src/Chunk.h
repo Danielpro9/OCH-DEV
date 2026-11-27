@@ -2,8 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <memory>
 #include <typeinfo>
 #include <unordered_map>
 #include <vector>
@@ -166,16 +164,13 @@ public:
 	// 1 KB a chunk instead of 2 KB for the pair.
 #if PLATFORM_DSI
 	std::int16_t precipitationHeightMap[256];
+	bool updateSkylightColumns[256];
 	std::int16_t heightMap[256];
 #else
 	int_t precipitationHeightMap[256];
+	bool updateSkylightColumns[256];
 	int_t heightMap[256];
 #endif
-	// One bit a column (was a bool each: 224 bytes a chunk back).
-	std::uint32_t updateSkylightColumnBits[8];
-	bool skylightColumnPending(int_t index) const { return (updateSkylightColumnBits[index >> 5] >> (index & 31)) & 1u; }
-	void markSkylightColumn(int_t index) { updateSkylightColumnBits[index >> 5] |= 1u << (index & 31); }
-	void clearSkylightColumn(int_t index) { updateSkylightColumnBits[index >> 5] &= ~(1u << (index & 31)); }
 	const int_t xPosition;
 	const int_t zPosition;
 	std::unordered_map<ChunkPosition, TileEntity *, ChunkPositionHash, ChunkPositionEqual> chunkTileEntityMap;
@@ -211,64 +206,20 @@ public:
 	// (x + z * 16 + y * 256), allocated on the first edit and saved with the
 	// chunk. A friend joining later is told these blocks' current contents,
 	// so a build made earlier is not lost on their console.
-	// Gameplay edits, one bit a block (index x + z * 16 + y * 256, saved as the
-	// 4096-byte "LanEdits" array), held as 512 bytes per 16-block section that
-	// has an edit instead of 4 KB for the chunk at the first one.
-	static const int kEditSectionBytes = 512;
-	static const int kEditSections = 8; // y 0..127 (World::noteBlockEdit)
-	std::unique_ptr<std::uint8_t[]> editSections[kEditSections];
+	std::vector<byte_t> editBits;
 	void markEdited(int x, int y, int z)
 	{
+		if (editBits.empty())
+			editBits.assign(4096, 0);
 		const unsigned i = static_cast<unsigned>(x + z * 16 + y * 256);
-		std::unique_ptr<std::uint8_t[]> &sec = editSections[i >> 12];
-		if (!sec)
-			sec.reset(new std::uint8_t[kEditSectionBytes]());
-		sec[(i >> 3) & 511u] = static_cast<std::uint8_t>(sec[(i >> 3) & 511u] | (1u << (i & 7u)));
+		editBits[i >> 3] = static_cast<byte_t>(editBits[i >> 3] | (1u << (i & 7u)));
 	}
 	bool isEditedAt(int x, int y, int z) const
 	{
+		if (editBits.empty())
+			return false;
 		const unsigned i = static_cast<unsigned>(x + z * 16 + y * 256);
-		return (editByte(i >> 3) & (1u << (i & 7u))) != 0;
-	}
-	bool hasEdits() const
-	{
-		for (int_t s = 0; s < kEditSections; ++s)
-			if (editSections[s])
-				return true;
-		return false;
-	}
-	// Byte `byteIndex` (0..4095) of the LanEdits array.
-	unsigned editByte(unsigned byteIndex) const
-	{
-		const std::uint8_t *sec = editSections[byteIndex >> 9].get();
-		return sec != nullptr ? sec[byteIndex & 511u] : 0u;
-	}
-	// The whole 4096-byte array (for the save), or empty if nothing was edited.
-	std::vector<byte_t> editBytes() const
-	{
-		std::vector<byte_t> out;
-		if (!hasEdits())
-			return out;
-		out.assign((size_t)(kEditSectionBytes * kEditSections), 0);
-		for (int_t s = 0; s < kEditSections; ++s)
-			if (editSections[s])
-				std::memcpy(out.data() + s * kEditSectionBytes, editSections[s].get(), kEditSectionBytes);
-		return out;
-	}
-	void setEditBytes(const std::vector<byte_t> &bytes)
-	{
-		for (int_t s = 0; s < kEditSections; ++s)
-		{
-			editSections[s].reset();
-			const byte_t *src = bytes.data() + s * kEditSectionBytes;
-			bool any = false;
-			for (int k = 0; k < kEditSectionBytes && !any; ++k)
-				any = src[k] != 0;
-			if (!any)
-				continue;
-			editSections[s].reset(new std::uint8_t[kEditSectionBytes]);
-			std::memcpy(editSections[s].get(), src, kEditSectionBytes);
-		}
+		return (editBits[i >> 3] & (1u << (i & 7u))) != 0;
 	}
 	bool isModified;
 	bool runtimeSaveRequired;
