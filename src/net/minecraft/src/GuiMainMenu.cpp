@@ -102,14 +102,6 @@ void dsiMenuTimingReport()
     if (++g_dsiMenuTiming.calls < 20)
         return;
 
-    MC_LOG_INFO("dsi.perf",
-        "menu bg=%ld/%ldms title=%ld/%ldms splash=%ld/%ldms hints=%ld/%ldms buttons=%ld/%ldms hud=%ld/%ldms\n",
-        (long)(g_dsiMenuTiming.background / g_dsiMenuTiming.calls / 1000000LL), (long)(g_dsiMenuTiming.maxBackground / 1000000LL),
-        (long)(g_dsiMenuTiming.title / g_dsiMenuTiming.calls / 1000000LL), (long)(g_dsiMenuTiming.maxTitle / 1000000LL),
-        (long)(g_dsiMenuTiming.splash / g_dsiMenuTiming.calls / 1000000LL), (long)(g_dsiMenuTiming.maxSplash / 1000000LL),
-        (long)(g_dsiMenuTiming.hints / g_dsiMenuTiming.calls / 1000000LL), (long)(g_dsiMenuTiming.maxHints / 1000000LL),
-        (long)(g_dsiMenuTiming.buttons / g_dsiMenuTiming.calls / 1000000LL), (long)(g_dsiMenuTiming.maxButtons / 1000000LL),
-        (long)(g_dsiMenuTiming.hud / g_dsiMenuTiming.calls / 1000000LL), (long)(g_dsiMenuTiming.maxHud / 1000000LL));
 
     g_dsiMenuTiming = DsiMenuTimingWindow{};
 }

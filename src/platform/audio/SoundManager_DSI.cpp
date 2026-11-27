@@ -38,6 +38,7 @@
 #include "net/minecraft/src/SoundPoolEntry.h"
 #include "platform/PlatformCompat.h"
 #include "platform/audio/AudioAssetFormat.h"
+#include "platform/storage/AssetPak.h"
 #include "platform/audio/AudioSpatialization.h"
 
 namespace
@@ -472,7 +473,12 @@ namespace
 {
 bool registrable(const std::string &file)
 {
-	return audioPathHasExtension(file, ".wav") && file.find("resources_dsi/") != std::string::npos;
+	// resources_dsi/ (SD card or pak), or a pak's resources/ when that is
+	// where its converted sounds are (ThreadDownloadResources::
+	// loadDsiConvertedResources()).
+	return audioPathHasExtension(file, ".wav") &&
+		(file.find("resources_dsi/") != std::string::npos ||
+		 (AssetPak::isPakPath(file) && AssetPak::keyOf(file).compare(0, 10, "resources/") == 0));
 }
 }
 

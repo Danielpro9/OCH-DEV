@@ -46,6 +46,13 @@ bool EntityAINearestAttackableTarget::shouldExecute()
 		return false;
 	}
 
+#if PLATFORM_DSI
+	// Non-player targets (a zombie's villagers) with no chance roll were a
+	// world entity search every tick, ~600 instructions of a zombie's ~12k
+	// (ARM-emulated): one tick in four, staggered by entity id.
+	if (targetChance <= 0 && ((taskOwner->ticksExisted + taskOwner->entityId) & 3) != 0)
+		return false;
+#endif
 	const std::vector<Entity *> &source = taskOwner->worldObj->getEntitiesWithinAABB(*targetClass,
 		taskOwner->boundingBox->expand((double)targetDistance, 4.0, (double)targetDistance));
 	std::vector<EntityLiving *> candidates;

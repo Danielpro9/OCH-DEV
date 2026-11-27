@@ -352,7 +352,6 @@ struct DsiMeshBuildProfile
 	// Time per block id in the per-block pass (us), for the top-five line:
 	// which blocks make a section's "blocks" share (Java worlds: ~25 ms a
 	// section against ~3 in simplified ones, log e966b480).
-	std::uint32_t idUs[256] = {};
 	std::uint32_t steps = 0;
 	std::uint32_t published = 0;
 	std::uint32_t greedyFacesBefore = 0;
@@ -453,76 +452,6 @@ void WorldRenderer::updateRenderer()
 		MC_LOG_INFO("dsi.perf", "section rebuild causes (128): light=%u edit=%u populate=%u publish=%u tick=%u\n",
 			(unsigned)profile.reasonCount[0], (unsigned)profile.reasonCount[1], (unsigned)profile.reasonCount[2],
 			(unsigned)profile.reasonCount[3], (unsigned)profile.reasonCount[4]);
-		{
-			// Which blocks the world-tick marks came from (top five), to find
-			// the ticks that rebuild a mesh for nothing visible.
-			int top[5] = {-1, -1, -1, -1, -1};
-			for (int id = 0; id < 256; ++id)
-			{
-				const unsigned short n = World::dsiTickMarkIds[id];
-				if (n == 0)
-					continue;
-				for (int k = 0; k < 5; ++k)
-					if (top[k] < 0 || n > World::dsiTickMarkIds[top[k]])
-					{
-						for (int m = 4; m > k; --m)
-							top[m] = top[m - 1];
-						top[k] = id;
-						break;
-					}
-			}
-			char text[160];
-			int len = 0;
-			for (int k = 0; k < 5 && top[k] >= 0 && len < (int)sizeof(text) - 16; ++k)
-				len += std::snprintf(text + len, sizeof(text) - len, " %d:%u", top[k], (unsigned)World::dsiTickMarkIds[top[k]]);
-			text[len] = '\0';
-			MC_LOG_INFO("dsi.perf", "tick marks by block id (id:count):%s\n", len > 0 ? text : " none");
-			std::memset(World::dsiTickMarkIds, 0, sizeof(World::dsiTickMarkIds));
-			len = 0;
-			for (int k = 0; k < 8 && World::dsiTickRangeSites[k].count != 0 && len < (int)sizeof(text) - 20; ++k)
-				len += std::snprintf(text + len, sizeof(text) - len, " %lx:%u",
-					(unsigned long)World::dsiTickRangeSites[k].addr, (unsigned)World::dsiTickRangeSites[k].count);
-			text[len] = '\0';
-			MC_LOG_INFO("dsi.perf", "tick range marks by caller (addr:count):%s\n", len > 0 ? text : " none");
-			std::memset(World::dsiTickRangeSites, 0, sizeof(World::dsiTickRangeSites));
-			len = 0;
-			for (int k = 0; k < 8 && World::dsiAirSetSites[k].count != 0 && len < (int)sizeof(text) - 20; ++k)
-				len += std::snprintf(text + len, sizeof(text) - len, " %lx:%u",
-					(unsigned long)World::dsiAirSetSites[k].addr, (unsigned)World::dsiAirSetSites[k].count);
-			text[len] = '\0';
-			MC_LOG_INFO("dsi.perf", "air sets by caller (addr:count):%s\n", len > 0 ? text : " none");
-			std::memset(World::dsiAirSetSites, 0, sizeof(World::dsiAirSetSites));
-		}
-		MC_LOG_INFO("dsi.perf", "section blocks by type (128): cube=%u/%lluus cross=%u/%lluus torch=%u/%lluus fluid=%u/%lluus crops=%u/%lluus other=%u/%lluus (count/us per section)\n",
-			(unsigned)(profile.typeCount[0] / 128u), (unsigned long long)(profile.typeUs[0] / 128u),
-			(unsigned)(profile.typeCount[1] / 128u), (unsigned long long)(profile.typeUs[1] / 128u),
-			(unsigned)(profile.typeCount[2] / 128u), (unsigned long long)(profile.typeUs[2] / 128u),
-			(unsigned)(profile.typeCount[4] / 128u), (unsigned long long)(profile.typeUs[4] / 128u),
-			(unsigned)(profile.typeCount[6] / 128u), (unsigned long long)(profile.typeUs[6] / 128u),
-			(unsigned)((profile.typeCount[3] + profile.typeCount[5] + profile.typeCount[7]) / 128u),
-			(unsigned long long)((profile.typeUs[3] + profile.typeUs[5] + profile.typeUs[7]) / 128u));
-		{
-			int top[5] = {-1, -1, -1, -1, -1};
-			for (int id = 0; id < 256; ++id)
-			{
-				if (profile.idUs[id] == 0)
-					continue;
-				for (int k = 0; k < 5; ++k)
-					if (top[k] < 0 || profile.idUs[id] > profile.idUs[top[k]])
-					{
-						for (int m = 4; m > k; --m)
-							top[m] = top[m - 1];
-						top[k] = id;
-						break;
-					}
-			}
-			char text[112];
-			int len = 0;
-			for (int k = 0; k < 5 && top[k] >= 0 && len < (int)sizeof(text) - 20; ++k)
-				len += std::snprintf(text + len, sizeof(text) - len, " %d:%uus", top[k], (unsigned)(profile.idUs[top[k]] / 128u));
-			text[len] = '\0';
-			MC_LOG_INFO("dsi.perf", "section blocks by id (128, us per section):%s\n", len > 0 ? text : " none");
-		}
 		profile = DsiMeshBuildProfile{};
 	}
 }
@@ -1398,7 +1327,6 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						const std::uint64_t dsiTypeEndUs = PlatformCompat::getMonotonicMicros();
 						g_dsiMeshBuildProfile.typeUs[dsiSlot] += dsiTypeEndUs - dsiTypeStartUs;
 						++g_dsiMeshBuildProfile.typeCount[dsiSlot];
-						g_dsiMeshBuildProfile.idUs[id & 255] += static_cast<std::uint32_t>(dsiTypeEndUs - dsiTypeStartUs);
 						// The deadline after every block that was drawn (with
 						// the time just read), not only every 16 cells: a
 						// smooth-lit cube or a fluid block is 0.3-0.9 ms, and

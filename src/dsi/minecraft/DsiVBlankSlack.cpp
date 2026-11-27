@@ -122,8 +122,6 @@ void dsiReportVBlankSlackIfDue()
 		McLog::takeCommitStats(commitN, commitUs, commitMax);
 		// What writing this very log costs: if these are large, hitches in the
 		// frame lines of the same window are the log, not the game.
-		MC_LOG_INFO("dsi.perf", "logio slowwrites=%u/%llums(max %ums) commits=%u/%llums(max %ums)\n",
-			ioN, ioUs / 1000ULL, ioMax / 1000U, commitN, commitUs / 1000ULL, commitMax / 1000U);
 	}
 	for (int &bucket : g_dsiWorkBuckets)
 		bucket = 0;

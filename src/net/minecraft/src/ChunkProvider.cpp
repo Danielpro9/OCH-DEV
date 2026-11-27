@@ -1887,9 +1887,6 @@ void ChunkProvider::drainPendingSaves(int_t budget)
 	chunk->isModified = false;
 	chunk->clearRuntimeSaveRequired();
 	saveExtraChunkData(chunk);
-	MC_LOG_INFO("dsi.perf", "deferred chunk save took %lldus over %d slice(s) (queue depth now %u)\n",
-		(long long)((System::nanoTime() - s_sliceStartNs) / 1000), (int)s_sliceCalls,
-		(unsigned)pendingSaveQueue.size());
 	chunk->onChunkUnload();
 	delete chunk;
 }

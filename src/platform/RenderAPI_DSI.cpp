@@ -138,9 +138,6 @@ void dsiReportDmaWaitIfDue()
 {
 	if (++g_dsiDmaWaitFrames < 300) // window: see ClientProfilerBackend_DSI.cpp
 		return;
-	MC_LOG_INFO("dsi.perf", "dmawait avgUsPerFrame=%ld maxSingleCallUs=%ld n=%d mobs=%ldus/frame in %d bursts/frame\n",
-		(long)(g_dsiDmaWaitSumUs / g_dsiDmaWaitFrames), (long)g_dsiDmaWaitMaxUs, g_dsiDmaWaitFrames,
-		(long)(g_dsiMobDmaWaitSumUs / g_dsiDmaWaitFrames), g_dsiMobDmaBursts / g_dsiDmaWaitFrames);
 	g_dsiMobDmaWaitSumUs = 0;
 	g_dsiMobDmaBursts = 0;
 	g_dsiDmaWaitSumUs = 0;
@@ -214,9 +211,6 @@ void dsiReportCapturedMeshReplayIfDue()
 {
 	if (++g_dsiMeshReplayFrames < 300)
 		return;
-	MC_LOG_INFO("dsi.perf", "meshreplay fast=%lld/%lldv slow=%lld/%lldv n=%d\n",
-		g_dsiFastMeshReplays, g_dsiFastMeshVertices,
-		g_dsiSlowMeshReplays, g_dsiSlowMeshVertices, g_dsiMeshReplayFrames);
 	const int gpuSamples = g_dsiGpuSamples > 0 ? g_dsiGpuSamples : 1;
 	MC_LOG_INFO("dsi.perf", "gpu polys=%ld/%d verts=%ld/%d (avg/max of 2048/6144) cull drawn=%lld face=%lld frustum=%lld quads tiles=%d/%uB shed=%d\n",
 		(long)(g_dsiGpuPolysSum / gpuSamples), g_dsiGpuPolysMax,

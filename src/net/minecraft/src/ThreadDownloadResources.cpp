@@ -126,6 +126,12 @@ void ThreadDownloadResources::loadDsiConvertedResources()
 	const std::string looseDir = PlatformStorage::join(PlatformResources::baseDir(), "data/resources_dsi");
 	if (AssetPak::mounted() && AssetPak::isDirectory("resources_dsi"))
 		loadDsiConvertedDir("resources_dsi", "", true);
+	// A pak whose converted sounds sit under resources/ (the plain DS ROM's
+	// own pak): without this no effect was registered there -- steps and
+	// breaking blocks were silent, only the title music (played by path)
+	// was heard. Only its .wav files count, as above.
+	else if (AssetPak::mounted() && AssetPak::isDirectory("resources"))
+		loadDsiConvertedDir("resources", "", true);
 	if (PlatformStorage::pathIsDirectory(looseDir))
 		loadDsiConvertedDir(looseDir, "", false);
 }

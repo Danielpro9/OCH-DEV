@@ -1756,7 +1756,7 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // view), and a generated chunk gets an animal group with
 // DSI_WORLDGEN_ANIMAL_CHANCE instead of vanilla's 10%.
 #undef  PLATFORM_MAX_LIVE_MOBS
-#define PLATFORM_MAX_LIVE_MOBS                    20
+#define PLATFORM_MAX_LIVE_MOBS                    21 // was 20: a little more life (user request, +5%)
 // A* path searches were unbounded on the DSi (the generic defaults are
 // 0x7fffffff): in an ARM-emulated run, six wander searches were 9.6% of all
 // mob tick instructions -- about 520k instructions (several ms) each, ~5.6k per
@@ -1768,8 +1768,8 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #define PLATFORM_PATHFIND_MAX_NODES               48
 #undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
 #define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         10
-#define DSI_SPAWN_CAP_CREATURE                    11
-#define DSI_SPAWN_CAP_MONSTER                     7
+#define DSI_SPAWN_CAP_CREATURE                    12 // was 11
+#define DSI_SPAWN_CAP_MONSTER                     8  // was 7
 #define DSI_SPAWN_CAP_WATER                       2
 #define DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE         16.0
 #define DSI_WORLDGEN_ANIMAL_CHANCE                0.3f
@@ -1821,7 +1821,7 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // Peaceful (animal) spawn attempts every this many ticks (100 = 5 s), on their
 // own clock; vanilla's every-400-ticks was both too slow for a 3x3 chunk area
 // and locked to the 8-tick hostile clock (SpawnerAnimals.cpp).
-#define DSI_PEACEFUL_SPAWN_INTERVAL_TICKS         100
+#define DSI_PEACEFUL_SPAWN_INTERVAL_TICKS         95 // was 100 (+5%)
 
 // At most this many mobs of a kind added by one spawner pass, and the largest
 // group one chunk gets (vanilla: 4, wolves 8). Spawning builds each entity with
@@ -1851,8 +1851,9 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // ones already out stay), a larger monster cap, bigger monster groups, and a
 // hostile spawn attempt every NIGHT_SPAWN_INTERVAL ticks instead of 8.
 #define DSI_NIGHT_CAP_CREATURE                    0
-#define DSI_NIGHT_CAP_MONSTER                     13
-#define DSI_NIGHT_MAX_PER_PASS_MONSTER            3
+// 13 -> 16 and 3 -> 4 a pass: nights were often empty (user request, +20-25%).
+#define DSI_NIGHT_CAP_MONSTER                     16
+#define DSI_NIGHT_MAX_PER_PASS_MONSTER            4
 #define DSI_NIGHT_SPAWN_INTERVAL_TICKS            4
 #define DSI_WOLF_PACK_MIN                         2
 #define DSI_WOLF_PACK_MAX                         3
@@ -2056,16 +2057,24 @@ int dsiJavaTerrain(void);
 #define PLATFORM_MAX_PARTICLES_PER_LAYER          4
 #undef  PLATFORM_SKIP_WORLD_PARTICLES
 #define PLATFORM_SKIP_WORLD_PARTICLES             1
+// Mobs were a rare sight on the plain DS (user report: one or two animals a
+// session): 2 alive in all and 1 monster. Still capped for the 4 MB: 5 alive
+// by day (4 animals, 2 monsters), 4 monsters at night, two added a pass.
 #undef  PLATFORM_MAX_LIVE_MOBS
-#define PLATFORM_MAX_LIVE_MOBS                    2
+#define PLATFORM_MAX_LIVE_MOBS                    5
 #undef  DSI_SPAWN_CAP_CREATURE
-#define DSI_SPAWN_CAP_CREATURE                    2
+#define DSI_SPAWN_CAP_CREATURE                    4
 #undef  DSI_SPAWN_CAP_MONSTER
-#define DSI_SPAWN_CAP_MONSTER                     1
+#define DSI_SPAWN_CAP_MONSTER                     2
 #undef  DSI_SPAWN_MAX_PER_PASS_CREATURE
-#define DSI_SPAWN_MAX_PER_PASS_CREATURE           1
+#define DSI_SPAWN_MAX_PER_PASS_CREATURE           2
 #undef  DSI_SPAWN_MAX_PER_PASS_MONSTER
 #define DSI_SPAWN_MAX_PER_PASS_MONSTER            1
+// The "DS" stop loads one chunk and spawns in it alone, where no cell is 16
+// blocks from a player standing in it: nothing ever spawned there. 8 blocks
+// at that stop, 14 at "1" (3x3, the fog is nearer than the DSi's).
+#undef  DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE
+#define DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE         (dsiNtrFull() ? 14.0 : 8.0)
 // Mobs drawn at once: the DSi's limits minus two (user request: 3/4 left
 // mobs blinking out as soon as a handful were around). The render radius
 // still shrinks towards DSI_ENTITY_RENDER_RADIUS_MIN while more than
@@ -2079,13 +2088,13 @@ int dsiJavaTerrain(void);
 #undef  DSI_MOB_NEAR_UPDATES_PER_TICK
 #define DSI_MOB_NEAR_UPDATES_PER_TICK             4 // was 2: crowds walked at a half or a third of their speed
 #undef  DSI_NIGHT_CAP_MONSTER
-#define DSI_NIGHT_CAP_MONSTER                     3
+#define DSI_NIGHT_CAP_MONSTER                     4
 #undef  DSI_NIGHT_CAP_CREATURE
-#define DSI_NIGHT_CAP_CREATURE                    1
+#define DSI_NIGHT_CAP_CREATURE                    2
 #undef  DSI_NIGHT_MAX_PER_PASS_MONSTER
-#define DSI_NIGHT_MAX_PER_PASS_MONSTER            1
+#define DSI_NIGHT_MAX_PER_PASS_MONSTER            2
 #undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
-#define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         2
+#define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         4
 // 67 MHz: no caves, ravines, structures, dungeons or lakes in new terrain
 // (heightmap, trees, ores and the rest of the decoration stay).
 #undef  PLATFORM_SKIP_CAVE_GENERATION

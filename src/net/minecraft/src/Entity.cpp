@@ -1294,8 +1294,18 @@ bool Entity::handleLavaMovement()
 	// movement, swim AI) with an unchanged box: answer repeats from the first.
 	const double box[6] = {boundingBox->minX, boundingBox->minY, boundingBox->minZ,
 	                       boundingBox->maxX, boundingBox->maxY, boundingBox->maxZ};
-	if (lavaMemoTick == ticksExisted && std::memcmp(box, lavaMemoBox, sizeof(box)) == 0)
-		return lavaMemoResult;
+	// Bit-exact compare as 12 words: std::memcmp went byte by byte through
+	// the library (~340 instructions a call, ~3% of a mob's tick).
+	if (lavaMemoTick == ticksExisted)
+	{
+		const std::uint32_t *a = reinterpret_cast<const std::uint32_t *>(box);
+		const std::uint32_t *b = reinterpret_cast<const std::uint32_t *>(lavaMemoBox);
+		std::uint32_t diff = 0;
+		for (int i = 0; i < 12; ++i)
+			diff |= a[i] ^ b[i];
+		if (diff == 0)
+			return lavaMemoResult;
+	}
 	bool result;
 	{
 		// expand(-0.1f, -0.4f, -0.1f)
