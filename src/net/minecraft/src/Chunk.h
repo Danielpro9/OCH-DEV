@@ -160,9 +160,17 @@ public:
 	bool field_50120_o;
 	bool isChunkLoaded;
 	World *worldObj;
+	// DSi/DS: 16 bits a column (heights 0..128, -999 for "not computed"):
+	// 1 KB a chunk instead of 2 KB for the pair.
+#if PLATFORM_DSI
+	std::int16_t precipitationHeightMap[256];
+	bool updateSkylightColumns[256];
+	std::int16_t heightMap[256];
+#else
 	int_t precipitationHeightMap[256];
 	bool updateSkylightColumns[256];
 	int_t heightMap[256];
+#endif
 	const int_t xPosition;
 	const int_t zPosition;
 	std::unordered_map<ChunkPosition, TileEntity *, ChunkPositionHash, ChunkPositionEqual> chunkTileEntityMap;

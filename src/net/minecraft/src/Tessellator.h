@@ -110,7 +110,14 @@ public:
 			compileFastPreconverted(*dsiFastCompileTarget, dsiFastCompileCullable,
 				dsiFastCompileExpected, *dsiFastCompileCount);
 	}
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: only tiled and float-path quads still pass through the batch
+	// (the rest compile as emitted), and a small batch keeps it inside the
+	// 4 KB the stream keeps between builds.
+	static constexpr int_t kDsiFastCompileBatchVertices = 96;
+#else
 	static constexpr int_t kDsiFastCompileBatchVertices = 512;
+#endif
 	// Tiled greedy merge (DsiGreedyMesh.cpp): the same face layout as
 	// addAxisAlignedFaceWithUVFast(), written straight into the pre-converted
 	// stream, but textured from atlas tile `tile`'s own repeating texture --

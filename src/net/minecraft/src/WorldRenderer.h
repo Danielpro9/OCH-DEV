@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 #include "java/Type.h"
 
@@ -460,7 +461,6 @@ private:
 	// old mesh whole or its new mesh whole -- never a mix of an updated pass 0
 	// against a stale pass 1.
 	RenderStaticMesh dsiLiveMesh[2];
-	RenderStaticMesh dsiStagingMesh[2];
 
 	// Second, parallel mesh per pass for terrain-fast-path quads
 	// (Tessellator::addAxisAlignedUnitFaceWithUVFast() and friends) that were
@@ -478,16 +478,11 @@ private:
 	// transform. See dsiRepackStageFast's own comment for why this mesh
 	// starts repack at stage 1, not 0.
 	RenderStaticMesh dsiLiveMeshFast[2];
-	RenderStaticMesh dsiStagingMeshFast[2];
-	std::vector<std::int32_t> dsiBuildRawBufferFast[2];
 	int_t dsiBuildVertexCountFast[2];
 	// The fast stream of the pass being built, compiled to GX records as it
 	// is emitted (Tessellator::compileFastPreconverted()); moved into
 	// dsiStagingMeshFast[] when the pass ends.
-	RenderCapturedMesh dsiBuildFastAcc[2];
 
-	std::vector<std::int32_t> dsiBuildRawBuffer[2];
-	std::vector<TessellatorTextureMesh> dsiBuildExtraTextureMeshes[2];
 	int_t dsiBuildVertexCount[2];
 	bool dsiBuildHasTexture[2];
 	bool dsiBuildHasColor[2];
@@ -572,7 +567,6 @@ private:
 	// resets its own copy in), not per call -- this has to survive across
 	// every call the pass 0 per-block sweep takes.
 	// Feeds DsiSectionVisibility::build() at publish time, below.
-	std::array<std::uint64_t, 64> dsiBuildOpaqueBits;
 	int_t dsiBuildOpaqueCount;
 	// This section's own per-face visibility graph (DsiSectionVisibility::
 	// build()'s output), published once this build finishes -- see
@@ -630,7 +624,34 @@ private:
 	// and only overwrites dsiLiveMesh[p] once that copy's own repack fully
 	// finishes (success or gives up again) -- dsiLiveMesh[p] itself is
 	// never touched while a frame could still be drawing it.
-	DsiMeshRepackState dsiLiveRetryState[2];
+	// Only while a retry runs (dsiRetryStuckLiveMesh()); null otherwise.
+	std::unique_ptr<DsiMeshRepackState[]> dsiLiveRetryPtr;
+	// Everything a section build needs only while it runs -- the staging
+	// meshes, the build buffers, the fast-stream accumulator, the opacity map
+	// -- in one block allocated when a build starts and freed when it
+	// publishes or resets (dsiResetBuildState()). They were members, ~1.8 KB
+	// a renderer: 72 renderers on the plain DS (130 KB) and 200 on a DSi at
+	// distance 2 (360 KB) held them for the few sections ever building at
+	// once. The old names stay as macros in the files that use them
+	// (WorldRendererDsiScratch.h).
+	struct DsiBuildScratch
+	{
+		RenderStaticMesh stagingMesh[2];
+		RenderStaticMesh stagingMeshFast[2];
+		std::vector<std::int32_t> rawBufferFast[2];
+		RenderCapturedMesh fastAcc[2];
+		std::vector<std::int32_t> rawBuffer[2];
+		std::vector<TessellatorTextureMesh> extraTextureMeshes[2];
+		std::array<std::uint64_t, 64> opaqueBits{};
+	};
+	std::unique_ptr<DsiBuildScratch> dsiScratchPtr;
+	DsiBuildScratch &dsiScratch()
+	{
+		if (!dsiScratchPtr)
+			dsiScratchPtr.reset(new DsiBuildScratch());
+		return *dsiScratchPtr;
+	}
+	void dsiReleaseScratch();
 
 	void dsiResetBuildState();
 	void dsiBeginBuildState();

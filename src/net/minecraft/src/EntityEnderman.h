@@ -42,7 +42,7 @@ private:
 	bool shouldAttackPlayer(EntityPlayer *player);
 	static void initializeCarryableBlocks();
 
-	static std::array<bool, 4096> canCarryBlocks;
+	static std::array<bool, 256> canCarryBlocks;
 	static bool carryableBlocksInitialized;
 	int_t teleportDelay;
 	int_t stareTimer;

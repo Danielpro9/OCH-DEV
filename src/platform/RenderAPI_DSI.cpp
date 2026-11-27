@@ -4042,7 +4042,6 @@ PLATFORM_NTR_ARM_CODE inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, Ds
 		mesh.compileRecordEnd += words;
 		mesh.compileQuadMeta.push_back(static_cast<std::uint16_t>((info.group << 8) | words));
 		table.endWord[info.group] += words;
-		++table.quadCount[info.group];
 		if (info.face < kDsiFaceOther)
 		{
 			table.planeMin[info.cell] = static_cast<std::int16_t>(std::min<std::int32_t>(table.planeMin[info.cell], info.plane));
@@ -4079,7 +4078,6 @@ inline void dsiCompileSizeGroups(RenderCapturedMesh& mesh, DsiGroups& table)
 		// No block for the final list (log 03064703: new(68104) with 213 KB free in
 		// pieces): leave this mesh empty and have the section built again later.
 		std::memset(table.endWord, 0, sizeof(table.endWord));
-		std::memset(table.quadCount, 0, sizeof(table.quadCount));
 		table.aborted = true;
 		table.droppedTiles = true;
 		return;
@@ -4190,27 +4188,46 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 	const int first = cursor - vertexCount;
 	const int end = std::min(vertexCount, first + quadSpan);
 	int stoppedAt = end;
+	// Consecutive records of one group (the emitters work a face direction
+	// and a slice at a time, so most runs are long) move as one memcpy
+	// instead of word by word, and the clock is read every 32 quads: this
+	// sweep only copies.
+	int runGroup = -1;
+	const std::uint32_t* runSrc = record;
+	std::uint32_t runWords = 0;
+	auto flushRun = [&]()
+	{
+		if (runWords != 0 && !table.aborted)
+		{
+			std::memcpy(out + table.endWord[runGroup], runSrc, runWords * sizeof(std::uint32_t));
+			table.endWord[runGroup] += runWords;
+		}
+		runWords = 0;
+	};
 	for (int v = first; v < end; v += 4)
 	{
 		const std::uint16_t meta = mesh.compileQuadMeta[(std::size_t)(v >> 2)];
 		if (meta != kDsiQuadDropped)
 		{
 			const std::uint32_t words = meta & 0xFFu;
-			if (!table.aborted)
+			const int group = meta >> 8;
+			if (group != runGroup)
 			{
-				std::uint32_t* dest = out + table.endWord[meta >> 8];
-				for (std::uint32_t w = 0; w < words; ++w)
-					dest[w] = record[w];
-				table.endWord[meta >> 8] += words;
+				flushRun();
+				runGroup = group;
+				runSrc = record;
 			}
+			runWords += words;
 			record += words;
 		}
-		if (outOfTime(v >> 2))
+		if (((v >> 2) & 31) == 31 && PLATFORM_CHUNK_BUILD_STEP_US > 0 &&
+			dsiMeshStepExpired(stepStartUs, PlatformCompat::getMonotonicMicros(), (std::uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
 		{
 			stoppedAt = v + 4;
 			break;
 		}
 	}
+	flushRun();
 	mesh.compileRecordPos = static_cast<std::uint32_t>(record - mesh.compileRecords.data());
 	cursor = vertexCount + stoppedAt;
 	if (stoppedAt < vertexCount)
@@ -4550,7 +4567,6 @@ PLATFORM_NTR_HOT_CODE void dsiFastCompileDirect(RenderCapturedMesh& acc, const D
 	const int group = cell; // untiled
 	acc.compileQuadMeta.push_back(static_cast<std::uint16_t>((group << 8) | words));
 	table.endWord[group] += words;
-	++table.quadCount[group];
 	if (face < kDsiFaceOther)
 	{
 		if (plane < table.planeMin[cell]) table.planeMin[cell] = static_cast<std::int16_t>(plane);
@@ -5108,17 +5124,21 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 						runEnd = groupEnd;
 						runOpen = true;
 					}
-					sentQuads += table.quadCount[g];
+					// Quads approximated from the group's words (a flat-lit
+					// record is 13): the per-group counts were only for this
+					// and the perf line, 256 bytes a section mesh.
+					const int groupQuads = static_cast<int>((groupEnd - groupBegin) / 13u);
+					sentQuads += groupQuads;
 					if (cull)
-						g_dsiCullQuadsDrawn += table.quadCount[g];
+						g_dsiCullQuadsDrawn += groupQuads;
 				}
 				else if (!inFrustum)
 				{
-					g_dsiCullQuadsSkippedFrustum += table.quadCount[g];
+					g_dsiCullQuadsSkippedFrustum += static_cast<int>((groupEnd - groupBegin) / 13u);
 				}
 				else
 				{
-					g_dsiCullQuadsSkippedFace += table.quadCount[g];
+					g_dsiCullQuadsSkippedFace += static_cast<int>((groupEnd - groupBegin) / 13u);
 				}
 			}
 			groupBegin = groupEnd;

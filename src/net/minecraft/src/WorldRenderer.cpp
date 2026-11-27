@@ -220,7 +220,7 @@ WorldRenderer::WorldRenderer(World *world, std::vector<TileEntity *> *tileEntiti
 	dsiBuildChunkLit = false;
 	dsiBuildDirtyDuringBuild = false;
 	dsiStepDidWork = false;
-	dsiBuildOpaqueBits.fill(0);
+	dsiReleaseScratch();
 	dsiBuildOpaqueCount = 0;
 	for (int_t face = 0; face < 6; ++face)
 		dsiPublishedVisibility[face] = 0x3f;
@@ -237,12 +237,16 @@ WorldRenderer::~WorldRenderer()
 #ifdef DSI_PLATFORM
 	renderStaticMeshDestroy(dsiLiveMesh[0]);
 	renderStaticMeshDestroy(dsiLiveMesh[1]);
-	renderStaticMeshDestroy(dsiStagingMesh[0]);
-	renderStaticMeshDestroy(dsiStagingMesh[1]);
 	renderStaticMeshDestroy(dsiLiveMeshFast[0]);
 	renderStaticMeshDestroy(dsiLiveMeshFast[1]);
-	renderStaticMeshDestroy(dsiStagingMeshFast[0]);
-	renderStaticMeshDestroy(dsiStagingMeshFast[1]);
+	if (dsiScratchPtr)
+	{
+		for (int_t p = 0; p < 2; ++p)
+		{
+			renderStaticMeshDestroy(dsiScratchPtr->stagingMesh[p]);
+			renderStaticMeshDestroy(dsiScratchPtr->stagingMeshFast[p]);
+		}
+	}
 #endif
 }
 
@@ -805,11 +809,7 @@ void WorldRenderer::setDontDraw()
 	// it would finish later and overwrite the next section's live mesh with
 	// this one's stale geometry -- wrong terrain drawn at the wrong place,
 	// not just a missed optimization.
-	for (int_t p = 0; p < 2; ++p)
-	{
-		dsiLiveRetryState[p].stage = 2;
-		dsiLiveRetryState[p].staging.captured.clear();
-	}
+	dsiLiveRetryPtr.reset();
 	// Same reason and same fail-open default as the constructor's own reset
 	// (PS2's setDontDraw() resets ps2PublishedVisibility/ps2CpuVisible here
 	// too, just above in this same function): this renderer's published

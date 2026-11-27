@@ -226,7 +226,6 @@ struct DsiCompiledGroups
     static const int kGroupCount = 2 * kCellCount;            // part * kCellCount + cell
 
     std::uint32_t endWord[kGroupCount];  // group g spans [g ? endWord[g-1] : 0, endWord[g])
-    std::uint16_t quadCount[kGroupCount];
     // Plane extents (v16 units, along the face axis) of each cell's faces,
     // shared by both parts; meaningless for face 6 and for empty cells.
     std::int16_t planeMin[kCellCount];

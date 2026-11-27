@@ -21,7 +21,7 @@
 #include "World.h"
 #include "WorldProvider.h"
 
-std::array<bool, 4096> EntityEnderman::canCarryBlocks = {};
+std::array<bool, 256> EntityEnderman::canCarryBlocks = {}; // 1.2.5 block ids fit a byte (was 4096: 3.8 KB of RAM)
 bool EntityEnderman::carryableBlocksInitialized = false;
 
 EntityEnderman::EntityEnderman(World *world)

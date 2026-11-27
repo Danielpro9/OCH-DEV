@@ -120,6 +120,7 @@
 #include <new>
 #include <cstdint>
 #include <utility>
+#include "dsi/minecraft/WorldRendererDsiScratch.h"
 
 extern bool g_dsiCropLod;     // RenderBlocks.cpp
 extern bool g_dsiCropLodUsed;
@@ -541,36 +542,40 @@ void WorldRenderer::dsiResetBuildState()
 	dsiBuildDirtyDuringBuild = false;
 	dsiStepDidWork = false;
 	dsiBuildTileEntityRenderers.clear();
-	dsiBuildOpaqueBits.fill(0);
 	dsiBuildOpaqueCount = 0;
+	// The build-only block (buffers, staging meshes, opacity map) goes back
+	// whole; the next build that touches any of it gets a fresh, empty one.
+	dsiReleaseScratch();
 	for (int_t p = 0; p < 2; ++p)
 	{
-		std::vector<std::int32_t>().swap(dsiBuildRawBuffer[p]);
 		dsiBuildVertexCount[p] = 0;
-		std::vector<std::int32_t>().swap(dsiBuildRawBufferFast[p]);
 		dsiBuildVertexCountFast[p] = 0;
-		dsiBuildFastAcc[p].clear();
-		RenderWordVector().swap(dsiBuildFastAcc[p].compileRecords);
-		std::vector<std::uint16_t>().swap(dsiBuildFastAcc[p].compileQuadMeta);
 		dsiBuildHasTexture[p] = false;
 		dsiBuildHasColor[p] = false;
 		dsiBuildHasBrightness[p] = false;
 		dsiBuildNeedsAlphaTest[p] = false;
 		dsiBuildDrew[p] = false;
-		dsiBuildExtraTextureMeshes[p].clear();
-		// A build being abandoned/restarted only ever has a half-finished
-		// staging mesh, never a published live one -- dsiLiveMesh is untouched
-		// here, exactly like Wii's terrainChunkHandlesClearStaging() leaves
-		// the live GX handles alone on a restart.
-		dsiReleaseStaticMesh(dsiStagingMesh[p]);
 		dsiRepackStage[p] = 0;
 		dsiRepackCursor[p] = 0;
 		dsiRepackRetryCount[p] = 0;
-		dsiReleaseStaticMesh(dsiStagingMeshFast[p]);
 		dsiRepackStageFast[p] = 0;
 		dsiRepackCursorFast[p] = 0;
 		dsiRepackRetryCountFast[p] = 0;
 	}
+}
+
+// A build being abandoned/restarted only ever has a half-finished staging
+// mesh, never a published live one -- dsiLiveMesh is untouched here.
+void WorldRenderer::dsiReleaseScratch()
+{
+	if (!dsiScratchPtr)
+		return;
+	for (int_t p = 0; p < 2; ++p)
+	{
+		dsiReleaseStaticMesh(dsiScratchPtr->stagingMesh[p]);
+		dsiReleaseStaticMesh(dsiScratchPtr->stagingMeshFast[p]);
+	}
+	dsiScratchPtr.reset();
 }
 
 void WorldRenderer::dsiBeginBuildState()
@@ -1734,6 +1739,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// slot drawCapturedTerrain() reads, then free what used to be live (now
 	// sitting in the staging slot after the swap). Both passes swap together,
 	// here, after the loop above has finished both -- never one at a time.
+	if (dsiLiveRetryPtr && dsiLiveRetryPtr[0].stage >= 2 && dsiLiveRetryPtr[1].stage >= 2)
+		dsiLiveRetryPtr.reset();
 	for (int_t p = 0; p < 2; ++p)
 	{
 		std::swap(dsiLiveMesh[p], dsiStagingMesh[p]);
@@ -1748,8 +1755,11 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// alone, it would finish later and stomp this brand-new mesh with
 		// its stale copy. The new mesh just came straight off the normal
 		// build pipeline, so it has nothing to retry; abandon it outright.
-		dsiLiveRetryState[p].stage = 2;
-		dsiLiveRetryState[p].staging.captured.clear();
+		if (dsiLiveRetryPtr)
+		{
+			dsiLiveRetryPtr[p].stage = 2;
+			dsiLiveRetryPtr[p].staging.captured.clear();
+		}
 		extraTextureMeshes[p].swap(dsiBuildExtraTextureMeshes[p]);
 		dsiBuildExtraTextureMeshes[p].clear();
 		// What terrainPassNeedsAlphaTest(p) answers from here on, until this
@@ -1921,8 +1931,7 @@ void WorldRenderer::dsiRetryStuckLiveMesh()
 {
 	for (int p = 0; p < 2; ++p)
 	{
-		DsiMeshRepackState &retry = dsiLiveRetryState[p];
-		if (retry.stage >= 2)
+		if (!dsiLiveRetryPtr || dsiLiveRetryPtr[p].stage >= 2)
 		{
 			// Not already mid-retry: only start one if this pass's
 			// published mesh actually gave up on texcoord conversion (see
@@ -1931,7 +1940,13 @@ void WorldRenderer::dsiRetryStuckLiveMesh()
 			RenderCapturedMesh &live = dsiLiveMesh[p].captured;
 			if (!live.hasTexture || live.texCoordIsT16 || live.empty())
 				continue;
-			retry.staging.captured = live;
+			if (!dsiLiveRetryPtr)
+				dsiLiveRetryPtr.reset(new DsiMeshRepackState[2]);
+		}
+		DsiMeshRepackState &retry = dsiLiveRetryPtr[p];
+		if (retry.stage >= 2)
+		{
+			retry.staging.captured = dsiLiveMesh[p].captured;
 			retry.stage = 0;
 			retry.cursor = 0;
 			retry.retryCount = 0;

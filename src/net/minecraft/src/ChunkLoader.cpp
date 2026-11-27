@@ -407,7 +407,7 @@ void ChunkLoader::storeChunkInCompound(Chunk *chunk, World *world, NBTTagCompoun
 	nbttagcompound->setByteArray("BlockLight", flattenLegacyNibble(chunk, LegacyBlockLight));
 	std::vector<byte_t> legacyHeightMap(256u, 0);
 	for (int_t column = 0; column < 256; ++column)
-		legacyHeightMap[(std::size_t)column] = (byte_t)std::min(chunk->heightMap[column], 255);
+		legacyHeightMap[(std::size_t)column] = (byte_t)std::min<int_t>(chunk->heightMap[column], 255);
 	nbttagcompound->setByteArray("HeightMap", legacyHeightMap);
 	nbttagcompound->setBoolean("TerrainPopulated", chunk->isTerrainPopulated);
 

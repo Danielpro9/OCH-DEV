@@ -240,7 +240,7 @@ bool Tessellator::appendFastPreconverted(std::vector<std::int32_t> &raw, int_t &
     fastPreconvertedVertexCount = 0;
     // Keep the grown array for the next step, but not an outsized one.
 #if defined(DSI_NTR_BUILD)
-    if (fastPreconvertedCapacity > 8192) // plain DS: 4 MB; 32 KB, not 128 KB, stays resident
+    if (fastPreconvertedCapacity > 1024) // plain DS: 4 KB stays resident (only tiled and float-path quads come here since the direct GX emit)
 #else
     if (fastPreconvertedCapacity > 32768)
 #endif
@@ -263,7 +263,7 @@ bool Tessellator::compileFastPreconverted(RenderCapturedMesh &acc, bool cullable
     fastPreconvertedSize = 0;
     fastPreconvertedVertexCount = 0;
 #if defined(DSI_NTR_BUILD)
-    if (fastPreconvertedCapacity > 8192) // plain DS: 4 MB; 32 KB, not 128 KB, stays resident
+    if (fastPreconvertedCapacity > 1024) // plain DS: 4 KB stays resident (only tiled and float-path quads come here since the direct GX emit)
 #else
     if (fastPreconvertedCapacity > 32768)
 #endif
@@ -278,7 +278,11 @@ std::int32_t *Tessellator::appendFastQuadWords()
 {
     if (fastPreconvertedSize + 32 > fastPreconvertedCapacity)
     {
+#if defined(DSI_NTR_BUILD)
+        const std::size_t capacity = fastPreconvertedCapacity != 0 ? fastPreconvertedCapacity * 2 : 512;
+#else
         const std::size_t capacity = fastPreconvertedCapacity != 0 ? fastPreconvertedCapacity * 2 : 4096;
+#endif
         std::unique_ptr<std::int32_t[]> grown(new std::int32_t[capacity]);
         if (fastPreconvertedSize != 0)
             std::memcpy(grown.get(), fastPreconvertedData.get(), fastPreconvertedSize * sizeof(std::int32_t));
