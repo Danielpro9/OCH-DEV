@@ -792,7 +792,7 @@ void pumpEditJobs(Minecraft *mc)
             Link::Job &job = l.jobs.front();
             const bool available = chunkPopulated(world, job.cx, job.cz);
             Chunk *chunk = available ? world->getChunkFromChunkCoords(job.cx, job.cz) : nullptr;
-            if (chunk == nullptr || chunk->editBits.empty())
+            if (chunk == nullptr || !chunk->hasEdits())
             {
                 Writer w(l.out, MChunkDone);
                 w.i32(job.cx);
@@ -810,13 +810,13 @@ void pumpEditJobs(Minecraft *mc)
             int count = 0;
             while (job.bit < 32768 && count < kMaxBlocksPerMessage)
             {
-                if ((job.bit & 7) == 0 && chunk->editBits[job.bit >> 3] == 0)
+                if ((job.bit & 7) == 0 && chunk->editByte(job.bit >> 3) == 0)
                 {
                     job.bit += 8;
                     continue;
                 }
                 const unsigned bit = job.bit++;
-                if ((chunk->editBits[bit >> 3] & (1u << (bit & 7u))) == 0)
+                if ((chunk->editByte(bit >> 3) & (1u << (bit & 7u))) == 0)
                     continue;
                 const int x = job.cx * 16 + static_cast<int>(bit & 15u);
                 const int z = job.cz * 16 + static_cast<int>((bit >> 4) & 15u);
