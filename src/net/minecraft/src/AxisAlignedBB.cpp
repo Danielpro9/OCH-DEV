@@ -52,14 +52,29 @@ AxisAlignedBB *AxisAlignedBB::getBoundingBox(double d, double d1, double d2, dou
 	return new AxisAlignedBB(d, d1, d2, d3, d4, d5);
 }
 
+// See Vec3D::initialize(): the overflow is cut back to what the ticks lately
+// needed instead of staying at the largest burst ever seen.
+static std::size_t g_aabbRecentPeak = 0;
+
 void AxisAlignedBB::clearBoundingBoxPool()
 {
+	const std::size_t used = numBoundingBoxesInUse > POOL_SIZE
+		? static_cast<std::size_t>(numBoundingBoxesInUse - POOL_SIZE) : 0;
 	numBoundingBoxesInUse = 0;
+	const std::size_t decayed = g_aabbRecentPeak - (g_aabbRecentPeak >> 4);
+	g_aabbRecentPeak = used > decayed ? used : decayed;
+	if (g_axisAlignedBBOverflowPool.size() > g_aabbRecentPeak + 64)
+	{
+		g_axisAlignedBBOverflowPool.resize(g_aabbRecentPeak);
+		if (g_axisAlignedBBOverflowPool.capacity() > 2 * g_axisAlignedBBOverflowPool.size() + 64)
+			g_axisAlignedBBOverflowPool.shrink_to_fit();
+	}
 }
 
 void AxisAlignedBB::trimBoundingBoxPool()
 {
 	numBoundingBoxesInUse = 0;
+	g_aabbRecentPeak = 0;
 	g_axisAlignedBBOverflowPool.clear();
 	g_axisAlignedBBOverflowPool.shrink_to_fit();
 }

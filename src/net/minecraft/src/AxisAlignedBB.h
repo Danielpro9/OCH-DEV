@@ -59,6 +59,10 @@ private:
 #endif
 	static AxisAlignedBB pool[POOL_SIZE];
 	static int_t numBoundingBoxesInUse;
+public:
+	// See Vec3D::poolMark().
+	static int_t poolMark() { return numBoundingBoxesInUse; }
+	static void poolRelease(int_t mark) { if (mark < numBoundingBoxesInUse) numBoundingBoxesInUse = mark; }
 
 public:
 	double minX;

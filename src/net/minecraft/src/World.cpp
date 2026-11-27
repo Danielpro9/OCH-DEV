@@ -5083,6 +5083,12 @@ bool World::updatingLighting()
 
             MetadataChunkBlock metadataChunkBlock = lightingToUpdate.back();
             lightingToUpdate.pop_back();
+#if PLATFORM_DSI
+            // A burst (an explosion relights a few hundred cells) doubled the
+            // queue to ~28 KB that it then kept for good: let it go once empty.
+            if (lightingToUpdate.empty() && lightingToUpdate.capacity() > 128)
+                std::vector<MetadataChunkBlock>().swap(lightingToUpdate);
+#endif
             // Cleared before the job runs, so propagation inside it can queue
             // this cell again exactly as it could when the queue was scanned.
             if (isSingleCellLightingJob(metadataChunkBlock))

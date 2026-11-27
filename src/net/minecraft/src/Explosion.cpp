@@ -56,6 +56,22 @@ void Explosion::doExplosionA()
     // 649d7539 had a TNT blast stall the tick for 2.5 s). The rays stay within
     // a couple of chunks, so a caller-held chunk memo answers almost all steps.
     World::ChunkLookupCache dsiChunkCache;
+    // (resistance + 0.3) * 0.3 per block id in 16.16, worked out on first use.
+    std::int32_t dsiLoss[256];
+    bool dsiLossKnown[256] = {};
+    auto dsiResistanceLoss = [&](int_t id) -> std::int32_t
+    {
+        const int_t k = id & 255;
+        if (!dsiLossKnown[k])
+        {
+            dsiLossKnown[k] = true;
+            Block *block = Block::blocksList[id];
+            dsiLoss[k] = block != nullptr
+                ? static_cast<std::int32_t>((block->getExplosionResistance(exploder) + 0.3f) * 0.3f * 65536.0f)
+                : 0;
+        }
+        return dsiLoss[k];
+    };
 #endif
     for (int_t j = 0; j < i; j++)
     {
@@ -66,7 +82,49 @@ void Explosion::doExplosionA()
                 if (j != 0 && j != i - 1 && l != 0 && l != i - 1 && j1 != 0 && j1 != i - 1)
                     continue;
 
-#if PLATFORM_FLOAT_EXPLOSION_MATH
+#if PLATFORM_DSI && PLATFORM_FLOAT_EXPLOSION_MATH
+                // The ray in 16.16 fixed point: position (from the origin
+                // block), step and remaining strength are integers, so a step
+                // is three adds and three shifts instead of ~10 soft-float
+                // operations (an emulated TNT blast: 15.6M instructions, 42% of
+                // them float helpers). Steps that stay in the block of the step
+                // before (a step is 0.3 of a block) reuse its id and do not
+                // add it to the set again.
+                float d  = ((float)j  / ((float)i - 1.0f)) * 2.0f - 1.0f;
+                float d1 = ((float)l  / ((float)i - 1.0f)) * 2.0f - 1.0f;
+                float d2 = ((float)j1 / ((float)i - 1.0f)) * 2.0f - 1.0f;
+                const float invLength = 1.0f / MathHelper::sqrt_float(d * d + d1 * d1 + d2 * d2);
+                const std::int32_t stepX = static_cast<std::int32_t>(d * invLength * 0.3f * 65536.0f);
+                const std::int32_t stepY = static_cast<std::int32_t>(d1 * invLength * 0.3f * 65536.0f);
+                const std::int32_t stepZ = static_cast<std::int32_t>(d2 * invLength * 0.3f * 65536.0f);
+                std::int32_t strength = static_cast<std::int32_t>(
+                    explosionSize * (0.7f + worldObj->rand.nextFloat() * 0.6f) * 65536.0f);
+                std::int32_t rayX = static_cast<std::int32_t>(originFractionX * 65536.0f);
+                std::int32_t rayY = static_cast<std::int32_t>(originFractionY * 65536.0f);
+                std::int32_t rayZ = static_cast<std::int32_t>(originFractionZ * 65536.0f);
+                constexpr std::int32_t kStepLoss = 14746; // 0.3 * 0.75
+                int_t lastX = 0x7fffffff, lastY = 0, lastZ = 0, lastId = 0;
+                while (strength > 0)
+                {
+                    const int_t j4 = originBlockX + (rayX >> 16);
+                    const int_t k4 = originBlockY + (rayY >> 16);
+                    const int_t l4 = originBlockZ + (rayZ >> 16);
+                    const bool sameBlock = j4 == lastX && k4 == lastY && l4 == lastZ;
+                    if (!sameBlock)
+                    {
+                        lastX = j4; lastY = k4; lastZ = l4;
+                        lastId = worldObj->getBlockIdFast(dsiChunkCache, j4, k4, l4);
+                    }
+                    if (lastId > 0)
+                        strength -= dsiResistanceLoss(lastId);
+                    if (strength > 0 && !sameBlock)
+                        destroyedBlockPositions.add({j4, k4, l4});
+                    rayX += stepX;
+                    rayY += stepY;
+                    rayZ += stepZ;
+                    strength -= kStepLoss;
+                }
+#elif PLATFORM_FLOAT_EXPLOSION_MATH
                 float d  = ((float)j  / ((float)i - 1.0f)) * 2.0f - 1.0f;
                 float d1 = ((float)l  / ((float)i - 1.0f)) * 2.0f - 1.0f;
                 float d2 = ((float)j1 / ((float)i - 1.0f)) * 2.0f - 1.0f;
@@ -171,7 +229,15 @@ void Explosion::doExplosionA()
             d6  /= d11;
             d8  /= d11;
             d10 /= d11;
+            // The density ray-casts' vectors and boxes are temporaries: handed
+            // back after each entity, so a chain of blasts among dozens of
+            // dropped items no longer grows the pools by thousands (an emulated
+            // burst of twenty blasts in one frame ran the plain DS out of heap).
+            const int_t vecMark = Vec3D::poolMark();
+            const int_t boxMark = AxisAlignedBB::poolMark();
             double d12 = worldObj->getBlockDensity(vec3d, entity->boundingBox);
+            Vec3D::poolRelease(vecMark);
+            AxisAlignedBB::poolRelease(boxMark);
             double d13 = (1.0 - d4) * d12;
             entity->attackEntityFrom(DamageSource::explosion,
                 JavaArithmetic::doubleToInt(((d13 * d13 + d13) / 2.0) * 8.0 * (double)explosionSize + 1.0));
@@ -255,6 +321,12 @@ void Explosion::doExplosionB(bool flag)
 
         if (i1 > 0)
         {
+#if defined(DSI_NTR_BUILD)
+            // Plain DS: a chain of TNT dropped item entities (~570 bytes
+            // each, alive for five minutes) by the hundred into 4 MB. Past
+            // 48 loaded entities a blast drops nothing more.
+            if (worldObj->loadedEntityList.size() < 48)
+#endif
             Block::blocksList[i1]->dropBlockAsItemWithChance(worldObj, j, k, l, worldObj->getBlockMetadata(j, k, l), 0.3f);
             worldObj->setBlockWithNotify(j, k, l, 0);
             Block::blocksList[i1]->onBlockDestroyedByExplosion(worldObj, j, k, l);

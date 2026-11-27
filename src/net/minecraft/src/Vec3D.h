@@ -46,6 +46,12 @@ private:
 	static int_t nextVector;
 
 public:
+	// Scoped temporaries: everything createVector() hands out after poolMark()
+	// is free again after poolRelease(mark) (a caller whose vectors are all
+	// dead by then -- a ray-cast that returns a number).
+	static int_t poolMark() { return nextVector; }
+	static void poolRelease(int_t mark) { if (mark < nextVector) nextVector = mark; }
+
 	double xCoord;
 	double yCoord;
 	double zCoord;

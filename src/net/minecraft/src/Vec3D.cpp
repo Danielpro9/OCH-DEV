@@ -17,14 +17,31 @@ Vec3D *Vec3D::createVectorHelper(double d, double d1, double d2)
 	return new Vec3D(d, d1, d2);
 }
 
+// Overflow entries the ticks lately needed (a decaying peak). Above it the
+// pool is cut back: a burst -- a chain of TNT ray-casting the blast density
+// for every entity around (7225 vectors after ten explosions in an emulated
+// run, ~206 KB) -- used to keep its whole high-water mark allocated for the
+// rest of the session, and on the plain DS that ran the heap out.
+static std::size_t g_vec3DRecentPeak = 0;
+
 void Vec3D::initialize()
 {
+	const std::size_t used = nextVector > POOL_SIZE ? static_cast<std::size_t>(nextVector - POOL_SIZE) : 0;
 	nextVector = 0;
+	const std::size_t decayed = g_vec3DRecentPeak - (g_vec3DRecentPeak >> 4);
+	g_vec3DRecentPeak = used > decayed ? used : decayed;
+	if (g_vec3DOverflowPool.size() > g_vec3DRecentPeak + 64)
+	{
+		g_vec3DOverflowPool.resize(g_vec3DRecentPeak);
+		if (g_vec3DOverflowPool.capacity() > 2 * g_vec3DOverflowPool.size() + 64)
+			g_vec3DOverflowPool.shrink_to_fit();
+	}
 }
 
 void Vec3D::trimVectorPool()
 {
 	nextVector = 0;
+	g_vec3DRecentPeak = 0;
 	g_vec3DOverflowPool.clear();
 	g_vec3DOverflowPool.shrink_to_fit();
 }
