@@ -408,7 +408,8 @@ int_t MathHelper::func_40346_b(double d)
 	return JavaArithmetic::intSub(shifted, 1024);
 }
 
-int_t MathHelper::floor_double(double d)
+// ARM: ~20 instructions with conditional execution, ~40 in Thumb-1.
+PLATFORM_DSI_ARM_CODE int_t MathHelper::floor_double(double d)
 {
 #if PLATFORM_INTEGER_FLOOR_DOUBLE
 	// Same value as the expression below, without the six libgcc calls a core

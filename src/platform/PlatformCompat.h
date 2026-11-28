@@ -56,6 +56,13 @@
 #define PLATFORM_NTR_HOT_CODE
 #define PLATFORM_NTR_ARM_CODE
 #endif
+// ARM state on both DS and DSi builds (main RAM), for small leaf routines
+// whose Thumb-1 code is long: 64-bit shifts, flag-heavy integer work.
+#if defined(DSI_PLATFORM)
+#define PLATFORM_DSI_ARM_CODE __attribute__((target("arm"), noinline))
+#else
+#define PLATFORM_DSI_ARM_CODE
+#endif
 
 #ifdef WII_PLATFORM
 #include <ogc/lwp_watchdog.h>

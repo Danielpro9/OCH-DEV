@@ -32,6 +32,7 @@
 #include "NBTTagList.h"
 #include "platform/Log.h"
 #include "platform/PlatformTuning.h"
+#include "platform/PlatformCompat.h"
 #include "StepSound.h"
 #include "Vec3D.h"
 #include "World.h"
@@ -1219,8 +1220,14 @@ inline bool floorOfSum(double x, std::int64_t cQ32, int &out)
 	const int e = static_cast<int>((hi >> 20) & 0x7ff);
 	if (e < 1023 - 8 || e > 1042)
 		return false;
-	const std::uint64_t mant = (bits & 0xfffffffffffffULL) | 0x10000000000000ULL;
-	std::int64_t q = static_cast<std::int64_t>(mant >> (1043 - e));
+	// mant >> s (s = 1..28) on 32-bit words: a variable 64-bit shift is a
+	// libgcc __aeabi_llsr call in Thumb.
+	const std::uint32_t lo = static_cast<std::uint32_t>(bits);
+	const std::uint32_t mh = (hi & 0xfffffu) | 0x100000u;
+	const unsigned s = static_cast<unsigned>(1043 - e);
+	const std::uint32_t qlo = (lo >> s) | (mh << (32u - s));
+	const std::uint32_t qhi = mh >> s;
+	std::int64_t q = static_cast<std::int64_t>((static_cast<std::uint64_t>(qhi) << 32) | qlo);
 	if (hi >> 31)
 		q = -q;
 	q += cQ32;
@@ -1238,7 +1245,9 @@ struct BlockBounds
 
 // Block range of boundingBox shrunk/grown the way the fluid tests do:
 // min' = min + cMin, max' = max + cMax, then floor(min') / floor(max' + 1).
-inline bool fluidBlockBounds(const AxisAlignedBB *bb, std::int64_t minXZ, std::int64_t maxXZ,
+// ARM (floorOfSum() inlined six times): the 64-bit adds and 32-bit shifts
+// are a few instructions each there.
+PLATFORM_DSI_ARM_CODE bool fluidBlockBounds(const AxisAlignedBB *bb, std::int64_t minXZ, std::int64_t maxXZ,
                              std::int64_t minY, std::int64_t maxY, BlockBounds &out)
 {
 	constexpr std::int64_t one = static_cast<std::int64_t>(1) << 32;

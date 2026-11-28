@@ -96,6 +96,11 @@ inline int_t intShl(int_t value, int_t distance)
 
 inline int_t intShr(int_t value, int_t distance)
 {
+#if defined(__GNUC__) && defined(__arm__)
+	// GCC shifts a signed int arithmetically: one ASR, which -Os inlines
+	// (the portable form below stayed an out-of-line call: ~1% of a mob tick).
+	return value >> (static_cast<uint_t>(distance) & 31u);
+#endif
 	const uint_t shift = static_cast<uint_t>(distance) & 31u;
 	uint_t bits = static_cast<uint_t>(value);
 	if (shift == 0)
