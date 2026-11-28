@@ -567,6 +567,41 @@ NTR_ARM_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/NoiseGeneratorOctaves.cpp \
 		   ../net/minecraft/src/ChunkProviderGenerateLite.cpp \
 		   ../net/minecraft/src/WorldGenMinable.cpp
+# The rest of the per-chunk and per-section work in ARM too (RAM was the
+# reason to keep it Thumb; CPU time comes first now): the chunk import and
+# skylight, the decoration (trees, grass, flowers, reeds, sand, caves) and its
+# target, the block reads, the section build (renderer step, tessellator,
+# per-block renderer, render info, visibility, water merge) and the entity
+# physics. Files with ITCM_CODE functions stay Thumb (DsiGreedyMesh.cpp,
+# MathHelper.cpp, AxisAlignedBB.cpp: ARM would grow ITCM); their hot parts
+# are ARM already (PLATFORM_NTR_HOT_CODE).
+NTR_ARM_CPP += ../net/minecraft/src/Chunk.cpp \
+		   ../platform/world/ChunkLocalDecorationTarget.cpp \
+		   ../net/minecraft/src/BiomeDecorator.cpp \
+		   ../net/minecraft/src/WorldGenTrees.cpp \
+		   ../net/minecraft/src/WorldGenReed.cpp \
+		   ../net/minecraft/src/WorldGenTallGrass.cpp \
+		   ../net/minecraft/src/WorldGenFlowers.cpp \
+		   ../net/minecraft/src/WorldGenSand.cpp \
+		   ../net/minecraft/src/ChunkProviderGenerate.cpp \
+		   ../net/minecraft/src/ChunkProviderGenerateDecorateLocal.cpp \
+		   ../net/minecraft/src/ChunkProviderGeneratePopulateIncremental.cpp \
+		   ../net/minecraft/src/MapGenCaves.cpp \
+		   ../net/minecraft/src/MapGenBase.cpp \
+		   ../net/minecraft/src/World.cpp \
+		   ../net/minecraft/src/ChunkCache.cpp \
+		   ../net/minecraft/src/ExtendedBlockStorage.cpp \
+		   minecraft/WorldRendererDsi.cpp \
+		   ../net/minecraft/src/Tessellator.cpp \
+		   ../net/minecraft/src/RenderBlocks.cpp \
+		   render/DsiBlockRenderInfo.cpp \
+		   render/DsiSectionVisibility.cpp \
+		   render/DsiWaterMerge.cpp \
+		   ../net/minecraft/src/Entity.cpp \
+		   ../net/minecraft/src/EntityLiving.cpp \
+		   ../net/minecraft/src/BiomeGenBase.cpp \
+		   ../net/minecraft/src/WorldChunkManagerFast.cpp \
+		   ../platform/world/PlatformBlockCollisionSweeper.cpp
 $(addsuffix .o,$(addprefix $(OBJDIR)/,$(NTR_ARM_CPP))) : CXXFLAGS += -marm
 endif
 
