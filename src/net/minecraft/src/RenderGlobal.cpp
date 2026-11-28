@@ -3457,9 +3457,28 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 #endif
 
 	bool madeProgress = true;
+#ifdef DSI_PLATFORM
+	// At most DSI_MAX_CONCURRENT_BUILDS sections mid-build at once. The round
+	// robin below gave every queued section a step, so twenty dirty sections
+	// were twenty builds in flight, each step evicting the others' block slab
+	// (2 on the plain DS, ~70k instructions and 16 KB of misses to refill),
+	// chunk cache and paused greedy slice. Each section's mesh is the same;
+	// only the order they finish in changes (nearest first, as sorted).
+	// A build that cannot move (waiting for a chunk) does not hold the rest
+	// back: a round where no build in flight worked lets new ones start.
+	bool dsiActiveStalled = false;
+#endif
 	while (!meshBudget.exhausted() && attempted < attemptLimit && madeProgress)
 	{
 		madeProgress = false;
+#ifdef DSI_PLATFORM
+		int_t dsiActive = 0;
+		for (std::size_t i = 0; i < sortedCandidateCount; ++i)
+			if (rendererUpdateCandidates[i] != nullptr && rendererUpdateCandidates[i]->needsUpdate &&
+				buildInProgress(rendererUpdateCandidates[i]))
+				++dsiActive;
+		bool dsiActiveWorked = false;
+#endif
 		for (std::size_t i = 0; i < sortedCandidateCount; ++i)
 		{
 			if (attempted >= attemptLimit || meshBudget.exhausted())
@@ -3468,6 +3487,11 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			WorldRenderer *candidate = rendererUpdateCandidates[i];
 			if (candidate == nullptr || !candidate->needsUpdate)
 				continue;
+#ifdef DSI_PLATFORM
+			const bool dsiWasActive = buildInProgress(candidate);
+			if (!dsiWasActive && dsiActive >= (int_t)DSI_MAX_CONCURRENT_BUILDS && !dsiActiveStalled)
+				continue;
+#endif
 
 			// When all leases are occupied, only the active builders can make
 			// progress. The next round starts from the front again, so a renderer
@@ -3492,12 +3516,25 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			attempted++;
 			const bool worked = meshBudget.run(candidate);
 			madeProgress |= worked;
+#ifdef DSI_PLATFORM
+			if (dsiWasActive)
+				dsiActiveWorked |= worked;
+			else if (candidate->needsUpdate && buildInProgress(candidate))
+				++dsiActive;
+#endif
 			if (!candidate->needsUpdate)
 			{
 				candidate->urgentRebuild = false;
 				completed++;
 			}
 		}
+#ifdef DSI_PLATFORM
+		// Builds in flight that all stood still this round: let the next
+		// round start others. Otherwise keep to the cap.
+		dsiActiveStalled = dsiActive > 0 && !dsiActiveWorked;
+		if (dsiActiveStalled)
+			madeProgress = true;
+#endif
 	}
 
 #if PLATFORM_PS2

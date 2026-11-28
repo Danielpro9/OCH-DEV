@@ -1038,6 +1038,11 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #undef  PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME
 #define PLATFORM_RENDERER_UPDATE_CANDIDATES_PER_FRAME 64
 
+// Sections mid-build at once (RenderGlobal::updateRenderers()): each build
+// keeps its block slab, chunk cache and paused greedy slice warm instead of
+// a round robin over every queued section evicting them on every step.
+#define DSI_MAX_CONCURRENT_BUILDS                 2
+
 // Follow-up to the dsiStepDidWork fix above (WorldRendererDsi.cpp's repack-
 // loop comment): that fix was necessary -- repack-only calls now correctly
 // cost against the scheduler's budget instead of being invisible to it --
@@ -2083,6 +2088,9 @@ int dsiJavaTerrain(void);
 #define DSI_MOB_DRAWN_MAX                         8
 #undef  DSI_MOB_DRAW_HARD_MAX
 #define DSI_MOB_DRAW_HARD_MAX                     10
+// One section at a time on the plain DS: two block slabs, one paused greedy slice.
+#undef  DSI_MAX_CONCURRENT_BUILDS
+#define DSI_MAX_CONCURRENT_BUILDS                 1
 #undef  DSI_TILE_ENTITY_RANGE_BLOCKS
 #define DSI_TILE_ENTITY_RANGE_BLOCKS              20.0f
 #undef  DSI_MOB_NEAR_UPDATES_PER_TICK
