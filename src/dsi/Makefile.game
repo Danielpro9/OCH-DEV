@@ -601,7 +601,10 @@ NTR_ARM_CPP += ../net/minecraft/src/Chunk.cpp \
 		   ../net/minecraft/src/EntityLiving.cpp \
 		   ../net/minecraft/src/BiomeGenBase.cpp \
 		   ../net/minecraft/src/WorldChunkManagerFast.cpp \
-		   ../platform/world/PlatformBlockCollisionSweeper.cpp
+		   ../platform/world/PlatformBlockCollisionSweeper.cpp \
+		   render/DsiGreedyMesh.cpp \
+		   ../net/minecraft/src/MathHelper.cpp \
+		   ../net/minecraft/src/AxisAlignedBB.cpp
 $(addsuffix .o,$(addprefix $(OBJDIR)/,$(NTR_ARM_CPP))) : CXXFLAGS += -marm
 endif
 
