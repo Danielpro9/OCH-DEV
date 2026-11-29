@@ -42,7 +42,10 @@ ExtendedBlockStorage::ExtendedBlockStorage(int_t yBaseIn)
 int_t ExtendedBlockStorage::compactNibbleArrays()
 {
 	int_t uniform = 0;
-	uniform += blockMetadataArray.compact() ? 1 : 0;
+	if (blockMetadataArray.compact())
+		++uniform;
+	else
+		blockMetadataArray.compactTwoValues(); // 512 B instead of 2 KB when it holds two values
 	uniform += blocklightArray.compact() ? 1 : 0;
 	uniform += skylightArray.compact() ? 1 : 0;
 	return uniform;
@@ -645,6 +648,6 @@ void ExtendedBlockStorage::validateBlockArraySize(const std::vector<byte_t> &byt
 
 void ExtendedBlockStorage::validateNibbleArraySize(const NibbleArray &array)
 {
-	if (array.data.size() != (size_t)(BLOCK_COUNT >> 1) && !array.isUniform())
+	if (array.data.size() != (size_t)(BLOCK_COUNT >> 1) && !array.isUniform() && !array.isTwoValue())
 		throw std::invalid_argument("ExtendedBlockStorage nibble array must contain 2048 bytes");
 }

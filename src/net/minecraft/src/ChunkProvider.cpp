@@ -1767,7 +1767,7 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 			const NibbleArray &meta = section->func_48697_j();
 			const NibbleArray &blockLight = section->getBlocklightArray();
 			const NibbleArray &skyLight = section->getSkylightArray();
-			metaBytes += meta.data.capacity();
+			metaBytes += meta.data.capacity() + meta.twoBits.capacity();
 			blockLightBytes += blockLight.data.capacity();
 			skyLightBytes += skyLight.data.capacity();
 			uniformArrays += (meta.isUniform() ? 1u : 0u) + (blockLight.isUniform() ? 1u : 0u) + (skyLight.isUniform() ? 1u : 0u);
