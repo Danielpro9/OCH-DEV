@@ -285,6 +285,11 @@ std::uint32_t rowOpaque[kSlabSide][kSlabSide];   // [ly][lz], bit lx
 std::uint16_t rowCube[16][16];                    // [y][z], bit x
 std::uint32_t rowFluid[2][kSlabSide][kSlabSide]; // water, lava: [ly][lz], bit lx
 const std::uint8_t *g_fillIdFlags = nullptr;
+// Per id, the section-row flags in 16-bit lanes: [0] greedy cube | pass-0
+// drawable << 16, [1] pass-1 drawable | simple opaque cube << 16 -- a cell's
+// bits land in all four rows with two shifts (fillSlabRows()).
+const std::uint32_t *g_fillLaneA = nullptr;
+const std::uint32_t *g_fillLaneB = nullptr;
 bool g_fillAnyFluid = false;
 SectionSlab *g_fillOwner = nullptr; // the slab a partial fill belongs to
 int_t g_fillNextRow = 0;
@@ -352,6 +357,8 @@ void fillSlabBegin(SectionSlab &slab, int_t ox, int_t oy, int_t oz)
 		bool opaque[256];
 		unsigned char cellFlags[256];
 		std::uint8_t idFlags[256]; // bit 0 opaque, bit 1 greedy cube
+		std::uint32_t laneA[256];
+		std::uint32_t laneB[256];
 	} tables;
 	const unsigned signature = (RenderBlocks::fancyGrass ? 1u : 0u) | (Config::isBetterGrass() ? 2u : 0u) |
 		(Block::leaves != nullptr && static_cast<Block *>(Block::leaves)->isOpaqueCube() ? 4u : 0u);
@@ -401,6 +408,12 @@ void fillSlabBegin(SectionSlab &slab, int_t ox, int_t oy, int_t oz)
 				((isBlock && (cf & DSI_CELL_SIMPLE_OPAQUE) != 0) ? 16u : 0u) |
 				((id == 8 || id == 9) ? 32u : 0u) | ((id == 10 || id == 11) ? 64u : 0u));
 		}
+		for (int_t id = 0; id < 256; ++id)
+		{
+			const std::uint32_t f = tables.idFlags[id];
+			tables.laneA[id] = ((f >> 1) & 1u) | (((f >> 2) & 1u) << 16);
+			tables.laneB[id] = ((f >> 3) & 1u) | (((f >> 4) & 1u) << 16);
+		}
 		tables.signature = signature;
 		tables.valid = true;
 	}
@@ -408,6 +421,8 @@ void fillSlabBegin(SectionSlab &slab, int_t ox, int_t oy, int_t oz)
 	std::memcpy(slab.opaque, tables.opaque, sizeof(slab.opaque));
 	std::memcpy(slab.cellFlags, tables.cellFlags, sizeof(slab.cellFlags));
 	g_fillIdFlags = tables.idFlags;
+	g_fillLaneA = tables.laneA;
+	g_fillLaneB = tables.laneB;
 	g_fillAnyFluid = false;
 }
 
@@ -574,23 +589,26 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 				}
 				continue;
 			}
-			union { std::uint8_t b[20]; std::uint32_t w[5]; } flags;
+			// Opaque cells over the whole slab row, and whether any is a fluid.
+			std::uint32_t opaqueBits = 0, anyFlags = 0;
 			for (int_t lx = 0; lx < kSlabSide; ++lx)
-				flags.b[lx] = idFlags[row[lx]];
-			flags.b[18] = 0;
-			flags.b[19] = 0;
-			auto gather = [&flags](int_t bit) -> std::uint32_t
 			{
-				std::uint32_t mask = 0;
-				for (int_t k = 0; k < 5; ++k)
-					mask |= ((((flags.w[k] >> bit) & 0x01010101u) * 0x01020408u) >> 24) << (k * 4);
-				return mask;
-			};
-			rowOpaque[ly][lz] = gather(0);
-			if (((flags.w[0] | flags.w[1] | flags.w[2] | flags.w[3] | flags.w[4]) & 0x60606060u) != 0u)
+				const std::uint32_t f = idFlags[row[lx]];
+				opaqueBits |= (f & 1u) << lx;
+				anyFlags |= f;
+			}
+			rowOpaque[ly][lz] = opaqueBits;
+			if ((anyFlags & 0x60u) != 0u)
 			{
-				rowFluid[0][ly][lz] = gather(5);
-				rowFluid[1][ly][lz] = gather(6);
+				std::uint32_t water = 0, lava = 0;
+				for (int_t lx = 0; lx < kSlabSide; ++lx)
+				{
+					const std::uint32_t f = idFlags[row[lx]];
+					water |= ((f >> 5) & 1u) << lx;
+					lava |= ((f >> 6) & 1u) << lx;
+				}
+				rowFluid[0][ly][lz] = water;
+				rowFluid[1][ly][lz] = lava;
 				anyFluid = true;
 			}
 			else
@@ -600,10 +618,20 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 			}
 			if (sectionRow && lz >= 1 && lz <= 16)
 			{
-				rowCube[ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(1) >> 1);
-				slab.rowDrawable[0][ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(2) >> 1);
-				slab.rowDrawable[1][ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(3) >> 1);
-				slab.rowSimpleOpaque[ly - 1][lz - 1] = static_cast<std::uint16_t>(gather(4) >> 1);
+				// The section's 16 cells: two lane words carry the four rows.
+				const std::uint32_t *const laneA = g_fillLaneA;
+				const std::uint32_t *const laneB = g_fillLaneB;
+				std::uint32_t a = 0, b = 0;
+				for (int_t lx = 0; lx < 16; ++lx)
+				{
+					const std::uint8_t id = row[lx + 1];
+					a |= laneA[id] << lx;
+					b |= laneB[id] << lx;
+				}
+				rowCube[ly - 1][lz - 1] = static_cast<std::uint16_t>(a);
+				slab.rowDrawable[0][ly - 1][lz - 1] = static_cast<std::uint16_t>(a >> 16);
+				slab.rowDrawable[1][ly - 1][lz - 1] = static_cast<std::uint16_t>(b);
+				slab.rowSimpleOpaque[ly - 1][lz - 1] = static_cast<std::uint16_t>(b >> 16);
 			}
 		}
 	}
@@ -836,6 +864,8 @@ static int_t biomeTint(const SectionSlab &slab, const int_t *grid, int_t x, int_
 // Smooth Lighting for the section being built (set per call of
 // dsi_greedy_mesh_face()).
 bool g_dsiGreedySmooth = false;
+// dsiGetLighting(), read once per dsi_greedy_mesh_face() call instead of once per face.
+static bool g_dsiGreedyLighting = true;
 
 // Always inlined into its one caller: out of line it is 2.2 KB that either
 // takes ITCM from the mob tick or adds a call per cell from main RAM; an
@@ -965,7 +995,7 @@ __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc,
 		// read here would be thrown away.
 		key.brightness = 0x00F000F0;
 	}
-	else if (dsiGetLighting())
+	else if (g_dsiGreedyLighting)
 	{
 		// Block::getMixedBrightnessForBlock() for a greedy cube (none of them
 		// overrides it): ChunkCache::getLightBrightnessForSkyBlocks()'s fast
@@ -2392,6 +2422,33 @@ static SmoothCorners g_greedySmoothCorners[16 * 16];
 std::uint32_t g_dsiGreedyBuildSerial = 0;
 bool g_dsiGreedyPaused = false;
 
+// dsiEnsureTerrainTile() for the runs of the greedy pass, remembering the
+// tiles it said yes to until the tile cache moves to a new epoch or atlas
+// (a ready tile stays ready until then): one bit test per run instead of the
+// atlas lookup and its checks.
+static bool greedyTileReady(int atlas, int tile)
+{
+	static int s_atlas = 0;
+	static std::uint16_t s_epoch = 0;
+	static std::uint32_t s_ready[8];
+	const std::uint16_t epoch = dsiTerrainTileEpoch();
+	if (atlas != s_atlas || epoch != s_epoch)
+	{
+		s_atlas = atlas;
+		s_epoch = epoch;
+		for (std::uint32_t &w : s_ready)
+			w = 0;
+	}
+	if (tile < 0 || tile > 255)
+		return dsiEnsureTerrainTile(atlas, tile);
+	if ((s_ready[tile >> 5] >> (tile & 31)) & 1u)
+		return true;
+	if (!dsiEnsureTerrainTile(atlas, tile))
+		return false;
+	s_ready[tile >> 5] |= 1u << (tile & 31);
+	return true;
+}
+
 PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	                      int x0, int y0, int z0,
 	                      int x1, int y1, int z1)
@@ -2424,6 +2481,7 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	const bool startsBuild = face == 0 && y0 == sectionY;
 	const SectionSlab &slab = acquireSlab(cc, sectionX, sectionY, sectionZ, startsBuild);
 	g_dsiGreedySmooth = Minecraft::isAmbientOcclusionEnabled();
+	g_dsiGreedyLighting = dsiGetLighting();
 #ifdef DSI_BENCH_FORCE_SMOOTH
 	g_dsiGreedySmooth = true; // emulator bench only
 #endif
@@ -2676,7 +2734,7 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 				const int_t first = v * 16 + u;
 
 				const bool tiled = atlasTextureId > 0 && tiledMerge > maxMerge &&
-					dsiEnsureTerrainTile(atlasTextureId, (int)mask[first].texture);
+					greedyTileReady(atlasTextureId, (int)mask[first].texture);
 				const int_t runMerge = tiled ? tiledMerge : maxMerge;
 
 				const unsigned aoCode = aoCodeOf(mask[first]);
