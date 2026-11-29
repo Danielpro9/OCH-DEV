@@ -756,7 +756,9 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 						columnLight[columnIndex] = (byte_t)light;
 						if (light > 0)
 							++liveColumns;
-						if (light > 0 && section != nullptr)
+						// Only a value that changes dirties the section (an unchanged one
+						// re-marked it and its neighbours for a rebuild that drew the same).
+						if (light > 0 && section != nullptr && section->getExtSkylightValue(x, scanTop & 15, z) != light)
 						{
 							section->setExtSkylightValue(x, scanTop & 15, z, light);
 							wroteLayer = true;
@@ -774,7 +776,7 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 					{
 						// Phase 2: open sky above the column's own terrain. The
 						// value does not change, so nothing is recomputed here.
-						if (light > 0 && section != nullptr)
+						if (light > 0 && section != nullptr && section->getExtSkylightValue(x, y & 15, z) != light)
 						{
 							section->setExtSkylightValue(x, y & 15, z, light);
 							wroteLayer = true;
@@ -794,7 +796,7 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 					columnLight[columnIndex] = (byte_t)light;
 					if (light <= 0)
 						--liveColumns;
-					if (light > 0 && section != nullptr)
+					if (light > 0 && section != nullptr && section->getExtSkylightValue(x, y & 15, z) != light)
 					{
 						section->setExtSkylightValue(x, y & 15, z, light);
 						wroteLayer = true;
