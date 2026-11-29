@@ -454,8 +454,14 @@ struct DsiDirectQuad
 	std::int32_t color, brightness;
 	const std::int32_t* colors;
 	const std::int32_t* brights;
+	std::uint32_t tileTag; // 0, or a tile tag dsiFastCompileDirectTiledReady() accepted
 };
 void dsiFastCompileDirect(RenderCapturedMesh& acc, const DsiDirectQuad& q);
+// Whether a tiled face (tag != 0) with these corners can be compiled
+// directly: its tile part continues the last one written to its cell (no
+// texture switch) under the compile's epoch. Otherwise it goes the batch way.
+bool dsiFastCompileDirectTiledReady(RenderCapturedMesh& acc, int side, std::int32_t x0, std::int32_t x1,
+	std::int32_t y0, std::int32_t y1, std::int32_t z0, std::int32_t z1, std::uint32_t tag);
 // Word 6 (the tile tag) of a fast-stream vertex whose quad is two-sided: a
 // crossed plant's plane written once instead of once per side. Only written
 // into a cullable (opaque, grouped) build, whose draw turns culling off for

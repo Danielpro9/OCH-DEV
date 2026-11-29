@@ -795,13 +795,17 @@ PLATFORM_NTR_HOT_CODE bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t si
 	// Whatever is still waiting in the batch goes first, so the records keep
 	// the order the faces were emitted in (pass 1 draws in that order).
 #if !defined(DSI_NO_DIRECT_EMIT)
-	if (tileTag == 0 && dsiFastCompileTarget != nullptr)
+	if (dsiFastCompileTarget != nullptr && (tileTag == 0 || dsiFastCompileTarget->dsiPrecompiled))
 	{
 		if (fastPreconvertedVertexCount > 0)
 			drainFastToTarget();
 		RenderCapturedMesh &acc = *dsiFastCompileTarget;
 		if (!acc.dsiPrecompiled)
 			dsiFastCompileBegin(acc, dsiFastCompileCullable, dsiFastCompileExpected);
+		// A tiled face goes straight to its record only when it continues its
+		// cell's tile part (no texture switch); otherwise the batch below.
+		if (tileTag != 0 && !dsiFastCompileDirectTiledReady(acc, side, x0, x1, y0, y1, z0, z1, tileTag))
+			goto batch;
 		DsiDirectQuad q;
 		q.side = side;
 		q.x0 = x0; q.x1 = x1; q.y0 = y0; q.y1 = y1; q.z0 = z0; q.z1 = z1;
@@ -810,12 +814,14 @@ PLATFORM_NTR_HOT_CODE bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t si
 		q.brightness = brightness;
 		q.colors = cornerColors;
 		q.brights = cornerBrightness;
+		q.tileTag = tileTag;
 		dsiFastCompileDirect(acc, q);
 		*dsiFastCompileCount += 4;
 		addedVertices += 4;
 		hasTexture = true;
 		return true;
 	}
+batch:
 #endif
 
 	// dsiFastFaceLayout()'s six layouts, on the integer corners.

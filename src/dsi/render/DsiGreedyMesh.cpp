@@ -123,6 +123,9 @@ struct SectionSlab
 	// makeFaceKey() would have rejected. Faces 0-3: [face][y][z], bit x. Faces
 	// 4-5 (the slice runs along x): [face][x][y], bit z. Local section coords.
 	std::uint16_t exposed[6][16][16];
+	// Per face, bit s set when slice s has any exposed face (the slice walk
+	// skips the others without reading their 16 rows).
+	std::uint16_t sliceAny[6];
 	// Biome tint per (x, z) column of the section (-1 = not computed yet); see
 	// makeFaceKey().
 	mutable int_t grassTint[256];
@@ -660,16 +663,28 @@ PLATFORM_NTR_HOT_CODE void fillSlabFinish(SectionSlab &slab, ChunkCache &cc)
 	// that side is not opaque. Faces 0-3 ([y][z], bit x) are a row operation
 	// against the neighbouring slab row; faces 4-5 ([x][y], bit z) are the
 	// same against the row shifted by one cell, then transposed per y.
+	std::uint32_t any0 = 0, any1 = 0, any2 = 0, any3 = 0, any4 = 0, any5 = 0;
 	for (int_t y = 0; y < 16; ++y)
 	{
+		std::uint32_t row0 = 0, row1 = 0;
 		for (int_t z = 0; z < 16; ++z)
 		{
 			const std::uint32_t cube = rowCube[y][z];
-			slab.exposed[0][y][z] = static_cast<std::uint16_t>(cube & ~(rowOpaque[y][z + 1] >> 1));
-			slab.exposed[1][y][z] = static_cast<std::uint16_t>(cube & ~(rowOpaque[y + 2][z + 1] >> 1));
-			slab.exposed[2][y][z] = static_cast<std::uint16_t>(cube & ~(rowOpaque[y + 1][z] >> 1));
-			slab.exposed[3][y][z] = static_cast<std::uint16_t>(cube & ~(rowOpaque[y + 1][z + 2] >> 1));
+			const std::uint32_t e0 = cube & ~(rowOpaque[y][z + 1] >> 1) & 0xFFFFu;
+			const std::uint32_t e1 = cube & ~(rowOpaque[y + 2][z + 1] >> 1) & 0xFFFFu;
+			const std::uint32_t e2 = cube & ~(rowOpaque[y + 1][z] >> 1) & 0xFFFFu;
+			const std::uint32_t e3 = cube & ~(rowOpaque[y + 1][z + 2] >> 1) & 0xFFFFu;
+			slab.exposed[0][y][z] = static_cast<std::uint16_t>(e0);
+			slab.exposed[1][y][z] = static_cast<std::uint16_t>(e1);
+			slab.exposed[2][y][z] = static_cast<std::uint16_t>(e2);
+			slab.exposed[3][y][z] = static_cast<std::uint16_t>(e3);
+			row0 |= e0;
+			row1 |= e1;
+			any2 |= (e2 != 0u ? 1u : 0u) << z; // faces 2/3: slice z
+			any3 |= (e3 != 0u ? 1u : 0u) << z;
 		}
+		any0 |= (row0 != 0u ? 1u : 0u) << y; // faces 0/1: slice y
+		any1 |= (row1 != 0u ? 1u : 0u) << y;
 	}
 	std::uint16_t matrix4[16];
 	std::uint16_t matrix5[16];
@@ -688,8 +703,16 @@ PLATFORM_NTR_HOT_CODE void fillSlabFinish(SectionSlab &slab, ChunkCache &cc)
 		{
 			slab.exposed[4][x][y] = matrix4[x];
 			slab.exposed[5][x][y] = matrix5[x];
+			any4 |= (matrix4[x] != 0u ? 1u : 0u) << x; // faces 4/5: slice x
+			any5 |= (matrix5[x] != 0u ? 1u : 0u) << x;
 		}
 	}
+	slab.sliceAny[0] = static_cast<std::uint16_t>(any0);
+	slab.sliceAny[1] = static_cast<std::uint16_t>(any1);
+	slab.sliceAny[2] = static_cast<std::uint16_t>(any2);
+	slab.sliceAny[3] = static_cast<std::uint16_t>(any3);
+	slab.sliceAny[4] = static_cast<std::uint16_t>(any4);
+	slab.sliceAny[5] = static_cast<std::uint16_t>(any5);
 	slab.valid = true;
 }
 
@@ -842,10 +865,31 @@ __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc,
 	}
 
 	const DsiBlockRenderInfo &renderInfo = dsiGetBlockRenderInfo(id);
+	// The cell's metadata, read once (the texture and the leaves' tint both
+	// want it), from the section straight when the cache has it.
+	int_t meta = -1;
+	auto metaAt = [&]() -> int_t
+	{
+		if (meta < 0)
+		{
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+			const ExtendedBlockStorage *section = cc.dsiFastSectionAt(x, y, z);
+			meta = section != nullptr ? section->getExtBlockMetadata(x & 15, y & 15, z & 15) : cc.getBlockMetadata(x, y, z);
+#else
+			meta = cc.getBlockMetadata(x, y, z);
+#endif
+		}
+		return meta;
+	};
 	int_t texture = -1;
 	if (renderInfo.staticTextureBySide)
 	{
 		texture = renderInfo.textureBySide[static_cast<std::size_t>(face)];
+	}
+	else if (renderInfo.defaultWorldTexture)
+	{
+		// Block::getBlockTexture()'s own body without its metadata read.
+		texture = block->getBlockTextureFromSideAndMetadata(face, metaAt());
 	}
 	else
 	{
@@ -876,7 +920,7 @@ __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc,
 			cacheSlot = &slab.grassTint[(x - slab.ox) * 16 + (z - slab.oz)];
 		else if (id == Block::leaves->blockID)
 		{
-			const int_t leafKind = cc.getBlockMetadata(x, y, z) & 3;
+			const int_t leafKind = metaAt() & 3;
 			if (leafKind != 1 && leafKind != 2)
 				cacheSlot = &slab.foliageTint[(x - slab.ox) * 16 + (z - slab.oz)];
 		}
@@ -1614,9 +1658,139 @@ inline int_t greedyIdAt(ChunkCache &cc, const DsiGreedySectionView *view, int_t 
 }
 }
 
+// Build-step serial (dsi_greedy_new_step()): what the memos below computed
+// stands for the rest of the step -- the world does not change inside one.
+static unsigned g_greedyStepSerial = 1;
+void dsi_greedy_new_step()
+{
+	++g_greedyStepSerial;
+}
+
+namespace
+{
+// dsi_water_top_mergeable() for a whole layer of a section at once, as bit
+// rows (bit lx of row lz): each cell asked its 3x3 neighbours and the 3x3
+// above one by one through the general id, residency and metadata reads --
+// ~20 of them a water cell, twice (the per-block pass and the merge), and over
+// an ocean that was nearly half of a section build (ARM-emulated profile).
+// Same answers, from rows of 18 cells (the section and its border) combined
+// with shifts and ANDs.
+struct WaterTopMask
+{
+	unsigned serial = 0;
+	int x0 = 0, y0 = 0, z0 = 0;
+	const DsiGreedySectionView *view = nullptr;
+	std::uint32_t layers = 0;      // bit ly: rows[ly] worked out this step
+	std::uint32_t rows[16][16];    // [ly][lz], bit lx
+};
+WaterTopMask g_waterTopMask;
+
+const std::uint32_t *waterTopRows(ChunkCache &cc, const DsiGreedySectionView *view, int x0, int y0, int z0, int ly)
+{
+	WaterTopMask &m = g_waterTopMask;
+	if (m.serial != g_greedyStepSerial || m.x0 != x0 || m.y0 != y0 || m.z0 != z0 || m.view != view)
+	{
+		m.serial = g_greedyStepSerial;
+		m.x0 = x0; m.y0 = y0; m.z0 = z0;
+		m.view = view;
+		m.layers = 0;
+	}
+	if ((m.layers >> ly) & 1u)
+		return m.rows[ly];
+	const int_t y = y0 + ly;
+	const auto idAt = [&](int_t ax, int_t ay, int_t az) { return greedyIdAt(cc, view, x0, y0, z0, ax, ay, az); };
+	const auto isWater = [](int_t id) { return id == 8 || id == 9; };
+	// Residency per chunk column of the 18 x 18 border (3 x 3 chunks).
+	bool resident[3][3];
+	for (int_t cz = 0; cz < 3; ++cz)
+		for (int_t cx = 0; cx < 3; ++cx)
+			resident[cz][cx] = cc.hasResidentChunkAtBlock(x0 - 16 + cx * 16, z0 - 16 + cz * 16);
+	const auto slot = [](int_t l) { return l < 0 ? 0 : (l > 15 ? 2 : 1); };
+	std::uint32_t still[18];   // water, resident, metadata 0 -- at y
+	std::uint32_t above[18];   // water at y + 1
+	// The section view holds every cell of these rows (y - 1 .. y + 1 of the
+	// 18 x 18 border): read straight from its rows when there is one.
+	const bool viewRows = view != nullptr && y + 1 < Chunk::WORLD_HEIGHT;
+	for (int_t lz = -1; lz <= 16; ++lz)
+	{
+		std::uint32_t st = 0, ab = 0;
+		const int_t z = z0 + lz;
+		const std::uint8_t *rowHere = viewRows ? &view->ids[((ly + 1) * 18 + (lz + 1)) * 18] : nullptr;
+		const std::uint8_t *rowAbove = viewRows ? rowHere + 18 * 18 : nullptr;
+		for (int_t lx = -1; lx <= 16; ++lx)
+		{
+			const int_t x = x0 + lx;
+			const std::uint32_t bit = 1u << (lx + 1);
+			const int_t idHere = viewRows ? rowHere[lx + 1] : idAt(x, y, z);
+			if (isWater(viewRows ? rowAbove[lx + 1] : idAt(x, y + 1, z)))
+				ab |= bit;
+			if (!isWater(idHere) || !resident[slot(lz)][slot(lx)])
+				continue;
+			int_t meta;
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+			const ExtendedBlockStorage *section = cc.dsiFastSectionAt(x, y, z);
+			meta = section != nullptr ? section->getExtBlockMetadata(x & 15, y & 15, z & 15) : cc.getBlockMetadata(x, y, z);
+#else
+			meta = cc.getBlockMetadata(x, y, z);
+#endif
+			if (meta == 0)
+				st |= bit;
+		}
+		still[lz + 1] = st;
+		above[lz + 1] = ab;
+	}
+	const int_t iceId = Block::ice != nullptr ? Block::ice->blockID : -1;
+	for (int_t lz = 0; lz < 16; ++lz)
+	{
+		const int_t r = lz + 1;
+		const std::uint32_t v = still[r - 1] & still[r] & still[r + 1];
+		const std::uint32_t all9 = v & (v << 1) & (v >> 1);
+		const std::uint32_t a = above[r - 1] | above[r] | above[r + 1];
+		const std::uint32_t any9 = a | (a << 1) | (a >> 1);
+		std::uint32_t row = (all9 & ~any9) >> 1;
+		// No top face under ice; and its bottom face must show nothing: water,
+		// ice, an opaque cube or an unloaded chunk under it.
+		for (std::uint32_t bits = row & 0xFFFFu; bits != 0;)
+		{
+			const int_t lx = __builtin_ctz(bits);
+			bits &= bits - 1u;
+			const int_t x = x0 + lx, z = z0 + lz;
+			bool ok = idAt(x, y + 1, z) != iceId;
+			if (ok)
+			{
+				const int_t below = idAt(x, y - 1, z);
+				ok = isWater(below) || below == iceId || below == kNotResident || isOpaqueBlockId(below);
+			}
+			if (!ok)
+				row &= ~(1u << lx);
+		}
+		m.rows[ly][lz] = row & 0xFFFFu;
+	}
+	m.layers |= 1u << ly;
+	return m.rows[ly];
+}
+
+// The fluid colour of each column of the section being merged (it depends on
+// x and z only: the biome blend), worked out once a step instead of per cell.
+struct FluidColumnColors
+{
+	unsigned serial = 0;
+	int x0 = 0, z0 = 0;
+	Block *block = nullptr;
+	std::uint32_t known[16];
+	int_t color[256];
+};
+FluidColumnColors g_fluidColors;
+}
+
 bool dsi_water_top_mergeable(ChunkCache &cc, int x, int y, int z, const DsiGreedySectionView *view,
 	int x0, int y0, int z0)
 {
+	{
+		const int lx = x - x0, ly = y - y0, lz = z - z0;
+		if ((unsigned)lx < 16u && (unsigned)ly < 16u && (unsigned)lz < 16u)
+			return ((waterTopRows(cc, view, x0, y0, z0, ly)[lz] >> lx) & 1u) != 0u;
+	}
 	const auto idAt = [&](int_t ax, int_t ay, int_t az) { return greedyIdAt(cc, view, x0, y0, z0, ax, ay, az); };
 	const auto isWater = [](int_t id) { return id == 8 || id == 9; };
 	if (!isWater(idAt(x, y, z)) || !cc.hasResidentChunkAtBlock(x, z) || cc.getBlockMetadata(x, y, z) != 0)
@@ -1677,13 +1851,14 @@ bool dsi_greedy_mesh_water(ChunkCache &cc, int x0, int y0, int z0, const DsiGree
 		Cell cells[256];
 		std::uint32_t validRows[16];
 		bool any = false;
+		const std::uint32_t *const waterTop = waterTopRows(cc, view, x0, y0, z0, ly);
 		for (int_t lz = 0; lz < 16; ++lz)
 		{
 			std::uint32_t valid = 0;
 			for (int_t lx = 0; lx < 16; ++lx)
 			{
 				const int_t x = x0 + lx, y = y0 + ly, z = z0 + lz;
-				if (!dsi_water_top_mergeable(cc, x, y, z, view, x0, y0, z0))
+				if (((waterTop[lz] >> lx) & 1u) == 0u)
 					continue;
 				// The section view can still say water where the cache no
 				// longer has the chunk (unloaded between build steps): such a
@@ -1695,7 +1870,21 @@ bool dsi_greedy_mesh_water(ChunkCache &cc, int x0, int y0, int z0, const DsiGree
 					continue;
 				Block *block = Block::blocksList[cachedId];
 				cells[lz * 16 + lx].brightness = block->getMixedBrightnessForBlock(&cc, x, y, z) & 0x00FFFFFF;
-				cells[lz * 16 + lx].color = CustomColorizer::getFluidColor(block, &cc, x, y, z) & 0xFFFFFF;
+				FluidColumnColors &fc = g_fluidColors;
+				if (fc.serial != g_greedyStepSerial || fc.x0 != x0 || fc.z0 != z0 || fc.block != block)
+				{
+					fc.serial = g_greedyStepSerial;
+					fc.x0 = x0; fc.z0 = z0;
+					fc.block = block;
+					for (std::uint32_t &k : fc.known)
+						k = 0;
+				}
+				if (((fc.known[lz] >> lx) & 1u) == 0u)
+				{
+					fc.color[lz * 16 + lx] = CustomColorizer::getFluidColor(block, &cc, x, y, z) & 0xFFFFFF;
+					fc.known[lz] |= 1u << lx;
+				}
+				cells[lz * 16 + lx].color = fc.color[lz * 16 + lx];
 				valid |= 1u << lx;
 			}
 			validRows[lz] = valid;
@@ -2259,6 +2448,8 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 		if (!resuming)
 		{
 			st.active = false;
+			if (((slab.sliceAny[face] >> localSlice) & 1u) == 0u)
+				continue; // no exposed face anywhere in this slice
 			std::uint32_t anyRow = 0;
 			for (int_t v = 0; v < vCount; ++v)
 			{

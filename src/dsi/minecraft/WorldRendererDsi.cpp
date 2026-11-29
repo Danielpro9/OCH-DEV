@@ -834,6 +834,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		tessellator->dsiTerrainFastEmit = true;
 		// Non-cube faces merged across this step (RenderBlocks.cpp), opaque pass.
 		RenderBlocks::dsiFaceMergeBegin(dsiBuildPass == 0);
+#if PLATFORM_ENABLE_GREEDY_MESH
+		dsi_greedy_new_step();
+#endif
 		// The fast stream compiled to GX records as it is emitted, inside the
 		// loops below so their deadline checks see the compile's cost too.
 #if !defined(DSI_BENCH_NO_FASTCOMPILE)

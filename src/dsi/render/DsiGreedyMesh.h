@@ -141,6 +141,8 @@ bool dsi_greedy_mesh_ice(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedy
 // height as every such neighbour's, and dsi_greedy_mesh_water() draws it in
 // merged, tiled runs; the per-block pass leaves exactly these cells out. Open
 // water was one quad per block (two chunks of sea filled the GPU's vertices).
+// A new build step: the memos of the water merge are worked out again.
+void dsi_greedy_new_step();
 bool dsi_water_top_mergeable(ChunkCache& cc, int x, int y, int z, const DsiGreedySectionView* view,
 	int x0, int y0, int z0);
 bool dsi_greedy_mesh_water(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedySectionView* view,

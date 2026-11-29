@@ -53,6 +53,7 @@ namespace
                 info.simpleOpaqueCube = dsiSimpleOpaqueCubeEligible(renderType, renderPass,
                     opaqueCube, normalCube, Block::usesDefaultFaceCullingLookup[id], isUnitBounds(block));
                 info.defaultWhiteColorMultiplier = info.simpleOpaqueCube && block->usesDefaultColorMultiplier();
+                info.defaultWorldTexture = block->usesDefaultWorldTextureLookup();
                 if (info.simpleOpaqueCube && block->usesDefaultWorldTextureLookup())
                 {
                     bool metadataInvariant = true;

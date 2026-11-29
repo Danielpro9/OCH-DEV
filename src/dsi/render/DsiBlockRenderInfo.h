@@ -17,6 +17,8 @@ struct DsiBlockRenderInfo
     bool simpleOpaqueCube = false;
     bool staticTextureBySide = false;
     bool defaultWhiteColorMultiplier = false;
+    // Block::getBlockTexture() is the default one: the side and the cell's metadata only.
+    bool defaultWorldTexture = false;
     std::array<std::int16_t, 6> textureBySide{};
 };
 

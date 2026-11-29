@@ -4598,7 +4598,8 @@ PLATFORM_NTR_HOT_CODE void dsiFastCompileDirect(RenderCapturedMesh& acc, const D
 			(lo[2] >= kDsiClusterSplitV16 ? 4 : 0);
 	}
 	const int cell = face * DsiGroups::kClusterCount + cluster;
-	const int group = cell; // untiled
+	// A tiled face continues its cell's tile part (dsiFastCompileDirectTiledReady()).
+	const int group = q.tileTag != 0 ? DsiGroups::kCellCount + cell : cell;
 	acc.compileQuadMeta.push_back(static_cast<std::uint16_t>((group << 8) | words));
 	table.endWord[group] += words;
 	if (face < kDsiFaceOther)
@@ -4613,6 +4614,31 @@ PLATFORM_NTR_HOT_CODE void dsiFastCompileDirect(RenderCapturedMesh& acc, const D
 		if (lo[axis] < cmin[axis]) cmin[axis] = static_cast<std::int16_t>(lo[axis]);
 		if (hi[axis] > cmax[axis]) cmax[axis] = static_cast<std::int16_t>(hi[axis]);
 	}
+}
+
+bool dsiFastCompileDirectTiledReady(RenderCapturedMesh& acc, int side, std::int32_t x0, std::int32_t x1,
+	std::int32_t y0, std::int32_t y1, std::int32_t z0, std::int32_t z1, std::uint32_t tag)
+{
+	if (tag == 0 || tag == kDsiTwoSidedQuadTag || acc.dsiGroups.empty())
+		return false;
+	const DsiGroups& table = acc.dsiGroups[0];
+	if ((tag >> 16) != table.tileEpoch)
+		return false; // dropped by the batch path, with its bookkeeping
+	int face = kDsiFaceOther;
+	int cluster = 0;
+	if (table.cullable)
+	{
+		face = g_directSideFace[side];
+		if (face < 0)
+			return false; // classified from the first untiled quad of that side
+		// dsiFastCompileDirect()'s bounds: the plane coordinate on its own side.
+		const std::int32_t lx = side == 5 ? x1 : x0, ly = side == 1 ? y1 : y0, lz = side == 3 ? z1 : z0;
+		cluster = (lx >= kDsiClusterSplitV16 ? 1 : 0) | (ly >= kDsiClusterSplitV16 ? 2 : 0) |
+			(lz >= kDsiClusterSplitV16 ? 4 : 0);
+	}
+	const int cell = face * DsiGroups::kClusterCount + cluster;
+	// dsiTileSwitch(): no switch exactly when the cell's last tile is this one.
+	return table.lastTile[cell] == static_cast<std::uint16_t>(tag & 0xFFFFu);
 }
 
 void dsiFastCompileSeal(RenderCapturedMesh& acc, int& stage, int& cursor)
