@@ -1783,6 +1783,25 @@ struct FluidColumnColors
 FluidColumnColors g_fluidColors;
 }
 
+// CustomColorizer::getFluidColor() through a per-column memo for this build
+// step: a fluid's colour is the biome blend under (x, z), the same for every
+// cell of the column, and the blend was up to nine biome lookups per call.
+int dsi_fluid_color(Block *block, IBlockAccess *access, int x, int y, int z)
+{
+	struct Entry { unsigned serial; int_t x, z; Block *block; IBlockAccess *access; int_t color; };
+	static Entry memo[256];
+	Entry &e = memo[((x & 15) << 4) | (z & 15)];
+	if (e.serial == g_greedyStepSerial && e.x == x && e.z == z && e.block == block && e.access == access)
+		return e.color;
+	const int_t color = CustomColorizer::getFluidColor(block, access, x, y, z);
+	e.serial = g_greedyStepSerial;
+	e.x = x; e.z = z;
+	e.block = block;
+	e.access = access;
+	e.color = color;
+	return color;
+}
+
 bool dsi_water_top_mergeable(ChunkCache &cc, int x, int y, int z, const DsiGreedySectionView *view,
 	int x0, int y0, int z0)
 {

@@ -65,7 +65,10 @@ public:
 	static unsigned s_packFailures; // sections packIds() self-check refused (memdiag idPackFail)
 	bool isPacked() const { return packLog >= 0; }
 	// Bytes the packed ids hold (0 if not packed, or one id).
-	size_t packedIdBytes() const { return packLog >= 0 && packLog < 3 ? (size_t)(BLOCK_COUNT >> (3 - packLog)) : 0u; }
+	size_t packedIdBytes() const
+	{
+		return packLog == 4 ? (size_t)(BLOCK_COUNT * 3 / 8) : packLog >= 0 && packLog < 3 ? (size_t)(BLOCK_COUNT >> (3 - packLog)) : 0u;
+	}
 	// The 16 ids of row `row` (index y << 4 | z) of a packed section.
 	void unpackRow(int_t row, byte_t *dst16) const;
 	// Row `row` of a packed section when its 16 cells hold one id: true and
@@ -93,6 +96,15 @@ public:
 			if (a != (a & 3u) * 0x55555555u)
 				return false;
 			id = idPalette[a & 3u];
+			return true;
+		}
+		case 4:
+		{
+			const std::uint32_t a = *reinterpret_cast<const std::uint32_t *>(packedIds.get() + (size_t)(row << 2));
+			const std::uint16_t h = *reinterpret_cast<const std::uint16_t *>(packedIds.get() + kPlanarHighOffset + (size_t)(row << 1));
+			if (a != (a & 3u) * 0x55555555u || (h != 0 && h != 0xFFFFu))
+				return false;
+			id = idPalette[(a & 3u) | ((h & 1u) << 2)];
 			return true;
 		}
 		default:
@@ -212,17 +224,23 @@ private:
 	std::unique_ptr<ubyte_t[]> packedIds;
 	ubyte_t idPalette[16] = {};
 	ubyte_t idPaletteSize = 0;
-	// -1 plain; 0, 1, 2: log2 of the bits a cell (1, 2, 4); 3: one id, no cells.
+	// -1 plain; 0, 1, 2: log2 of the bits a cell (1, 2, 4); 3: one id, no cells;
+	// 4: three bits a cell (5-8 ids, the commonest sections) as two planes --
+	// the low two bits laid out as packLog 1 (1 KB), then the third bit as
+	// packLog 0 (512 B): 1.5 KB instead of 2, still read with shifts.
 	signed char packLog = -1;
+	static constexpr size_t kPlanarHighOffset = (size_t)(BLOCK_COUNT >> 2);
 	// Decode without a branch on the width: byte index >> packDiv, cell
 	// (index & packCellMask) << packLog, value & packValMask. One id
 	// (packLog 3): packDiv 12 / masks 0 read palette[0] through a zero byte.
 	const ubyte_t *packedRead = nullptr;
-	ubyte_t packDiv = 0, packCellMask = 0, packValMask = 0;
+	const ubyte_t *packHigh = nullptr; // packLog 4: the third-bit plane
+	ubyte_t packDiv = 0, packCellMask = 0, packValMask = 0, packShift = 0;
 	static const ubyte_t s_zeroCell[1];
 	void setPackLog(int lg)
 	{
 		packLog = (signed char)lg;
+		packHigh = nullptr;
 		if (lg < 0)
 		{
 			packedRead = nullptr;
@@ -234,16 +252,29 @@ private:
 			packDiv = 12;
 			packCellMask = 0;
 			packValMask = 0;
+			packShift = 0;
 			return;
 		}
+		const int plane = lg == 4 ? 1 : lg; // the low plane of packLog 4 is a packLog 1 array
 		packedRead = packedIds.get();
-		packDiv = (ubyte_t)(3 - lg);
-		packCellMask = (ubyte_t)((1 << (3 - lg)) - 1);
-		packValMask = (ubyte_t)((1u << (1u << lg)) - 1u);
+		packDiv = (ubyte_t)(3 - plane);
+		packCellMask = (ubyte_t)((1 << (3 - plane)) - 1);
+		packValMask = (ubyte_t)((1u << (1u << plane)) - 1u);
+		packShift = (ubyte_t)plane;
+		if (lg == 4)
+			packHigh = packedIds.get() + kPlanarHighOffset;
+	}
+	// The palette slot of cell `index` of a packed section.
+	unsigned packedSlotAt(int_t index) const
+	{
+		unsigned slot = ((unsigned)packedRead[(unsigned)index >> packDiv] >> (((unsigned)index & packCellMask) << packShift)) & packValMask;
+		if (packHigh != nullptr)
+			slot |= (((unsigned)packHigh[(unsigned)index >> 3] >> ((unsigned)index & 7u)) & 1u) << 2;
+		return slot;
 	}
 	int_t packedIdAt(int_t index) const
 	{
-		return idPalette[((unsigned)packedRead[(unsigned)index >> packDiv] >> (((unsigned)index & packCellMask) << packLog)) & packValMask];
+		return idPalette[packedSlotAt(index)];
 	}
 	bool widenPacked();
 #endif

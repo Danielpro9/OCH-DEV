@@ -31,6 +31,13 @@
 #include "NaturalProperties.h"
 #include "NaturalTextures.h"
 #include "ConnectedTextures.h"
+#if defined(DSI_PLATFORM)
+#include "dsi/render/DsiGreedyMesh.h"
+// Per-column memo (the colour is the biome blend under x, z).
+#define RENDERBLOCKS_FLUID_COLOR(b, a, x, y, z) dsi_fluid_color(b, a, x, y, z)
+#else
+#define RENDERBLOCKS_FLUID_COLOR(b, a, x, y, z) CustomColorizer::getFluidColor(b, a, x, y, z)
+#endif
 #include "EntityRenderer.h"
 #include "IBlockAccess.h"
 #include "Material.h"
@@ -2581,7 +2588,7 @@ bool RenderBlocks::renderBlockFluidFlatTop(Block *block, int_t i, int_t j, int_t
 
 	dsiFlatFluidTops |= fluidPair == 4 ? 1u : 2u;
 	Tessellator *tessellator = &Tessellator::instance;
-	const int_t l = CustomColorizer::getFluidColor(block, blockAccess, i, j, k);
+	const int_t l = RENDERBLOCKS_FLUID_COLOR(block, blockAccess, i, j, k);
 	const float f = (float)(l >> 16 & 0xff) * (1.0f / 255.0f);
 	const float f1 = (float)(l >> 8 & 0xff) * (1.0f / 255.0f);
 	const float f2 = (float)(l & 0xff) * (1.0f / 255.0f);
@@ -2654,7 +2661,7 @@ bool RenderBlocks::renderBlockFluids(Block *block, int_t i, int_t j, int_t k)
 	}
 	// The colour only once there is a face to give it to (most fluid blocks
 	// of a sea or lake are under the surface and have none).
-	int_t l = CustomColorizer::getFluidColor(block, blockAccess, i, j, k);
+	int_t l = RENDERBLOCKS_FLUID_COLOR(block, blockAccess, i, j, k);
 	float f = (float)(l >> 16 & 0xff) * (1.0f / 255.0f);
 	float f1 = (float)(l >> 8 & 0xff) * (1.0f / 255.0f);
 	float f2 = (float)(l & 0xff) * (1.0f / 255.0f);

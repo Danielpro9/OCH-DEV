@@ -143,6 +143,10 @@ bool dsi_greedy_mesh_ice(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedy
 // water was one quad per block (two chunks of sea filled the GPU's vertices).
 // A new build step: the memos of the water merge are worked out again.
 void dsi_greedy_new_step();
+class Block;
+class IBlockAccess;
+// CustomColorizer::getFluidColor(), memoised per column for the build step.
+int dsi_fluid_color(Block* block, IBlockAccess* access, int x, int y, int z);
 bool dsi_water_top_mergeable(ChunkCache& cc, int x, int y, int z, const DsiGreedySectionView* view,
 	int x0, int y0, int z0);
 bool dsi_greedy_mesh_water(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedySectionView* view,
