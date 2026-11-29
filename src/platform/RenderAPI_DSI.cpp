@@ -86,6 +86,18 @@ PLATFORM_FAST_RODATA std::uint64_t g_dsiMeshStepDeadlineUs; // DTCM: read on eve
 std::uint64_t g_dsiMeshStepStartUs = 0;
 
 extern std::uint32_t g_dsiCompiledWriteSerial; // bumped on compiled-word writes, see DsiGxBurstWriter
+// One 32-bit word of a captured vertex: an aligned load when the address is
+// word aligned (the vertex buffers are std::int32_t-backed), memcpy
+// otherwise. A std::memcpy of 4 or 8 bytes from a byte pointer is a libgcc
+// call on this ARMv5 (no unaligned access for GCC to inline it with).
+static inline std::uint32_t dsiLoadWord(const std::uint8_t* p)
+{
+	if ((reinterpret_cast<std::uintptr_t>(p) & 3u) == 0u)
+		return *static_cast<const std::uint32_t*>(__builtin_assume_aligned(p, 4));
+	std::uint32_t w;
+	std::memcpy(&w, p, 4);
+	return w;
+}
 namespace
 {
 
@@ -2969,14 +2981,14 @@ bool drawInterleavedMeshFast(const RenderInterleavedMesh& mesh)
 		std::uint8_t lightmapR = 255, lightmapG = 255, lightmapB = 255;
 		if (mesh.hasBrightness)
 		{
-			std::int32_t packedBrightness = 0;
-			std::memcpy(&packedBrightness, vertex + mesh.brightnessOffset, sizeof(packedBrightness));
+			const std::int32_t packedBrightness = static_cast<std::int32_t>(dsiLoadWord(vertex + mesh.brightnessOffset));
 			haveLightmapColor = dsiLightmapColorPacked(packedBrightness, lightmapR, lightmapG, lightmapB);
 		}
 		if (mesh.hasColor)
 		{
-			std::uint8_t rgba[4];
-			std::memcpy(rgba, vertex + mesh.colorOffset, sizeof(rgba));
+			const std::uint32_t rgbaWord = dsiLoadWord(vertex + mesh.colorOffset);
+			const std::uint8_t rgba[4] = {static_cast<std::uint8_t>(rgbaWord), static_cast<std::uint8_t>(rgbaWord >> 8),
+				static_cast<std::uint8_t>(rgbaWord >> 16), static_cast<std::uint8_t>(rgbaWord >> 24)};
 			if (haveLightmapColor)
 			{
 				r = static_cast<std::uint8_t>((static_cast<int>(lightmapR) * rgba[0]) / 255);
@@ -3002,8 +3014,8 @@ bool drawInterleavedMeshFast(const RenderInterleavedMesh& mesh)
 		int outIdx = 2;
 		if (wantTexCoord)
 		{
-			std::uint32_t uvBits[2];
-			std::memcpy(uvBits, vertex + mesh.texCoordOffset, sizeof(uvBits));
+			const std::uint32_t uvBits[2] = {dsiLoadWord(vertex + mesh.texCoordOffset),
+				dsiLoadWord(vertex + mesh.texCoordOffset + 4)};
 			if (texPow2)
 			{
 				out[outIdx++] = static_cast<std::uint32_t>(TEXTURE_PACK(
@@ -3012,8 +3024,7 @@ bool drawInterleavedMeshFast(const RenderInterleavedMesh& mesh)
 			}
 			else
 			{
-				float uv[2];
-				std::memcpy(uv, uvBits, sizeof(uv));
+				const float uv[2] = {__builtin_bit_cast(float, uvBits[0]), __builtin_bit_cast(float, uvBits[1])};
 				out[outIdx++] = static_cast<std::uint32_t>(TEXTURE_PACK(
 					static_cast<t16>(floattot16(uv[0] * texW)),
 					static_cast<t16>(floattot16(uv[1] * texH))));
@@ -3022,15 +3033,16 @@ bool drawInterleavedMeshFast(const RenderInterleavedMesh& mesh)
 		if (wantNormal)
 		{
 			// floattov10(n / 127): 0x1FF at +1, else (n * 512) / 127 toward zero.
-			std::int8_t normal[3];
-			std::memcpy(normal, vertex + mesh.normalOffset, sizeof(normal));
+			// The 3 normal bytes sit in a word of their own (word-multiple offsets).
+			const std::uint32_t normalWord = dsiLoadWord(vertex + mesh.normalOffset);
+			const std::int8_t normal[3] = {static_cast<std::int8_t>(normalWord), static_cast<std::int8_t>(normalWord >> 8),
+				static_cast<std::int8_t>(normalWord >> 16)};
 			auto toV10 = [](int n) -> int { return n >= 127 ? 0x1FF : (n * 512) / 127; };
 			out[outIdx++] = static_cast<std::uint32_t>(NORMAL_PACK(toV10(normal[0]), toV10(normal[1]), toV10(normal[2])));
 		}
 
 		// floattov16(p / 256) is (v16)(p * 16) (see dsiRepackCapturedMeshStep()).
-		std::uint32_t positionBits[3];
-		std::memcpy(positionBits, vertex, sizeof(positionBits));
+		const std::uint32_t positionBits[3] = {dsiLoadWord(vertex), dsiLoadWord(vertex + 4), dsiLoadWord(vertex + 8)};
 		const std::int32_t posV16[3] = {
 			static_cast<v16>(JavaArithmetic::floatTimes16ToIntBits(positionBits[0])),
 			static_cast<v16>(JavaArithmetic::floatTimes16ToIntBits(positionBits[1])),
@@ -3439,10 +3451,14 @@ std::uint32_t dsiCompiledVertexColor(const RenderCapturedMesh& mesh, const std::
 {
 	std::uint8_t rgba[4] = {255, 255, 255, 255};
 	if (mesh.hasColor)
-		std::memcpy(rgba, vertex + mesh.colorOffset, sizeof(rgba));
-	std::int32_t packed = 0;
-	if (mesh.hasBrightness)
-		std::memcpy(&packed, vertex + mesh.brightnessOffset, sizeof(packed));
+	{
+		const std::uint32_t w = dsiLoadWord(vertex + mesh.colorOffset);
+		rgba[0] = static_cast<std::uint8_t>(w);
+		rgba[1] = static_cast<std::uint8_t>(w >> 8);
+		rgba[2] = static_cast<std::uint8_t>(w >> 16);
+		rgba[3] = static_cast<std::uint8_t>(w >> 24);
+	}
+	const std::int32_t packed = mesh.hasBrightness ? static_cast<std::int32_t>(dsiLoadWord(vertex + mesh.brightnessOffset)) : 0;
 	return dsiCompiledColorWords(rgba, mesh.hasBrightness, packed);
 }
 
@@ -4719,9 +4735,8 @@ PLATFORM_NTR_ARM_CODE bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, i
 					// (uv * texW) * 16 == uv * (texW * 16): power-of-two scaling
 					// commutes with the rounding of the multiply.
 					std::uint32_t* uvWords = words + (static_cast<unsigned>(mesh.texCoordOffset) >> 2);
-					float u, v;
-					std::memcpy(&u, &uvWords[0], sizeof(u));
-					std::memcpy(&v, &uvWords[1], sizeof(v));
+					const float u = __builtin_bit_cast(float, uvWords[0]);
+					const float v = __builtin_bit_cast(float, uvWords[1]);
 					uvWords[0] = static_cast<std::uint32_t>(static_cast<std::int32_t>(
 						static_cast<t16>(JavaArithmetic::floatToIntBits(u * texW16))));
 					uvWords[1] = static_cast<std::uint32_t>(static_cast<std::int32_t>(

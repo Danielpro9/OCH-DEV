@@ -52,9 +52,11 @@ BiomeShape blendBiomeShape(int centerX, int centerZ, Getter getBiomeSample)
 	// reused instead of 150 float operations per lattice point.
 	auto sampleBits = [](const BiomeBlendSample &sample, std::uint32_t (&bits)[3])
 	{
-		std::memcpy(&bits[0], &sample.shape.baseHeight, 4);
-		std::memcpy(&bits[1], &sample.shape.heightVariation, 4);
-		std::memcpy(&bits[2], &sample.inverseWeightDenominator, 4);
+		// bit_cast, not memcpy: GCC made the 4-byte memcpy a libgcc call on
+		// the ARMv5 (~2000 a chunk, ~2% of generating one).
+		bits[0] = __builtin_bit_cast(std::uint32_t, sample.shape.baseHeight);
+		bits[1] = __builtin_bit_cast(std::uint32_t, sample.shape.heightVariation);
+		bits[2] = __builtin_bit_cast(std::uint32_t, sample.inverseWeightDenominator);
 	};
 	std::uint32_t key[3];
 	sampleBits(centerSample, key);
