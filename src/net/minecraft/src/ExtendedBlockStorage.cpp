@@ -71,7 +71,7 @@ ExtendedBlockStorage::ExtendedBlockStorage(int_t yBaseIn, std::vector<byte_t> bl
 bool ExtendedBlockStorage::allIdsIn(const bool table[256]) const
 {
 #if defined(DSI_NTR_BUILD)
-	if (packedIds != nullptr)
+	if (packLog >= 0)
 	{
 		for (unsigned k = 0; k < idPaletteSize; ++k)
 			if (!table[idPalette[k]])
@@ -100,10 +100,34 @@ bool ExtendedBlockStorage::allIdsIn(const bool table[256]) const
 #include <new>
 
 unsigned ExtendedBlockStorage::s_packFailures = 0;
+const ubyte_t ExtendedBlockStorage::s_zeroCell[1] = {0};
+
+namespace
+{
+// Smallest packLog whose cells hold `count` palette slots: 3 (no cells) for one.
+int packLogFor(unsigned count)
+{
+	return count <= 1 ? 3 : count <= 2 ? 0 : count <= 4 ? 1 : 2;
+}
+}
+
+// Fills `out` (BLOCK_COUNT << lg >> 3 bytes) with the slot of each id.
+static void packCells(ubyte_t *out, int lg, const ubyte_t *slots /* one per block */, int_t blockCount)
+{
+	const unsigned perByteLog = 3u - (unsigned)lg;
+	const int_t perByte = 1 << perByteLog;
+	for (int_t i = 0, o = 0; i < blockCount; i += perByte, ++o)
+	{
+		unsigned v = 0;
+		for (int_t k = 0; k < perByte; ++k)
+			v |= (unsigned)slots[i + k] << (k << lg);
+		out[o] = (ubyte_t)v;
+	}
+}
 
 bool ExtendedBlockStorage::packIds()
 {
-	if (packedIds != nullptr || blockMSBArray != nullptr || blockLSBArray.size() != (size_t)BLOCK_COUNT)
+	if (packLog >= 0 || blockMSBArray != nullptr || blockLSBArray.size() != (size_t)BLOCK_COUNT)
 		return false;
 	ubyte_t palette[16];
 	unsigned count = 0;
@@ -122,17 +146,31 @@ bool ExtendedBlockStorage::packIds()
 			palette[count++] = id;
 		}
 	}
-	// 2 KB, or leave the section as it is.
-	std::unique_ptr<ubyte_t[]> packed(new (std::nothrow) ubyte_t[BLOCK_COUNT / 2]);
-	if (!packed)
-		return false;
-	for (int_t i = 0; i < BLOCK_COUNT; i += 2)
-		packed[(size_t)(i >> 1)] = (ubyte_t)(slotOf[ids[i]] | (slotOf[ids[i + 1]] << 4));
+	const int lg = packLogFor(count);
+	std::unique_ptr<ubyte_t[]> packed;
+	if (lg < 3)
+	{
+		// 512 B, 1 KB or 2 KB, or leave the section as it is.
+		packed.reset(new (std::nothrow) ubyte_t[(size_t)(BLOCK_COUNT >> (3 - lg))]);
+		if (!packed)
+			return false;
+		// Slots in place over a stack row-by-row would need a 4 KB temporary;
+		// build them in chunks of 256 instead.
+		ubyte_t slots[256];
+		const int_t bytesPerChunk = 256 >> (3 - lg);
+		for (int_t base = 0; base < BLOCK_COUNT; base += 256)
+		{
+			for (int_t k = 0; k < 256; ++k)
+				slots[k] = slotOf[ids[base + k]];
+			packCells(packed.get() + (size_t)((base >> 8) * bytesPerChunk), lg, slots, 256);
+		}
+	}
 	std::memcpy(idPalette, palette, count);
 	for (unsigned k = count; k < 16; ++k)
 		idPalette[k] = 0;
 	idPaletteSize = (ubyte_t)count;
 	packedIds = std::move(packed);
+	setPackLog(lg);
 	// Self-check before the plain bytes are let go: every row through unpackRow() and a
 	// stride of cells through getExtBlockID() must read back what was packed. A section
 	// that does not stays plain (and the failures are counted for the memdiag line).
@@ -148,6 +186,7 @@ bool ExtendedBlockStorage::packIds()
 	if (!ok)
 	{
 		packedIds.reset();
+		setPackLog(-1);
 		idPaletteSize = 0;
 		++s_packFailures;
 		return false;
@@ -156,38 +195,108 @@ bool ExtendedBlockStorage::packIds()
 	return true;
 }
 
+// The palette outgrew the cells (packLog 3 -> 0 -> 1 -> 2): re-pack the same
+// slots one width up. False (and nothing changed) if the bigger array cannot be had.
+bool ExtendedBlockStorage::widenPacked()
+{
+	const int lg = packLog == 3 ? 0 : packLog + 1;
+	if (lg > 2)
+		return false;
+	std::unique_ptr<ubyte_t[]> packed(new (std::nothrow) ubyte_t[(size_t)(BLOCK_COUNT >> (3 - lg))]);
+	if (!packed)
+		return false;
+	ubyte_t slots[256];
+	const int_t bytesPerChunk = 256 >> (3 - lg);
+	for (int_t base = 0; base < BLOCK_COUNT; base += 256)
+	{
+		if (packLog == 3)
+			std::memset(slots, 0, sizeof(slots));
+		else
+		{
+			const int old = packLog;
+			const unsigned perByteLog = 3u - (unsigned)old;
+			const unsigned mask = (1u << (1u << old)) - 1u;
+			for (int_t k = 0; k < 256; ++k)
+			{
+				const int_t i = base + k;
+				slots[k] = (ubyte_t)((packedIds[(size_t)(i >> perByteLog)] >> ((unsigned)(i & ((1 << perByteLog) - 1)) << old)) & mask);
+			}
+		}
+		packCells(packed.get() + (size_t)((base >> 8) * bytesPerChunk), lg, slots, 256);
+	}
+	packedIds = std::move(packed);
+	setPackLog(lg);
+	return true;
+}
+
 void ExtendedBlockStorage::unpackIds()
 {
-	if (packedIds == nullptr)
+	if (packLog < 0)
 		return;
 	std::vector<byte_t> plain((size_t)BLOCK_COUNT);
-	for (int_t i = 0; i < BLOCK_COUNT; ++i)
-		plain[(size_t)i] = (byte_t)idPalette[(packedIds[(size_t)(i >> 1)] >> ((i & 1) << 2)) & 15u];
+	for (int_t r = 0; r < BLOCK_COUNT / 16; ++r)
+		unpackRow(r, plain.data() + (size_t)r * 16u);
 	blockLSBArray = std::move(plain);
 	packedIds.reset();
+	setPackLog(-1);
 	idPaletteSize = 0;
 }
 
 void ExtendedBlockStorage::unpackRow(int_t row, byte_t *dst16) const
 {
-	const ubyte_t *src = packedIds.get() + (size_t)(row << 3);
-	for (int_t k = 0; k < 8; ++k)
+	switch (packLog)
 	{
-		const unsigned b = src[k]; // unsigned: a signed byte >> 4 indexed the palette negatively
-		dst16[k * 2] = (byte_t)idPalette[b & 15u];
-		dst16[k * 2 + 1] = (byte_t)idPalette[(b >> 4) & 15u];
+	case 3:
+		std::memset(dst16, (int)idPalette[0], 16);
+		return;
+	case 2:
+	{
+		const ubyte_t *src = packedIds.get() + (size_t)(row << 3);
+		for (int_t k = 0; k < 8; ++k)
+		{
+			const unsigned b = src[k]; // unsigned: a signed byte >> 4 indexed the palette negatively
+			dst16[k * 2] = (byte_t)idPalette[b & 15u];
+			dst16[k * 2 + 1] = (byte_t)idPalette[(b >> 4) & 15u];
+		}
+		return;
+	}
+	case 1:
+	{
+		const ubyte_t *src = packedIds.get() + (size_t)(row << 2);
+		for (int_t k = 0; k < 4; ++k)
+		{
+			const unsigned b = src[k];
+			dst16[k * 4] = (byte_t)idPalette[b & 3u];
+			dst16[k * 4 + 1] = (byte_t)idPalette[(b >> 2) & 3u];
+			dst16[k * 4 + 2] = (byte_t)idPalette[(b >> 4) & 3u];
+			dst16[k * 4 + 3] = (byte_t)idPalette[(b >> 6) & 3u];
+		}
+		return;
+	}
+	default:
+	{
+		const ubyte_t *src = packedIds.get() + (size_t)(row << 1);
+		const byte_t p0 = (byte_t)idPalette[0], p1 = (byte_t)idPalette[1];
+		for (int_t k = 0; k < 2; ++k)
+		{
+			const unsigned b = src[k];
+			for (int_t j = 0; j < 8; ++j)
+				dst16[k * 8 + j] = ((b >> j) & 1u) ? p1 : p0;
+		}
+		return;
+	}
 	}
 }
 
 const std::vector<byte_t> &ExtendedBlockStorage::readBlockIds() const
 {
-	if (packedIds == nullptr)
+	if (packLog < 0)
 		return blockLSBArray;
 	static std::vector<byte_t> s_scratch;
 	if (s_scratch.size() != (size_t)BLOCK_COUNT)
 		s_scratch.assign((size_t)BLOCK_COUNT, 0);
-	for (int_t i = 0; i < BLOCK_COUNT; ++i)
-		s_scratch[(size_t)i] = (byte_t)idPalette[(packedIds[(size_t)(i >> 1)] >> ((i & 1) << 2)) & 15u];
+	for (int_t r = 0; r < BLOCK_COUNT / 16; ++r)
+		unpackRow(r, s_scratch.data() + (size_t)r * 16u);
 	return s_scratch;
 }
 #endif
@@ -220,22 +329,37 @@ void ExtendedBlockStorage::setExtBlockID(int_t x, int_t y, int_t z, int_t blockI
 	}
 
 #if defined(DSI_NTR_BUILD)
-	if (packedIds != nullptr)
+	if (packLog >= 0)
 	{
-		// A packed section takes the write into its palette while there is room.
+		// A packed section takes the write into its palette while there is
+		// room, widening the cells when the new slot does not fit them.
 		if (blockId <= 255)
 		{
 			unsigned slot = 0;
 			while (slot < idPaletteSize && idPalette[slot] != (ubyte_t)blockId)
 				++slot;
-			if (slot == idPaletteSize && idPaletteSize < 16)
-				idPalette[idPaletteSize++] = (ubyte_t)blockId;
-			if (slot < idPaletteSize)
+			bool fits = slot < idPaletteSize;
+			if (!fits && idPaletteSize < 16)
 			{
-				const int_t index = getStorageIndex(x, y, z);
-				ubyte_t &cell = packedIds[(size_t)(index >> 1)];
-				const unsigned shift = (index & 1) << 2;
-				cell = (ubyte_t)((cell & ~(15u << shift)) | (slot << shift));
+				const int need = packLogFor(idPaletteSize + 1u);
+				fits = true;
+				while (packLog != need && fits)
+					fits = widenPacked();
+				if (fits)
+					idPalette[idPaletteSize++] = (ubyte_t)blockId;
+			}
+			if (fits)
+			{
+				if (packLog < 3)
+				{
+					const int lg = packLog;
+					const unsigned perByteLog = 3u - (unsigned)lg;
+					const int_t index = getStorageIndex(x, y, z);
+					ubyte_t &cell = packedIds[(size_t)(index >> perByteLog)];
+					const unsigned shift = (unsigned)(index & ((1 << perByteLog) - 1)) << lg;
+					const unsigned mask = ((1u << (1u << lg)) - 1u) << shift;
+					cell = (ubyte_t)((cell & ~mask) | (slot << shift));
+				}
 				return;
 			}
 		}
@@ -456,6 +580,7 @@ void ExtendedBlockStorage::setBlockLSBArray(std::vector<byte_t> bytes)
 {
 #if defined(DSI_NTR_BUILD)
 	packedIds.reset();
+	setPackLog(-1);
 	idPaletteSize = 0;
 #endif
 	validateBlockArraySize(bytes);

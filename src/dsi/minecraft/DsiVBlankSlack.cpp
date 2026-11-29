@@ -392,11 +392,7 @@ extern "C" int dsiJavaTerrain(void);
 // g_dsiUnlock60 stays what the player chose (it is saved), it just does not apply.
 bool dsiGetFrameUnlock60()
 {
-#if defined(DSI_NTR_BUILD)
-	return false; // plain DS: always the steady 30 (no option, user request)
-#else
-	return g_dsiUnlock60 && !dsiJavaTerrain();
-#endif
+	return g_dsiUnlock60 && !dsiJavaTerrain(); // the plain DS offers it again (user request)
 }
 
 bool dsiFrameUnlock60Preference()

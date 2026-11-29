@@ -80,7 +80,7 @@ Chunk::Chunk(World *world, int_t i, int_t j)
 {
 	std::fill(storageArrays, storageArrays + SECTION_COUNT, nullptr);
 	std::fill(precipitationHeightMap, precipitationHeightMap + 256, -999);
-	std::fill(updateSkylightColumns, updateSkylightColumns + 256, false);
+	std::fill(updateSkylightColumnBits, updateSkylightColumnBits + 8, 0u);
 	std::fill(heightMap, heightMap + 256, 0);
 	std::fill(populationSkylightDirty, populationSkylightDirty + 8, 0u);
 	std::fill(blockSectionRevision, blockSectionRevision + SECTION_COUNT, 0u);
@@ -502,10 +502,10 @@ int_t Chunk::compactSectionNibbles()
 			(section->blocklightNibbles().isUniform() ? 1 : 0) + (section->skylightNibbles().isUniform() ? 1 : 0);
 		freed += (section->compactNibbleArrays() - before) * (ExtendedBlockStorage::BLOCK_COUNT >> 1);
 #if defined(DSI_NTR_BUILD) && !defined(DSI_NO_PACK_IDS)
-		// Plain DS: a section of <= 16 ids keeps them at 4 bits a block.
+		// Plain DS: a section of <= 16 ids keeps them at 0/1/2/4 bits a block.
 		// (Build T: unpackRow() shifted a signed byte -- fixed, and packIds() now checks itself.)
 		if (section->packIds())
-			freed += ExtendedBlockStorage::BLOCK_COUNT >> 1;
+			freed += ExtendedBlockStorage::BLOCK_COUNT - (int_t)section->packedIdBytes();
 #endif
 	}
 	return freed;
@@ -890,14 +890,14 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 	{
 	if (columnMask == nullptr)
 	{
-		std::fill(updateSkylightColumns, updateSkylightColumns + 256, true);
+		std::fill(updateSkylightColumnBits, updateSkylightColumnBits + 8, 0xFFFFFFFFu);
 	}
 	else
 	{
 		for (int_t columnIndex = 0; columnIndex < 256; ++columnIndex)
 		{
 			if (skylightColumnSelected(columnMask, columnIndex))
-				updateSkylightColumns[columnIndex] = true;
+				markSkylightColumn(columnIndex);
 		}
 	}
 	isGapLightingUpdated = true;
@@ -911,7 +911,7 @@ void Chunk::onChunkLoadData()
 
 void Chunk::propagateSkylightOcclusion(int_t i, int_t j)
 {
-	updateSkylightColumns[i + j * 16] = true;
+	markSkylightColumn(i + j * 16);
 	isGapLightingUpdated = true;
 }
 
@@ -995,9 +995,9 @@ void Chunk::updateSkylight_do()
 		for (int_t z = 0; z < 16; ++z)
 		{
 			const int_t index = x + z * 16;
-			if (!updateSkylightColumns[index])
+			if (!skylightColumnPending(index))
 				continue;
-			updateSkylightColumns[index] = false;
+			clearSkylightColumn(index);
 
 			const int_t height = getHeightValue(x, z);
 			const int_t worldX = JavaArithmetic::intAdd(JavaArithmetic::intMul(xPosition, 16), x);

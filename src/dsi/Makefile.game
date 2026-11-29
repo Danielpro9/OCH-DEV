@@ -605,24 +605,6 @@ NTR_ARM_CPP += ../net/minecraft/src/Chunk.cpp \
 		   render/DsiGreedyMesh.cpp \
 		   ../net/minecraft/src/MathHelper.cpp \
 		   ../net/minecraft/src/AxisAlignedBB.cpp
-# The per-frame render path too: GX submission and frustum tests (64-bit
-# plane sums: a libgcc call per multiply in Thumb), the section scheduler,
-# frustum and occlusion, render lists, camera/fog, the HUD (hotbar,
-# minimap) and the mob models, plus the mob AI task loop.
-NTR_ARM_CPP += ../platform/RenderAPI_DSI.cpp \
-		   ../net/minecraft/src/RenderGlobal.cpp \
-		   minecraft/RenderGlobalDsi.cpp \
-		   ../net/minecraft/src/Frustrum.cpp \
-		   ../net/minecraft/src/ClippingHelperImpl.cpp \
-		   render/DsiSectionOcclusion.cpp \
-		   minecraft/RenderList.cpp \
-		   ../net/minecraft/src/EntityRenderer.cpp \
-		   ../net/minecraft/src/GuiIngame.cpp \
-		   minecraft/DsiBottomHotbar.cpp \
-		   ../net/minecraft/src/ModelRenderer.cpp \
-		   ../net/minecraft/src/RenderLiving.cpp \
-		   ../net/minecraft/src/Render.cpp \
-		   ../net/minecraft/src/EntityAITasks.cpp
 $(addsuffix .o,$(addprefix $(OBJDIR)/,$(NTR_ARM_CPP))) : CXXFLAGS += -marm
 endif
 
