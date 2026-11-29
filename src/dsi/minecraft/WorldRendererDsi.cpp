@@ -832,6 +832,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// only consumer of what this lets through -- see the flag's own
 		// comment (Tessellator.h). No return sits between the two.
 		tessellator->dsiTerrainFastEmit = true;
+		// Non-cube faces merged across this step (RenderBlocks.cpp), opaque pass.
+		RenderBlocks::dsiFaceMergeBegin(dsiBuildPass == 0);
 		// The fast stream compiled to GX records as it is emitted, inside the
 		// loops below so their deadline checks see the compile's cost too.
 #if !defined(DSI_BENCH_NO_FASTCOMPILE)
@@ -1403,6 +1405,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			else
 				g_dsiMeshBuildProfile.blocksUs += dsiPhaseUs;
 		}
+		RenderBlocks::dsiFaceMergeFlush(); // the held faces, before the step's capture
 		DsiProfileScope captureScope(g_dsiMeshBuildProfile.captureUs, "capture");
 		tessellator->captureTextureGroups(dsiBuildExtraTextureMeshes[dsiBuildPass], true);
 		dsiBuildDrew[dsiBuildPass] = dsiBuildDrew[dsiBuildPass] || stepDrew;

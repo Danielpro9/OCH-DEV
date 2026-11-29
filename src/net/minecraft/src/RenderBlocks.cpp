@@ -261,10 +261,84 @@ bool RenderBlocks::accessIsAirBlock(int_t i, int_t j, int_t k)
 	return blockAccess->isAirBlock(i, j, k);
 }
 
+#ifdef DSI_PLATFORM
+namespace
+{
+// Whether the half-cell (octant) ox, oy, oz (0 or 1 each) of the block at a
+// position is solid opaque geometry: a full opaque cube, a stair's slab half
+// or step quarter, a slab's half. Anything else answers no.
+inline bool dsiOctantSolid(int_t id, int_t meta, int ox, int oy, int oz)
+{
+	if (id <= 0)
+		return false;
+	if (Block::opaqueCubeLookup[id])
+		return true;
+	Block *b = Block::blocksList[id];
+	if (b == nullptr)
+		return false;
+	if (b == Block::stairSingle)
+		return oy == ((meta & 8) != 0 ? 1 : 0);
+	if (b->getRenderType() != 10)
+		return false;
+	if (oy == ((meta & 4) != 0 ? 1 : 0))
+		return true; // the slab half
+	switch (meta & 3)
+	{
+	case 0: return ox == 1;
+	case 1: return ox == 0;
+	case 2: return oz == 1;
+	default: return oz == 0;
+	}
+}
+} // namespace
+
+// Neighbour (i, j, k) lies on `side` of the block being drawn, whose current
+// bounds give the face. True when the face is on the block's boundary and
+// every half-cell of the neighbour it touches is solid: the face can never be
+// seen (the neighbour's own faces close its volume).
+bool RenderBlocks::dsiFaceCoveredByNeighbour(Block *block, int_t i, int_t j, int_t k, int_t side)
+{
+	double lo0, hi0, lo1, hi1;
+	int nx = 0, ny = 0, nz = 0, axis0, axis1; // axes: 0 x, 1 y, 2 z
+	switch (side)
+	{
+	case 0: if (block->minY > 0.0) return false; ny = 1; axis0 = 0; axis1 = 2; break;
+	case 1: if (block->maxY < 1.0) return false; ny = 0; axis0 = 0; axis1 = 2; break;
+	case 2: if (block->minZ > 0.0) return false; nz = 1; axis0 = 0; axis1 = 1; break;
+	case 3: if (block->maxZ < 1.0) return false; nz = 0; axis0 = 0; axis1 = 1; break;
+	case 4: if (block->minX > 0.0) return false; nx = 1; axis0 = 2; axis1 = 1; break;
+	default: if (block->maxX < 1.0) return false; nx = 0; axis0 = 2; axis1 = 1; break;
+	}
+	const double mins[3] = {block->minX, block->minY, block->minZ};
+	const double maxs[3] = {block->maxX, block->maxY, block->maxZ};
+	lo0 = mins[axis0]; hi0 = maxs[axis0]; lo1 = mins[axis1]; hi1 = maxs[axis1];
+	if (hi0 <= lo0 || hi1 <= lo1)
+		return false;
+	const int_t id = accessGetBlockId(i, j, k);
+	if (id <= 0 || Block::opaqueCubeLookup[id])
+		return false; // air: seen; an opaque cube: the ordinary cull already said no
+	const int_t meta = accessGetBlockMetadata(i, j, k);
+	const int a0 = lo0 < 0.5 ? 0 : 1, b0 = hi0 > 0.5 ? 1 : 0;
+	const int a1 = lo1 < 0.5 ? 0 : 1, b1 = hi1 > 0.5 ? 1 : 0;
+	for (int c0 = a0; c0 <= b0; ++c0)
+		for (int c1 = a1; c1 <= b1; ++c1)
+		{
+			int o[3] = {nx, ny, nz};
+			o[axis0] = c0;
+			o[axis1] = c1;
+			if (!dsiOctantSolid(id, meta, o[0], o[1], o[2]))
+				return false;
+		}
+	return true;
+}
+#endif
+
 bool RenderBlocks::shouldRenderFace(Block *block, int_t i, int_t j, int_t k, int_t side)
 {
 #ifdef DSI_PLATFORM
 	if ((dsiSkipFaces >> side) & 1u)
+		return false;
+	if (dsiCoverCull && dsiFaceCoveredByNeighbour(block, i, j, k, side))
 		return false;
 #endif
 #ifdef WII_PLATFORM
@@ -721,6 +795,16 @@ bool RenderBlocks::renderBlockByRenderType(Block *block, int_t i, int_t j, int_t
 	block->setBlockBoundsBasedOnState(blockAccess, i, j, k);
 	if (l == 0)
 	{
+#ifdef DSI_PLATFORM
+		if (block == Block::stairSingle)
+		{
+			// A slab's side against a stair's (or a stair-high slab's) solid half.
+			dsiCoverCull = true;
+			const bool drawn = renderStandardBlock(block, i, j, k);
+			dsiCoverCull = false;
+			return drawn;
+		}
+#endif
 		return renderStandardBlock(block, i, j, k);
 	}
 	if (l == 4)
@@ -3955,7 +4039,15 @@ bool RenderBlocks::renderBlockFence(Block *block, int_t i, int_t j, int_t k)
 	float minRail = 6.0f / 16.0f;
 	float maxRail = 10.0f / 16.0f;
 	block->setBlockBounds(minRail, 0.0f, minRail, maxRail, 1.0f, maxRail);
+#ifdef DSI_PLATFORM
+	// A post's cap against the next fence's post (stacked fences) is covered.
+	dsiSkipFaces = static_cast<unsigned char>((accessGetBlockId(i, j - 1, k) == block->blockID ? 1u : 0u) |
+		(accessGetBlockId(i, j + 1, k) == block->blockID ? 2u : 0u));
+#endif
 	renderStandardBlock(block, i, j, k);
+#ifdef DSI_PLATFORM
+	dsiSkipFaces = 0;
+#endif
 	rendered = true;
 
 	const bool west = blockFence->canConnectFenceTo(blockAccess, i - 1, j, k);
@@ -3964,7 +4056,14 @@ bool RenderBlocks::renderBlockFence(Block *block, int_t i, int_t j, int_t k)
 	const bool south = blockFence->canConnectFenceTo(blockAccess, i, j, k + 1);
 	bool connectX = west || east;
 	bool connectZ = north || south;
-	if (!connectX && !connectZ)
+#ifdef DSI_PLATFORM
+	// A lone post's rails (7/16..9/16) lie wholly inside the post (6/16..10/16):
+	// 12 faces nobody can see.
+	const bool loneRailsHidden = !connectX && !connectZ;
+#else
+	const bool loneRailsHidden = false;
+#endif
+	if (!connectX && !connectZ && !loneRailsHidden)
 		connectX = true;
 
 	minRail = 7.0f / 16.0f;
@@ -3975,9 +4074,10 @@ bool RenderBlocks::renderBlockFence(Block *block, int_t i, int_t j, int_t k)
 	const float maxX = east ? 1.0f : maxRail;
 	const float minZ = north ? 0.0f : minRail;
 	const float maxZ = south ? 1.0f : maxRail;
-	// A rail's end against the next fence's rail end is never seen.
-	const unsigned railXSkip = (west ? 1u << 4 : 0u) | (east ? 1u << 5 : 0u);
-	const unsigned railZSkip = (north ? 1u << 2 : 0u) | (south ? 1u << 3 : 0u);
+	// A rail's end against the next fence's rail end is never seen, and an
+	// unconnected end (7/16 or 9/16) lies inside the post: both ends always.
+	const unsigned railXSkip = (1u << 4) | (1u << 5);
+	const unsigned railZSkip = (1u << 2) | (1u << 3);
 	auto dsiFenceRail = [this](unsigned mask)
 	{
 #ifdef DSI_PLATFORM
@@ -4043,6 +4143,9 @@ bool RenderBlocks::renderBlockStairs(Block *block, int_t i, int_t j, int_t k)
 		stepMaxY = 0.5f;
 	}
 
+#ifdef DSI_PLATFORM
+	dsiCoverCull = true;
+#endif
 	block->setBlockBounds(0.0f, slabMinY, 0.0f, 1.0f, slabMaxY, 1.0f);
 	renderStandardBlock(block, i, j, k);
 #ifdef DSI_PLATFORM
@@ -4073,6 +4176,7 @@ bool RenderBlocks::renderBlockStairs(Block *block, int_t i, int_t j, int_t k)
 
 #ifdef DSI_PLATFORM
 	dsiSkipFaces = 0;
+	dsiCoverCull = false;
 #endif
 	block->setBlockBounds(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f);
 	return true;
@@ -4290,6 +4394,223 @@ inline bool dsiSixteenthsOfBound(double value, int_t &out)
 inline std::int32_t dsiGuardedT16(int_t v) { return v > 0 ? 16 * v - 1 : 0; }
 }
 
+// Face merge for the per-block path (stairs, slabs, fence rails, farmland,
+// snow layers, carpets of slabs, ...): the faces dsiBlockFaceSixteenths()
+// writes are held for the rest of the build step, and one that continues a
+// held face -- same side, plane, texture tile, colour and brightness, the
+// same extent across, edge to edge along x or z -- grows it instead of
+// becoming its own quad, the way the greedy mesher merges cube faces: a row
+// of roof stairs or a fence line drew a quad per block per face. A merged
+// face draws from the tile's own repeating texture (dsiEnsureTerrainTile()),
+// on the same world-aligned texture coordinates the separate faces had, so
+// it looks the same; without that texture the face is not merged. Opaque
+// pass only (WorldRendererDsi.cpp turns it on and flushes at each step end).
+namespace
+{
+struct DsiHeldFace
+{
+	Tessellator *tess;
+	std::int32_t x, y, z, w, h;     // as addAxisAlignedFaceSixteenthsDsi() takes them
+	std::int32_t u0, u1, v0, v1;    // the first piece's atlas t16 (written as is when unmerged)
+	std::int32_t color, bright;
+	std::uint32_t key;              // side | tile << 3 | plane << 11: equal for faces that may merge
+	std::int16_t side, tile, phase; // phase: lo + hi of the first piece across (mirrored-u sides)
+	std::int16_t pieces;            // 0: taken into another face, not written
+	std::int8_t next;               // next face in the same hash bucket, -1 none
+};
+constexpr int kDsiHeldFaces = 48;
+constexpr int kDsiHeldBuckets = 32;
+DsiHeldFace g_dsiHeld[kDsiHeldFaces];
+std::int8_t g_dsiHeldHead[kDsiHeldBuckets];
+int g_dsiHeldCount = 0;
+bool g_dsiFaceMergeOn = false;
+
+inline unsigned dsiHeldBucket(std::uint32_t key) { return (key ^ (key >> 5) ^ (key >> 13)) & (kDsiHeldBuckets - 1); }
+// The axis a face's width runs along (x for sides 0-3, z for 4/5); its
+// height runs along z for top/bottom, y for the sides. The plane is y, z, x.
+inline std::int32_t dsiWidthStart(const DsiHeldFace &f) { return f.side <= 3 ? f.x : f.z; }
+inline std::int32_t dsiHeightStart(const DsiHeldFace &f) { return f.side <= 1 ? f.z : f.y; }
+inline std::int32_t dsiPlane(int side, std::int32_t x, std::int32_t y, std::int32_t z)
+{
+	return side <= 1 ? y : (side <= 3 ? z : x);
+}
+// Sides whose layout puts the high texture coordinate at the low corner
+// across (Tessellator::addAxisAlignedFaceSixteenthsDsi(): sides 2 and 5).
+inline bool dsiMirroredU(int side) { return side == 2 || side == 5; }
+
+// Same key (side, tile, plane) already checked.
+inline bool dsiSameLook(const DsiHeldFace &a, const DsiHeldFace &b)
+{
+	return a.color == b.color && a.bright == b.bright && a.tess == b.tess &&
+		(!dsiMirroredU(a.side) || ((a.phase - b.phase) & 15) == 0) &&
+		(a.side <= 1 || (a.v0 == b.v0 && a.v1 == b.v1));
+}
+
+void dsiEmitHeld(const DsiHeldFace &f)
+{
+	const std::int32_t cc[4] = {f.color, f.color, f.color, f.color};
+	const std::int32_t cb[4] = {f.bright, f.bright, f.bright, f.bright};
+	if (f.pieces == 1)
+	{
+		f.tess->addAxisAlignedFaceSixteenthsDsi(f.side, f.x, f.y, f.z, f.w, f.h, f.u0, f.u1, f.v0, f.v1, 0, cc, cb);
+		return;
+	}
+	std::uint32_t tag = 0;
+	int texels = 0;
+	dsiTiledTerrainTag(ConnectedTextures::peekTerrainTextureId(), f.tile, tag, texels);
+	// Tile-local coordinates in sixteenths (one tile = 16), then t16.
+	const std::int32_t tileU = (f.tile & 15) * 16, tileV = (f.tile >> 4) * 16;
+	const std::int32_t lo = f.u0 / 16 - tileU; // the first piece's low edge across, in its block
+	std::int32_t U0, U1;
+	if (dsiMirroredU(f.side))
+	{
+		// u(X) = phase - (X - origin): U1 at the low corner, U0 = U1 - width.
+		U1 = f.phase - lo;
+		U0 = U1 - f.w;
+		while (U0 < 0) { U0 += 16; U1 += 16; }
+	}
+	else
+	{
+		U0 = lo;
+		U1 = lo + f.w;
+	}
+	const std::int32_t V0 = f.v0 / 16 - tileV;
+	const std::int32_t V1 = f.side <= 1 ? V0 + f.h : (f.v1 + 1) / 16 - tileV;
+	f.tess->addAxisAlignedFaceSixteenthsDsi(f.side, f.x, f.y, f.z, f.w, f.h,
+		U0 * texels, U1 * texels, V0 * texels, V1 * texels, tag, cc, cb);
+}
+
+void dsiResetHeld()
+{
+	g_dsiHeldCount = 0;
+	for (std::int8_t &h : g_dsiHeldHead)
+		h = -1;
+}
+
+void dsiFlushHeld()
+{
+	for (int n = 0; n < g_dsiHeldCount; ++n)
+		if (g_dsiHeld[n].pieces != 0)
+			dsiEmitHeld(g_dsiHeld[n]);
+	dsiResetHeld();
+}
+
+// After face e grew across: a top/bottom face right next to it along z with
+// the same extent across takes it in (one quad for a whole floor of slabs).
+void dsiJoinAlongZ(int e)
+{
+	DsiHeldFace &f = g_dsiHeld[e];
+	if (f.side > 1)
+		return;
+	for (int n = g_dsiHeldHead[dsiHeldBucket(f.key)]; n >= 0; n = g_dsiHeld[n].next)
+	{
+		DsiHeldFace &o = g_dsiHeld[n];
+		if (n == e || o.pieces == 0 || o.key != f.key || o.x != f.x || o.w != f.w || !dsiSameLook(o, f))
+			continue;
+		if (o.z + o.h == f.z)
+			o.h += f.h;
+		else if (f.z + f.h == o.z)
+		{
+			o.z = f.z;
+			o.v0 = f.v0; o.v1 = f.v1;
+			o.h += f.h;
+		}
+		else
+			continue;
+		o.pieces = static_cast<std::int16_t>(o.pieces + f.pieces);
+		f.pieces = 0; // written as part of o
+		return;
+	}
+}
+
+void dsiQueueFace(Tessellator *tess, int_t side, int_t x, int_t y, int_t z, int_t w, int_t h,
+	std::int32_t u0, std::int32_t u1, std::int32_t v0, std::int32_t v1, int_t tile, int_t phase)
+{
+	DsiHeldFace f;
+	f.tess = tess;
+	f.x = x; f.y = y; f.z = z; f.w = w; f.h = h;
+	f.u0 = u0; f.u1 = u1; f.v0 = v0; f.v1 = v1;
+	f.color = tess->dsiCurrentColorWord();
+	f.bright = tess->dsiCurrentBrightness();
+	f.side = static_cast<std::int16_t>(side);
+	f.tile = static_cast<std::int16_t>(tile);
+	f.phase = static_cast<std::int16_t>(phase);
+	f.pieces = 1;
+	f.key = static_cast<std::uint32_t>(side) | static_cast<std::uint32_t>(tile & 0xff) << 3 |
+		static_cast<std::uint32_t>(dsiPlane((int)side, x, y, z) & 0x1fffff) << 11;
+	const unsigned bucket = dsiHeldBucket(f.key);
+	bool tileReady = false, tileAsked = false;
+	auto canTile = [&]()
+	{
+		if (!tileAsked)
+		{
+			tileAsked = true;
+			const int atlas = ConnectedTextures::peekTerrainTextureId();
+			tileReady = atlas > 0 && dsiEnsureTerrainTile(atlas, (int)tile);
+		}
+		return tileReady;
+	};
+	const std::int32_t fs = dsiWidthStart(f), fh0 = dsiHeightStart(f);
+	for (int n = g_dsiHeldHead[bucket]; n >= 0; n = g_dsiHeld[n].next)
+	{
+		DsiHeldFace &e = g_dsiHeld[n];
+		if (e.key != f.key || e.pieces == 0 || !dsiSameLook(e, f))
+			continue;
+		// Across (x, or z for sides 4/5): same rows, edge to edge.
+		if (dsiHeightStart(e) == fh0 && e.h == f.h)
+		{
+			const std::int32_t es = dsiWidthStart(e);
+			if (es + e.w == fs || fs + f.w == es)
+			{
+				if (!canTile())
+					break;
+				if (fs + f.w == es)
+				{
+					if (e.side <= 3) e.x = f.x; else e.z = f.z;
+					// The merged face's texture starts from the new first piece.
+					e.u0 = f.u0; e.u1 = f.u1; e.phase = f.phase;
+				}
+				e.w += f.w;
+				++e.pieces;
+				dsiJoinAlongZ(n);
+				return;
+			}
+		}
+		// Along z for top/bottom faces: same columns, edge to edge.
+		if (f.side <= 1 && e.x == f.x && e.w == f.w && (e.z + e.h == f.z || f.z + f.h == e.z))
+		{
+			if (!canTile())
+				break;
+			if (f.z + f.h == e.z)
+			{
+				e.z = f.z;
+				e.v0 = f.v0; e.v1 = f.v1;
+			}
+			e.h += f.h;
+			++e.pieces;
+			return;
+		}
+	}
+	if (g_dsiHeldCount == kDsiHeldFaces)
+		dsiFlushHeld();
+	f.next = g_dsiHeldHead[bucket];
+	g_dsiHeldHead[bucket] = static_cast<std::int8_t>(g_dsiHeldCount);
+	g_dsiHeld[g_dsiHeldCount++] = f;
+}
+} // namespace
+
+void RenderBlocks::dsiFaceMergeBegin(bool on)
+{
+	dsiResetHeld();
+	g_dsiFaceMergeOn = on;
+}
+
+void RenderBlocks::dsiFaceMergeFlush()
+{
+	dsiFlushHeld();
+	g_dsiFaceMergeOn = false;
+}
+
 // A block face (full cube or any smaller box with its bounds on sixteenths
 // of a block: slabs, stairs, fences, panes, doors, farmland, cactus, ...)
 // in its plain case -- no AO, no rotation or flip, no override texture --
@@ -4332,15 +4653,24 @@ static bool dsiBlockFaceSixteenths(Tessellator *tessellator, Block *block, int_t
 		v0 = 16 * (k + 16 - y1); v1 = dsiGuardedT16(k + 16 - y0);
 	}
 	const int_t ox = bx * 16, oy = by * 16, oz = bz * 16;
+	int_t px, py, pz, w, h;
 	switch (side)
 	{
-	case 0: return tessellator->addAxisAlignedFaceSixteenthsDsi(0, ox + x0, oy + y0, oz + z0, x1 - x0, z1 - z0, u0, u1, v0, v1);
-	case 1: return tessellator->addAxisAlignedFaceSixteenthsDsi(1, ox + x0, oy + y1 - 16, oz + z0, x1 - x0, z1 - z0, u0, u1, v0, v1);
-	case 2: return tessellator->addAxisAlignedFaceSixteenthsDsi(2, ox + x0, oy + y0, oz + z0, x1 - x0, y1 - y0, u0, u1, v0, v1);
-	case 3: return tessellator->addAxisAlignedFaceSixteenthsDsi(3, ox + x0, oy + y0, oz + z1 - 16, x1 - x0, y1 - y0, u0, u1, v0, v1);
-	case 4: return tessellator->addAxisAlignedFaceSixteenthsDsi(4, ox + x0, oy + y0, oz + z0, z1 - z0, y1 - y0, u0, u1, v0, v1);
-	default: return tessellator->addAxisAlignedFaceSixteenthsDsi(5, ox + x1 - 16, oy + y0, oz + z0, z1 - z0, y1 - y0, u0, u1, v0, v1);
+	case 0: px = ox + x0; py = oy + y0; pz = oz + z0; w = x1 - x0; h = z1 - z0; break;
+	case 1: px = ox + x0; py = oy + y1 - 16; pz = oz + z0; w = x1 - x0; h = z1 - z0; break;
+	case 2: px = ox + x0; py = oy + y0; pz = oz + z0; w = x1 - x0; h = y1 - y0; break;
+	case 3: px = ox + x0; py = oy + y0; pz = oz + z1 - 16; w = x1 - x0; h = y1 - y0; break;
+	case 4: px = ox + x0; py = oy + y0; pz = oz + z0; w = z1 - z0; h = y1 - y0; break;
+	default: px = ox + x1 - 16; py = oy + y0; pz = oz + z0; w = z1 - z0; h = y1 - y0; break;
 	}
+	if (g_dsiFaceMergeOn && tessellator->dsiSixteenthsReady())
+	{
+		const int_t lo = side <= 3 ? x0 : z0;
+		const int_t hi = side <= 3 ? x1 : z1;
+		dsiQueueFace(tessellator, side, px, py, pz, w, h, u0, u1, v0, v1, k + (j >> 4), lo + hi);
+		return true;
+	}
+	return tessellator->addAxisAlignedFaceSixteenthsDsi(side, px, py, pz, w, h, u0, u1, v0, v1);
 }
 #endif
 

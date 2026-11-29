@@ -4046,7 +4046,16 @@ PLATFORM_NTR_ARM_CODE inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, Ds
 			// +50% (not x2) and only if the block exists: otherwise this quad is left out.
 			const std::size_t grown = mesh.compileRecords.size() + mesh.compileRecords.size() / 2u + kDsiMaxQuadRecordWords;
 			if (!dsiHeapCanTake(grown * sizeof(std::uint32_t) + 256u))
+			{
+				// Still one meta entry per quad: the write sweep walks them in step
+				// with the quads, and a missing one shifted every later quad onto
+				// stale bytes -- a garbage group, a memcpy far outside the heap
+				// (data abort in the tutorial world with the heap tight). The
+				// section is built again later (droppedTiles).
+				mesh.compileQuadMeta.push_back(kDsiQuadDropped);
+				table.droppedTiles = true;
 				return;
+			}
 			// Exactly this size (resize() alone could double the capacity, more
 			// than was just checked for: log 8b287ddc, new(24024) still failed).
 			dsiGrowWords(mesh.compileRecords, mesh.compileRecordEnd, grown);
@@ -4418,7 +4427,12 @@ PLATFORM_NTR_HOT_CODE void dsiFastCompileDirect(RenderCapturedMesh& acc, const D
 #if defined(DSI_NTR_BUILD)
 		const std::size_t grown = acc.compileRecords.size() + acc.compileRecords.size() / 2u + kDsiMaxQuadRecordWords;
 		if (!dsiHeapCanTake(grown * sizeof(std::uint32_t) + 256u))
+		{
+			// One meta entry per quad, always (see dsiCompileOneQuad()).
+			acc.compileQuadMeta.push_back(kDsiQuadDropped);
+			acc.dsiGroups[0].droppedTiles = true;
 			return;
+		}
 		dsiGrowWords(acc.compileRecords, acc.compileRecordEnd, grown);
 #else
 		dsiGrowWords(acc.compileRecords, acc.compileRecordEnd,

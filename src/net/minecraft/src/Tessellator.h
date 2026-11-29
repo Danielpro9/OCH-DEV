@@ -154,6 +154,17 @@ public:
 	// (cornerBrightness likewise: a brightness word per vertex, as
 	// setBrightness() takes it, in place of the current one).
 	static std::int32_t packOpaqueColorWord(int_t red, int_t green, int_t blue);
+	// The colour and brightness words the next face would get, and whether
+	// addAxisAlignedFaceSixteenthsDsi() would take a face now (its state
+	// checks, not the corner range): RenderBlocks' face merge queues faces
+	// and writes them later with these.
+	std::int32_t dsiCurrentColorWord() const { return color; }
+	std::int32_t dsiCurrentBrightness() const { return brightness; }
+	bool dsiSixteenthsReady() const
+	{
+		return dsiTerrainFastEmit && isDrawing && drawMode == 7 && !hasNormals && hasColor && hasBrightness &&
+			!convertQuadsToTriangles;
+	}
 	// addAxisAlignedFaceTiledDsi() on integer corners in sixteenths of a block
 	// (the greedy mesher's merged faces, seam overlap included): the same
 	// words, from the same tile texture, without the float/double work --

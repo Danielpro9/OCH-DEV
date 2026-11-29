@@ -231,6 +231,16 @@ public:
 	// polygon of the GPU's 2048 (log 2d4032ef: villages went over and
 	// geometry dropped out).
 	unsigned char dsiSkipFaces = 0;
+	// Set while a stair or slab draws: a face on the block's boundary is left
+	// out when the neighbour's solid half-cells fill it (stair against stair,
+	// stair against slab, slab against stair -- rows of roof stairs drew
+	// every one of those). See dsiFaceCoveredByNeighbour().
+	bool dsiCoverCull = false;
+	bool dsiFaceCoveredByNeighbour(Block *block, int_t i, int_t j, int_t k, int_t side);
+	// The per-block faces' merge (RenderBlocks.cpp): on for a build step of
+	// the opaque pass, flushed (every held face written) at its end.
+	static void dsiFaceMergeBegin(bool on);
+	static void dsiFaceMergeFlush();
 #endif
 #ifdef WII_PLATFORM
 	unsigned char wiiFaceMask = 0x3f;
