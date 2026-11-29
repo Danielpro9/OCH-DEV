@@ -472,7 +472,13 @@ std::uint32_t g_dsiBuildSerialCounter = 0;
 // rotation, and with one shared slot each of them evicted the others' cache --
 // log 76b9c023: 4.3 ms of every section ("prep", 160 us a step) went to
 // rebuilding it. One slot per section in flight, least recently used replaced.
+#if defined(DSI_NTR_BUILD)
+// The plain DS builds one section at a time (DSI_MAX_CONCURRENT_BUILDS 1) plus
+// an edit's urgent one: two slots, 5 KB of static RAM back.
+constexpr int kDsiChunkCacheSlots = 2;
+#else
 constexpr int kDsiChunkCacheSlots = 4;
+#endif
 struct DsiChunkCacheSlot
 {
 	alignas(ChunkCache) unsigned char storage[sizeof(ChunkCache)];
