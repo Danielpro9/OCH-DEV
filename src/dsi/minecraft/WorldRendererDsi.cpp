@@ -450,6 +450,27 @@ void WorldRenderer::updateRenderer()
 			(unsigned)profile.rebuilt, (unsigned)profile.rebuiltDrawn, (unsigned)profile.urgent,
 			(unsigned long long)(profile.totalUs > 0 ? profile.rebuildUs * 100u / profile.totalUs : 0u),
 			(int)Minecraft::isAmbientOcclusionEnabled());
+		{
+			// The five block ids most often behind world-tick marks since the last line.
+			extern std::uint16_t g_dsiTickMarkIds[256];
+			char top[96];
+			int len = 0;
+			for (int pick = 0; pick < 5; ++pick)
+			{
+				int best = -1;
+				for (int id = 0; id < 256; ++id)
+					if (g_dsiTickMarkIds[id] != 0 && (best < 0 || g_dsiTickMarkIds[id] > g_dsiTickMarkIds[best]))
+						best = id;
+				if (best < 0)
+					break;
+				len += std::snprintf(top + len, sizeof(top) - (std::size_t)len, " %d:%u", best, (unsigned)g_dsiTickMarkIds[best]);
+				g_dsiTickMarkIds[best] = 0;
+			}
+			top[len] = '\0';
+			for (int id = 0; id < 256; ++id)
+				g_dsiTickMarkIds[id] = 0;
+			MC_LOG_INFO("dsi.perf", "tick marks by block id:%s\n", top);
+		}
 		MC_LOG_INFO("dsi.perf", "section rebuild causes (128): light=%u edit=%u populate=%u publish=%u tick=%u\n",
 			(unsigned)profile.reasonCount[0], (unsigned)profile.reasonCount[1], (unsigned)profile.reasonCount[2],
 			(unsigned)profile.reasonCount[3], (unsigned)profile.reasonCount[4]);

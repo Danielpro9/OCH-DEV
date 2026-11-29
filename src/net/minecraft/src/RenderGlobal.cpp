@@ -3821,9 +3821,22 @@ void RenderGlobal::drawOutlinedBoundingBox(AxisAlignedBB *axisalignedbb)
 	tessellator->draw();
 }
 
+#if PLATFORM_DSI
+// Block ids behind the world-tick marks (the "tick" rebuild cause): which
+// blocks keep re-dirtying drawn sections, for the perf log.
+std::uint16_t g_dsiTickMarkIds[256];
+#endif
 void RenderGlobal::markBlockAndNeighborsNeedsUpdate(int_t i, int_t j, int_t k)
 {
 #if PLATFORM_DSI
+	if (worldObj != nullptr && !worldObj->isMarkingFromLighting() && !worldObj->isMarkingFromPlayerEdit() &&
+		worldObj->dsiMarkReason == 0)
+	{
+		const int_t id = worldObj->getBlockId(i, j, k);
+		std::uint16_t &n = g_dsiTickMarkIds[id & 255];
+		if (n != 0xFFFFu)
+			++n;
+	}
 	// One opaque cube for another (stone to ore, dirt to grass): the sections
 	// around draw the same (World::dsiMarkOwnSectionOnly).
 	if (worldObj != nullptr && worldObj->dsiMarkOwnSectionOnly)
