@@ -242,6 +242,12 @@ public:
 	// world tick (fluids, scheduled and random ticks).
 	enum : std::uint8_t { DsiMarkLight = 1, DsiMarkEdit = 2, DsiMarkPopulate = 4, DsiMarkPublish = 8, DsiMarkTick = 16 };
 	std::uint8_t dsiMarkReason = 0;
+	// Set while a block change whose old and new blocks are both opaque cubes
+	// is being marked: the sections next to it draw the same (their faces
+	// against it are culled either way, smooth light reads only its opacity),
+	// so only its own section is rebuilt instead of up to eight around it.
+	bool dsiMarkOwnSectionOnly = false;
+	bool dsiOpaqueSwap(int x, int y, int z, int newId);
 #endif
 	class PlayerEditMarkScope
 	{

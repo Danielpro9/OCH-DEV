@@ -3823,6 +3823,15 @@ void RenderGlobal::drawOutlinedBoundingBox(AxisAlignedBB *axisalignedbb)
 
 void RenderGlobal::markBlockAndNeighborsNeedsUpdate(int_t i, int_t j, int_t k)
 {
+#if PLATFORM_DSI
+	// One opaque cube for another (stone to ore, dirt to grass): the sections
+	// around draw the same (World::dsiMarkOwnSectionOnly).
+	if (worldObj != nullptr && worldObj->dsiMarkOwnSectionOnly)
+	{
+		markRenderersInRange(i, j, k, i, j, k);
+		return;
+	}
+#endif
 	markRenderersInRange(i - 1, j - 1, k - 1, i + 1, j + 1, k + 1);
 }
 

@@ -3,6 +3,7 @@
 #endif
 #include <typeinfo>
 #include "World.h"
+#include "Config.h"
 #include "WorldGenProfile.h"
 #include "dsi/DsiEarlyInit.h"
 #include "platform/Log.h"
@@ -1736,7 +1737,14 @@ void World::setBlockMetadataWithNotify(int x, int y, int z, int metadata)
         if (blockId >= 0 && blockId < Block::BLOCK_REGISTRY_SIZE &&
             Block::requiresSelfNotify[blockId])
         {
+#if PLATFORM_DSI
+            // Same opaque cube, other metadata: only its own section can change.
+            dsiMarkOwnSectionOnly = dsiOpaqueSwap(x, y, z, blockId);
+#endif
             notifyBlockChange(x, y, z, blockId);
+#if PLATFORM_DSI
+            dsiMarkOwnSectionOnly = false;
+#endif
         }
         else
         {
@@ -1775,13 +1783,37 @@ bool World::setBlockMetadata(int x, int y, int z, int metadata)
     return true;
 }
 
+#if PLATFORM_DSI
+// Whether the block at (x, y, z) and blockId are both opaque cubes, and no
+// texture option makes a neighbour's look depend on which one it is.
+bool World::dsiOpaqueSwap(int x, int y, int z, int newId)
+{
+    if (chunkLocalDecoration.isActive() || newId <= 0 || newId >= Block::BLOCK_REGISTRY_SIZE ||
+        !Block::opaqueCubeLookup[newId] || Config::isConnectedTextures() || Config::isBetterGrass())
+        return false;
+    const int oldId = getBlockId(x, y, z);
+    return oldId > 0 && oldId < Block::BLOCK_REGISTRY_SIZE && Block::opaqueCubeLookup[oldId];
+}
+#endif
+
 bool World::setBlockWithNotify(int x, int y, int z, int blockId)
 {
+#if PLATFORM_DSI
+    const bool ownSection = dsiOpaqueSwap(x, y, z, blockId);
+#endif
     if (setBlock(x, y, z, blockId))
     {
         noteBlockEdit(x, y, z);
         if (!chunkLocalDecoration.isActive())
+        {
+#if PLATFORM_DSI
+            dsiMarkOwnSectionOnly = ownSection;
+#endif
             notifyBlockChange(x, y, z, blockId);
+#if PLATFORM_DSI
+            dsiMarkOwnSectionOnly = false;
+#endif
+        }
         return true;
     }
     
@@ -1790,11 +1822,22 @@ bool World::setBlockWithNotify(int x, int y, int z, int blockId)
 
 bool World::setBlockAndMetadataWithNotify(int x, int y, int z, int blockId, int metadata)
 {
+#if PLATFORM_DSI
+    const bool ownSection = dsiOpaqueSwap(x, y, z, blockId);
+#endif
     if (setBlockAndMetadata(x, y, z, blockId, metadata))
     {
         noteBlockEdit(x, y, z);
         if (!chunkLocalDecoration.isActive())
+        {
+#if PLATFORM_DSI
+            dsiMarkOwnSectionOnly = ownSection;
+#endif
             notifyBlockChange(x, y, z, blockId);
+#if PLATFORM_DSI
+            dsiMarkOwnSectionOnly = false;
+#endif
+        }
         return true;
     }
     
@@ -1825,6 +1868,11 @@ void World::notifyBlockChange(int x, int y, int z, int blockId)
     if (chunkLocalDecoration.isActive())
         return;
     markBlockNeedsUpdate(x, y, z);
+#if PLATFORM_DSI
+    // Only this block's own mark: what its neighbours do in response is
+    // marked by their own changes, in full.
+    dsiMarkOwnSectionOnly = false;
+#endif
     notifyBlocksOfNeighborChange(x, y, z, blockId);
 }
 
