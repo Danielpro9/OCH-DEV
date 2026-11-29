@@ -312,6 +312,20 @@ struct RenderCapturedMesh
     // pay for it) means the run is split into DsiCompiledGroups' groups.
     std::vector<DsiCompiledGroups> dsiGroups;
 
+    // Copying a mesh writes its compiled words into a new buffer: the copy
+    // bumps g_dsiCompiledWriteSerial so the next DMA replay cleans the data
+    // cache first (see DsiGxBurstWriter, RenderAPI_DSI.cpp). Moves do not.
+    struct DsiCompiledWriteMark
+    {
+        DsiCompiledWriteMark() = default;
+        DsiCompiledWriteMark(const DsiCompiledWriteMark &) { bump(); }
+        DsiCompiledWriteMark(DsiCompiledWriteMark &&) = default;
+        DsiCompiledWriteMark &operator=(const DsiCompiledWriteMark &) { bump(); return *this; }
+        DsiCompiledWriteMark &operator=(DsiCompiledWriteMark &&) = default;
+        static void bump();
+    };
+    DsiCompiledWriteMark dsiWriteMark;
+
     // POLY_ALPHA for this mesh, worked out from raw at compile time (first
     // and last vertex alpha, same approximation the per-vertex path uses at
     // draw time) so a compiled mesh never has to read raw again -- which is

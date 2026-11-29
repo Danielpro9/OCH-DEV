@@ -85,6 +85,7 @@ void dsiSetMinimap(bool enabled) { g_dsiMinimap = enabled; }
 PLATFORM_FAST_RODATA std::uint64_t g_dsiMeshStepDeadlineUs; // DTCM: read on every mesher step check
 std::uint64_t g_dsiMeshStepStartUs = 0;
 
+extern std::uint32_t g_dsiCompiledWriteSerial; // bumped on compiled-word writes, see DsiGxBurstWriter
 namespace
 {
 
@@ -3491,6 +3492,7 @@ std::uint32_t dsiCompiledColorWords(const std::uint8_t rgba[4], bool hasBrightne
 // walked.
 std::uint32_t dsiRelightCompiledMesh(RenderCapturedMesh& mesh)
 {
+	++g_dsiCompiledWriteSerial;
 	mesh.dsiLightGen = g_lightmapGeneration;
 	if (g_lightmapSide != 16)
 		return 0;
@@ -4064,6 +4066,7 @@ PLATFORM_NTR_ARM_CODE inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, Ds
 // word), and the command list at its final size.
 inline void dsiCompileSizeGroups(RenderCapturedMesh& mesh, DsiGroups& table)
 {
+	++g_dsiCompiledWriteSerial;
 	std::uint32_t running = 0;
 	for (int g = 0; g < DsiGroups::kGroupCount; ++g)
 	{
@@ -4112,6 +4115,7 @@ inline void dsiCompileInitTable(RenderCapturedMesh& mesh, bool cullable)
 
 bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stage, int& cursor, bool cullable)
 {
+	++g_dsiCompiledWriteSerial;
 	const int vertexCount = mesh.vertexCount;
 	const std::uint8_t* raw = reinterpret_cast<const std::uint8_t*>(mesh.raw.data());
 	const int quadSpan = (vertexBudget + 3) & ~3;
@@ -4628,6 +4632,7 @@ void dsiFastCompileSeal(RenderCapturedMesh& acc, int& stage, int& cursor)
 PLATFORM_NTR_ARM_CODE bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, int terrainTextureId, int vertexBudget,
 	int& stage, int& cursor, int& retryCount, bool groupFaces)
 {
+	++g_dsiCompiledWriteSerial;
 	if (mesh.empty())
 	{
 		stage = 2;
@@ -4931,8 +4936,17 @@ PLATFORM_NTR_ARM_CODE bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, i
 	return true;
 }
 
+// Bumped by everything that writes compiled GX words (the compile steps, the
+// relight, a mesh copy). The DMA replay cleans the data cache only when it
+// moved since the last clean: published terrain is never written again, and
+// walking every 32-byte line of every burst (DC_FlushRange, 1000-2800 lines
+// a section) each frame was work for nothing.
+std::uint32_t g_dsiCompiledWriteSerial = 1;
+void RenderCapturedMesh::DsiCompiledWriteMark::bump() { ++g_dsiCompiledWriteSerial; }
+
 namespace
 {
+std::uint32_t s_dsiCleanSerial = 0;
 
 // One BEGIN_VTXS block fed by one or more DMA bursts of compiled records
 // straight into the GX FIFO -- the same DMA call ClassiCube's CallDrawList()
@@ -4977,11 +4991,14 @@ struct DsiGxBurstWriter
 		// mid-transfer underneath them.
 		while (dmaBusy(0) || dmaBusy(1) || dmaBusy(2) || dmaBusy(3))
 			;
-		const std::uint32_t bytes = count * sizeof(std::uint32_t);
-		if (bytes >= 16u * 1024u)
+		// Every compiled word still dirty in the cache was written after the
+		// last clean (g_dsiCompiledWriteSerial moved): one whole-cache clean
+		// then, none otherwise.
+		if (s_dsiCleanSerial != g_dsiCompiledWriteSerial)
+		{
 			DC_FlushAll();
-		else
-			DC_FlushRange(words, bytes);
+			s_dsiCleanSerial = g_dsiCompiledWriteSerial;
+		}
 		dmaSetParams(0, words, (void*)&GFX_FIFO, DMA_FIFO | count);
 		while (dmaBusy(0))
 			;
