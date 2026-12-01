@@ -33,6 +33,28 @@ struct RenderNoInitAllocator : std::allocator<T>
     {
         ::new (static_cast<void*>(p)) U(std::forward<Args>(args)...);
     }
+#if defined(DSI_PLATFORM)
+    // Section meshes come and go in every size from 2 to 70 KB; blocks of
+    // arbitrary sizes left holes no later mesh fitted (log 03064703: a 68 KB
+    // request failing with 213 KB free in pieces). Rounded up to size
+    // classes -- 1 KB steps to 32 KB, 4 KB above -- a freed mesh leaves a
+    // block the next mesh of about its size can take whole.
+    static std::size_t roundedBytes(std::size_t bytes) noexcept
+    {
+        if (bytes < 2048)
+            return bytes;
+        const std::size_t step = bytes >= 32768 ? 4096 : 1024;
+        return (bytes + step - 1) & ~(step - 1);
+    }
+    T* allocate(std::size_t n)
+    {
+        return static_cast<T*>(::operator new(roundedBytes(n * sizeof(T))));
+    }
+    void deallocate(T* p, std::size_t) noexcept
+    {
+        ::operator delete(p);
+    }
+#endif
 };
 using RenderWordVector = std::vector<std::uint32_t, RenderNoInitAllocator<std::uint32_t>>;
 

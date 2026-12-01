@@ -725,13 +725,18 @@ bool Tessellator::dsiRefreshSixteenthsOffset()
 
 bool Tessellator::addTwoSidedQuadPairDsi(const std::int32_t a[4][5], const std::int32_t b[4][5])
 {
+	const std::int32_t (*quads[2])[5] = {a, b};
+	return addTwoSidedQuadsDsi(quads, 2);
+}
+
+bool Tessellator::addTwoSidedQuadsDsi(const std::int32_t (*const *quads)[5], int count)
+{
 	if (!dsiTerrainFastEmit || dsiFastCompileTarget == nullptr || !dsiFastCompileCullable || !isDrawing ||
 		drawMode != 7 || hasNormals || !hasColor || !hasBrightness || convertQuadsToTriangles)
 		return false;
 	if (!dsiRefreshSixteenthsOffset())
 		return false;
-	const std::int32_t (*quads[2])[5] = {a, b};
-	for (int q = 0; q < 2; ++q)
+	for (int q = 0; q < count; ++q)
 		for (int k = 0; k < 4; ++k)
 			for (int axis = 0; axis < 3; ++axis)
 			{
@@ -742,7 +747,7 @@ bool Tessellator::addTwoSidedQuadPairDsi(const std::int32_t a[4][5], const std::
 				if (w < -32768 || w > 32767)
 					return false;
 			}
-	for (int q = 0; q < 2; ++q)
+	for (int q = 0; q < count; ++q)
 	{
 		std::int32_t *dst = appendFastQuadWords();
 		for (int k = 0; k < 4; ++k)
@@ -754,8 +759,8 @@ bool Tessellator::addTwoSidedQuadPairDsi(const std::int32_t a[4][5], const std::
 			dst += 8;
 		}
 	}
-	addedVertices += 8;
-	fastPreconvertedVertexCount += 8;
+	addedVertices += 4 * count;
+	fastPreconvertedVertexCount += 4 * count;
 	hasTexture = true;
 	return true;
 }

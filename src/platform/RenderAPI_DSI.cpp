@@ -4171,7 +4171,8 @@ inline void dsiCompileSizeGroups(RenderCapturedMesh& mesh, DsiGroups& table)
 	}
 	mesh.compiledCommands.clear();
 #if defined(DSI_NTR_BUILD)
-	if (!dsiHeapCanTake(static_cast<std::size_t>(running) * sizeof(std::uint32_t) + 256u))
+	if (!dsiHeapCanTake(RenderNoInitAllocator<std::uint32_t>::roundedBytes(
+		static_cast<std::size_t>(running) * sizeof(std::uint32_t)) + 256u))
 	{
 		// No block for the final list (log 03064703: new(68104) with 213 KB free in
 		// pieces): leave this mesh empty and have the section built again later.

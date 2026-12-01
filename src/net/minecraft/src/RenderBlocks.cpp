@@ -2143,6 +2143,36 @@ bool RenderBlocks::renderBlockMinecartTrack(BlockRail *blockrail, int_t i, int_t
 		f11++;
 		f12++;
 	}
+#ifdef DSI_PLATFORM
+	// The rail's plane and its reversed copy are one quad drawn two-sided:
+	// the same pixels from above and below, half the polygons and vertices
+	// (a mineshaft is mostly rails). Corners are on whole sixteenths and the
+	// UVs a whole tile, exactly what the float path's conversion produces
+	// (positions *16; u, v truncated as floattot16(): j1 -> 16*j1,
+	// j1 + 15.99 -> 16*j1 + 255).
+	if (overrideBlockTexture < 0 && tessellator->dsiTerrainFastEmit && tessellator->dsiFastCompileTarget != nullptr &&
+		tessellator->dsiFastCompileCullable)
+	{
+		int width = 0, height = 0;
+		if (dsiResidentTextureSize(ConnectedTextures::peekTerrainTextureId(), width, height) && width == 256 &&
+			height == 256)
+		{
+			auto s16 = [](float v) -> std::int32_t { return (std::int32_t)(v * 16.0f + (v >= 0.0f ? 0.5f : -0.5f)); };
+			const std::int32_t u0 = 16 * j1, u1 = 16 * j1 + 255, v0 = 16 * k1, v1 = 16 * k1 + 255;
+			const std::int32_t q[4][5] = {
+				{s16(f2), s16(f10), s16(f6), u1, v0},
+				{s16(f3), s16(f11), s16(f7), u1, v1},
+				{s16(f4), s16(f12), s16(f8), u0, v1},
+				{s16(f5), s16(f13), s16(f9), u0, v0}};
+			const std::int32_t (*quads[1])[5] = {q};
+			if (tessellator->addTwoSidedQuadsDsi(quads, 1))
+			{
+				renderBetterSnow(i, j, k, 0.01);
+				return true;
+			}
+		}
+	}
+#endif
 	tessellator->addVertexWithUV(f2, f10, f6, d1, d2);
 	tessellator->addVertexWithUV(f3, f11, f7, d1, d3);
 	tessellator->addVertexWithUV(f4, f12, f8, d, d3);

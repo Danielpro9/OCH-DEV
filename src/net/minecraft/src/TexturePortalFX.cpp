@@ -43,10 +43,10 @@ TexturePortalFX::TexturePortalFX() :
 				int_t k1 = (int)(f * f * f * f * 255.0f);
 				int_t l1 = (int)(f * 100.0f + 155.0f);
 				int_t i2 = k * 16 + j;
-				portalTextureData[i][i2 * 4 + 0] = (byte_t)j1;
-				portalTextureData[i][i2 * 4 + 1] = (byte_t)k1;
-				portalTextureData[i][i2 * 4 + 2] = (byte_t)i1;
-				portalTextureData[i][i2 * 4 + 3] = (byte_t)l1;
+				(void)l1; // == i1
+				portalTextureData[i][i2 * 3 + 0] = (byte_t)j1;
+				portalTextureData[i][i2 * 3 + 1] = (byte_t)k1;
+				portalTextureData[i][i2 * 3 + 2] = (byte_t)i1;
 			}
 		}
 	}
@@ -63,10 +63,10 @@ void TexturePortalFX::onTick()
 	byte_t *abyte0 = portalTextureData[portalTickCounter & 0x1f];
 	for (int_t i = 0; i < 256; i++)
 	{
-		int_t j = abyte0[i * 4 + 0] & 0xff;
-		int_t k = abyte0[i * 4 + 1] & 0xff;
-		int_t l = abyte0[i * 4 + 2] & 0xff;
-		int_t i1 = abyte0[i * 4 + 3] & 0xff;
+		int_t j = abyte0[i * 3 + 0] & 0xff;
+		int_t k = abyte0[i * 3 + 1] & 0xff;
+		int_t l = abyte0[i * 3 + 2] & 0xff;
+		int_t i1 = l;
 		if (anaglyphEnabled)
 		{
 			int_t j1 = (j * 30 + k * 59 + l * 11) / 100;

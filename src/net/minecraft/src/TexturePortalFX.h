@@ -13,5 +13,7 @@ public:
 
 private:
 	int_t portalTickCounter;
-	byte_t portalTextureData[32][1024];
+	// R, G, B per texel: alpha always equals blue (both f * 100 + 155), so
+	// the frames take 24 KB instead of 32 KB.
+	byte_t portalTextureData[32][768];
 };

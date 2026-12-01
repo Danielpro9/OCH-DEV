@@ -144,10 +144,14 @@ bool mountRomData()
 		if (looksLikeOurRom(path) && nitroFSInit(path.c_str()))
 			return true;
 	}
+#if defined(DSI_NTR_BUILD)
 	std::string found;
 	int budget = 400;
 	if (scanForOwnRom("fat:/", 3, budget, found) || scanForOwnRom("sd:/", 3, budget, found))
 		return nitroFSInit(found.c_str());
+#endif
+	// DSi: launchers there pass argv[0]; without data in this ROM the game
+	// reads sd:/OptiCraft/assets.pak instead of searching the card.
 	return false;
 }
 }

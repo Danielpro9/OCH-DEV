@@ -149,6 +149,8 @@ public:
 	// a plane's front quad. Both or neither: false, nothing written, unless
 	// the chunk builder is compiling a cullable (opaque) pass as it emits.
 	bool addTwoSidedQuadPairDsi(const std::int32_t a[4][5], const std::int32_t b[4][5]);
+	// Any number of quads (corners as above), each drawn two-sided.
+	bool addTwoSidedQuadsDsi(const std::int32_t (*const *quads)[5], int count);
 	// The colour word setColorOpaque() stores, for cornerColors above: one per
 	// written vertex, in the order the face's four corners are written
 	// (cornerBrightness likewise: a brightness word per vertex, as
