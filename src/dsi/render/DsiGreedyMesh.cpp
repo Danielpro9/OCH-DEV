@@ -113,7 +113,7 @@ struct SectionSlab
 	bool prepared = false;
 	int_t ox = 0, oy = 0, oz = 0;
 	unsigned int lastUse = 0;
-	std::uint8_t ids[kSlabSide * kSlabSide * kSlabSide];
+	alignas(4) std::uint8_t ids[kSlabSide * kSlabSide * kSlabSide];
 	bool greedy[256];
 	bool opaque[256];
 	unsigned char cellFlags[256]; // DSI_CELL_* (DsiGreedyMesh.h)
@@ -497,8 +497,16 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 				{
 					// One id across the row: written without decoding it.
 					const std::uint8_t v = static_cast<std::uint8_t>(uniformId > 254 ? 254 : uniformId);
-					for (int_t k = 1; k <= 16; ++k)
-						row[k] = v;
+					// row + 1 is at an odd address (slab rows are 18 bytes): one
+					// byte, seven halfwords, one byte. The plain loop compiled to
+					// an out-of-line memset call per row (595 in a column).
+					typedef std::uint16_t __attribute__((may_alias)) AliasU16;
+					const std::uint16_t vv = static_cast<std::uint16_t>(v | v << 8);
+					AliasU16 *const half = reinterpret_cast<AliasU16 *>(row + 2);
+					row[1] = v;
+					half[0] = vv; half[1] = vv; half[2] = vv; half[3] = vv;
+					half[4] = vv; half[5] = vv; half[6] = vv;
+					row[16] = v;
 					uniformMid = true;
 					packedUniform = true;
 				}
@@ -589,13 +597,39 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 				}
 				continue;
 			}
-			// Opaque cells over the whole slab row, and whether any is a fluid.
-			std::uint32_t opaqueBits = 0, anyFlags = 0;
-			for (int_t lx = 0; lx < kSlabSide; ++lx)
+			// Opaque cells over the whole slab row, and whether any is a fluid;
+			// for a section row, the four lane rows in the same pass (one load
+			// of each id instead of two loops over the 16 middle cells).
+			const bool laneRow = sectionRow && lz >= 1 && lz <= 16;
+			std::uint32_t opaqueBits, anyFlags;
 			{
-				const std::uint32_t f = idFlags[row[lx]];
-				opaqueBits |= (f & 1u) << lx;
-				anyFlags |= f;
+				const std::uint32_t f0 = idFlags[row[0]], f17 = idFlags[row[kSlabSide - 1]];
+				opaqueBits = (f0 & 1u) | (f17 & 1u) << (kSlabSide - 1);
+				anyFlags = f0 | f17;
+			}
+			std::uint32_t laneBitsA = 0, laneBitsB = 0;
+			if (laneRow)
+			{
+				const std::uint32_t *const laneA = g_fillLaneA;
+				const std::uint32_t *const laneB = g_fillLaneB;
+				for (int_t lx = 1; lx <= 16; ++lx)
+				{
+					const std::uint8_t id = row[lx];
+					const std::uint32_t f = idFlags[id];
+					opaqueBits |= (f & 1u) << lx;
+					anyFlags |= f;
+					laneBitsA |= laneA[id] << (lx - 1);
+					laneBitsB |= laneB[id] << (lx - 1);
+				}
+			}
+			else
+			{
+				for (int_t lx = 1; lx <= 16; ++lx)
+				{
+					const std::uint32_t f = idFlags[row[lx]];
+					opaqueBits |= (f & 1u) << lx;
+					anyFlags |= f;
+				}
 			}
 			rowOpaque[ly][lz] = opaqueBits;
 			if ((anyFlags & 0x60u) != 0u)
@@ -616,18 +650,10 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 				rowFluid[0][ly][lz] = 0u;
 				rowFluid[1][ly][lz] = 0u;
 			}
-			if (sectionRow && lz >= 1 && lz <= 16)
+			if (laneRow)
 			{
 				// The section's 16 cells: two lane words carry the four rows.
-				const std::uint32_t *const laneA = g_fillLaneA;
-				const std::uint32_t *const laneB = g_fillLaneB;
-				std::uint32_t a = 0, b = 0;
-				for (int_t lx = 0; lx < 16; ++lx)
-				{
-					const std::uint8_t id = row[lx + 1];
-					a |= laneA[id] << lx;
-					b |= laneB[id] << lx;
-				}
+				const std::uint32_t a = laneBitsA, b = laneBitsB;
 				rowCube[ly - 1][lz - 1] = static_cast<std::uint16_t>(a);
 				slab.rowDrawable[0][ly - 1][lz - 1] = static_cast<std::uint16_t>(a >> 16);
 				slab.rowDrawable[1][ly - 1][lz - 1] = static_cast<std::uint16_t>(b);
@@ -876,21 +902,26 @@ __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc,
 	// Only called for the slab's exposed cells (SectionSlab::exposed, built
 	// from the same greedy and opaque tables): a greedy cube whose neighbour on
 	// this side is not opaque, so neither test is repeated here.
-	const int_t id = slab.at(x, y, z);
+	// The cell's slab index once; its neighbour on this side is a fixed
+	// step from it (x 1, z kSlabSide, y kSlabSide^2) -- read below for the
+	// face's light, which used to recompute the whole index.
+	const int_t cellIndex = ((y - slab.oy + 1) * kSlabSide + (z - slab.oz + 1)) * kSlabSide + (x - slab.ox + 1);
+	const int_t id = slab.ids[cellIndex];
 
 	Block *block = Block::blocksList[id];
 
 	int_t nx = x;
 	int_t ny = y;
 	int_t nz = z;
+	int_t neighbourStep;
 	switch (face)
 	{
-		case 0: --ny; break;
-		case 1: ++ny; break;
-		case 2: --nz; break;
-		case 3: ++nz; break;
-		case 4: --nx; break;
-		case 5: ++nx; break;
+		case 0: --ny; neighbourStep = -kSlabSide * kSlabSide; break;
+		case 1: ++ny; neighbourStep = kSlabSide * kSlabSide; break;
+		case 2: --nz; neighbourStep = -kSlabSide; break;
+		case 3: ++nz; neighbourStep = kSlabSide; break;
+		case 4: --nx; neighbourStep = -1; break;
+		case 5: ++nx; neighbourStep = 1; break;
 		default: return key;
 	}
 
@@ -1004,7 +1035,7 @@ __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc,
 		// a 72-section bench mesh, ~100 instructions each).
 		key.brightness = -1;
 #if PLATFORM_FAST_CHUNK_BLOCK_READS
-		const int_t neighbourId = slab.at(nx, ny, nz);
+		const int_t neighbourId = slab.ids[cellIndex + neighbourStep];
 		const ExtendedBlockStorage *section = Block::useNeighborBrightness[neighbourId] ? nullptr : cc.dsiFastSectionAt(nx, ny, nz);
 		if (section != nullptr)
 		{

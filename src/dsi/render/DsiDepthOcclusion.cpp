@@ -143,28 +143,53 @@ int occluderDepthCode(double viewDistance)
 	return code > kEmpty ? kEmpty : code;
 }
 
+namespace
+{
+// Even bits of a byte gathered into a nibble (bit 2k -> bit k).
+struct EvenBitsTable
+{
+	std::uint8_t v[256];
+	EvenBitsTable()
+	{
+		for (int i = 0; i < 256; ++i)
+			v[i] = static_cast<std::uint8_t>((i & 1) | (i >> 1 & 2) | (i >> 2 & 4) | (i >> 3 & 8));
+	}
+};
+const EvenBitsTable g_evenBits;
+}
+
 int buildOccluders(const std::uint64_t *bits, std::uint32_t *out)
 {
-	// 2x2x2-block cells that are solid opaque cubes: cell[y][z] bit x.
+	// A buried or all-stone section: one box, and the scan below would find
+	// exactly that box (every cell solid, the seed at 0,0,0 grows to 8x8x8).
+	{
+		std::uint64_t all = ~std::uint64_t{0};
+		for (int i = 0; i < 64; ++i)
+			all &= bits[i];
+		if (all == ~std::uint64_t{0})
+		{
+			out[0] = packBox(0, 0, 0, 8, 8, 8);
+			return 1;
+		}
+	}
+	// 2x2x2-block cells that are solid opaque cubes: cell[y][z] bit x. A
+	// 64-bit word holds rows z..z+3 of one y; cell row cz takes rows 2cz and
+	// 2cz+1, both in the same word (2cz and 2cz+1 never straddle a word).
 	std::uint8_t cell[8][8];
 	for (int cy = 0; cy < 8; ++cy)
 	{
+		const std::uint64_t *w0 = bits + ((cy * 2) << 2);
+		const std::uint64_t *w1 = bits + ((cy * 2 + 1) << 2);
 		for (int cz = 0; cz < 8; ++cz)
 		{
-			std::uint32_t a = 0xFFFFu;
-			for (int dy = 0; dy < 2; ++dy)
-			{
-				for (int dz = 0; dz < 2; ++dz)
-				{
-					const int y = cy * 2 + dy, z = cz * 2 + dz;
-					a &= static_cast<std::uint32_t>(bits[(y << 2) | (z >> 2)] >> ((z & 3) * 16)) & 0xFFFFu;
-				}
-			}
+			const int z = cz * 2;
+			const int word = z >> 2, shift = (z & 3) * 16;
+			const std::uint32_t r0 = static_cast<std::uint32_t>(w0[word] >> shift);
+			const std::uint32_t r1 = static_cast<std::uint32_t>(w1[word] >> shift);
+			// rows (y, z), (y, z+1) are the low and high 16 bits of r0; same for y+1 in r1.
+			std::uint32_t a = r0 & (r0 >> 16) & r1 & (r1 >> 16) & 0xFFFFu;
 			a &= a >> 1;
-			std::uint8_t m = 0;
-			for (int x = 0; x < 8; ++x)
-				m |= static_cast<std::uint8_t>(((a >> (x * 2)) & 1u) << x);
-			cell[cy][cz] = m;
+			cell[cy][cz] = static_cast<std::uint8_t>(g_evenBits.v[a & 0xFFu] | g_evenBits.v[(a >> 8) & 0xFFu] << 4);
 		}
 	}
 

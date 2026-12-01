@@ -533,10 +533,10 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // preload window should not be bigger than the cache radius it is filling.
 #undef  PLATFORM_PRELOAD_RADIUS_BLOCKS
 #define PLATFORM_PRELOAD_RADIUS_BLOCKS           16
-// No chunk prefetch while walking (user decision): the window loads what it
-// reaches when it reaches it. PS2's tuning had it on.
+// Chunk prefetch while walking: on for the DSi (user decision), off on the
+// plain DS (DsOriginal block below).
 #undef  PLATFORM_ENABLE_CHUNK_PREFETCH
-#define PLATFORM_ENABLE_CHUNK_PREFETCH           0
+#define PLATFORM_ENABLE_CHUNK_PREFETCH           1
 
 // Vanilla will not tick an entity unless a 32-block area around it is loaded.
 // With a 3x3 chunk cache that guard can starve the local player's own ticking
