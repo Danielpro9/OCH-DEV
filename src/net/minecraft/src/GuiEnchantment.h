@@ -14,8 +14,8 @@ class World;
 class GuiEnchantment : public GuiContainer
 {
 public:
-	// The book is a 3D model: this screen stays on the top screen.
-	bool supportsBottomCanvas() const override { return false; }
+	// On the DS bottom screen like the other containers; the 3D book, which
+	// the 2D engine there cannot draw, is shown as the book item instead.
     GuiEnchantment(InventoryPlayer *inventory, World *world, int_t x, int_t y, int_t z);
     ~GuiEnchantment() override;
 

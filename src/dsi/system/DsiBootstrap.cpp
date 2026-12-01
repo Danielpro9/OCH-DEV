@@ -185,7 +185,7 @@ bool initialize()
 	// <save dir>/assets.pak or the loose <save dir>/data/ tree. Starting
 	// without either gave a game with no textures at all; say what is
 	// missing and where it goes instead.
-	if (!dsiGameDataPresent())
+	if (!nitroOk && !dsiGameDataPresent())
 	{
 		MC_LOG_ERROR("dsi", "game data missing: no %s/assets.pak and no %s/data\n", dsiGetSaveDir(), dsiGetSaveDir());
 		showMissingDataScreen();

@@ -18,12 +18,26 @@ REM  archivo intenta instalarlo con winget (el instalador de Windows 10/11).
 REM  Dentro de Docker se usa la imagen oficial de BlocksDS (compilador ARM,
 REM  libnds, DSWiFi, ndstool), asi que no hay que instalar devkitARM ni nada mas.
 REM
-REM  La ROM de DS lleva sus texturas y sonidos DENTRO de la ROM. Para eso pon
-REM  tu archivo assets.pak en esta misma carpeta (junto a este .bat) antes de
-REM  compilar. Si no esta, se genera la ROM de DS sin datos
-REM  (bin\OptiCraftDs_sin_datos.nds) y se explica como agregarlos.
-REM  La ROM de DSi no lleva los datos dentro: lee sd:\OptiCraft\assets.pak
-REM  (o la carpeta sd:\OptiCraft\data).
+REM  DATOS DEL JUEGO (texturas y sonidos): OptiCraft NO incluye ningun archivo
+REM  de Minecraft. Se generan en tu PC a partir de TU PROPIA copia del juego:
+REM
+REM     MIS_ARCHIVOS\  (esta carpeta se crea sola la primera vez)
+REM        1.2.5.jar     OBLIGATORIO: el .jar de Minecraft 1.2.5
+REM                      (.minecraft\versions\1.2.5\1.2.5.jar, o minecraft.jar
+REM                      de una instalacion 1.2.5). Cualquier nombre .jar sirve.
+REM        resources\    OPCIONAL: la carpeta resources de esa instalacion
+REM                      (sound, newsound, music, newmusic, streaming). Sus .ogg
+REM                      se convierten a .wav del formato que lee la DS/DSi.
+REM                      Sin ella el juego no tiene sonido ni musica.
+REM        extras\       OPCIONAL: archivos propios de OptiCraft (UI legacy,
+REM                      mundo tutorial...) con la forma de data\ (assets\...).
+REM
+REM  Con eso el .bat arma assets.pak y deja:
+REM     bin\OptiCraft\assets.pak   (copia la carpeta OptiCraft a la raiz de la SD)
+REM     las ROMs con assets.pak DENTRO (DS y DSi), listas para usar solas.
+REM     "COMPILAR OPTICRAFT.bat" noembed   no mete los datos en las ROMs (mas
+REM                                        livianas; leen sd:\OptiCraft\assets.pak)
+REM     "COMPILAR OPTICRAFT.bat" datos     solo genera bin\OptiCraft\assets.pak
 REM ============================================================================
 
 cd /d "%~dp0"
@@ -33,11 +47,20 @@ set "NTR_ARGS=VARIANT_NAME=OptiCraftDs NTR_COMPAT=1 OPT=-Os EXTRA_DEFINES='-DDSI
 set "NTR_NET_ARGS=VARIANT_NAME=OptiCraftDsNet NTR_COMPAT=1 NTR_NET=1 OPT=-Os EXTRA_DEFINES='-DDSI_NTR_BUILD=1 -DDSI_SAMPLE_PROFILER=0'"
 set "BUILD_DSI=1"
 set "BUILD_DS=1"
+set "EMBED=1"
+set "ONLY_DATA="
 set "FAILED="
+set "INPUT=MIS_ARCHIVOS"
+set "PAK=bin\OptiCraft\assets.pak"
+set "ASSET_IMAGE=opticraft-assets:2"
 
 if /i "%~1"=="clean" goto :clean
-if /i "%~1"=="dsi" set "BUILD_DS="
-if /i "%~1"=="ds" set "BUILD_DSI="
+for %%A in (%*) do (
+    if /i "%%~A"=="dsi" set "BUILD_DS="
+    if /i "%%~A"=="ds" set "BUILD_DSI="
+    if /i "%%~A"=="noembed" set "EMBED="
+    if /i "%%~A"=="datos" set "ONLY_DATA=1"
+)
 
 echo.
 echo ============================================================
@@ -53,6 +76,9 @@ call :check_sources
 if errorlevel 1 goto :fail
 
 if not exist "bin" mkdir "bin"
+call :build_data
+if errorlevel 1 goto :fail
+if defined ONLY_DATA goto :done
 echo Usando %NUMBER_OF_PROCESSORS% nucleos del procesador.
 
 if defined BUILD_DSI call :build_dsi
@@ -66,8 +92,78 @@ if defined FAILED (
     goto :fail
 )
 echo  Listo. Las ROMs estan en: %CD%\bin
+echo  Datos del juego: %CD%\bin\OptiCraft\assets.pak
 echo ============================================================
 pause
+exit /b 0
+
+:done
+echo.
+echo ============================================================
+echo  Listo: %CD%\bin\OptiCraft\assets.pak
+echo  Copia la carpeta bin\OptiCraft a la raiz de tu tarjeta SD.
+echo ============================================================
+pause
+exit /b 0
+
+REM ---------------------------------------------------------------------------
+REM  assets.pak desde el .jar 1.2.5 (y resources) del propio usuario.
+:build_data
+if not exist "%INPUT%" mkdir "%INPUT%"
+if not exist "%INPUT%\LEEME.txt" call :write_readme
+set "JAR="
+for %%J in ("%INPUT%\*.jar") do set "JAR=%%~nxJ"
+if not defined JAR (
+    echo.
+    echo [FALTA EL .JAR] Pon tu archivo de Minecraft 1.2.5 ^(.jar^) en:
+    echo     %CD%\%INPUT%\
+    echo   Normalmente esta en %%APPDATA%%\.minecraft\versions\1.2.5\1.2.5.jar
+    echo   ^(o es el minecraft.jar de una instalacion 1.2.5^).
+    echo   Opcional: copia tambien la carpeta "resources" de esa instalacion a
+    echo     %CD%\%INPUT%\resources\   para tener sonidos y musica.
+    echo   OptiCraft no incluye archivos de Minecraft: se usan los tuyos.
+    exit /b 1
+)
+echo.
+echo === Generando assets.pak desde %INPUT%\%JAR% ===
+docker image inspect %ASSET_IMAGE% >nul 2>&1
+if errorlevel 1 (
+    echo Preparando el convertidor de datos ^(solo la primera vez^)...
+    docker build -t %ASSET_IMAGE% tools\assets
+    if errorlevel 1 (
+        echo [ERROR] No se pudo preparar el convertidor. Revisa tu conexion.
+        exit /b 1
+    )
+)
+set "RES_ARG="
+if exist "%INPUT%\resources\" set "RES_ARG=--resources /repo/%INPUT%/resources"
+if not defined RES_ARG echo [AVISO] Sin %INPUT%\resources: el juego no tendra sonido ni musica.
+set "EXTRA_ARG="
+if exist "%INPUT%\extras\" set "EXTRA_ARG=--extras /repo/%INPUT%/extras"
+if not exist "bin\OptiCraft" mkdir "bin\OptiCraft"
+if exist "%PAK%" del /q "%PAK%"
+docker run --rm -v "%CD%:/repo" -w /repo -e "JAR_NAME=%JAR%" %ASSET_IMAGE% bash -c "python scripts/build_assets.py --jar \"/repo/%INPUT%/$JAR_NAME\" %RES_ARG% %EXTRA_ARG% --work /repo/build_assets --out /repo/bin/OptiCraft/assets.pak"
+if not exist "%PAK%" (
+    echo [ERROR] No se pudo generar assets.pak. Revisa los mensajes de arriba.
+    exit /b 1
+)
+echo [OK] %PAK%
+exit /b 0
+
+:write_readme
+(
+echo Pon aqui TU copia de Minecraft 1.2.5:
+echo.
+echo   1.2.5.jar   ^(obligatorio, cualquier nombre .jar^)
+echo               Windows: %%APPDATA%%\.minecraft\versions\1.2.5\1.2.5.jar
+echo   resources\  ^(opcional^) la carpeta resources de esa instalacion:
+echo               sound, newsound, music, newmusic, streaming ^(.ogg^)
+echo   extras\     ^(opcional^) archivos propios de OptiCraft con la forma de
+echo               data\ ^(assets\legacy\..., etc.^)
+echo.
+echo Luego ejecuta "COMPILAR OPTICRAFT.bat". OptiCraft no trae ni reparte
+echo ningun archivo de Minecraft: los datos salen de tu propia copia.
+) > "%INPUT%\LEEME.txt"
 exit /b 0
 
 REM ---------------------------------------------------------------------------
@@ -81,8 +177,20 @@ if not exist "src\dsi\OptiCraftDsi.nds" (
     set "FAILED=1"
     exit /b 1
 )
-copy /y "src\dsi\OptiCraftDsi.nds" "bin\OptiCraftDsi.nds" >nul
-echo [OK] bin\OptiCraftDsi.nds
+if not defined EMBED (
+    copy /y "src\dsi\OptiCraftDsi.nds" "bin\OptiCraftDsi.nds" >nul
+    echo [OK] bin\OptiCraftDsi.nds ^(lee sd:\OptiCraft\assets.pak^)
+    exit /b 0
+)
+echo Metiendo assets.pak dentro de OptiCraftDsi.nds...
+if exist "bin\OptiCraftDsi.nds" del /q "bin\OptiCraftDsi.nds"
+docker run --rm -v "%CD%:/repo" -w /repo %IMAGE% perl scripts/pack_ds_rom.pl src/dsi/OptiCraftDsi.nds bin/OptiCraft/assets.pak bin/OptiCraftDsi.nds
+if not exist "bin\OptiCraftDsi.nds" (
+    echo [ERROR] No se pudo meter assets.pak en OptiCraftDsi.nds.
+    set "FAILED=1"
+    exit /b 1
+)
+echo [OK] bin\OptiCraftDsi.nds ^(con texturas y sonidos dentro^)
 exit /b 0
 
 REM ---------------------------------------------------------------------------
@@ -104,16 +212,14 @@ if not exist "src\dsi\%DSNAME%.nds" (
     set "FAILED=1"
     exit /b 1
 )
-if exist "assets.pak" goto :pack_ds
-copy /y "src\dsi\%DSNAME%.nds" "bin\%DSNAME%_sin_datos.nds" >nul
-echo [AVISO] No hay assets.pak junto a este .bat: la ROM de DS se genero SIN
-echo         texturas ni sonidos (bin\%DSNAME%_sin_datos.nds) y en la consola
-echo         mostrara un mensaje de error. Copia tu assets.pak a esta carpeta y
-echo         ejecuta otra vez: "COMPILAR OPTICRAFT.bat" ds
+if defined EMBED goto :pack_ds
+copy /y "src\dsi\%DSNAME%.nds" "bin\%DSNAME%.nds" >nul
+echo [OK] bin\%DSNAME%.nds ^(sin datos dentro: lee OptiCraft\assets.pak de la tarjeta^)
 exit /b 0
 :pack_ds
 echo Metiendo assets.pak dentro de %DSNAME%.nds...
-docker run --rm -v "%CD%:/repo" -w /repo %IMAGE% perl scripts/pack_ds_rom.pl src/dsi/%DSNAME%.nds assets.pak bin/%DSNAME%.nds
+if exist "bin\%DSNAME%.nds" del /q "bin\%DSNAME%.nds"
+docker run --rm -v "%CD%:/repo" -w /repo %IMAGE% perl scripts/pack_ds_rom.pl src/dsi/%DSNAME%.nds bin/OptiCraft/assets.pak bin/%DSNAME%.nds
 if not exist "bin\%DSNAME%.nds" (
     echo [ERROR] No se pudo meter assets.pak en %DSNAME%.nds.
     set "FAILED=1"

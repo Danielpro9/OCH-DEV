@@ -19,6 +19,10 @@
 #include "World.h"
 #include "platform/PlatformConfig.h"
 #include "platform/RenderAPI.h"
+#include "Item.h"
+#if PLATFORM_DSI
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -175,6 +179,18 @@ void GuiEnchantment::drawGuiContainerBackgroundLayer(float_t partialTick)
     const int_t guiY = (height - ySize) / 2;
     drawTexturedModalRect(guiX, guiY, 0, 0, xSize, ySize);
 
+#if PLATFORM_DSI
+    if (dsiBottomCanvasActive())
+    {
+        // The open book model needs the 3D engine, which draws the top
+        // screen: its place on the bottom screen gets the book item, above
+        // the enchanting slot where the model sits.
+        static ItemStack bookIcon(Item::book);
+        dsiBottomCanvasItem(&bookIcon, guiX + 25, guiY + 22);
+    }
+    else
+#endif
+    {
 #if PLATFORM_GUI_FORCE_DEPTH_DISABLED
     renderClear(RenderClearMask::Depth);
     renderEnable(RenderCapability::DepthTest);
@@ -187,6 +203,7 @@ void GuiEnchantment::drawGuiContainerBackgroundLayer(float_t partialTick)
 #if PLATFORM_GUI_FORCE_DEPTH_DISABLED
     renderDisable(RenderCapability::DepthTest);
 #endif
+    }
 
     mc->renderEngine->bindTexture(texture);
     if (!cachedNamesValid || cachedNameSeed != containerEnchantment->nameSeed)

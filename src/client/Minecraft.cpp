@@ -7,6 +7,7 @@
 #include "net/minecraft/src/WorldType.h"
 #include "net/minecraft/src/WorldInfo.h"
 #include "client/Minecraft.h"
+#include "net/minecraft/src/legacy/LegacyUiPolicy.h"
 #include "platform/Log.h"
 #include "platform/ConsoleAspectRatio.h"
 #include "platform/PlatformTuning.h"
@@ -612,6 +613,15 @@ DSI_BOOT_CODE void Minecraft::startGame()
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " TexturePackList ready\n");
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " RenderEngine begin\n");
     renderEngine = new RenderEngine(texturePackList, gameSettings);
+#if defined(DSI_PLATFORM)
+    // assets.pak is built on the player's PC from their own 1.2.5 jar; the
+    // legacy menu textures are an optional extra on top of it. Without them
+    // the legacy screens would draw missing textures: use the Java ones.
+    if (!renderEngine->hasResource(legacyUiTitleResourcePath()))
+    {
+        gameSettings->legacyUI = false;
+    }
+#endif
 #if PLATFORM_DSI
     // ConnectedTextures::renderEngine is only ever assigned by update(), and
     // update() was only reached through RenderEngine::refreshTextures() (a

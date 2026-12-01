@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <fat.h>
 #include <nds.h>
-#if defined(DSI_NTR_BUILD)
+#if 1 // NitroFS: both builds can carry assets.pak inside the ROM
 #include <filesystem.h>
 #include <nds/memory.h>
 #include <dirent.h>
@@ -25,9 +25,7 @@ bool g_storageReady = false;
 // "nitro:/assets.pak", appended by tools/pack_ds_rom.py), because on many
 // flashcarts / loaders the running ROM cannot reach the card at all. The card,
 // when it does mount, is only used for saves and the log.
-#if defined(DSI_NTR_BUILD)
 bool g_nitroTried = false;
-#endif
 bool g_nitroReady = false;
 // "sd:/" is the DSi's own SD slot (docs/guides/filesystem.md section 4 in the
 // BlocksDS repo), which is what the project brief means by "tarjeta MicroSD" --
@@ -46,7 +44,6 @@ const char* const kSaveDir = "sd:/OptiCraft";
 #endif
 }
 
-#if defined(DSI_NTR_BUILD)
 namespace
 {
 // True when the file at `path` is a ROM whose NitroFS holds our "assets.pak":
@@ -154,7 +151,6 @@ bool mountRomData()
 	return false;
 }
 }
-#endif
 
 bool dsiEnsureStorage()
 {
@@ -168,16 +164,15 @@ bool dsiEnsureStorage()
 #endif
 	MC_LOG_INFO("dsi", "mounting sd card...\n");
 	g_storageReady = fatInitDefault();
-#if defined(DSI_NTR_BUILD)
 	// The game data inside the ROM is read through the card (the ROM file
 	// itself); no card, no ROM data -- see mountRomData() for why cartridge
-	// commands are not tried.
+	// commands are not tried. The DSi build carries it too when the build
+	// .bat embedded it; otherwise it reads <save dir>/assets.pak.
 	if (g_storageReady && !g_nitroTried)
 	{
 		g_nitroTried = true;
 		g_nitroReady = mountRomData();
 	}
-#endif
 	if (!g_storageReady)
 	{
 		MC_LOG_WARN("dsi", "*** fatInitDefault() FAILED -- no SD card ***\n");
