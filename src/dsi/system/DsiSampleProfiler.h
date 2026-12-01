@@ -22,8 +22,10 @@
 // The "sp"/"sc" lines themselves: off -- the per-millisecond bucket inserts
 // and the report's sort for lines no log reading uses any more (the timer
 // stays on for the hang watchdog). 1 brings them back.
+// Back on for the 16.78 MHz work: the per-frame CPU outside the mesher needs
+// the console's own numbers (the emulated lab cannot run a whole frame).
 #ifndef DSI_SAMPLE_PROFILE_LOG
-#define DSI_SAMPLE_PROFILE_LOG 0
+#define DSI_SAMPLE_PROFILE_LOG 1
 #endif
 
 #if DSI_SAMPLE_PROFILER

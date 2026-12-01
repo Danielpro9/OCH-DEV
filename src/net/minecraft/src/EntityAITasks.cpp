@@ -13,12 +13,21 @@ void EntityAITasks::addTask(int_t priority, EntityAIBase *action)
 {
 	if (action == nullptr)
 		return;
-	tasksToDo.push_back(std::unique_ptr<EntityAITaskEntry>(new EntityAITaskEntry(this, priority, action)));
+	EntityAITaskEntry *entry = new EntityAITaskEntry(this, priority, action);
+	entry->mutexBits = action->getMutexBits();
+	entry->continuous = action->isContinuous();
+	tasksToDo.push_back(std::unique_ptr<EntityAITaskEntry>(entry));
 }
 
 void EntityAITasks::onUpdateTasks(bool evaluateTransitions)
 {
-	std::vector<EntityAITaskEntry *> startingTasks;
+	// The tasks that start this tick, in order. A mob has a handful of tasks:
+	// a fixed array instead of a heap vector allocated on every tick that
+	// starts one (a vector only when one has more than kInline).
+	constexpr std::size_t kInline = 16;
+	EntityAITaskEntry *startingInline[kInline];
+	std::size_t startingCount = 0;
+	std::vector<EntityAITaskEntry *> startingOverflow;
 	for (const std::unique_ptr<EntityAITaskEntry> &ownedEntry : tasksToDo)
 	{
 		EntityAITaskEntry *entry = ownedEntry.get();
@@ -38,13 +47,18 @@ void EntityAITasks::onUpdateTasks(bool evaluateTransitions)
 
 		if (evaluateTransitions && !executing && canUse(entry) && entry->action->shouldExecute())
 		{
-			startingTasks.push_back(entry);
+			if (startingCount < kInline)
+				startingInline[startingCount++] = entry;
+			else
+				startingOverflow.push_back(entry);
 			executingTasks.push_back(entry);
 			entry->executing = true;
 		}
 	}
 
-	for (EntityAITaskEntry *entry : startingTasks)
+	for (std::size_t i = 0; i < startingCount; ++i)
+		startingInline[i]->action->startExecuting();
+	for (EntityAITaskEntry *entry : startingOverflow)
 		entry->action->startExecuting();
 	for (EntityAITaskEntry *entry : executingTasks)
 		entry->action->updateTask();
@@ -62,7 +76,7 @@ bool EntityAITasks::canUse(EntityAITaskEntry *entry) const
 			if (!areTasksCompatible(entry, other))
 				return false;
 		}
-		else if (!other->action->isContinuous())
+		else if (!other->continuous)
 		{
 			return false;
 		}
@@ -72,7 +86,7 @@ bool EntityAITasks::canUse(EntityAITaskEntry *entry) const
 
 bool EntityAITasks::areTasksCompatible(EntityAITaskEntry *first, EntityAITaskEntry *second) const
 {
-	return (first->action->getMutexBits() & second->action->getMutexBits()) == 0;
+	return (first->mutexBits & second->mutexBits) == 0;
 }
 
 bool EntityAITasks::isExecuting(const EntityAITaskEntry *entry) const

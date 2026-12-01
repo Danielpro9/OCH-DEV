@@ -1,6 +1,9 @@
 #include "platform/PlatformConfig.h"
 #include "ClippingHelperImpl.h"
 
+#include <cstdint>
+#include <cstring>
+
 #include "MathHelper.h"
 #include "platform/RenderAPI.h"
 
@@ -44,6 +47,26 @@ void ClippingHelperImpl::init()
 {
 	renderGetMatrix(RenderMatrixQuery::Projection, projectionMatrixBuffer);
 	renderGetMatrix(RenderMatrixQuery::ModelView, modelviewMatrixBuffer);
+#if PLATFORM_DSI
+	// Same matrices as the last init (twice a frame: EntityRenderer, then
+	// Frustrum's constructor, with nothing in between moving the camera):
+	// every member below already holds what they give.
+	// Compared as words (newlib's memcmp goes a byte at a time).
+	static bool s_computed = false;
+	if (s_computed)
+	{
+		std::uint32_t diff = 0;
+		const std::uint32_t *a = reinterpret_cast<const std::uint32_t *>(projectionMatrixBuffer);
+		const std::uint32_t *b = reinterpret_cast<const std::uint32_t *>(projectionMatrix);
+		const std::uint32_t *c = reinterpret_cast<const std::uint32_t *>(modelviewMatrixBuffer);
+		const std::uint32_t *d = reinterpret_cast<const std::uint32_t *>(modelviewMatrix);
+		for (int i = 0; i < 16; ++i)
+			diff |= (a[i] ^ b[i]) | (c[i] ^ d[i]);
+		if (diff == 0)
+			return;
+	}
+	s_computed = true;
+#endif
 	for (int i = 0; i < 16; i++)
 	{
 		projectionMatrix[i] = projectionMatrixBuffer[i];

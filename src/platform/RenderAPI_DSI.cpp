@@ -6812,6 +6812,42 @@ void renderGetViewport(int* values)
 	values[0] = values[1] = values[2] = values[3] = 0;
 }
 
+// (float)v / 4096.0f -- the int to float conversion rounds to nearest even,
+// the scale by 2^-12 is exact -- built from the bits: a libgcc __floatsisf and
+// __mulsf3 per element otherwise. Checked equal on 2^32 inputs.
+float dsiF32ToFloatExact(int v)
+{
+	if (v == 0)
+		return 0.0f;
+	const std::uint32_t sign = v < 0 ? 0x80000000u : 0u;
+	const std::uint32_t a = v < 0 ? 0u - static_cast<std::uint32_t>(v) : static_cast<std::uint32_t>(v);
+	const int msb = 31 - __builtin_clz(a);
+	std::uint32_t exponent = static_cast<std::uint32_t>(msb + 127 - 12);
+	std::uint32_t mantissa;
+	if (msb <= 23)
+		mantissa = a << (23 - msb);
+	else
+	{
+		const int shift = msb - 23;
+		const std::uint32_t rest = a & ((1u << shift) - 1u);
+		const std::uint32_t half = 1u << (shift - 1);
+		mantissa = a >> shift;
+		if (rest > half || (rest == half && (mantissa & 1u) != 0u))
+		{
+			++mantissa;
+			if (mantissa == (1u << 24))
+			{
+				mantissa >>= 1;
+				++exponent;
+			}
+		}
+	}
+	const std::uint32_t bits = sign | exponent << 23 | (mantissa & 0x7FFFFFu);
+	float out;
+	std::memcpy(&out, &bits, sizeof(out));
+	return out;
+}
+
 void renderGetMatrix(RenderMatrixQuery query, float* values)
 {
 	GL_GET_ENUM which = GL_GET_MATRIX_POSITION;
@@ -6823,8 +6859,27 @@ void renderGetMatrix(RenderMatrixQuery query, float* values)
 	}
 	int fixed[16];
 	glGetFixed(which, fixed);
+	// A frame reads the same two matrices six times (ActiveRenderInfo, and
+	// ClippingHelperImpl from EntityRenderer and from Frustrum's constructor):
+	// the floats of the last read of each are handed back while the fixed
+	// values are the same, and converted (exactly, from the bits) otherwise.
+	const int slot = query == RenderMatrixQuery::Projection ? 1 : 0;
+	static int s_fixed[2][16];
+	static float s_float[2][16];
+	static bool s_valid[2] = {false, false};
+	bool same = s_valid[slot];
+	for (int i = 0; i < 16 && same; ++i)
+		same = fixed[i] == s_fixed[slot][i];
+	if (same)
+	{
+		std::memcpy(values, s_float[slot], sizeof(s_float[slot]));
+		return;
+	}
 	for (int i = 0; i < 16; ++i)
-		values[i] = static_cast<float>(fixed[i]) / (1 << 12); // f32 -> float
+		values[i] = dsiF32ToFloatExact(fixed[i]); // (float)fixed / 4096, bit for bit
+	std::memcpy(s_fixed[slot], fixed, sizeof(fixed));
+	std::memcpy(s_float[slot], values, sizeof(s_float[slot]));
+	s_valid[slot] = true;
 }
 
 const unsigned char* renderGetString(RenderStringQuery query)

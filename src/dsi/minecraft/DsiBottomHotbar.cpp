@@ -497,6 +497,13 @@ World *g_mapWorld = nullptr;
 unsigned g_mapFrame = 0;
 int g_mapCentreX = 0x7fffffff, g_mapCentreZ = 0;
 bool g_mapDirty = true;
+// What a pending compose must redo: everything (g_mapFullDirty: a move, a new
+// world, the tiles overwritten), or only the world rows [z0, z1] of chunks
+// whose scan finished (the map rows they cover and the one below them, whose
+// shading compares against them). Every other row is already what a full
+// compose at the same centre would draw.
+bool g_mapFullDirty = true;
+int g_mapDirtyZ0 = 0x7fffffff, g_mapDirtyZ1 = -0x7fffffff;
 int g_mapSinceCompose = 99;
 int g_mapScanSlot = -1;   // chunk being read
 int g_mapPickDelay = 0;
@@ -657,14 +664,19 @@ void sampleMapRow(int wz, int x0)
 	}
 }
 
-// Composes the whole window around (centreX, centreZ) into g_mapPixels.
-void composeMap()
+// Map rows (two pixels each) above the coordinate bar; the rows under it are
+// drawCoordBar()'s, which every compose calls right after.
+constexpr int kMapVisibleBlocksH = kMapVisibleH / 2;
+
+// Composes map rows [first, last] of the window around (centreX, centreZ)
+// into g_mapPixels; composeMap() is all of them.
+void composeMapRows(int first, int last)
 {
 	const int x0 = g_mapCentreX - kMapBlocksW / 2;
 	const int z0 = g_mapCentreZ - kMapVisibleH / 4;
-	sampleMapRow(z0 - 1, x0);
+	sampleMapRow(z0 + first - 1, x0);
 	std::memcpy(g_mapPrevH, g_mapRowH, kMapBlocksW);
-	for (int r = 0; r < kMapBlocksH; ++r)
+	for (int r = first; r <= last; ++r)
 	{
 		sampleMapRow(z0 + r, x0);
 		std::uint16_t *line0 = reinterpret_cast<std::uint16_t *>(g_mapPixels[r * 2]);
@@ -687,6 +699,11 @@ void composeMap()
 		}
 		std::memcpy(g_mapPrevH, g_mapRowH, kMapBlocksW);
 	}
+}
+
+void composeMap()
+{
+	composeMapRows(0, kMapVisibleBlocksH - 1);
 }
 
 // Reads up to kMapScanRowsPerFrame rows of the chunk being scanned.
@@ -719,6 +736,10 @@ void scanStep(Minecraft *mc, int playerY)
 		m.scannedAt = g_mapFrame;
 		g_mapScanSlot = -1;
 		g_mapDirty = true;
+		if (m.z * 16 < g_mapDirtyZ0)
+			g_mapDirtyZ0 = m.z * 16;
+		if (m.z * 16 + 15 > g_mapDirtyZ1)
+			g_mapDirtyZ1 = m.z * 16 + 15;
 	}
 	(void)mc;
 }
@@ -968,6 +989,7 @@ void minimapFrameImpl(Minecraft *mc)
 		g_mapWorld = nullptr; // start over: nothing seen yet
 		g_mapScanSlot = -1;
 		g_mapDirty = true;
+		g_mapFullDirty = true;
 	}
 #endif
 	if (!g_blockClassReady)
@@ -990,6 +1012,7 @@ void minimapFrameImpl(Minecraft *mc)
 		g_mapScanSlot = -1;
 		g_mapCentreX = 0x7fffffff;
 		g_mapDirty = true;
+		g_mapFullDirty = true;
 	}
 
 	// The window follows the player (it may be one block behind between
@@ -1014,7 +1037,39 @@ void minimapFrameImpl(Minecraft *mc)
 	const int movedX = px - g_mapCentreX, movedZ = pz - g_mapCentreZ;
 	if ((movedX != 0 || movedZ != 0) && g_mapSinceCompose >= kMapComposeGap)
 		g_mapDirty = true;
-	if (g_mapDirty && g_mapSinceCompose >= kMapComposeGap)
+	if (g_mapDirty && g_mapSinceCompose >= kMapComposeGap && !g_mapFullDirty &&
+		px == g_mapCentreX && pz == g_mapCentreZ)
+	{
+		// Same centre: only the rows of the chunks just read, and the row
+		// under them, are composed and uploaded again.
+		const int z0 = g_mapCentreZ - kMapVisibleH / 4;
+		int first = g_mapDirtyZ0 - z0, last = g_mapDirtyZ1 - z0 + 1;
+		if (first < 0)
+			first = 0;
+		if (last > kMapVisibleBlocksH - 1)
+			last = kMapVisibleBlocksH - 1;
+		++g_mapProf.composes;
+		if (first <= last)
+		{
+			{
+				MapTimer t(g_mapProf.composeUs);
+				composeMapRows(first, last);
+			}
+			MapTimer t(g_mapProf.uploadUs);
+			const int tileFirst = (first * 2) / 8, tileLast = (last * 2 + 1) / 8;
+			uploadMapTileRows(tileFirst, tileLast - tileFirst + 1);
+		}
+		g_mapDirty = false;
+		g_mapDirtyZ0 = 0x7fffffff;
+		g_mapDirtyZ1 = -0x7fffffff;
+		g_mapSinceCompose = 0;
+		if (g_markerYaw != g_mapDrawnYaw)
+		{
+			g_mapDrawnYaw = g_markerYaw;
+			uploadMapTileRows((kMapVisibleH / 2 - 8) / 8, 2);
+		}
+	}
+	else if (g_mapDirty && g_mapSinceCompose >= kMapComposeGap)
 	{
 		g_mapCentreX = px;
 		g_mapCentreZ = pz;
@@ -1029,6 +1084,9 @@ void minimapFrameImpl(Minecraft *mc)
 			uploadMapTileRows(0, kMapTileRows);
 		}
 		g_mapDirty = false;
+		g_mapFullDirty = false;
+		g_mapDirtyZ0 = 0x7fffffff;
+		g_mapDirtyZ1 = -0x7fffffff;
 		g_mapSinceCompose = 0;
 		g_mapDrawnYaw = g_markerYaw;
 	}
@@ -1058,6 +1116,7 @@ void dsiBottomHotbarReset()
 		g_iconSig[i].itemID = -2;
 	// The tiles were overwritten: the minimap is composed again.
 	g_mapDirty = true;
+	g_mapFullDirty = true;
 	g_mapDrawnYaw = -1;
 	g_mapShown = false;
 	g_mapSinceCompose = 99;

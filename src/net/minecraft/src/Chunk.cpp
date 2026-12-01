@@ -1497,6 +1497,7 @@ void Chunk::addEntity(Entity *entity)
 	entity->chunkCoordY = section;
 	entity->chunkCoordZ = zPosition;
 	entities[section].push_back(entity);
+	entitySectionMask |= 1u << section;
 #if PLATFORM_DSI
 	entityValidEpoch[section] = 0xffffffffu;
 #endif
@@ -1520,6 +1521,7 @@ void Chunk::removeEntityAtIndex(Entity *entity, int_t i)
 	auto &list = entities[i];
 	const std::size_t oldSize = list.size();
 	list.erase(std::remove(list.begin(), list.end(), entity), list.end());
+	noteEntitySectionMaybeEmpty(i);
 #if PLATFORM_ENTITY_QUERY_CACHE
 	if (list.size() != oldSize)
 		++entitySectionRevision[i];
@@ -1536,6 +1538,7 @@ void Chunk::removeEntityFromAllSections(Entity *entity)
 		auto &list = entities[section];
 		const std::size_t oldSize = list.size();
 		list.erase(std::remove(list.begin(), list.end(), entity), list.end());
+		noteEntitySectionMaybeEmpty(section);
 #if PLATFORM_ENTITY_QUERY_CACHE
 		if (list.size() != oldSize)
 			++entitySectionRevision[section];
@@ -1752,6 +1755,8 @@ void Chunk::getEntitiesWithinAABBForEntity(Entity *entity, AxisAlignedBB *axisal
 		return;
 	for (int_t section = minSection; section <= maxSection; ++section)
 	{
+		if (((entitySectionMask >> section) & 1u) == 0u)
+			continue; // nothing in it (see entitySectionMask)
 		auto &sectionEntities = entities[section];
 #if PLATFORM_DSI
 		const std::uint32_t worldEpoch = worldObj != nullptr ? worldObj->getLoadedEntityEpoch() : 0xffffffffu;
@@ -1812,6 +1817,8 @@ void Chunk::getEntitiesOfTypeWithinAAAB(const std::type_info &type, AxisAlignedB
 		return;
 	for (int_t section = minSection; section <= maxSection; ++section)
 	{
+		if (((entitySectionMask >> section) & 1u) == 0u)
+			continue; // nothing in it (see entitySectionMask)
 		auto &sectionEntities = entities[section];
 #if PLATFORM_ENTITY_QUERY_CACHE
 		if (entityQueryCaches[section] == nullptr)
