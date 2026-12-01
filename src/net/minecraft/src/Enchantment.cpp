@@ -69,10 +69,18 @@ std::string Enchantment::getTranslatedName(int level) const
            StatCollector::translateToLocal("enchantment.level." + std::to_string(level));
 }
 
-DSI_BOOT_CODE void Enchantment::initEnchantments()
+// The registry body runs once, at boot (dsiboot on the DS: that code is gone
+// afterwards); a later call -- an enchanted item's tooltip -- only needs the
+// guard, which therefore stays outside it.
+void Enchantment::initEnchantments()
 {
     if (protection != nullptr)
         return;
+    initEnchantmentsOnce();
+}
+
+DSI_BOOT_CODE void Enchantment::initEnchantmentsOnce()
+{
     protection = (new EnchantmentProtection(0, 10, 0))->setName("protection");
     fireProtection = (new EnchantmentProtection(1, 5, 1))->setName("fireProtection");
     featherFalling = (new EnchantmentProtection(2, 5, 2))->setName("fallProtection");

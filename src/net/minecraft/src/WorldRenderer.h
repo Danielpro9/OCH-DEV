@@ -23,6 +23,15 @@ struct PcLegacyTerrainStaging;
 #endif
 
 // net.minecraft.src.WorldRenderer
+#ifdef DSI_PLATFORM
+// Bumped whenever a section renderer is created, destroyed or moved (layout)
+// and, in addition, whenever one publishes new face connectivity (graph):
+// RenderGlobal::updateDsiSectionVisibility() reuses its neighbour table and
+// its walk result while neither changed (same inputs, same answer).
+extern unsigned g_dsiSectionLayoutEpoch;
+extern unsigned g_dsiSectionGraphEpoch;
+#endif
+
 class WorldRenderer
 {
 public:

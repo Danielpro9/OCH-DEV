@@ -39,6 +39,11 @@
 #endif
 #ifdef DSI_PLATFORM
 #include "dsi/DsiEarlyInit.h"
+#ifdef DSI_PLATFORM
+// See WorldRenderer.h.
+unsigned g_dsiSectionLayoutEpoch = 1;
+unsigned g_dsiSectionGraphEpoch = 1;
+#endif
 #endif
 
 
@@ -226,11 +231,15 @@ WorldRenderer::WorldRenderer(World *world, std::vector<TileEntity *> *tileEntiti
 	for (int_t face = 0; face < 6; ++face)
 		dsiPublishedVisibility[face] = 0x3f;
 	dsiCpuVisible = true;
+	++g_dsiSectionLayoutEpoch;
 #endif
 }
 
 WorldRenderer::~WorldRenderer()
 {
+#ifdef DSI_PLATFORM
+	++g_dsiSectionLayoutEpoch;
+#endif
 	cleanup();
 #ifdef PS2_PLATFORM
 	renderTerrainCacheDestroy(ps2TerrainCache);
@@ -848,6 +857,9 @@ void WorldRenderer::setDontDraw()
 	isVisibleFromPosition = false;
 #endif
 	isInitialized = false;
+#ifdef DSI_PLATFORM
+	++g_dsiSectionLayoutEpoch;
+#endif
 }
 
 void WorldRenderer::detachFromWorld()

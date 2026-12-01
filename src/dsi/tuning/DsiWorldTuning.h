@@ -285,7 +285,7 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // while exploring. 16 is the fog-matched terrain distance itself, so nothing
 // is drawn beyond what the terrain shows.
 #undef  PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS
-#define PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS     16.0f
+#define PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS     20.0f // was 16: mobs at the fog edge were never drawn
 #undef  PLATFORM_ENTITY_PUSH_COLLISION_RADIUS_BLOCKS
 #define PLATFORM_ENTITY_PUSH_COLLISION_RADIUS_BLOCKS 8.0f
 
@@ -533,6 +533,10 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // preload window should not be bigger than the cache radius it is filling.
 #undef  PLATFORM_PRELOAD_RADIUS_BLOCKS
 #define PLATFORM_PRELOAD_RADIUS_BLOCKS           16
+// No chunk prefetch while walking (user decision): the window loads what it
+// reaches when it reaches it. PS2's tuning had it on.
+#undef  PLATFORM_ENABLE_CHUNK_PREFETCH
+#define PLATFORM_ENABLE_CHUNK_PREFETCH           0
 
 // Vanilla will not tick an entity unless a 32-block area around it is loaded.
 // With a 3x3 chunk cache that guard can starve the local player's own ticking
@@ -1790,10 +1794,12 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #define PLATFORM_PATHFIND_MAX_NODES               48
 #undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
 #define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         10
-#define DSI_SPAWN_CAP_CREATURE                    12 // was 11
-#define DSI_SPAWN_CAP_MONSTER                     8  // was 7
+#define DSI_SPAWN_CAP_CREATURE                    14 // was 12 (user request: mobs more common)
+#define DSI_SPAWN_CAP_MONSTER                     10 // was 8
 #define DSI_SPAWN_CAP_WATER                       2
-#define DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE         16.0
+#define DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE         10.0 // was 16: past the 16-block draw radius, mobs were spawned unseen
+// Closer than this a mob only spawns out of the player's view (SpawnerAnimals.cpp).
+#define DSI_MOB_SPAWN_UNSEEN_DISTANCE             24.0
 #define DSI_WORLDGEN_ANIMAL_CHANCE                0.3f
 
 // A living mob standing still on the ground runs its full physics (collision
@@ -1811,7 +1817,7 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // they are past the 16-block render radius and the fog, nobody sees them, and
 // a mob in log 76b9c023 costs ~850 us a tick. They walk at that fraction of
 // their speed until the player comes within range, then at full speed.
-#define DSI_MOB_FAR_BLOCKS                        16.0f
+#define DSI_MOB_FAR_BLOCKS                        20.0f // = the draw radius: what is drawn moves at full rate
 // Beyond this they are not updated at all (between FAR and FREEZE: one tick in
 // DSI_MOB_FAR_TICK_DIVISOR).
 #define DSI_MOB_FREEZE_BLOCKS                     28.0f
@@ -1843,7 +1849,7 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // Peaceful (animal) spawn attempts every this many ticks (100 = 5 s), on their
 // own clock; vanilla's every-400-ticks was both too slow for a 3x3 chunk area
 // and locked to the 8-tick hostile clock (SpawnerAnimals.cpp).
-#define DSI_PEACEFUL_SPAWN_INTERVAL_TICKS         95 // was 100 (+5%)
+#define DSI_PEACEFUL_SPAWN_INTERVAL_TICKS         60 // was 95: animals more common (user request)
 
 // At most this many mobs of a kind added by one spawner pass, and the largest
 // group one chunk gets (vanilla: 4, wolves 8). Spawning builds each entity with
@@ -2056,6 +2062,8 @@ int dsiJavaTerrain(void);
 #define PLATFORM_MOB_SPAWN_CHUNK_RADIUS           (dsiNtrFull() ? 1 : 0)
 #undef  PLATFORM_PRELOAD_RADIUS_BLOCKS
 #define PLATFORM_PRELOAD_RADIUS_BLOCKS            0
+// No prefetch on the plain DS (user decision): chunks load when the window
+// reaches them, and loading itself has to be fast instead.
 #undef  PLATFORM_ENABLE_CHUNK_PREFETCH
 #define PLATFORM_ENABLE_CHUNK_PREFETCH            0
 #undef  PLATFORM_MIN_UNUSED_TICKS_BEFORE_UNLOAD
@@ -2074,7 +2082,7 @@ int dsiJavaTerrain(void);
 #define PLATFORM_LIGHTING_QUEUE_HARD_CAP          768
 // Fewer entities and particles.
 #undef  PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS
-#define PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS      14.0f
+#define PLATFORM_ENTITY_RENDER_RADIUS_BLOCKS      20.0f
 #undef  PLATFORM_MAX_PARTICLES_PER_LAYER
 #define PLATFORM_MAX_PARTICLES_PER_LAYER          4
 #undef  PLATFORM_SKIP_WORLD_PARTICLES
@@ -2082,21 +2090,24 @@ int dsiJavaTerrain(void);
 // Mobs were a rare sight on the plain DS (user report: one or two animals a
 // session): 2 alive in all and 1 monster. Still capped for the 4 MB: 5 alive
 // by day (4 animals, 2 monsters), 4 monsters at night, two added a pass.
+// Log 281b2b36: still none seen -- they spawned at 14+ blocks and were
+// drawn only to 14. 8 alive now (6 animals by day, 4 monsters), spawning from
+// 8 blocks out of view (DSI_MOB_SPAWN_UNSEEN_DISTANCE), drawn to 20.
 #undef  PLATFORM_MAX_LIVE_MOBS
-#define PLATFORM_MAX_LIVE_MOBS                    5
+#define PLATFORM_MAX_LIVE_MOBS                    8
 #undef  DSI_SPAWN_CAP_CREATURE
-#define DSI_SPAWN_CAP_CREATURE                    4
+#define DSI_SPAWN_CAP_CREATURE                    6
 #undef  DSI_SPAWN_CAP_MONSTER
-#define DSI_SPAWN_CAP_MONSTER                     2
+#define DSI_SPAWN_CAP_MONSTER                     4
 #undef  DSI_SPAWN_MAX_PER_PASS_CREATURE
 #define DSI_SPAWN_MAX_PER_PASS_CREATURE           2
 #undef  DSI_SPAWN_MAX_PER_PASS_MONSTER
-#define DSI_SPAWN_MAX_PER_PASS_MONSTER            1
+#define DSI_SPAWN_MAX_PER_PASS_MONSTER            2
 // The "DS" stop loads one chunk and spawns in it alone, where no cell is 16
 // blocks from a player standing in it: nothing ever spawned there. 8 blocks
 // at that stop, 14 at "1" (3x3, the fog is nearer than the DSi's).
 #undef  DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE
-#define DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE         (dsiNtrFull() ? 14.0 : 8.0)
+#define DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE         8.0
 // Mobs drawn at once: the DSi's limits minus two (user request: 3/4 left
 // mobs blinking out as soon as a handful were around). The render radius
 // still shrinks towards DSI_ENTITY_RENDER_RADIUS_MIN while more than
@@ -2113,7 +2124,7 @@ int dsiJavaTerrain(void);
 #undef  DSI_MOB_NEAR_UPDATES_PER_TICK
 #define DSI_MOB_NEAR_UPDATES_PER_TICK             4 // was 2: crowds walked at a half or a third of their speed
 #undef  DSI_NIGHT_CAP_MONSTER
-#define DSI_NIGHT_CAP_MONSTER                     4
+#define DSI_NIGHT_CAP_MONSTER                     6
 #undef  DSI_NIGHT_CAP_CREATURE
 #define DSI_NIGHT_CAP_CREATURE                    2
 #undef  DSI_NIGHT_MAX_PER_PASS_MONSTER

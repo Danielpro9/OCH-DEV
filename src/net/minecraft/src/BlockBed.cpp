@@ -131,7 +131,7 @@ int_t BlockBed::idDropped(int_t i, Random &random)
     return Item::bed->shiftedIndex;
 }
 
-DSI_BOOT_CODE void BlockBed::setBounds()
+void BlockBed::setBounds()
 {
     setBlockBounds(0.0f, 0.0f, 0.0f, 1.0f, 0.5625f, 1.0f);
 }

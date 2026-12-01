@@ -56,5 +56,7 @@ public:
 
 protected:
     int weight;
+    // The registry itself (boot code on the DS); initEnchantments() guards it.
+    static void initEnchantmentsOnce();
     std::string name;
 };

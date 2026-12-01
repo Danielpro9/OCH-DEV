@@ -287,6 +287,8 @@ void dsiCommitRenderEngineState();
 // A texel of a texture whose index image is kept only in texture VRAM (plain DS:
 // the terrain and item atlases). Reads through a small cache of decoded blocks.
 std::uint16_t dsiVramTexturePixel(int name, int width, std::size_t i);
+// Cache size: 48 decoded blocks while a container is on the bottom screen, 8 otherwise.
+void dsiVramPixelCacheSetLarge(bool large);
 #endif
 
 struct DsiTexturePixels

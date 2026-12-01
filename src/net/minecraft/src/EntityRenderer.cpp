@@ -1538,7 +1538,9 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         // full of cows far away must not take quads from the terrain.
         extern int g_dsiEntitiesDrawnLastFrame;
         const int entities = std::min(16, g_dsiEntitiesDrawnLastFrame);
-        const bool screen = mc->currentScreen != nullptr;
+        // A container drawn on the bottom screen (DsiBottomCanvas) puts no
+        // geometry on the top one.
+        const bool screen = mc->currentScreen != nullptr && !dsiBottomCanvasOwnsDisplay();
         dsiSetGeometryReserve(260 + entities * 36 + (screen ? 700 : 0), 1000 + entities * 110 + (screen ? 2400 : 0),
                               260 + (screen ? 700 : 0), 1000 + (screen ? 2400 : 0));
     }

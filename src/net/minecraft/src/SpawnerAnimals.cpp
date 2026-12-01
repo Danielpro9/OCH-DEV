@@ -445,6 +445,23 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
 #if PLATFORM_DSI
                         if (world->getClosestPlayer(spawnX, spawnY, spawnZ, DSI_MOB_SPAWN_MIN_PLAYER_DISTANCE) != nullptr)
                             continue;
+                        // Nearer than the fog, only where the player is not
+                        // looking: mobs come into view walking, they do not
+                        // appear in front of the camera. Without this they had
+                        // to start past the fog, where they were never drawn
+                        // and, far from the player, barely updated.
+                        if (EntityPlayer *seer = world->getClosestPlayer(spawnX, spawnY, spawnZ, DSI_MOB_SPAWN_UNSEEN_DISTANCE))
+                        {
+                            const float yawRad = seer->rotationYaw * 0.017453292f;
+                            const float lookX = -MathHelper::sin(yawRad), lookZ = MathHelper::cos(yawRad);
+                            const float tx = spawnX - static_cast<float>(seer->posX);
+                            const float tz = spawnZ - static_cast<float>(seer->posZ);
+                            const float along = tx * lookX + tz * lookZ;
+                            // In front within ~75 degrees of the view axis
+                            // (the DS field of view is ~70 across).
+                            if (along > 0.0f && along * along > 0.067f * (tx * tx + tz * tz))
+                                continue;
+                        }
 #else
                         if (world->getClosestPlayer(spawnX, spawnY, spawnZ, 24.0) != nullptr)
                             continue;

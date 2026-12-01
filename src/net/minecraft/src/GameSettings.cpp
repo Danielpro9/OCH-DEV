@@ -292,7 +292,7 @@ const PlatformGameDefaults& platformDefaults = platformGameDefaults();
 	syncControllerBindingsToPlatform();
 }
 
-DSI_BOOT_CODE void GameSettings::syncKeyBindingsToPlatform()
+void GameSettings::syncKeyBindingsToPlatform()
 {
 	PlatformKeyBindings::set({
 		keyBindForward->keyCode, keyBindBack->keyCode,
@@ -313,7 +313,7 @@ void GameSettings::reloadChunkRenderers()
 		mc->renderGlobal->loadRenderers();
 }
 
-DSI_BOOT_CODE void GameSettings::invalidateChunkMeshes()
+void GameSettings::invalidateChunkMeshes()
 {
 	if (mc == nullptr || mc->renderGlobal == nullptr)
 		return;
@@ -337,7 +337,7 @@ void GameSettings::refreshTextures()
 		mc->refreshResources();
 }
 
-DSI_BOOT_CODE void GameSettings::updateWaterOpacity()
+void GameSettings::updateWaterOpacity()
 {
 	const int_t opacity = ofClearWater ? 1 : 3;
 	if (Block::waterMoving != nullptr)

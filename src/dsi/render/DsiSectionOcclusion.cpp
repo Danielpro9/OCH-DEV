@@ -68,8 +68,10 @@ void DsiSectionOcclusion::compute(int sectionCount,
         outVisible[neighbourIndex] = true;
         if (queueWrite < static_cast<int>(queue.size()))
         {
+            // index * 8 + face: unpacked with a shift and a mask, not a
+            // division by 6 (a libgcc call on the ARM9).
             queue[static_cast<std::size_t>(queueWrite++)] = static_cast<std::uint16_t>(
-                neighbourIndex * kFaceCount + entryFace);
+                (neighbourIndex << 3) | entryFace);
         }
     };
 
@@ -79,8 +81,8 @@ void DsiSectionOcclusion::compute(int sectionCount,
     while (queueRead < queueWrite)
     {
         const int encoded = queue[static_cast<std::size_t>(queueRead++)];
-        const int rendererIndex = encoded / kFaceCount;
-        const int entryFace = encoded % kFaceCount;
+        const int rendererIndex = encoded >> 3;
+        const int entryFace = encoded & 7;
         if (rendererIndex < 0 || rendererIndex >= boundedCount)
             continue;
 

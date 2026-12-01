@@ -1064,6 +1064,9 @@ void release()
 #endif
 	delete g_c;
 	g_c = nullptr;
+#if defined(DSI_NTR_BUILD) && !defined(DSI_CANVAS_TEST)
+	dsiVramPixelCacheSetLarge(false);
+#endif
 	// The hotbar's tiles lived in the memory the bitmap just overwrote.
 	dsiBottomHotbarReset();
 	MC_LOG_INFO("dsi", "bottom canvas: released stackLow=0x%08lx\n", dsiGetStackLowWater());
@@ -1169,6 +1172,10 @@ bool dsiBottomCanvasBegin(Minecraft *mc, int guiWidth, int guiHeight)
 		g_c->cmds.reserve(768);
 #endif
 		resetPalette(*g_c);
+#if defined(DSI_NTR_BUILD) && !defined(DSI_CANVAS_TEST)
+		// Room for every icon a container shows, read from VRAM once.
+		dsiVramPixelCacheSetLarge(true);
+#endif
 		MC_LOG_INFO("dsi", "bottom canvas: on (%dx%d gui)\n", guiWidth, guiHeight);
 		McLog::flush(); // a hang while a screen is open would otherwise lose the last 255 lines
 	}

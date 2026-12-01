@@ -2286,24 +2286,94 @@ bool dsiGetTexturePixels(int name, DsiTexturePixels* out)
 #if defined(DSI_NTR_BUILD)
 // See DsiTexturePixels::at(): a texel of an atlas whose index image is only in
 // VRAM. Decoded 16x16 blocks (colours, so a palette that grows later does not
-// matter) are kept in a small round-robin cache: an icon samples 1-3 tiles.
+// matter) are cached, two-way set associative. Every miss reads VRAM with the
+// texture banks taken from the 3D engine for the copy, which the top screen
+// shows as missing texels on the lines drawn meanwhile: the cache was 4 blocks,
+// an inventory shows ~50 tiles, so every repaint of the bottom screen re-read
+// them all (log 281b2b36: 14 fps and flicker up top while using the
+// inventory). 8 blocks normally (the hotbar), 48 while a container is on the
+// bottom screen (dsiVramPixelCacheSetLarge()), freed again when it closes.
+namespace
+{
+struct VramBlock
+{
+	int name;
+	std::int16_t bx, by;
+	std::uint32_t epoch;
+	std::uint32_t lastUse;
+	std::uint16_t c[16 * 16];
+};
+VramBlock* g_vramBlocks = nullptr;
+int g_vramBlockSets = 0; // two blocks per set
+std::uint32_t g_vramBlockClock = 0;
+VramBlock* g_vramLastBlock = nullptr;
+int g_vramWantSets = 4;
+
+void dsiVramBlockCacheAlloc()
+{
+	std::free(g_vramBlocks);
+	g_vramLastBlock = nullptr;
+	g_vramBlockSets = 0;
+	g_vramBlocks = static_cast<VramBlock*>(std::malloc(sizeof(VramBlock) * 2 * g_vramWantSets));
+	if (g_vramBlocks == nullptr && g_vramWantSets > 4)
+	{
+		g_vramWantSets = 4;
+		g_vramBlocks = static_cast<VramBlock*>(std::malloc(sizeof(VramBlock) * 2 * g_vramWantSets));
+	}
+	if (g_vramBlocks == nullptr)
+		return;
+	g_vramBlockSets = g_vramWantSets;
+	for (int k = 0; k < 2 * g_vramBlockSets; ++k)
+	{
+		g_vramBlocks[k].name = 0;
+		g_vramBlocks[k].lastUse = 0;
+	}
+}
+}
+
+void dsiVramPixelCacheSetLarge(bool large)
+{
+	const int want = large ? 24 : 4;
+	if (want == g_vramWantSets && (g_vramBlocks != nullptr || !large))
+		return;
+	g_vramWantSets = want;
+	if (g_vramBlocks != nullptr || large)
+		dsiVramBlockCacheAlloc();
+}
+
 std::uint16_t dsiVramTexturePixel(int name, int width, std::size_t i)
 {
-	struct Block { int name; int bx, by; std::uint32_t epoch; std::uint16_t c[16 * 16]; };
-	static Block cache[4];
-	static unsigned next = 0;
 	if (width <= 0)
 		return 0;
 	const int x = static_cast<int>(i % static_cast<std::size_t>(width));
 	const int y = static_cast<int>(i / static_cast<std::size_t>(width));
 	const int bx = x >> 4, by = y >> 4;
-	for (Block& b : cache)
+	VramBlock* last = g_vramLastBlock;
+	if (last != nullptr && last->name == name && last->bx == bx && last->by == by && last->epoch == g_vramIndexEpoch)
+		return last->c[((y & 15) << 4) | (x & 15)];
+	if (g_vramBlocks == nullptr)
+	{
+		dsiVramBlockCacheAlloc();
+		if (g_vramBlocks == nullptr)
+			return 0;
+	}
+	const unsigned set = (static_cast<unsigned>(name) * 31u + static_cast<unsigned>(bx) * 7u +
+		static_cast<unsigned>(by) * 131u) % static_cast<unsigned>(g_vramBlockSets);
+	VramBlock* way = g_vramBlocks + 2 * set;
+	for (int k = 0; k < 2; ++k)
+	{
+		VramBlock& b = way[k];
 		if (b.name == name && b.bx == bx && b.by == by && b.epoch == g_vramIndexEpoch)
+		{
+			b.lastUse = ++g_vramBlockClock;
+			g_vramLastBlock = &b;
 			return b.c[((y & 15) << 4) | (x & 15)];
+		}
+	}
 	const DsiTexture* tex = textureSlot(name);
 	if (tex == nullptr || tex->vramName != name || tex->width != width || y >= tex->height)
 		return 0;
-	Block& b = cache[next++ & 3];
+	VramBlock& b = way[0].lastUse <= way[1].lastUse ? way[0] : way[1];
 	std::uint8_t idx[16 * 16];
 	const int w = std::min(16, width - bx * 16), h = std::min(16, tex->height - by * 16);
 	std::memset(idx, 0, sizeof(idx));
@@ -2316,9 +2386,11 @@ std::uint16_t dsiVramTexturePixel(int name, int width, std::size_t i)
 	for (int k = 0; k < 256; ++k)
 		b.c[k] = idx[k] < pal.size() ? pal[idx[k]] : 0;
 	b.name = name;
-	b.bx = bx;
-	b.by = by;
+	b.bx = static_cast<std::int16_t>(bx);
+	b.by = static_cast<std::int16_t>(by);
 	b.epoch = g_vramIndexEpoch;
+	b.lastUse = ++g_vramBlockClock;
+	g_vramLastBlock = &b;
 	return b.c[((y & 15) << 4) | (x & 15)];
 }
 #endif
@@ -5154,19 +5226,24 @@ bool dsiTilePartDrawable(const DsiGroups& table)
 }
 
 // Cluster c of a grouped mesh against the armed section frustum: the AABB
-// corner that maximises each plane must stay above -frustumMargin. 64-bit
-// sums so a far-away section cannot wrap (each term is a plane coefficient
-// up to 4096 times a v16 coordinate).
+// corner that maximises each plane must stay above -frustumMargin. 32-bit
+// arithmetic is exact here: |plane coefficient| <= 4137 (unit normal, 1.02
+// length slack, x 4096), |coordinate| <= 32768 (int16, empty clusters hold
+// INT16_MAX) and |planeD| <= 2^30 (clamped by the caller), so the sum stays
+// below 1.48e9 < 2^31. Was 64-bit: two-register multiplies and compares on
+// the ARM9 for 48 plane tests a section.
 bool dsiClusterInFrustum(const DsiGroups& table, int c)
 {
 	const DsiSectionCull& cull = g_sectionCull;
+	const std::int16_t* lo = table.clusterMin[c];
+	const std::int16_t* hi = table.clusterMax[c];
+	const std::int32_t limit = -cull.frustumMargin;
 	for (int i = 0; i < 6; ++i)
 	{
-		const std::int64_t x = cull.planeA[i] > 0 ? table.clusterMax[c][0] : table.clusterMin[c][0];
-		const std::int64_t y = cull.planeB[i] > 0 ? table.clusterMax[c][1] : table.clusterMin[c][1];
-		const std::int64_t z = cull.planeC[i] > 0 ? table.clusterMax[c][2] : table.clusterMin[c][2];
-		const std::int64_t value = cull.planeA[i] * x + cull.planeB[i] * y + cull.planeC[i] * z + cull.planeD[i];
-		if (value < -static_cast<std::int64_t>(cull.frustumMargin))
+		const std::int32_t a = cull.planeA[i], b = cull.planeB[i], cc = cull.planeC[i];
+		const std::int32_t value = a * (a > 0 ? hi[0] : lo[0]) + b * (b > 0 ? hi[1] : lo[1]) +
+			cc * (cc > 0 ? hi[2] : lo[2]) + cull.planeD[i];
+		if (value < limit)
 			return false;
 	}
 	return true;

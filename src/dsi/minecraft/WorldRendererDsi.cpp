@@ -233,18 +233,34 @@ namespace
 	// not to world 0: a 16.16 coefficient times a far world coordinate lost
 	// up to coord/65536 blocks; times a base-relative one it stays ~1/200.
 	int_t g_dsiFrustumBaseX = 0, g_dsiFrustumBaseY = 0, g_dsiFrustumBaseZ = 0;
+	// Per frame, so the per-section draw setup is integer only (it was three
+	// soft-float double subtractions and multiplies per section, plus a
+	// double distance): the eye as base + (whole + fraction) sixteenths --
+	// whole = floor((eye - base) * 16), hasFrac whether anything is left --
+	// which reproduces dsiEyeToSectionV16()'s truncation exactly; the eye in
+	// 1/256 blocks from the base for the near-ring test; and the per-frame
+	// plane coefficients of the cluster test.
+	std::int32_t g_dsiEyeWhole16[3] = {0, 0, 0};
+	bool g_dsiEyeHasFrac[3] = {false, false, false};
+	std::int32_t g_dsiEyeQ8[3] = {0, 0, 0};
+	std::int32_t g_dsiPlaneA16[6], g_dsiPlaneB16[6], g_dsiPlaneC16[6];
+	std::int32_t g_dsiClusterFrustumMargin = 0;
+
+	// World eye coordinate -> section-local v16 units (16 per block, the
+	// space the section's positions are compiled into), truncated toward zero
+	// as (int)((eye - origin) * 16.0) did, from the per-frame decomposition:
+	// (base - origin) * 16 + whole is floor(v); truncation adds 1 back when v
+	// is negative and not whole. Integers only (checked equal to the double
+	// form on 3M random eyes and origins).
+	inline std::int32_t dsiEyeToSectionV16Fast(int axis, int_t base, int_t sectionOrigin)
+	{
+		const std::int32_t k = (base - sectionOrigin) * 16 + g_dsiEyeWhole16[axis];
+		return k < 0 && g_dsiEyeHasFrac[axis] ? k + 1 : k;
+	}
 	// Whole-block section boxes against those planes, at a 1/16 block slack
 	// on top of the box margin so rounding can only ever accept more.
 	constexpr std::int64_t kDsiSectionFrustumSlack = 65536 / 16;
 
-	// World eye coordinate -> section-local v16 units (16 per block, the
-	// space dsiRepackCapturedMeshStep() compiles positions into: x/256 in
-	// 4.12 fixed point). Truncates toward zero; the sub-1/16-block error
-	// that leaves on negative offsets is far inside the cull margin.
-	std::int32_t dsiEyeToSectionV16(double eye, int_t sectionOrigin)
-	{
-		return static_cast<std::int32_t>((eye - static_cast<double>(sectionOrigin)) * 16.0);
-	}
 #endif
 }
 
@@ -290,6 +306,18 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 	g_dsiFrustumBaseX = baseX;
 	g_dsiFrustumBaseY = baseY;
 	g_dsiFrustumBaseZ = baseZ;
+	{
+		const double rel[3] = {x - static_cast<double>(baseX), y - static_cast<double>(baseY), z - static_cast<double>(baseZ)};
+		for (int a = 0; a < 3; ++a)
+		{
+			const double sixteenths = rel[a] * 16.0; // [0, 16)
+			const std::int32_t whole = static_cast<std::int32_t>(sixteenths);
+			g_dsiEyeWhole16[a] = whole;
+			g_dsiEyeHasFrac[a] = static_cast<double>(whole) != sixteenths;
+			g_dsiEyeQ8[a] = static_cast<std::int32_t>(rel[a] * 256.0);
+		}
+	}
+	g_dsiClusterFrustumMargin = static_cast<std::int32_t>(DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS * 65536.0f);
 	const ClippingHelper *clip = ClippingHelperImpl::current();
 	for (int i = 0; i < 6 && g_dsiTerrainFrustumValid; ++i)
 	{
@@ -306,6 +334,9 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 		g_dsiFrustumD[i] = static_cast<std::int64_t>(
 			(d + a * (static_cast<double>(baseX) - x) + b * (static_cast<double>(baseY) - y) +
 			 c * (static_cast<double>(baseZ) - z)) * 65536.0);
+		g_dsiPlaneA16[i] = static_cast<std::int32_t>(g_dsiFrustumA[i] / 16);
+		g_dsiPlaneB16[i] = static_cast<std::int32_t>(g_dsiFrustumB[i] / 16);
+		g_dsiPlaneC16[i] = static_cast<std::int32_t>(g_dsiFrustumC[i] / 16);
 	}
 #else
 	(void)x;
@@ -1929,6 +1960,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiPublishedVisibility[face] = 0x3f;
 #endif
 	isInitialized = true;
+	++g_dsiSectionGraphEpoch;
 	needsUpdate = dirtyDuringBuild;
 	chunksUpdated++;
 	++g_dsiTotalRendererRebuilds;
@@ -1970,10 +2002,11 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	bool nearViewer = true;
 	if (g_dsiTerrainViewerValid)
 	{
-		const double cx = posX + 8.0 - g_dsiTerrainViewerX;
-		const double cz = posZ + 8.0 - g_dsiTerrainViewerZ;
-		const double distSq = cx * cx + cz * cz;
-		nearViewer = distSq <= 24.0 * 24.0;
+		// Section centre to eye in 1/256 blocks (was soft-float doubles).
+		const std::int32_t cx = ((posX + 8 - g_dsiFrustumBaseX) << 8) - g_dsiEyeQ8[0];
+		const std::int32_t cz = ((posZ + 8 - g_dsiFrustumBaseZ) << 8) - g_dsiEyeQ8[2];
+		nearViewer = static_cast<std::int64_t>(cx) * cx + static_cast<std::int64_t>(cz) * cz <=
+			static_cast<std::int64_t>(24 << 8) * (24 << 8);
 		if (!nearViewer && dsiTerrainGeometryFull())
 		{
 			++g_dsiTerrainSectionsShed;
@@ -2009,9 +2042,9 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	{
 		DsiSectionCull cull;
 		cull.faceCull = true;
-		cull.eye[0] = dsiEyeToSectionV16(g_dsiTerrainViewerX, posX);
-		cull.eye[1] = dsiEyeToSectionV16(g_dsiTerrainViewerY, posY);
-		cull.eye[2] = dsiEyeToSectionV16(g_dsiTerrainViewerZ, posZ);
+		cull.eye[0] = dsiEyeToSectionV16Fast(0, g_dsiFrustumBaseX, posX);
+		cull.eye[1] = dsiEyeToSectionV16Fast(1, g_dsiFrustumBaseY, posY);
+		cull.eye[2] = dsiEyeToSectionV16Fast(2, g_dsiFrustumBaseZ, posZ);
 		cull.eyeMargin = g_dsiTerrainFaceCullMarginV16;
 		if (g_dsiTerrainFrustumValid)
 		{
@@ -2022,14 +2055,14 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 			cull.frustum = true;
 			for (int i = 0; i < 6; ++i)
 			{
-				cull.planeA[i] = static_cast<std::int32_t>(g_dsiFrustumA[i] / 16);
-				cull.planeB[i] = static_cast<std::int32_t>(g_dsiFrustumB[i] / 16);
-				cull.planeC[i] = static_cast<std::int32_t>(g_dsiFrustumC[i] / 16);
+				cull.planeA[i] = g_dsiPlaneA16[i];
+				cull.planeB[i] = g_dsiPlaneB16[i];
+				cull.planeC[i] = g_dsiPlaneC16[i];
 				const std::int64_t d = g_dsiFrustumD[i] + g_dsiFrustumA[i] * (posX - g_dsiFrustumBaseX) +
 					g_dsiFrustumB[i] * (posY - g_dsiFrustumBaseY) + g_dsiFrustumC[i] * (posZ - g_dsiFrustumBaseZ);
 				cull.planeD[i] = static_cast<std::int32_t>(std::max<std::int64_t>(-(1LL << 30), std::min<std::int64_t>(1LL << 30, d)));
 			}
-			cull.frustumMargin = static_cast<std::int32_t>(DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS * 65536.0f);
+			cull.frustumMargin = g_dsiClusterFrustumMargin;
 		}
 		dsiSetSectionCull(&cull);
 	}

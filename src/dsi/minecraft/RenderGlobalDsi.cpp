@@ -48,6 +48,10 @@ namespace
     };
 
     SectionVisibilityFrameScratch s_sectionVisibilityFrameScratch;
+    // updateDsiSectionVisibility()'s inputs as of the last walk.
+    unsigned s_layoutEpoch = 0, s_graphEpoch = 0;
+    int s_cameraIndex = -1, s_total = -1;
+    WorldRenderer **s_renderers = nullptr;
     constexpr int kOffsetX[kFaceCount] = {0, 0, 0, 0, -1, 1};
     constexpr int kOffsetY[kFaceCount] = {-1, 1, 0, 0, 0, 0};
     constexpr int kOffsetZ[kFaceCount] = {0, 0, -1, 1, 0, 0};
@@ -115,6 +119,7 @@ void RenderGlobal::updateDsiSectionVisibility(EntityLiving *viewer)
             if (worldRenderers[i] != nullptr)
                 worldRenderers[i]->dsiCpuVisible = true;
         }
+        s_cameraIndex = -1; // the flags no longer hold a walk's answer
         return;
     }
 
@@ -129,36 +134,58 @@ void RenderGlobal::updateDsiSectionVisibility(EntityLiving *viewer)
             if (worldRenderers[i] != nullptr)
                 worldRenderers[i]->dsiCpuVisible = true;
         }
+        s_cameraIndex = -1; // the flags no longer hold a walk's answer
         return;
     }
 
     auto &neighbours = s_sectionVisibilityFrameScratch.neighbours;
     auto &visibleFaces = s_sectionVisibilityFrameScratch.visibleFaces;
     auto &visible = s_sectionVisibilityFrameScratch.visible;
-    visible.fill(false);
 
+    // The walk depends on the renderers' positions (the neighbour table), on
+    // what each section published (its face connectivity) and on the camera's
+    // section -- nothing else. While none of the three changed, last frame's
+    // answer is this frame's, and every dsiCpuVisible still holds it: the
+    // tables (6 neighbour lookups with modulo divisions per section) and the
+    // walk itself are skipped. Most frames: the player turning or standing.
+    if (s_renderers != worldRenderers || s_total != total || s_layoutEpoch != g_dsiSectionLayoutEpoch)
+    {
+        for (int_t i = 0; i < total; ++i)
+        {
+            neighbours[static_cast<std::size_t>(i)].fill(-1);
+            WorldRenderer *renderer = worldRenderers[i];
+            if (renderer == nullptr)
+                continue;
+            const int_t sectionX = JavaArithmetic::intShr(renderer->posX, 4);
+            const int_t sectionY = JavaArithmetic::intShr(renderer->posY, 4);
+            const int_t sectionZ = JavaArithmetic::intShr(renderer->posZ, 4);
+            for (int face = 0; face < kFaceCount; ++face)
+            {
+                neighbours[static_cast<std::size_t>(i)][static_cast<std::size_t>(face)] =
+                    static_cast<std::int16_t>(dsiRendererIndexAtSection(
+                        sectionX + kOffsetX[face],
+                        sectionY + kOffsetY[face],
+                        sectionZ + kOffsetZ[face]));
+            }
+        }
+        s_renderers = worldRenderers;
+        s_total = total;
+        s_layoutEpoch = g_dsiSectionLayoutEpoch;
+        s_graphEpoch = g_dsiSectionGraphEpoch - 1; // the walk must run again
+    }
+    if (s_graphEpoch == g_dsiSectionGraphEpoch && s_cameraIndex == cameraIndex)
+    {
+#if DSI_DEPTH_OCCLUSION
+        updateDsiDepthOcclusion(total);
+#endif
+        return;
+    }
     for (int_t i = 0; i < total; ++i)
     {
-        neighbours[static_cast<std::size_t>(i)].fill(-1);
-        visibleFaces[static_cast<std::size_t>(i)].fill(DsiSectionOcclusion::kAllFaces);
-
         WorldRenderer *renderer = worldRenderers[i];
-        if (renderer == nullptr)
-            continue;
-
-        const int_t sectionX = JavaArithmetic::intShr(renderer->posX, 4);
-        const int_t sectionY = JavaArithmetic::intShr(renderer->posY, 4);
-        const int_t sectionZ = JavaArithmetic::intShr(renderer->posZ, 4);
         for (int face = 0; face < kFaceCount; ++face)
-        {
-            neighbours[static_cast<std::size_t>(i)][static_cast<std::size_t>(face)] =
-                static_cast<std::int16_t>(dsiRendererIndexAtSection(
-                    sectionX + kOffsetX[face],
-                    sectionY + kOffsetY[face],
-                    sectionZ + kOffsetZ[face]));
             visibleFaces[static_cast<std::size_t>(i)][static_cast<std::size_t>(face)] =
-                renderer->dsiVisibleFacesFrom(face);
-        }
+                renderer != nullptr ? renderer->dsiVisibleFacesFrom(face) : DsiSectionOcclusion::kAllFaces;
     }
 
     DsiSectionOcclusion::compute(total, cameraIndex, neighbours.data(), visibleFaces.data(), visible.data());
@@ -167,6 +194,8 @@ void RenderGlobal::updateDsiSectionVisibility(EntityLiving *viewer)
         if (worldRenderers[i] != nullptr)
             worldRenderers[i]->dsiCpuVisible = visible[static_cast<std::size_t>(i)];
     }
+    s_graphEpoch = g_dsiSectionGraphEpoch;
+    s_cameraIndex = cameraIndex;
 #if DSI_DEPTH_OCCLUSION
     updateDsiDepthOcclusion(total);
 #endif
