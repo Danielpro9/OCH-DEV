@@ -99,14 +99,15 @@ int dsiViewEdgeBlocks(void);
 #endif
 // The render distance slider's stops, in blocks: 1, 1.5, 2 and 3 chunks.
 #if defined(DSI_NTR_BUILD)
-// Plain DS: "DS" (8 = one chunk drawn and kept, as in the DS fork) and "1"
-// (16 = the 3x3 chunks of radius 1). GameSettingsBackend_DSI.cpp.
-#define DSI_VIEW_STOP_COUNT                      2
-static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {8, 16};
+// Plain DS: the DSi's stops 1, 1.5 and 2 (user request; the one-chunk "DS"
+// stop left the menu). 8 = one chunk survives only as the out-of-memory
+// fallback. GameSettingsBackend_DSI.cpp.
+#define DSI_VIEW_STOP_COUNT                      3
+static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #ifdef __cplusplus
 extern "C"
 #endif
-int dsiNtrFull(void); // 1 at the "1" stop (3x3 chunks), 0 at "DS" (one chunk)
+int dsiNtrFull(void); // 0 only in the one-chunk out-of-memory fallback
 #else
 #define DSI_VIEW_STOP_COUNT                      3
 static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
@@ -1620,8 +1621,19 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // rebuilds=/chunksUpdated stay sane, say whether the saved draw calls are
 // worth the added build cost. Flip to 0 and nothing else changes if that
 // evidence says no.
+// DSI_NO_EXTRA_CULLING=1 (the "NoCull" comparison build): every culling the
+// port adds on top of the game's own section frustum test is off -- this
+// occlusion graph, the depth occlusion below, the per-face and per-cluster
+// group culling. Same picture, only the cost differs.
+#ifndef DSI_NO_EXTRA_CULLING
+#define DSI_NO_EXTRA_CULLING 0
+#endif
 #undef  DSI_CPU_SECTION_OCCLUSION
+#if DSI_NO_EXTRA_CULLING
+#define DSI_CPU_SECTION_OCCLUSION 0
+#else
 #define DSI_CPU_SECTION_OCCLUSION 1
+#endif
 
 // Software depth-based occlusion culling of terrain sections
 // (DsiDepthOcclusion.h): a 128x96 8-bit CPU depth buffer filled, nearest
@@ -1652,7 +1664,7 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // lands (the CPU busy-waits on that DMA). The face test is the scheme PS2
 // ships (PLATFORM_FACE_BUCKET_CULL, Ps2MeshSort.cpp), classified from the
 // already-v16 positions here. 0 turns all per-section culling off.
-#define DSI_TERRAIN_FACE_CULL                     1
+#define DSI_TERRAIN_FACE_CULL                     1 // its draw-time test obeys DSI_NO_EXTRA_CULLING
 
 // The cluster frustum half of the above: the section-level test only ever
 // keeps or drops a whole 16x16x16 section, so the column the player stands
@@ -1660,7 +1672,7 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // the frame's own ClippingHelper ones, converted to fixed point once per pass
 // and offset per section in integers (no soft-float per cluster). The margin
 // absorbs that conversion's rounding many times over.
-#define DSI_CLUSTER_FRUSTUM_CULL                  1
+#define DSI_CLUSTER_FRUSTUM_CULL                  (!DSI_NO_EXTRA_CULLING)
 #define DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS         1.0f
 
 // Tiled greedy meshing. DSI_GREEDY_MAX_MERGE stays at 2 because a merged quad
@@ -2045,17 +2057,17 @@ int dsiJavaTerrain(void);
 // peak while terrain.png loads. 0 = halved 128x128 atlases.
 #define DSI_NTR_FULL_ATLAS                        1
 #undef  PLATFORM_VISIBLE_CHUNK_DIAMETER
-#define PLATFORM_VISIBLE_CHUNK_DIAMETER           (dsiNtrFull() ? 3 : 1)
+#define PLATFORM_VISIBLE_CHUNK_DIAMETER           (dsiNtrFull() ? dsiViewRadius() * 2 + 1 : 1)
 #undef  PLATFORM_CHUNK_CACHE_RADIUS
-#define PLATFORM_CHUNK_CACHE_RADIUS               (dsiNtrFull() ? 1 : 0)
+#define PLATFORM_CHUNK_CACHE_RADIUS               (dsiNtrFull() ? dsiViewRadius() : 0)
 #undef  PLATFORM_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_CHUNK_UNLOAD_RADIUS              (dsiNtrFull() ? 2 : 0)
+#define PLATFORM_CHUNK_UNLOAD_RADIUS              (dsiNtrFull() ? dsiViewRadius() + 1 : 0)
 #undef  PLATFORM_CHUNK_MAP_RESERVE
-#define PLATFORM_CHUNK_MAP_RESERVE                (dsiNtrFull() ? 12 : 2)
+#define PLATFORM_CHUNK_MAP_RESERVE                (dsiNtrFull() ? (dsiViewRadius() > 1 ? 30 : 12) : 2)
 #undef  PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS
-#define PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS     (dsiNtrFull() ? 1 : 0)
+#define PLATFORM_READ_ONLY_CHUNK_CACHE_RADIUS     (dsiNtrFull() ? dsiViewRadius() : 0)
 #undef  PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS    (dsiNtrFull() ? 2 : 0)
+#define PLATFORM_READ_ONLY_CHUNK_UNLOAD_RADIUS    (dsiNtrFull() ? dsiViewRadius() + 1 : 0)
 #undef  PLATFORM_RANDOM_TICK_CHUNK_RADIUS
 #define PLATFORM_RANDOM_TICK_CHUNK_RADIUS         (dsiNtrFull() ? 1 : 0)
 #undef  PLATFORM_MOB_SPAWN_CHUNK_RADIUS

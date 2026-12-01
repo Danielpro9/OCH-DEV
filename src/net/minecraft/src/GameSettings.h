@@ -132,6 +132,9 @@ public:
 	// fork): the inventory and the crafting table open a recipe browser that
 	// crafts with one button. Off = the classic grid. OptiCraft Options.
 	bool legacyCrafting;
+	// Climb one-block steps by walking into them (EntityPlayerSP::
+	// queueAutoJump, from OptiCraft Heritage). Off by default, as in Java.
+	bool autoJump = false;
 	int_t renderBackend;
 	bool alternativeControllerLayout;
 	// Platform-neutral controller settings consumed through PlatformUserSettings.

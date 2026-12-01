@@ -17,6 +17,10 @@
 #include <array>
 #include <cstdint>
 
+// The perf log reads these whether or not depth occlusion is built in.
+long g_dsiDepthTested = 0, g_dsiDepthHidden = 0, g_dsiDepthOccluders = 0, g_dsiDepthPixels = 0, g_dsiDepthFrames = 0;
+
+
 // PS2's section-to-section visibility graph culling (Ps2SectionVisibility.cpp/
 // Ps2SectionOcclusion.cpp, RenderGlobalPs2.cpp's updatePs2SectionVisibility()),
 // ported to DSi. The per-SECTION flood-fill (which of a section's 6 faces
@@ -204,7 +208,6 @@ void RenderGlobal::updateDsiSectionVisibility(EntityLiving *viewer)
 
 #if DSI_DEPTH_OCCLUSION
 // Totals since the last perf line (RenderAPI_DSI.cpp prints and clears them).
-long g_dsiDepthTested = 0, g_dsiDepthHidden = 0, g_dsiDepthOccluders = 0, g_dsiDepthPixels = 0, g_dsiDepthFrames = 0;
 
 // The second, finer pass over what the BFS left (DsiDepthOcclusion.h):
 // sections nearest first; each is tested against the occluders drawn so

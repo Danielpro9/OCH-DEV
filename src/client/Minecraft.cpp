@@ -2083,7 +2083,7 @@ void Minecraft::runTick()
             g_dsiNtrOutOfMemory = false;
             if (dsiNtrFull() && gameSettings != nullptr)
             {
-                MC_LOG_WARN("dsi", "out of memory with 3x3 chunks: dropping to one chunk\n");
+                MC_LOG_WARN("dsi", "out of memory: render distance one stop down\n");
                 gameSettings->dsiDropToOneChunk();
             }
         }
@@ -2482,6 +2482,7 @@ void Minecraft::runTick()
             // heartbeat() already uses, so the next real-hardware log gives a
             // number to correlate the heap trend against instead of guessing
             // which one (or something else entirely) is the actual growth.
+            extern unsigned g_dsiMeshOomDrops; // WorldRendererDsi.cpp
             static unsigned int s_memTrendTick = 0;
             if (++s_memTrendTick % 180 == 0)
             {
@@ -2500,8 +2501,15 @@ void Minecraft::runTick()
                 // only cost cycles on the device.
                 static unsigned s_dsiMemtrendCount = 0;
                 static unsigned s_dsiInUseKb = 0;
+                static unsigned s_dsiMaxBlockKb = 0;
                 if (s_dsiMemtrendCount++ % 10 == 0)
+                {
                     s_dsiInUseKb = (unsigned)(dsiGetHeapInUse() / 1024u);
+                    // Largest block the heap can still hand out in one piece
+                    // (4 KB steps, a dozen probes every ~30 s): what decides
+                    // whether a big mesh buffer or screen fits, not the total.
+                    s_dsiMaxBlockKb = (unsigned)(dsiLargestFreeBlock() / 1024u);
+                }
                 const int_t dsiSinTableBad = MathHelper::repairSinTable();
                 const int_t dsiOpaqueLookupBad = Block::repairOpaqueLookups();
                 if (dsiOpaqueLookupBad != 0)
@@ -2511,7 +2519,7 @@ void Minecraft::runTick()
                         (int)dsiSinTableBad, dsiGetStackLowWater(),
                         static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())));
 
-                MC_LOG_INFO("dsi.perf", "memtrend heap=%u/%uKB inUse=%uKB meshKB=%u vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u stackLow=0x%08lx(%s)\n",
+                MC_LOG_INFO("dsi.perf", "memtrend heap=%u/%uKB inUse=%uKB meshKB=%u vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u maxBlock=%uKB meshDrops=%u stackLow=0x%08lx(%s)\n",
                     (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
                     s_dsiInUseKb,
                     (unsigned)((renderGlobal != nullptr ? renderGlobal->dsiMeshRamBytes() : 0u) / 1024u),
@@ -2521,6 +2529,7 @@ void Minecraft::runTick()
                     (unsigned)theWorld->loadedTileEntityList.size(),
                     dsiGetTotalRendererRebuilds(),
                     dsiGetTotalBuildRestarts(),
+                    s_dsiMaxBlockKb, g_dsiMeshOomDrops,
                     dsiGetStackLowWater(), dsiGetStackLowSite());
                 if (s_dsiMemtrendCount % 10 == 1)
                 {

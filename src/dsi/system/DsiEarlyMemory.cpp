@@ -6,6 +6,7 @@
 
 #include <nds.h>
 #include <malloc.h>
+#include <cstdlib>
 
 namespace
 {
@@ -127,6 +128,26 @@ u32 dsiGetHeapFreeBlocks()
 {
 	struct mallinfo mi;
 	return dsiReadMallinfo(mi) ? static_cast<u32>(mi.ordblks) : 0u;
+}
+
+u32 dsiLargestFreeBlock()
+{
+	// Binary search on real allocations, 4 KB granularity up to 2 MB.
+	u32 lo = 0, hi = 512;
+	while (lo < hi)
+	{
+		const u32 mid = (lo + hi + 1) / 2;
+		void *p = std::malloc(static_cast<std::size_t>(mid) * 4096u);
+		__asm__ __volatile__("" : "+r"(p) : : "memory");
+		if (p != nullptr)
+		{
+			std::free(p);
+			lo = mid;
+		}
+		else
+			hi = mid - 1;
+	}
+	return lo * 4096u;
 }
 
 #endif // DSI_PLATFORM

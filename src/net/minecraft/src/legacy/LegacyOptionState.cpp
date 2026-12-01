@@ -36,7 +36,7 @@ std::string legacyRenderDistanceLabel(int_t fineDistanceBlocks)
 {
 #if defined(DSI_NTR_BUILD)
     if (fineDistanceBlocks < 12)
-        return "Render Distance: DS"; // one chunk, as in the DS fork
+        return "Render Distance: 1 (low RAM)"; // one chunk: only after running out of memory
 #endif
     const int_t chunks = std::max<int_t>(1, fineDistanceBlocks / 16);
     if (fineDistanceBlocks % 16 == 8)

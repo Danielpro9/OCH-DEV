@@ -18,14 +18,10 @@
 // bits): never glass, leaves, water, slabs, stairs, fences or entities.
 namespace DsiDepthOcclusion
 {
-	// 4:3 like the 256x192 screen on DSi; the DS (half the CPU) uses fewer,
-	// taller pixels.
+	// 128x64 on both consoles (user request: the DSi used 128x96): fewer,
+	// taller pixels, a third less to clear, draw and test each frame.
 	constexpr int kWidth = 128;
-#if defined(DSI_NTR_BUILD) && DSI_NTR_BUILD
 	constexpr int kHeight = 64;
-#else
-	constexpr int kHeight = 96;
-#endif
 
 	// Occluder boxes per section (packed, see packBox()).
 	constexpr int kMaxOccludersPerSection = 24;

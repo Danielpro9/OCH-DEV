@@ -22,6 +22,7 @@ public:
 
 	void moveEntity(double d, double d1, double d2) override;
 	void updatePlayerActionState() override;
+	void jump() override;
 	void onLivingUpdate() override;
 	void setSprinting(bool value) override;
 	float getFOVMultiplier();
@@ -65,6 +66,11 @@ public:
 
 protected:
 	bool isClientWorld() const override;
+	// Auto-jump (GameSettings::autoJump): armed by queueAutoJump() after a
+	// move, consumed by the next updatePlayerActionState().
+	void queueAutoJump(double prevX, double prevZ, double moveX, double moveZ);
+	int_t autoJumpTime;
+	bool autoJumpPending;
 
 	Minecraft *mc;
 	int_t sprintToggleTimer;

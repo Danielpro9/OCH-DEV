@@ -35,6 +35,8 @@ u32 dsiGetHeapCommitted();
 u32 dsiGetHeapInUse();
 u32 dsiGetHeapFreeInside();
 u32 dsiGetHeapFreeBlocks();
+// Largest single block malloc() can still return (4 KB steps; ~10 probes).
+u32 dsiLargestFreeBlock();
 
 // Mounts the DSi's SD card and creates the save directory, at most once. Safe
 // and cheap to call again; the first call does the work. Returns whether the

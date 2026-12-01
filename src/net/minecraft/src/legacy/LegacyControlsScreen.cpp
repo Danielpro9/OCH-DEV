@@ -56,6 +56,11 @@ std::vector<LegacyControlsBindingRow> dsiButtonRows()
         row.bindingIndex = button;
         rows.push_back(row);
     }
+    // Not a button: the auto-jump switch (GameSettings::autoJump).
+    LegacyControlsBindingRow autoJumpRow;
+    autoJumpRow.label = "Auto-Jump";
+    autoJumpRow.bindingIndex = kDsiMapButtonCount;
+    rows.push_back(autoJumpRow);
     return rows;
 }
 
@@ -140,10 +145,14 @@ void LegacyControlsScreen::refreshRowLabels()
         const LegacyControlsBindingRow &row = rows[rowIndex];
         std::string value;
 #if PLATFORM_DSI
+        if (row.bindingIndex == kDsiMapButtonCount)
+            value = settings != nullptr && settings->autoJump ? "ON" : "OFF";
+        else
         value = dsiMapActionName(dsiButtonAction(static_cast<int>(row.bindingIndex)));
         // Two buttons on one action is allowed; a button that does nothing
         // is shown greyed.
-        if (dsiButtonAction(static_cast<int>(row.bindingIndex)) == kDsiActNone)
+        if (row.bindingIndex < kDsiMapButtonCount &&
+            dsiButtonAction(static_cast<int>(row.bindingIndex)) == kDsiActNone)
             value = std::string("\xc2\xa7" "7") + value;
 #else
         if (captureRow == rowIndex)
@@ -185,6 +194,16 @@ void LegacyControlsScreen::beginCapture(int_t visibleRow)
 
 #if PLATFORM_DSI
     const int button = static_cast<int>(rows[rowIndex].bindingIndex);
+    if (button == kDsiMapButtonCount)
+    {
+        if (settings != nullptr)
+        {
+            settings->autoJump = !settings->autoJump;
+            settings->saveOptions();
+        }
+        refreshRowLabels();
+        return;
+    }
     dsiSetButtonAction(button, (dsiButtonAction(button) + 1) % kDsiActionCount);
     g_dsiButtonsChanged = true;
     refreshRowLabels();

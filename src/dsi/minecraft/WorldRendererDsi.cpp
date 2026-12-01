@@ -126,6 +126,8 @@
 #include "dsi/minecraft/WorldRendererDsiScratch.h"
 
 extern bool g_dsiCropLod;     // RenderBlocks.cpp
+bool dsiHeapProbe(std::size_t bytes); // RenderAPI_DSI.cpp
+unsigned g_dsiMeshOomDrops = 0;
 extern bool g_dsiCropLodUsed;
 
 namespace
@@ -957,7 +959,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		tessellator->dsiFastCompileTarget = &dsiBuildFastAcc[dsiBuildPass];
 		tessellator->dsiFastCompileCount = &dsiBuildVertexCountFast[dsiBuildPass];
 		tessellator->dsiFastCompileExpected = dsiLiveMeshFast[dsiBuildPass].captured.vertexCount;
-		tessellator->dsiFastCompileCullable = DSI_TERRAIN_FACE_CULL && dsiBuildPass == 0;
+		tessellator->dsiFastCompileCullable = DSI_TERRAIN_FACE_CULL && !DSI_NO_EXTRA_CULLING && dsiBuildPass == 0;
 #endif
 		auto dsiDrainFastStream = [&]() { tessellator->drainFastToTarget(Tessellator::kDsiFastCompileBatchVertices); };
 
@@ -1612,8 +1614,31 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 					stepMesh.vertexCount -= (int_t)(mergedQuads * 4u);
 			}
 #endif
-			dsiBuildRawBuffer[dsiBuildPass].insert(dsiBuildRawBuffer[dsiBuildPass].end(),
-				stepMesh.raw.begin(), stepMesh.raw.end());
+			// Grown by a quarter, not doubled, and only once the heap holds
+			// the new block in one piece: log 2d236a40 ended the game on a
+			// new(198912) here -- an ocean section's water layer doubling --
+			// with 365 KB free in smaller pieces. When it does not fit, this
+			// build is dropped (the old mesh stays shown) and retried later.
+			std::vector<std::int32_t> &acc = dsiBuildRawBuffer[dsiBuildPass];
+			const std::size_t need = acc.size() + stepMesh.raw.size();
+			if (need > acc.capacity())
+			{
+				std::size_t grown = need + (need >> 2);
+				grown = (grown + 255u) & ~static_cast<std::size_t>(255u);
+				if (!dsiHeapProbe(grown * sizeof(std::int32_t) + 256u))
+				{
+					++g_dsiMeshOomDrops;
+					MC_LOG_WARN("dsi", "mesh build dropped: no %u KB block for section %d,%d,%d pass %d\n",
+						static_cast<unsigned>((grown * 4u) >> 10), (int)x0, (int)y0, (int)z0, (int)dsiBuildPass);
+					stepMesh.clear();
+					std::vector<std::int32_t>().swap(stepMesh.raw);
+					dsiResetBuildState();
+					needsUpdate = true;
+					return false;
+				}
+				acc.reserve(grown);
+			}
+			acc.insert(acc.end(), stepMesh.raw.begin(), stepMesh.raw.end());
 			dsiBuildVertexCount[dsiBuildPass] += stepMesh.vertexCount;
 			dsiBuildHasTexture[dsiBuildPass] |= stepMesh.hasTexture;
 			dsiBuildHasColor[dsiBuildPass] |= stepMesh.hasColor;
@@ -1827,7 +1852,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiStepDidWork = true;
 		if (!dsiRepackCapturedMeshStep(dsiStagingMesh[p].captured, ConnectedTextures::peekTerrainTextureId(),
 				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStage[p], dsiRepackCursor[p], dsiRepackRetryCount[p],
-				DSI_TERRAIN_FACE_CULL && p == 0))
+				DSI_TERRAIN_FACE_CULL && !DSI_NO_EXTRA_CULLING && p == 0))
 			return false;
 	}
 	for (int p = 0; p < 2; ++p)
@@ -1842,7 +1867,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiStepDidWork = true;
 		if (!dsiRepackCapturedMeshStep(dsiStagingMeshFast[p].captured, ConnectedTextures::peekTerrainTextureId(),
 				DSI_MESH_REPACK_VERTICES_PER_STEP, dsiRepackStageFast[p], dsiRepackCursorFast[p], dsiRepackRetryCountFast[p],
-				DSI_TERRAIN_FACE_CULL && p == 0))
+				DSI_TERRAIN_FACE_CULL && !DSI_NO_EXTRA_CULLING && p == 0))
 			return false;
 	}
 
@@ -2037,7 +2062,7 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	// Vertices are local to posX/Y/Z (the build's setTranslationD), so the
 	// eye goes into that same space; posXClip only differs by the RenderList
 	// bucket origin, which the matrix stack already accounts for.
-	const bool sectionCull = pass == 0 && g_dsiTerrainViewerValid;
+	const bool sectionCull = pass == 0 && g_dsiTerrainViewerValid && !DSI_NO_EXTRA_CULLING;
 	if (sectionCull)
 	{
 		DsiSectionCull cull;
@@ -2141,7 +2166,7 @@ void WorldRenderer::dsiRetryStuckLiveMesh()
 		// specifically.
 		if (dsiRepackCapturedMeshStep(retry.staging.captured, ConnectedTextures::peekTerrainTextureId(),
 				DSI_MESH_REPACK_VERTICES_PER_STEP, retry.stage, retry.cursor, retry.retryCount,
-				DSI_TERRAIN_FACE_CULL && p == 0))
+				DSI_TERRAIN_FACE_CULL && !DSI_NO_EXTRA_CULLING && p == 0))
 		{
 			// Finished, one way or the other. Publish only if this attempt
 			// actually got texcoord conversion to stick -- if it gave up

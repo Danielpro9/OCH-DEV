@@ -90,6 +90,12 @@ bool g_dsiNtrFull = true;
 #else
 bool g_dsiNtrFull = false;
 #endif
+#if defined(DSI_NTR_BUILD)
+}
+bool dsiNtrRadiusTwoFits();
+namespace
+{
+#endif
 // options.txt still carried the button map (builds before controls.txt).
 bool g_dsiLegacyButtonLine = false;
 int clampViewRadius(int radius)
@@ -108,7 +114,9 @@ extern "C" int dsiNtrFull(void)
 extern "C" int dsiViewRadius(void)
 {
 #if defined(DSI_NTR_BUILD)
-	return 1; // plain DS: 4 MB
+	// Plain DS: 1, 1.5 or 2 (5x5 chunks for both of the last); one chunk in
+	// the out-of-memory fallback. No Nether cap needed: 2 is the top stop.
+	return g_dsiNtrFull ? g_dsiViewRadius : 1;
 #else
 	// The Nether at 3 is the Nether at 2 (user request): it is drawn 1.5
 	// chunks out at both (RenderGlobal.cpp, dsiNetherViewDistance()), and its
@@ -151,7 +159,8 @@ extern "C" int dsiViewEdgeBlocks(void)
 int_t platformGameSettingsClampFineRenderDistance(int_t value)
 {
 #if defined(DSI_NTR_BUILD)
-	return value >= 12 ? 16 : 8;
+	if (value < 12)
+		return 8; // the one-chunk out-of-memory fallback
 #endif
 	if (value >= 20 && value < 28)
 		return 24;
@@ -163,30 +172,52 @@ void platformGameSettingsUpdateRenderDistanceFromFine(int_t fine, int_t&)
 {
 #if defined(DSI_NTR_BUILD)
 	g_dsiNtrFull = fine >= 12;
-	// The 3x3 window needs about 700 KB more than the one-chunk one (log 926a5193:
-	// out of memory and terminate() within a minute). With less than that free
-	// it stays one chunk instead of freezing the console.
-	if (g_dsiNtrFull)
-	{
-		const unsigned ceilingKb = dsiGetHeapCeiling() / 1024u;
-		const unsigned inUseKb = dsiGetHeapInUse() / 1024u;
-		if (ceilingKb < inUseKb + 700u)
-		{
-			MC_LOG_WARN("dsi", "3x3 chunks need ~700 KB free, only %u KB: staying at one chunk\n",
-				ceilingKb > inUseKb ? ceilingKb - inUseKb : 0u);
-			g_dsiNtrFull = false;
-		}
-	}
+	g_dsiViewHalf = fine >= 20 && fine < 28;
+	g_dsiViewRadius = g_dsiViewHalf ? 2 : clampViewRadius((int)(fine / 16));
+	if (!g_dsiNtrFull)
+		g_dsiViewRadius = 1;
+	// 1.5 and 2 keep the 5x5 chunks of radius 2 loaded: sixteen more columns
+	// than 3x3 (their blocks and light, ~25-45 KB each here, and the meshes
+	// of the ones in view). Checked against what is free right now; an
+	// out-of-memory later steps down one stop (Minecraft::runTick()).
+	if (g_dsiNtrFull && g_dsiViewRadius > 1 && !dsiNtrRadiusTwoFits())
+		g_dsiViewRadius = 1, g_dsiViewHalf = false;
 	return;
 #endif
 	g_dsiViewHalf = fine >= 20 && fine < 28;
 	g_dsiViewRadius = g_dsiViewHalf ? 2 : clampViewRadius((int)(fine / 16));
 }
 
+#if defined(DSI_NTR_BUILD)
+// Free heap (ceiling minus in use) the 5x5 window needs, in KB: sixteen more
+// chunk columns and the renderers and meshes they bring.
+static const unsigned kDsiNtrRadiusTwoKb = 640u;
+bool dsiNtrRadiusTwoFits()
+{
+	const unsigned ceilingKb = dsiGetHeapCeiling() / 1024u;
+	const unsigned inUseKb = dsiGetHeapInUse() / 1024u;
+	const unsigned freeKb = ceilingKb > inUseKb ? ceilingKb - inUseKb : 0u;
+	if (freeKb >= kDsiNtrRadiusTwoKb)
+		return true;
+	MC_LOG_WARN("dsi", "render distance 1.5/2 needs ~%u KB free, only %u KB: staying at 1\n",
+		kDsiNtrRadiusTwoKb, freeKb);
+	return false;
+}
+
+// The fine distance the window really has now (a refused 1.5/2 reads 1).
+int dsiNtrEffectiveFine()
+{
+	if (!g_dsiNtrFull)
+		return 8;
+	return g_dsiViewRadius > 1 ? (g_dsiViewHalf ? 24 : 32) : 16;
+}
+#endif
+
 static int_t dsiViewFineBlocks()
 {
 #if defined(DSI_NTR_BUILD)
-	return g_dsiNtrFull ? 16 : 8;
+	if (!g_dsiNtrFull)
+		return 8;
 #endif
 	return g_dsiViewHalf && g_dsiViewRadius == 2 ? 24 : g_dsiViewRadius * 16;
 }

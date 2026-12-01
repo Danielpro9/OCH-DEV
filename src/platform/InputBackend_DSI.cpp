@@ -12,6 +12,7 @@
 #include "lwjgl/Display.h"
 #include "lwjgl/Keyboard.h"
 #include "lwjgl/Mouse.h"
+#include "platform/PlatformCompat.h"
 
 // Menu-navigation input: the D-pad and A/B drive the console-style menu list
 // (GuiMainMenu.cpp's updateScreen() PLATFORM_PS2 || PLATFORM_WII branch, now
@@ -127,6 +128,17 @@ bool g_touchWasDown = false;
 bool g_touchOnHotbar = false;
 int g_touchLastX = 0;
 int g_touchLastY = 0;
+
+// Double tap and hold to break / attack, as in Metroid Prime Hunters: a touch
+// that lands within kDsiDoubleTapUs of the last one's release, and close to
+// where it lifted, holds the break button (mouse button 0) until the stylus
+// leaves the screen. The camera keeps following the drag meanwhile.
+constexpr std::uint64_t kDsiDoubleTapUs = 300000u;
+constexpr int kDsiDoubleTapRadius = 28; // touch-screen pixels
+bool g_touchBreakHeld = false;
+std::uint64_t g_touchReleaseUs = 0;
+int g_touchReleaseX = -1000;
+int g_touchReleaseY = -1000;
 
 // Previous frame's held mask for the L/R/A/X/Y action buttons, so
 // dsiPushGameplayKeyEvents() can tell a fresh press/release apart from a
@@ -363,6 +375,32 @@ void dsiUpdateTouchCameraDelta(bool inMenu)
 			const int dy = static_cast<int>(std::lround(-rawDy * kTouchCameraSensitivityScaleY));
 			lwjgl::Mouse::detail::pushMotion(touch.px, touch.py, dx, dy);
 		}
+	}
+
+	// Double tap and hold: see g_touchBreakHeld.
+	if (touching && !g_touchWasDown && !inMenu && !g_touchOnHotbar)
+	{
+		const std::uint64_t now = PlatformCompat::getMonotonicMicros();
+		const int ddx = static_cast<int>(touch.px) - g_touchReleaseX;
+		const int ddy = static_cast<int>(touch.py) - g_touchReleaseY;
+		if (g_touchReleaseUs != 0 && now - g_touchReleaseUs <= kDsiDoubleTapUs &&
+			ddx * ddx + ddy * ddy <= kDsiDoubleTapRadius * kDsiDoubleTapRadius)
+		{
+			g_touchBreakHeld = true;
+			g_touchReleaseUs = 0; // a third tap starts over
+			lwjgl::Mouse::detail::pushButton(0, true, 0, 0);
+		}
+	}
+	if (g_touchBreakHeld && (!touching || inMenu))
+	{
+		g_touchBreakHeld = false;
+		lwjgl::Mouse::detail::pushButton(0, false, 0, 0);
+	}
+	else if (!touching && g_touchWasDown && !inMenu)
+	{
+		g_touchReleaseUs = PlatformCompat::getMonotonicMicros();
+		g_touchReleaseX = g_touchLastX;
+		g_touchReleaseY = g_touchLastY;
 	}
 
 	if (touching)

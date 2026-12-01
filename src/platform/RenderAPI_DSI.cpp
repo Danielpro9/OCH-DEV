@@ -2225,6 +2225,11 @@ bool dsiTileFormatForCompile(int tile, std::uint16_t epoch, std::uint32_t& forma
 
 } // namespace
 
+bool dsiHeapProbe(std::size_t bytes)
+{
+	return dsiHeapCanTake(bytes);
+}
+
 // Sum of textureVramBytes() across every currently-allocated texture: how much
 // of the 512 KB texture-image budget (DsiEarlyVideo.cpp's four banks) is
 // actually spoken for right now. See dsi/DsiEarlyInit.h's declaration for who
@@ -3287,11 +3292,26 @@ bool renderCaptureInterleaved(const RenderInterleavedMesh& mesh, RenderCapturedM
 	const std::size_t bytes = (std::size_t)mesh.count * mesh.stride;
 	const std::size_t words = (bytes + sizeof(std::int32_t) - 1) / sizeof(std::int32_t);
 	const std::size_t oldSize = out.raw.size();
+	// A quarter more, not the doubling resize() would pick: a big section's
+	// build buffer (~100-200 KB) needed old + twice its size in one piece.
+	const std::size_t need = oldSize + words;
+	if (need > out.raw.capacity())
+	{
+		std::size_t grown = need + (need >> 2);
+		grown = (grown + 255u) & ~static_cast<std::size_t>(255u);
+		if (!dsiHeapCanTake(grown * sizeof(std::int32_t) + 256u))
+		{
 #if defined(DSI_NTR_BUILD)
-	if (!dsiHeapCanTake((oldSize + words) * sizeof(std::int32_t) + 256u))
-		return false;
+			if (!dsiHeapCanTake(need * sizeof(std::int32_t) + 256u))
+				return false;
+			grown = need;
+#else
+			grown = need;
 #endif
-	out.raw.resize(oldSize + words);
+		}
+		out.raw.reserve(grown);
+	}
+	out.raw.resize(need);
 	std::memcpy(out.raw.data() + oldSize,
 	            static_cast<const std::uint8_t*>(mesh.data) + (std::size_t)mesh.first * mesh.stride,
 	            bytes);
