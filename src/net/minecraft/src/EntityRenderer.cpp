@@ -1539,7 +1539,8 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         extern int g_dsiEntitiesDrawnLastFrame;
         const int entities = std::min(16, g_dsiEntitiesDrawnLastFrame);
         const bool screen = mc->currentScreen != nullptr;
-        dsiSetGeometryReserve(260 + entities * 36 + (screen ? 700 : 0), 1000 + entities * 110 + (screen ? 2400 : 0));
+        dsiSetGeometryReserve(260 + entities * 36 + (screen ? 700 : 0), 1000 + entities * 110 + (screen ? 2400 : 0),
+                              260 + (screen ? 700 : 0), 1000 + (screen ? 2400 : 0));
     }
 #endif
     if (mc->theWorld != nullptr)
@@ -1914,6 +1915,12 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
         
 #if PLATFORM_PROFILE_RENDER_PHASES
         const std::uint32_t cycFrustum = platformProfileRenderPhaseBegin();
+#endif
+#if PLATFORM_DSI
+        // Capture this frame's fixed-point world-space planes before the
+        // section test reads them (sortAndRender() refreshes them again from
+        // the same matrices and position).
+        renderTerrainSetViewerPosition(renderPosX, renderPosY, renderPosZ);
 #endif
         mc->renderGlobal->clipRenderersByFrustrum(&frustrum, partialTicks);
 #if PLATFORM_PROFILE_RENDER_PHASES

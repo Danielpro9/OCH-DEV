@@ -115,6 +115,19 @@ public:
 	// been visited by that BFS -- not yet built, or DSI_CPU_SECTION_OCCLUSION
 	// off -- is never wrongly culled.
 	bool dsiCpuVisible = true;
+	// This frame's software depth test (DsiDepthOcclusion, run right after
+	// that BFS) found solid terrain in front of all of this section. Draw
+	// only: the rebuild scheduler keeps reading dsiCpuVisible.
+	bool dsiDepthOccluded = false;
+	bool dsiIsInitialized() const { return isInitialized; }
+	// Quads of the published opaque + translucent meshes (both paths).
+	int dsiLiveQuadCount() const;
+	// Occluder boxes of solid opaque cubes from the last publish
+	// (DsiDepthOcclusion::buildOccluders()), valid for the section origin
+	// they were built at. malloc'd, exactly dsiOccluderCount entries.
+	std::uint32_t *dsiOccluders = nullptr;
+	std::uint8_t dsiOccluderCount = 0;
+	int dsiOccluderOriginX = 0, dsiOccluderOriginY = 0, dsiOccluderOriginZ = 0;
 	// True when this section's published opaque meshes reference per-tile
 	// textures that no longer exist (the tile cache moved to a new epoch) or
 	// had to leave tiled quads out: the same sweep then queues a rebuild.
@@ -506,6 +519,17 @@ private:
 	// Snapshot of the ChunkCache source columns the active staging mesh was
 	// built against -- see the identical field on WII_PLATFORM above for why.
 	unsigned int dsiBuildSourceAvailability;
+	// The source chunk columns (3 x 3 around the section, bit (cx - x0) * 3 +
+	// (cz - z0) from dsiMissingSourceX0/Z0) that were not loaded when the live
+	// mesh was published: its faces against them were left out (an unloaded
+	// chunk reads as opaque), so when one of them is published the section is
+	// built again (RenderGlobal::dsiChunkPublished()) -- otherwise the wall
+	// stayed open onto the caves behind it until something else rebuilt it.
+public:
+	unsigned int dsiMissingSources = 0u;
+	int dsiMissingSourceX0 = 0;
+	int dsiMissingSourceZ0 = 0;
+private:
 	bool dsiBuildSourceAvailabilityValid;
 	// Chunk topology version (ChunkProvider::markChunkTopologyChanged()) the
 	// source-chunk check of this build last ran against: while it is the

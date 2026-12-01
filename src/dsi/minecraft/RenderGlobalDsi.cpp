@@ -8,6 +8,10 @@
 #include "net/minecraft/src/MathHelper.h"
 #include "platform/PlatformTuning.h"
 #include "dsi/render/DsiSectionOcclusion.h"
+#include "dsi/render/DsiDepthOcclusion.h"
+#include "dsi/DsiEarlyInit.h"
+#include "net/minecraft/src/ClippingHelperImpl.h"
+#include <algorithm>
 #include "dsi/tuning/DsiWorldTuning.h"
 
 #include <array>
@@ -95,6 +99,11 @@ void RenderGlobal::updateDsiSectionVisibility(EntityLiving *viewer)
     const int_t total = renderChunksWide * renderChunksTall * renderChunksDeep;
     if (total <= 0)
         return;
+    for (int_t i = 0; i < total; ++i)
+    {
+        if (worldRenderers[i] != nullptr)
+            worldRenderers[i]->dsiDepthOccluded = false;
+    }
 
     // The DSi renderer grid is tiny by construction (18 sections). If tuning
     // ever grows it past the fixed scratch capacity, fail open rather than
@@ -158,7 +167,94 @@ void RenderGlobal::updateDsiSectionVisibility(EntityLiving *viewer)
         if (worldRenderers[i] != nullptr)
             worldRenderers[i]->dsiCpuVisible = visible[static_cast<std::size_t>(i)];
     }
+#if DSI_DEPTH_OCCLUSION
+    updateDsiDepthOcclusion(total);
+#endif
 #endif
 }
+
+#if DSI_DEPTH_OCCLUSION
+// Totals since the last perf line (RenderAPI_DSI.cpp prints and clears them).
+long g_dsiDepthTested = 0, g_dsiDepthHidden = 0, g_dsiDepthOccluders = 0, g_dsiDepthPixels = 0, g_dsiDepthFrames = 0;
+
+// The second, finer pass over what the BFS left (DsiDepthOcclusion.h):
+// sections nearest first; each is tested against the occluders drawn so
+// far, and if still visible draws its own occluders for those behind it.
+void RenderGlobal::updateDsiDepthOcclusion(int_t total)
+{
+    // Only worth its CPU when the terrain in view is heavy (caves, mines,
+    // mountains -- the frames that ran out of polygons): the quads drawn last
+    // frame plus those it kept from being drawn. Switching it off or on never
+    // changes the picture, only what is skipped.
+    static int s_depthOnFrames = 0;
+    static int s_depthSkippedQuads = 0;
+    const int demand = g_dsiTerrainSentQuadsLastFrame + s_depthSkippedQuads;
+    if (demand >= DSI_DEPTH_OCCLUSION_MIN_QUADS)
+        s_depthOnFrames = 60;
+    else if (s_depthOnFrames > 0)
+        --s_depthOnFrames;
+    s_depthSkippedQuads = 0;
+    if (s_depthOnFrames == 0)
+        return;
+
+    double eyeX, eyeY, eyeZ;
+    if (!dsiGetTerrainViewerPosition(eyeX, eyeY, eyeZ))
+        return;
+    const ClippingHelper *clip = ClippingHelperImpl::current();
+    if (clip == nullptr || !DsiDepthOcclusion::beginFrame(clip->modelviewMatrix, clip->projectionMatrix, eyeX, eyeY, eyeZ))
+        return;
+
+    static std::uint32_t order[DsiSectionOcclusion::kMaxSections];
+    int count = 0;
+    const int_t ex = MathHelper::floor_double(eyeX), ey = MathHelper::floor_double(eyeY), ez = MathHelper::floor_double(eyeZ);
+    for (int_t i = 0; i < total && count < DsiSectionOcclusion::kMaxSections; ++i)
+    {
+        WorldRenderer *r = worldRenderers[i];
+        if (r == nullptr || !r->dsiIsInitialized() || !r->isInFrustum || !r->dsiCpuVisible)
+            continue;
+        const int_t dx = r->posX + 8 - ex, dy = r->posY + 8 - ey, dz = r->posZ + 8 - ez;
+        const std::uint32_t d = std::min<std::uint32_t>(static_cast<std::uint32_t>(dx * dx + dy * dy + dz * dz), 0x3FFFFFu);
+        order[count++] = d << 9 | static_cast<std::uint32_t>(i);
+    }
+    std::sort(order, order + count);
+
+    int budget = DSI_DEPTH_OCCLUDERS_PER_FRAME;
+    for (int n = 0; n < count; ++n)
+    {
+        WorldRenderer *r = worldRenderers[order[n] & 511u];
+        const bool drawsMesh = !r->skipRenderPass(0) || !r->skipRenderPass(1);
+        if (drawsMesh && !DsiDepthOcclusion::testBoxVisible(r->posX, r->posY, r->posZ,
+                r->posX + 16, r->posY + 16, r->posZ + 16))
+        {
+            r->dsiDepthOccluded = true;
+            s_depthSkippedQuads += r->dsiLiveQuadCount();
+            continue;
+        }
+        if (r->dsiOccluderCount == 0 || budget <= 0 || r->dsiOccluderOriginX != r->posX ||
+            r->dsiOccluderOriginY != r->posY || r->dsiOccluderOriginZ != r->posZ)
+            continue;
+        if (!drawsMesh && !DsiDepthOcclusion::testBoxVisible(r->posX, r->posY, r->posZ,
+                r->posX + 16, r->posY + 16, r->posZ + 16))
+            continue; // a buried section behind others: its boxes add nothing
+        for (int b = 0; b < r->dsiOccluderCount && budget > 0; ++b, --budget)
+        {
+            const std::uint32_t box = r->dsiOccluders[b];
+            const int x0 = r->posX + 2 * static_cast<int>(box & 7u);
+            const int y0 = r->posY + 2 * static_cast<int>(box >> 3 & 7u);
+            const int z0 = r->posZ + 2 * static_cast<int>(box >> 6 & 7u);
+            DsiDepthOcclusion::drawOccluder(x0, y0, z0,
+                x0 + 2 * static_cast<int>((box >> 9 & 7u) + 1u),
+                y0 + 2 * static_cast<int>((box >> 12 & 7u) + 1u),
+                z0 + 2 * static_cast<int>((box >> 15 & 7u) + 1u));
+        }
+    }
+    const DsiDepthOcclusion::Stats &st = DsiDepthOcclusion::stats();
+    g_dsiDepthTested += st.tested;
+    g_dsiDepthHidden += st.hidden;
+    g_dsiDepthOccluders += st.occluders;
+    g_dsiDepthPixels += st.pixels;
+    ++g_dsiDepthFrames;
+}
+#endif
 
 #endif // DSI_PLATFORM

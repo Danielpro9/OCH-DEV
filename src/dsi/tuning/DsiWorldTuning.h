@@ -1619,6 +1619,23 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #undef  DSI_CPU_SECTION_OCCLUSION
 #define DSI_CPU_SECTION_OCCLUSION 1
 
+// Software depth-based occlusion culling of terrain sections
+// (DsiDepthOcclusion.h): a 128x96 8-bit CPU depth buffer filled, nearest
+// section first, with boxes of solid opaque cubes; a section whose whole
+// screen rectangle lies behind them is not drawn this frame. Conservative
+// both ways (never hides anything visible). Needs the opacity map above.
+#define DSI_DEPTH_OCCLUSION (DSI_CPU_SECTION_OCCLUSION)
+// Occluder boxes drawn per frame at most (nearest sections first).
+#if defined(DSI_NTR_BUILD)
+#define DSI_DEPTH_OCCLUDERS_PER_FRAME 160
+#else
+#define DSI_DEPTH_OCCLUDERS_PER_FRAME 320
+#endif
+// Runs only while the terrain in view asks for this many quads or more (the
+// last frame's, plus what the test itself kept back), then for 60 more
+// frames: open surface terrain stays well under it and pays nothing.
+#define DSI_DEPTH_OCCLUSION_MIN_QUADS 700
+
 // Per-section culling for compiled terrain display lists (pass 0 only).
 // dsiRepackCapturedMeshStep() lays each opaque section's GX command stream
 // out as runs per outward face direction (+X,-X,+Y,-Y,+Z,-Z, other) and

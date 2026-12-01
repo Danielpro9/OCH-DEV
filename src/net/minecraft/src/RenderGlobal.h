@@ -182,6 +182,7 @@ private:
 	// (DsiWorldTuning.h) for why this is still an unconfirmed experiment on
 	// this hardware, same status Wii's alpha-test draw split has.
 	void updateDsiSectionVisibility(EntityLiving *viewer);
+	void updateDsiDepthOcclusion(int_t total);
 	int_t dsiRendererIndexAtSection(int_t sectionX, int_t sectionY, int_t sectionZ) const;
 #endif
 #if PLATFORM_PC

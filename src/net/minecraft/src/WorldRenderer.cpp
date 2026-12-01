@@ -3,6 +3,7 @@
 
 #include "platform/RenderAPI.h"
 #include "platform/RenderTerrainAPI.h"
+#include <cstdlib>
 #include "World.h"
 #include "Config.h"
 #include "ConnectedTextures.h"
@@ -239,6 +240,8 @@ WorldRenderer::~WorldRenderer()
 	renderStaticMeshDestroy(dsiLiveMesh[1]);
 	renderStaticMeshDestroy(dsiLiveMeshFast[0]);
 	renderStaticMeshDestroy(dsiLiveMeshFast[1]);
+	std::free(dsiOccluders);
+	dsiOccluders = nullptr;
 	if (dsiScratchPtr)
 	{
 		for (int_t p = 0; p < 2; ++p)
@@ -395,6 +398,20 @@ void WorldRenderer::updateInFrustrum(ICamera *icamera)
 	// is dead work here. A plain frustum test is the complete Wii contract --
 	// the DS 3D engine has no occlusion queries either (see RenderAPI_DSI.cpp),
 	// so the same reasoning applies.
+#if PLATFORM_DSI
+	{
+		// Fixed-point planes captured once this frame (EntityRenderer, just
+		// before clipRenderersByFrustrum): integer box, no doubles.
+		constexpr int_t m = static_cast<int_t>(PLATFORM_RENDERER_AABB_MARGIN + 0.999f);
+		const int r = dsiSectionBoxInFrustum(posX - m, posY - m, posZ - m,
+			posX + sizeWidth + m, posY + sizeHeight + m, posZ + sizeDepth + m);
+		if (r >= 0)
+		{
+			isInFrustum = r != 0;
+			return;
+		}
+	}
+#endif
 	isInFrustum = icamera->isBoundingBoxInFrustum(rendererBoundingBox);
 #else
 	if (Config::isOcclusionFancy())

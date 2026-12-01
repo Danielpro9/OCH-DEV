@@ -386,7 +386,7 @@ void ChunkProvider::notifyChunkPublished(Chunk *chunk)
 #if PLATFORM_DSI
 	worldObj->dsiMarkReason = 0;
 #endif
-#if PLATFORM_PS2
+#if PLATFORM_PS2 || PLATFORM_DSI
 	worldObj->notifyChunkPublishedForRender(chunk->xPosition, chunk->zPosition);
 #endif
 }

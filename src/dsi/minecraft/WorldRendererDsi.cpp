@@ -100,6 +100,7 @@
 #include "net/minecraft/src/Chunk.h"
 #include "net/minecraft/src/ChunkCache.h"
 #include "net/minecraft/src/ClippingHelperImpl.h"
+#include "net/minecraft/src/MathHelper.h"
 #include "net/minecraft/src/ExtendedBlockStorage.h"
 #include "net/minecraft/src/TileEntity.h"
 #include "net/minecraft/src/TileEntityRenderer.h"
@@ -114,6 +115,8 @@
 #include "dsi/render/DsiWaterMerge.h"
 #include "dsi/render/DsiGreedyMesh.h"
 #include "dsi/render/DsiSectionVisibility.h"
+#include "dsi/render/DsiDepthOcclusion.h"
+#include <cstdlib>
 #include "dsi/DsiEarlyInit.h"
 
 #include <algorithm>
@@ -226,6 +229,13 @@ namespace
 	// origin -- integer-only per section, no soft-float.
 	bool g_dsiTerrainFrustumValid = false;
 	std::int64_t g_dsiFrustumA[6], g_dsiFrustumB[6], g_dsiFrustumC[6], g_dsiFrustumD[6];
+	// g_dsiFrustumD is relative to this whole-block base (the eye, floored),
+	// not to world 0: a 16.16 coefficient times a far world coordinate lost
+	// up to coord/65536 blocks; times a base-relative one it stays ~1/200.
+	int_t g_dsiFrustumBaseX = 0, g_dsiFrustumBaseY = 0, g_dsiFrustumBaseZ = 0;
+	// Whole-block section boxes against those planes, at a 1/16 block slack
+	// on top of the box margin so rounding can only ever accept more.
+	constexpr std::int64_t kDsiSectionFrustumSlack = 65536 / 16;
 
 	// World eye coordinate -> section-local v16 units (16 per block, the
 	// space dsiRepackCapturedMeshStep() compiles positions into: x/256 in
@@ -235,6 +245,19 @@ namespace
 	{
 		return static_cast<std::int32_t>((eye - static_cast<double>(sectionOrigin)) * 16.0);
 	}
+#endif
+}
+
+bool dsiGetTerrainViewerPosition(double &x, double &y, double &z)
+{
+#if DSI_TERRAIN_FACE_CULL
+	x = g_dsiTerrainViewerX;
+	y = g_dsiTerrainViewerY;
+	z = g_dsiTerrainViewerZ;
+	return g_dsiTerrainViewerValid;
+#else
+	(void)x; (void)y; (void)z;
+	return false;
 #endif
 }
 
@@ -261,6 +284,12 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 	// A plane that is not unit length means getInstance() has not run yet
 	// (all zero) or produced garbage: skip the frustum test, never guess.
 	g_dsiTerrainFrustumValid = DSI_CLUSTER_FRUSTUM_CULL != 0;
+	const int_t baseX = MathHelper::floor_double(x);
+	const int_t baseY = MathHelper::floor_double(y);
+	const int_t baseZ = MathHelper::floor_double(z);
+	g_dsiFrustumBaseX = baseX;
+	g_dsiFrustumBaseY = baseY;
+	g_dsiFrustumBaseZ = baseZ;
 	const ClippingHelper *clip = ClippingHelperImpl::current();
 	for (int i = 0; i < 6 && g_dsiTerrainFrustumValid; ++i)
 	{
@@ -274,12 +303,45 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 		g_dsiFrustumA[i] = static_cast<std::int64_t>(a * 65536.0);
 		g_dsiFrustumB[i] = static_cast<std::int64_t>(b * 65536.0);
 		g_dsiFrustumC[i] = static_cast<std::int64_t>(c * 65536.0);
-		g_dsiFrustumD[i] = static_cast<std::int64_t>((d - a * x - b * y - c * z) * 65536.0);
+		g_dsiFrustumD[i] = static_cast<std::int64_t>(
+			(d + a * (static_cast<double>(baseX) - x) + b * (static_cast<double>(baseY) - y) +
+			 c * (static_cast<double>(baseZ) - z)) * 65536.0);
 	}
 #else
 	(void)x;
 	(void)y;
 	(void)z;
+#endif
+}
+
+// Section-box frustum test on the fixed-point planes: per plane one
+// "positive vertex" (the corner that maximises a*x+b*y+c*z), three 32x32->64
+// multiplies, no soft-float. Same answer as ClippingHelper::isBoxInFrustum()
+// up to the slack, which only widens it. -1 = planes not captured (caller
+// falls back to the float test).
+int dsiSectionBoxInFrustum(int minX, int minY, int minZ, int maxX, int maxY, int maxZ)
+{
+#if DSI_TERRAIN_FACE_CULL
+	if (!g_dsiTerrainFrustumValid)
+		return -1;
+	minX -= g_dsiFrustumBaseX; maxX -= g_dsiFrustumBaseX;
+	minY -= g_dsiFrustumBaseY; maxY -= g_dsiFrustumBaseY;
+	minZ -= g_dsiFrustumBaseZ; maxZ -= g_dsiFrustumBaseZ;
+	for (int i = 0; i < 6; ++i)
+	{
+		const std::int32_t a = static_cast<std::int32_t>(g_dsiFrustumA[i]);
+		const std::int32_t b = static_cast<std::int32_t>(g_dsiFrustumB[i]);
+		const std::int32_t c = static_cast<std::int32_t>(g_dsiFrustumC[i]);
+		const std::int64_t v = static_cast<std::int64_t>(a) * (a > 0 ? maxX : minX) +
+			static_cast<std::int64_t>(b) * (b > 0 ? maxY : minY) +
+			static_cast<std::int64_t>(c) * (c > 0 ? maxZ : minZ) + g_dsiFrustumD[i] + kDsiSectionFrustumSlack;
+		if (v <= 0)
+			return 0;
+	}
+	return 1;
+#else
+	(void)minX; (void)minY; (void)minZ; (void)maxX; (void)maxY; (void)maxZ;
+	return -1;
 #endif
 }
 
@@ -1774,6 +1836,25 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// here, after the loop above has finished both -- never one at a time.
 	if (dsiLiveRetryPtr && dsiLiveRetryPtr[0].stage >= 2 && dsiLiveRetryPtr[1].stage >= 2)
 		dsiLiveRetryPtr.reset();
+	// Which of the 3 x 3 source columns this mesh was built without.
+	{
+		const int_t ccx0 = JavaArithmetic::intShr(posX - 1, 4);
+		const int_t ccz0 = JavaArithmetic::intShr(posZ - 1, 4);
+		const int_t ccx1 = JavaArithmetic::intShr(posX + sizeWidth + 1, 4);
+		const int_t ccz1 = JavaArithmetic::intShr(posZ + sizeDepth + 1, 4);
+		unsigned int missing = 0u;
+		if (dsiBuildSourceAvailabilityValid)
+		{
+			unsigned int sourceBit = 1u;
+			for (int_t ccx = ccx0; ccx <= ccx1; ++ccx)
+				for (int_t ccz = ccz0; ccz <= ccz1; ++ccz, sourceBit <<= 1)
+					if ((dsiBuildSourceAvailability & sourceBit) == 0u && ccx - ccx0 < 3 && ccz - ccz0 < 3)
+						missing |= 1u << ((ccx - ccx0) * 3 + (ccz - ccz0));
+		}
+		dsiMissingSources = missing;
+		dsiMissingSourceX0 = (int)ccx0;
+		dsiMissingSourceZ0 = (int)ccz0;
+	}
 	for (int_t p = 0; p < 2; ++p)
 	{
 		std::swap(dsiLiveMesh[p], dsiStagingMesh[p]);
@@ -1824,6 +1905,25 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	sectionVisibility.build(dsiBuildOpaqueBits, dsiBuildOpaqueCount);
 	for (int_t face = 0; face < DsiSectionVisibility::kFaceCount; ++face)
 		dsiPublishedVisibility[face] = sectionVisibility.visibleFacesFrom(face);
+#if DSI_DEPTH_OCCLUSION
+	{
+		// Solid opaque boxes for the per-frame depth test (sections in front
+		// of others hide them). Same opacity map, so the same blocks.
+		std::uint32_t boxes[DsiDepthOcclusion::kMaxOccludersPerSection];
+		const int n = dsiBuildOpaqueCount >= 8 ? DsiDepthOcclusion::buildOccluders(dsiBuildOpaqueBits.data(), boxes) : 0;
+		if (n != dsiOccluderCount)
+		{
+			std::free(dsiOccluders);
+			dsiOccluders = n > 0 ? static_cast<std::uint32_t *>(std::malloc(sizeof(std::uint32_t) * n)) : nullptr;
+			dsiOccluderCount = dsiOccluders != nullptr ? static_cast<std::uint8_t>(n) : 0;
+		}
+		if (dsiOccluderCount > 0)
+			std::memcpy(dsiOccluders, boxes, sizeof(std::uint32_t) * dsiOccluderCount);
+		dsiOccluderOriginX = posX;
+		dsiOccluderOriginY = posY;
+		dsiOccluderOriginZ = posZ;
+	}
+#endif
 #else
 	for (int_t face = 0; face < 6; ++face)
 		dsiPublishedVisibility[face] = 0x3f;
@@ -1867,12 +1967,14 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	// Geometry nearly used up: sections beyond the ring around the viewer
 	// wait for a frame with room (the list is drawn nearest first), so what
 	// comes after the terrain -- entities, hand, HUD, menus -- always fits.
+	bool nearViewer = true;
 	if (g_dsiTerrainViewerValid)
 	{
 		const double cx = posX + 8.0 - g_dsiTerrainViewerX;
 		const double cz = posZ + 8.0 - g_dsiTerrainViewerZ;
 		const double distSq = cx * cx + cz * cz;
-		if (distSq > 24.0 * 24.0 && dsiTerrainGeometryFull())
+		nearViewer = distSq <= 24.0 * 24.0;
+		if (!nearViewer && dsiTerrainGeometryFull())
 		{
 			++g_dsiTerrainSectionsShed;
 			return false;
@@ -1923,7 +2025,8 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 				cull.planeA[i] = static_cast<std::int32_t>(g_dsiFrustumA[i] / 16);
 				cull.planeB[i] = static_cast<std::int32_t>(g_dsiFrustumB[i] / 16);
 				cull.planeC[i] = static_cast<std::int32_t>(g_dsiFrustumC[i] / 16);
-				const std::int64_t d = g_dsiFrustumD[i] + g_dsiFrustumA[i] * posX + g_dsiFrustumB[i] * posY + g_dsiFrustumC[i] * posZ;
+				const std::int64_t d = g_dsiFrustumD[i] + g_dsiFrustumA[i] * (posX - g_dsiFrustumBaseX) +
+					g_dsiFrustumB[i] * (posY - g_dsiFrustumBaseY) + g_dsiFrustumC[i] * (posZ - g_dsiFrustumBaseZ);
 				cull.planeD[i] = static_cast<std::int32_t>(std::max<std::int64_t>(-(1LL << 30), std::min<std::int64_t>(1LL << 30, d)));
 			}
 			cull.frustumMargin = static_cast<std::int32_t>(DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS * 65536.0f);
@@ -1931,18 +2034,30 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 		dsiSetSectionCull(&cull);
 	}
 #endif
+	// Group by group, no section may push the geometry buffers past what the
+	// HUD (and, for far sections, the entities) need: one big section --
+	// a mineshaft's rails and fences, a dungeon -- used to overshoot the
+	// section-level check above and take the HUD with it.
+	dsiTerrainGuardBegin(nearViewer);
 	bool drew = renderStaticMeshDraw(dsiLiveMesh[pass]);
 	// Second mesh, same section-local transform: terrain-fast-path quads
 	// that were already v16/t16-converted at build time -- see
 	// dsiLiveMeshFast's own comment (WorldRenderer.h). A section built
 	// entirely from the fast path (common underground) draws only this one.
 	drew = renderStaticMeshDraw(dsiLiveMeshFast[pass]) || drew;
+	dsiTerrainGuardEnd();
 #if DSI_TERRAIN_FACE_CULL
 	if (sectionCull)
 		dsiSetSectionCull(nullptr);
 #endif
 	renderPopMatrix();
 	return drew;
+}
+
+int WorldRenderer::dsiLiveQuadCount() const
+{
+	return (dsiLiveMesh[0].captured.vertexCount + dsiLiveMesh[1].captured.vertexCount +
+		dsiLiveMeshFast[0].captured.vertexCount + dsiLiveMeshFast[1].captured.vertexCount) >> 2;
 }
 
 bool WorldRenderer::dsiHasStaleTileParts() const

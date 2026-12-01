@@ -85,6 +85,7 @@ void dsiSetMinimap(bool enabled) { g_dsiMinimap = enabled; }
 PLATFORM_FAST_RODATA std::uint64_t g_dsiMeshStepDeadlineUs; // DTCM: read on every mesher step check
 std::uint64_t g_dsiMeshStepStartUs = 0;
 
+extern long g_dsiDepthTested, g_dsiDepthHidden, g_dsiDepthOccluders, g_dsiDepthPixels, g_dsiDepthFrames;
 extern std::uint32_t g_dsiCompiledWriteSerial; // bumped on compiled-word writes, see DsiGxBurstWriter
 // One 32-bit word of a captured vertex: an aligned load when the address is
 // word aligned (the vertex buffers are std::int32_t-backed), memcpy
@@ -225,12 +226,20 @@ void dsiReportCapturedMeshReplayIfDue()
 	if (++g_dsiMeshReplayFrames < 300)
 		return;
 	const int gpuSamples = g_dsiGpuSamples > 0 ? g_dsiGpuSamples : 1;
-	MC_LOG_INFO("dsi.perf", "gpu polys=%ld/%d verts=%ld/%d (avg/max of 2048/6144) cull drawn=%lld face=%lld frustum=%lld quads tiles=%d/%uB shed=%d\n",
+	MC_LOG_INFO("dsi.perf", "gpu polys=%ld/%d verts=%ld/%d (avg/max of 2048/6144) cull drawn=%lld face=%lld frustum=%lld quads tiles=%d/%uB shed=%d/%d\n",
 		(long)(g_dsiGpuPolysSum / gpuSamples), g_dsiGpuPolysMax,
 		(long)(g_dsiGpuVertsSum / gpuSamples), g_dsiGpuVertsMax,
 		g_dsiCullQuadsDrawn, g_dsiCullQuadsSkippedFace, g_dsiCullQuadsSkippedFrustum,
-		dsiTileReadyCount(), (unsigned)dsiTileVramBytes(), ::g_dsiTerrainSectionsShed);
+		dsiTileReadyCount(), (unsigned)dsiTileVramBytes(), ::g_dsiTerrainSectionsShed, ::g_dsiTerrainGroupsShed);
 	::g_dsiTerrainSectionsShed = 0;
+	::g_dsiTerrainGroupsShed = 0;
+	{
+		const long frames = g_dsiDepthFrames > 0 ? g_dsiDepthFrames : 1;
+		MC_LOG_INFO("dsi.perf", "depthocc frames=%ld tested=%ld hidden=%ld occluders=%ld px=%ld (per frame)\n",
+			::g_dsiDepthFrames, ::g_dsiDepthTested / frames, g_dsiDepthHidden / frames, g_dsiDepthOccluders / frames,
+			g_dsiDepthPixels / frames);
+		g_dsiDepthTested = g_dsiDepthHidden = g_dsiDepthOccluders = g_dsiDepthPixels = g_dsiDepthFrames = 0;
+	}
 	g_dsiFastMeshReplays = 0;
 	g_dsiSlowMeshReplays = 0;
 	g_dsiFastMeshVertices = 0;
@@ -2405,13 +2414,74 @@ namespace
 {
 int g_dsiGeomReservePolys = 400;
 int g_dsiGeomReserveVerts = 1400;
+int g_dsiGeomHudReservePolys = 260;
+int g_dsiGeomHudReserveVerts = 1000;
+// Terrain group guard (dsiTerrainGuardAdmit()): armed around one section's
+// draw, with the limits that section may fill the buffers up to. Quads the
+// terrain sent this frame, an upper bound on what the hardware stored (it
+// drops back faces and off-screen polygons), so the lagging hardware
+// counters are only read once this sum could reach the limit.
+bool g_dsiTerrainGuardActive = false;
+int g_dsiTerrainGuardPolyLimit = 2048;
+int g_dsiTerrainGuardVertLimit = 6144;
+int g_dsiTerrainSentQuads = 0;
+// Geometry still in the FIFO / DMA is not in the counters yet.
+constexpr int kDsiGuardLagQuads = 48;
 }
 int g_dsiTerrainSectionsShed = 0;
+int g_dsiTerrainGroupsShed = 0;
+int g_dsiTerrainSentQuadsLastFrame = 0;
 
-void dsiSetGeometryReserve(int polys, int verts)
+void dsiSetGeometryReserve(int polys, int verts, int hudPolys, int hudVerts)
 {
 	g_dsiGeomReservePolys = polys;
 	g_dsiGeomReserveVerts = verts;
+	g_dsiGeomHudReservePolys = hudPolys;
+	g_dsiGeomHudReserveVerts = hudVerts;
+	g_dsiTerrainSentQuadsLastFrame = g_dsiTerrainSentQuads;
+	g_dsiTerrainSentQuads = 0;
+}
+
+void dsiTerrainGuardBegin(bool nearViewer)
+{
+	// Far sections stop at the full reserve (entities, hand, HUD, menu); the
+	// ring around the viewer may also use the entities' share, never the
+	// HUD's: a near hole is worse than a far one, a missing HUD worse still.
+	const int reserveP = nearViewer ? g_dsiGeomHudReservePolys : g_dsiGeomReservePolys;
+	const int reserveV = nearViewer ? g_dsiGeomHudReserveVerts : g_dsiGeomReserveVerts;
+	g_dsiTerrainGuardPolyLimit = 2048 - reserveP;
+	g_dsiTerrainGuardVertLimit = 6144 - reserveV;
+	g_dsiTerrainGuardActive = true;
+}
+
+void dsiTerrainGuardEnd()
+{
+	g_dsiTerrainGuardActive = false;
+}
+
+namespace
+{
+// May `quads` more terrain quads go to the geometry engine this frame?
+inline bool dsiTerrainGuardAdmit(int quads)
+{
+	if (!g_dsiTerrainGuardActive)
+		return true;
+	const int sent = g_dsiTerrainSentQuads + quads;
+	if (sent <= g_dsiTerrainGuardPolyLimit && sent * 4 <= g_dsiTerrainGuardVertLimit)
+	{
+		g_dsiTerrainSentQuads = sent;
+		return true;
+	}
+	const int polys = (GFX_POLYGON_RAM_USAGE & 0x0FFF) + kDsiGuardLagQuads + quads;
+	const int verts = (GFX_VERTEX_RAM_USAGE & 0x1FFF) + 4 * (kDsiGuardLagQuads + quads);
+	if (polys > g_dsiTerrainGuardPolyLimit || verts > g_dsiTerrainGuardVertLimit)
+	{
+		++g_dsiTerrainGroupsShed;
+		return false;
+	}
+	g_dsiTerrainSentQuads = sent;
+	return true;
+}
 }
 
 bool dsiTerrainGeometryFull()
@@ -5170,7 +5240,9 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 						: g_sectionCull.eye[axis] - g_sectionCull.eyeMargin < table.planeMax[cell];
 				}
 
-				if (inFrustum && facing && face == kDsiFaceTwoSided && !twoSidedOn)
+				const int groupQuadsEst = static_cast<int>((groupEnd - groupBegin) / 13u);
+				const bool admitted = !(inFrustum && facing) || dsiTerrainGuardAdmit(groupQuadsEst);
+				if (inFrustum && facing && admitted && face == kDsiFaceTwoSided && !twoSidedOn)
 				{
 					// The two-sided groups come last in part 0: what is queued
 					// goes first, then culling is turned off for the next
@@ -5182,7 +5254,7 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 					GFX_POLY_FORMAT = g_dsiPolyBits | POLY_CULL_NONE;
 					twoSidedOn = true;
 				}
-				if (inFrustum && facing)
+				if (inFrustum && facing && admitted)
 				{
 					if (runOpen && runEnd == groupBegin)
 					{
@@ -5199,7 +5271,7 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 					// Quads approximated from the group's words (a flat-lit
 					// record is 13): the per-group counts were only for this
 					// and the perf line, 256 bytes a section mesh.
-					const int groupQuads = static_cast<int>((groupEnd - groupBegin) / 13u);
+					const int groupQuads = groupQuadsEst;
 					sentQuads += groupQuads;
 					if (cull)
 						g_dsiCullQuadsDrawn += groupQuads;
@@ -5350,7 +5422,14 @@ __attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& me
 		DsiGxBurstWriter burst(glPrimitive);
 		int sentVertices = mesh.vertexCount;
 		if (mesh.dsiGroups.empty())
+		{
+			if (!dsiTerrainGuardAdmit(mesh.vertexCount / 4))
+			{
+				glPopMatrix(1);
+				return false;
+			}
 			burst.send(mesh.compiledCommands.data(), static_cast<std::uint32_t>(mesh.compiledCommands.size()));
+		}
 		else
 			sentVertices = 4 * dsiDrawCompiledGroups(mesh, burst);
 		burst.end();

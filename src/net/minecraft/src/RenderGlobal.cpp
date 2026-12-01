@@ -1975,7 +1975,7 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 		// than reusing PS2's, and DSI_CPU_SECTION_OCCLUSION's own comment
 		// (DsiWorldTuning.h) for the real-hardware status (unmeasured whether
 		// the flood-fill's own CPU cost nets positive on this ARM9).
-		const bool cpuOccluded = DSI_CPU_SECTION_OCCLUSION && !sortedRenderer->dsiCpuVisible;
+		const bool cpuOccluded = (DSI_CPU_SECTION_OCCLUSION && !sortedRenderer->dsiCpuVisible) || sortedRenderer->dsiDepthOccluded;
 #else
 		const bool cpuOccluded = false;
 #endif
@@ -3869,6 +3869,31 @@ void RenderGlobal::onChunkPublished(int_t chunkX, int_t chunkZ)
 		enqueueRendererUpdatePriority(renderer);
 		if (!renderer->needsUpdate)
 			renderer->markDirty();
+	}
+#elif PLATFORM_DSI
+	// Sections built while one of their 3 x 3 source columns was not loaded
+	// yet left out the faces against it (WorldRenderer::dsiMissingSources);
+	// rebuild exactly those, not the whole neighbourhood.
+	if (worldRenderers == nullptr)
+		return;
+	const int_t total = renderChunksWide * renderChunksTall * renderChunksDeep;
+	for (int_t i = 0; i < total; ++i)
+	{
+		WorldRenderer *renderer = worldRenderers[i];
+		if (renderer == nullptr || renderer->dsiMissingSources == 0u)
+			continue;
+		const int_t dx = chunkX - renderer->dsiMissingSourceX0;
+		const int_t dz = chunkZ - renderer->dsiMissingSourceZ0;
+		if (dx < 0 || dx > 2 || dz < 0 || dz > 2)
+			continue;
+		const unsigned int bit = 1u << (dx * 3 + dz);
+		if ((renderer->dsiMissingSources & bit) == 0u)
+			continue;
+		renderer->dsiMissingSources &= ~bit;
+		if (!renderer->needsUpdate)
+			renderer->markDirty();
+		enqueueRendererUpdate(renderer);
+		renderer->dsiDirtyReasons |= World::DsiMarkPublish;
 	}
 #else
 	(void)chunkX;

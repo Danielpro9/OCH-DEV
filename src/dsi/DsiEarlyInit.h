@@ -255,9 +255,16 @@ void dsiSampleGpuRamUsage();
 // Geometry kept back for what is drawn after the terrain (entities, hand,
 // HUD, an open screen): set once per frame by the game, read by
 // dsiTerrainGeometryFull() before each far terrain section.
-void dsiSetGeometryReserve(int polys, int verts);
+void dsiSetGeometryReserve(int polys, int verts, int hudPolys, int hudVerts);
+// Arms the per-group terrain guard for one section's draw (see
+// RenderAPI_DSI.cpp): nearViewer sections may use all but the HUD's share.
+void dsiTerrainGuardBegin(bool nearViewer);
+void dsiTerrainGuardEnd();
 bool dsiTerrainGeometryFull();
 extern int g_dsiTerrainSectionsShed;
+extern int g_dsiTerrainGroupsShed;
+// Terrain quads the last frame sent to the geometry engine (upper bound).
+extern int g_dsiTerrainSentQuadsLastFrame;
 // Set by RenderGlobal around a markDirty() that comes from a world tick, not
 // the player: a build under way then finishes before building again.
 extern bool g_dsiDirtyFromWorldTick;
@@ -343,6 +350,8 @@ void dsiPrewarmTerrainTiles(int atlasName, const int* tiles, int count);
 // aware margin (DSI_FACE_CULL_EYE_MARGIN_*), to arm the per-section face
 // cull -- see dsiSetCapturedMeshFaceCull() (DsiCapturedMeshRepack.h).
 void dsiSetTerrainViewerPosition(double x, double y, double z);
+bool dsiGetTerrainViewerPosition(double &x, double &y, double &z);
+int dsiSectionBoxInFrustum(int minX, int minY, int minZ, int maxX, int maxY, int maxZ);
 
 // Vblank-slack mesh building (dsi/minecraft/DsiVBlankSlack.cpp): spends the
 // time between glFlush() and the vblank the swap waits for on RenderGlobal's

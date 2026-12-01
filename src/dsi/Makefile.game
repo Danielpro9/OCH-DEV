@@ -501,6 +501,7 @@ DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   ../platform/world/LightingQueueCellSet.cpp \
 		   render/DsiSectionVisibility.cpp \
 		   render/DsiSectionOcclusion.cpp \
+		   render/DsiDepthOcclusion.cpp \
 		   render/DsiBlockRenderInfo.cpp \
 		   render/DsiWaterMerge.cpp \
 		   ../net/minecraft/src/MapGenStructure.cpp \
@@ -616,6 +617,7 @@ NTR_ARM_CPP += ../platform/RenderAPI_DSI.cpp \
 		   ../net/minecraft/src/Frustrum.cpp \
 		   ../net/minecraft/src/ClippingHelperImpl.cpp \
 		   render/DsiSectionOcclusion.cpp \
+		   render/DsiDepthOcclusion.cpp \
 		   minecraft/RenderList.cpp \
 		   ../net/minecraft/src/EntityRenderer.cpp \
 		   ../net/minecraft/src/GuiIngame.cpp \
