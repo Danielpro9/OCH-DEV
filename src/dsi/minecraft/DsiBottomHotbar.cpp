@@ -27,6 +27,8 @@
 #include "net/minecraft/src/EntityPlayerSP.h"
 #include "net/minecraft/src/InventoryPlayer.h"
 #include "net/minecraft/src/Item.h"
+#include "platform/PlatformCompat.h"
+#include "platform/Log.h"
 #include "net/minecraft/src/ItemStack.h"
 #include "net/minecraft/src/RenderBlocks.h"
 #include "net/minecraft/src/RenderEngine.h"
@@ -820,7 +822,36 @@ void drawCoordBar(int x, int y, int z)
 	std::memset(&g_mapPixels[kMapVisibleH][0], kPanel, sizeof(g_mapPixels[0]) * (kMapH - kMapVisibleH));
 	char text[48];
 	// "X: 12 Y: 64 Z: -3": the colon keeps the letter apart from the number.
-	std::snprintf(text, sizeof(text), "X:%d Y:%d Z:%d", x, y, z);
+	// "X:%d Y:%d Z:%d" without snprintf (newlib's formatter, on every block
+	// the player crosses).
+	{
+		char *p = text;
+		const int values[3] = {x, y, z};
+		const char names[3] = {'X', 'Y', 'Z'};
+		for (int i = 0; i < 3; ++i)
+		{
+			if (i != 0)
+				*p++ = ' ';
+			*p++ = names[i];
+			*p++ = ':';
+			long v = values[i];
+			if (v < 0)
+			{
+				*p++ = '-';
+				v = -v;
+			}
+			char digits[12];
+			int n = 0;
+			do
+			{
+				digits[n++] = static_cast<char>('0' + v % 10);
+				v /= 10;
+			} while (v != 0);
+			while (n > 0)
+				*p++ = digits[--n];
+		}
+		*p = '\0';
+	}
 	// Each glyph 6x10 pixels with 2 between; a space is 6, a colon 4 wide
 	// plus a 2-pixel gap after it.
 	const auto advance = [](char c) { return c == ' ' ? 6 : (c == ':' ? 6 : 8); };
@@ -863,7 +894,39 @@ int yawOctantOf(float yaw)
 	return ((deg + 22) / 45) & 7;
 }
 
+// Where the bottom screen's per-frame time goes (one perf line every 300
+// frames): the minimap's chunk scan, compose, VRAM uploads and coordinate bar.
+struct MinimapProfile
+{
+	std::uint64_t scanUs = 0, composeUs = 0, uploadUs = 0, coordUs = 0, totalUs = 0;
+	unsigned frames = 0, composes = 0, coords = 0;
+};
+MinimapProfile g_mapProf;
+struct MapTimer
+{
+	std::uint64_t &acc;
+	std::uint64_t start;
+	explicit MapTimer(std::uint64_t &a) : acc(a), start(PlatformCompat::getMonotonicMicros()) {}
+	~MapTimer() { acc += PlatformCompat::getMonotonicMicros() - start; }
+};
+void minimapFrameImpl(Minecraft *mc);
 void minimapFrame(Minecraft *mc)
+{
+	{
+		MapTimer total(g_mapProf.totalUs);
+		minimapFrameImpl(mc);
+	}
+	if (++g_mapProf.frames >= 300)
+	{
+		const unsigned f = g_mapProf.frames;
+		MC_LOG_INFO("dsi.perf", "minimap us/frame total=%u scan=%u compose=%u (%u) upload=%u coord=%u (%u)\n",
+			(unsigned)(g_mapProf.totalUs / f), (unsigned)(g_mapProf.scanUs / f), (unsigned)(g_mapProf.composeUs / f),
+			g_mapProf.composes, (unsigned)(g_mapProf.uploadUs / f), (unsigned)(g_mapProf.coordUs / f), g_mapProf.coords);
+		g_mapProf = MinimapProfile();
+	}
+}
+
+void minimapFrameImpl(Minecraft *mc)
 {
 	if (!dsiGetMinimap())
 	{
@@ -937,12 +1000,15 @@ void minimapFrame(Minecraft *mc)
 		g_mapCentreX = px;
 		g_mapCentreZ = pz;
 	}
-	if (g_mapScanSlot >= 0)
-		scanStep(mc, py);
-	else if (++g_mapPickDelay >= 3)
 	{
-		g_mapPickDelay = 0;
-		pickScan(playerChunkX, playerChunkZ, py);
+		MapTimer t(g_mapProf.scanUs);
+		if (g_mapScanSlot >= 0)
+			scanStep(mc, py);
+		else if (++g_mapPickDelay >= 3)
+		{
+			g_mapPickDelay = 0;
+			pickScan(playerChunkX, playerChunkZ, py);
+		}
 	}
 
 	const int movedX = px - g_mapCentreX, movedZ = pz - g_mapCentreZ;
@@ -952,9 +1018,16 @@ void minimapFrame(Minecraft *mc)
 	{
 		g_mapCentreX = px;
 		g_mapCentreZ = pz;
-		composeMap();
-		drawCoordBar(px, py, pz);
-		uploadMapTileRows(0, kMapTileRows);
+		++g_mapProf.composes;
+		{
+			MapTimer t(g_mapProf.composeUs);
+			composeMap();
+			drawCoordBar(px, py, pz);
+		}
+		{
+			MapTimer t(g_mapProf.uploadUs);
+			uploadMapTileRows(0, kMapTileRows);
+		}
 		g_mapDirty = false;
 		g_mapSinceCompose = 0;
 		g_mapDrawnYaw = g_markerYaw;
@@ -967,6 +1040,8 @@ void minimapFrame(Minecraft *mc)
 
 	if (px != g_coordX || py != g_coordY || pz != g_coordZ || g_mapSinceCompose == 0)
 	{
+		++g_mapProf.coords;
+		MapTimer t(g_mapProf.coordUs);
 		drawCoordBar(px, py, pz);
 		uploadMapTileRows(kMapTileRows - kCoordTileRows, kCoordTileRows);
 	}

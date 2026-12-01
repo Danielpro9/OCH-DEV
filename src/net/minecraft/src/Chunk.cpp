@@ -85,6 +85,7 @@ Chunk::Chunk(World *world, int_t i, int_t j)
 	std::fill(populationSkylightDirty, populationSkylightDirty + 8, 0u);
 	std::fill(blockSectionRevision, blockSectionRevision + SECTION_COUNT, 0u);
 #if PLATFORM_DSI
+	resetChangeBoxes();
 	std::fill(entityValidEpoch, entityValidEpoch + SECTION_COUNT, 0xffffffffu);
 #endif
 #if PLATFORM_ENTITY_QUERY_CACHE
@@ -537,6 +538,9 @@ void Chunk::setStorageArrays(ExtendedBlockStorage *const *storage, int_t count)
             delete storageArrays[section];
         storageArrays[section] = incoming[section];
         ++blockSectionRevision[section];
+#if PLATFORM_DSI
+        noteWholeSection(section);
+#endif
     }
 }
 
@@ -566,6 +570,9 @@ void Chunk::clearBlockStorage(int_t sectionY)
 	delete storageArrays[sectionY];
 	storageArrays[sectionY] = nullptr;
 	++blockSectionRevision[sectionY];
+#if PLATFORM_DSI
+	noteWholeSection(sectionY);
+#endif
 }
 
 bool Chunk::isValidLocalPosition(int_t x, int_t y, int_t z) const
@@ -1256,6 +1263,9 @@ bool Chunk::setBlockIDWithMetadata(int_t i, int_t j, int_t k, int_t l, int_t i1)
 	}
 
 	++blockSectionRevision[j >> 4];
+#if PLATFORM_DSI
+	noteChange(i, j, k);
+#endif
 	isModified = true;
 #if PLATFORM_SAVE_RUNTIME_CHUNK_EDITS_ON_UNLOAD
 	if (worldObj == nullptr || !worldObj->isPopulationFastPathChunk(this))
@@ -1305,8 +1315,14 @@ bool Chunk::setVegetationBlockIDWithMetadataForPopulation(int_t i, int_t j, int_
 			heightMap[columnIndex] = j + 1;
 		populationSkylightDirty[columnIndex >> 5] |= 1u << (columnIndex & 31);
 		skylightRegenPending = true;
+#if PLATFORM_DSI
+		noteLightColumn(i, j, k);
+#endif
 	}
 	++blockSectionRevision[j >> 4];
+#if PLATFORM_DSI
+	noteChange(i, j, k);
+#endif
 	isModified = true;
 	return true;
 }
@@ -1342,6 +1358,9 @@ bool Chunk::replaceBlockIDForPopulation(int_t i, int_t j, int_t k,
 	section->setExtBlockID(i, j & 15, k, newId);
 	section->setExtBlockMetadata(i, j & 15, k, 0);
 	++blockSectionRevision[j >> 4];
+#if PLATFORM_DSI
+	noteChange(i, j, k);
+#endif
 	isModified = true;
 	return true;
 }
@@ -1359,6 +1378,9 @@ bool Chunk::setBlockMetadata(int_t i, int_t j, int_t k, int_t l)
 
 	section->setExtBlockMetadata(i, j & 15, k, l);
 	++blockSectionRevision[j >> 4];
+#if PLATFORM_DSI
+	noteChange(i, j, k);
+#endif
 	isModified = true;
 #if PLATFORM_SAVE_RUNTIME_CHUNK_EDITS_ON_UNLOAD
 	if (worldObj == nullptr || !worldObj->isPopulationFastPathChunk(this))

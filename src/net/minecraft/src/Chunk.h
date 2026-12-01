@@ -286,6 +286,65 @@ public:
 	// World time at which the chunk entered ChunkProvider's pending-save queue.
 	long_t pendingSaveQueuedTick = 0;
 	std::uint32_t blockSectionRevision[SECTION_COUNT];
+#if PLATFORM_DSI
+	// Per section, the local box of blocks changed since resetChangeBoxes()
+	// (min x,y,z, max x,y,z; empty while min > max). A populate marks only
+	// that box dirty instead of the whole section, which -- grown by one
+	// block like every mark -- also rebuilt all 26 sections around it for a
+	// change in the middle (63-90% of meshing were such rebuilds, log
+	// e3dc0b4b). Same sections as marking each block, as Java does.
+	std::uint8_t dsiChangeBox[SECTION_COUNT][6];
+	void resetChangeBoxes()
+	{
+		for (int_t s = 0; s < SECTION_COUNT; ++s)
+		{
+			dsiChangeBox[s][0] = dsiChangeBox[s][1] = dsiChangeBox[s][2] = 15;
+			dsiChangeBox[s][3] = dsiChangeBox[s][4] = dsiChangeBox[s][5] = 0;
+			dsiChangeBoxEmpty[s] = true;
+		}
+		dsiLightCols[0] = dsiLightCols[1] = 15;
+		dsiLightCols[2] = dsiLightCols[3] = 0;
+		dsiLightTopY = -1;
+	}
+	// Columns whose sky light a populate's change will regenerate
+	// (flushPopulationSkylightColumns(), which marks nothing itself): x/z
+	// bounds and the highest changed y. Light below that y in those columns
+	// may change, so it is marked with the section's box.
+	std::uint8_t dsiLightCols[4];
+	int_t dsiLightTopY = -1;
+	void noteLightColumn(int_t i, int_t j, int_t k)
+	{
+		const std::uint8_t x = static_cast<std::uint8_t>(i & 15), z = static_cast<std::uint8_t>(k & 15);
+		if (x < dsiLightCols[0]) dsiLightCols[0] = x;
+		if (z < dsiLightCols[1]) dsiLightCols[1] = z;
+		if (x > dsiLightCols[2]) dsiLightCols[2] = x;
+		if (z > dsiLightCols[3]) dsiLightCols[3] = z;
+		if (j > dsiLightTopY) dsiLightTopY = j;
+	}
+	void noteChange(int_t i, int_t j, int_t k)
+	{
+		const int_t s = j >> 4;
+		if (s < 0 || s >= SECTION_COUNT)
+			return;
+		std::uint8_t *b = dsiChangeBox[s];
+		const std::uint8_t x = static_cast<std::uint8_t>(i & 15), y = static_cast<std::uint8_t>(j & 15),
+			z = static_cast<std::uint8_t>(k & 15);
+		dsiChangeBoxEmpty[s] = false;
+		if (x < b[0]) b[0] = x;
+		if (y < b[1]) b[1] = y;
+		if (z < b[2]) b[2] = z;
+		if (x > b[3]) b[3] = x;
+		if (y > b[4]) b[4] = y;
+		if (z > b[5]) b[5] = z;
+	}
+	void noteWholeSection(int_t s)
+	{
+		dsiChangeBox[s][0] = dsiChangeBox[s][1] = dsiChangeBox[s][2] = 0;
+		dsiChangeBox[s][3] = dsiChangeBox[s][4] = dsiChangeBox[s][5] = 15;
+		dsiChangeBoxEmpty[s] = false;
+	}
+	bool dsiChangeBoxEmpty[SECTION_COUNT];
+#endif
 
 private:
 	ExtendedBlockStorage *ensureBlockStorage(int_t sectionY);

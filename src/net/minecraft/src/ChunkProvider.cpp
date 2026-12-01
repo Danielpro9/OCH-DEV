@@ -2170,6 +2170,10 @@ bool ChunkProvider::populateDeferredBatch(int_t i, int_t j, int_t maxSteps, long
 					? footprintChunk->getBlockSectionRevision(sectionY)
 					: 0u;
 			}
+#if PLATFORM_DSI
+			if (footprintChunk != nullptr && footprintChunk != blankChunk)
+				footprintChunk->resetChangeBoxes();
+#endif
 		}
 	}
 
@@ -2219,6 +2223,30 @@ bool ChunkProvider::populateDeferredBatch(int_t i, int_t j, int_t maxSteps, long
 				const int_t minX = JavaArithmetic::intMul(footprintChunk->xPosition, 16);
 				const int_t minY = sectionY << 4;
 				const int_t minZ = JavaArithmetic::intMul(footprintChunk->zPosition, 16);
+#if PLATFORM_DSI
+				// Only the blocks that changed (Chunk::dsiChangeBox).
+				if (!footprintChunk->dsiChangeBoxEmpty[sectionY])
+				{
+					const std::uint8_t *box = footprintChunk->dsiChangeBox[sectionY];
+					int_t x0 = box[0], y0 = box[1], z0 = box[2], x1 = box[3], y1 = box[4], z1 = box[5];
+					// Sky light regenerated under a change (a tree's shade):
+					// those columns, from the section's floor up to the
+					// highest change in it, as the whole-section mark covered.
+					if (footprintChunk->dsiLightTopY >= minY)
+					{
+						const std::uint8_t *cols = footprintChunk->dsiLightCols;
+						x0 = std::min<int_t>(x0, cols[0]);
+						z0 = std::min<int_t>(z0, cols[1]);
+						x1 = std::max<int_t>(x1, cols[2]);
+						z1 = std::max<int_t>(z1, cols[3]);
+						y0 = 0;
+						y1 = std::max<int_t>(y1, std::min<int_t>(15, footprintChunk->dsiLightTopY - minY));
+					}
+					worldObj->markBlocksDirty(minX + x0, minY + y0, minZ + z0,
+					                          minX + x1, minY + y1, minZ + z1);
+					continue;
+				}
+#endif
 				worldObj->markBlocksDirty(minX, minY, minZ,
 				                          JavaArithmetic::intAdd(minX, 15), minY + 15,
 				                          JavaArithmetic::intAdd(minZ, 15));
