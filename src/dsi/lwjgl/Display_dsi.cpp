@@ -24,6 +24,8 @@
 //   * The video mode is not a real choice: the DS/DSi top screen is always
 //     256x192, so setDisplayMode() has nothing to apply.
 #ifdef DSI_PLATFORM
+#include "platform/Profiler.h"
+#include "platform/PlatformConfig.h"
 
 #include "lwjgl/Display.h"
 
@@ -162,7 +164,13 @@ void swapBuffers()
 	// where they cover the whole frame -- see dsiSampleGpuRamUsage().
 	// 30 FPS pacing: a frame ready before the vblank after the previous
 	// frame's waits for it (see dsiPaceFrameBeforeFlush()).
+#if PLATFORM_PROFILE_RENDER_PHASES
+	const std::uint32_t cycPace = platformProfileRenderPhaseBegin();
+#endif
 	dsiPaceFrameBeforeFlush();
+#if PLATFORM_PROFILE_RENDER_PHASES
+	platformProfileRenderPhaseEnd(cycPace, PlatformRenderPhase::Pace);
+#endif
 	dsiSampleGpuRamUsage();
 	// Fixed rendering-engine state, never changed mid-frame -- see
 	// dsiCommitRenderEngineState() (dsi/DsiEarlyInit.h) for the white flash
@@ -173,8 +181,18 @@ void swapBuffers()
 	const std::uint64_t dsiFlushUs = PlatformCompat::getMonotonicMicros();
 	const long dsiUntilSwapUs = dsiMicrosUntilVBlankNow();
 	// The frame is fully queued; until the vblank the CPU would only idle.
+#if PLATFORM_PROFILE_RENDER_PHASES
+	const std::uint32_t cycSlack = platformProfileRenderPhaseBegin();
+#endif
 	dsiRunVBlankSlackWork();
+#if PLATFORM_PROFILE_RENDER_PHASES
+	platformProfileRenderPhaseEnd(cycSlack, PlatformRenderPhase::Slack);
+	const std::uint32_t cycSwap = platformProfileRenderPhaseBegin();
+#endif
 	dsiWaitForSwapVBlank(dsiFlushUs, dsiUntilSwapUs);
+#if PLATFORM_PROFILE_RENDER_PHASES
+	platformProfileRenderPhaseEnd(cycSwap, PlatformRenderPhase::SwapWait);
+#endif
 	dsiBottomHotbarAfterSwap();
 	dsiBottomCanvasAfterSwap();
 	// Music refill and background sound conversion -- see dsi/audio/DsiAudio.h.

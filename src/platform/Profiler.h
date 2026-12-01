@@ -71,6 +71,15 @@ enum class PlatformRenderPhase
     EntityPrep,
     EntityLoop,
     HudMisc,
+    // DSi, the swap (Display::swapBuffers()), after the frame's own work:
+    // Pace -- the 30 FPS pacing wait before the flush; Slack -- sections
+    // meshed in the time left before the vblank; SwapWait -- the rest of the
+    // wait for that vblank. None of them is rendering: they say how much of
+    // "render" is idle or meshing, and so how far the frame's real work is
+    // from 16.7 ms.
+    Pace,
+    Slack,
+    SwapWait,
 };
 
 enum class PlatformPopulatePhase

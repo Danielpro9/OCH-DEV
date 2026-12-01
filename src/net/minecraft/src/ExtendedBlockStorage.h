@@ -43,6 +43,35 @@ public:
 			blockId |= blockMSBArray->get(x, y, z) << 8;
 		return normalizeStoredBlockId(blockId);
 	}
+	// The 16 ids at (x, y, z = 0..15), clamped to 0..254 -- what the section
+	// mesher's slab stores for its x-border cells, decoded in one loop with
+	// the packed layout's shifts and masks read once instead of per cell.
+	void idColumnZ(int_t x, int_t y, std::uint8_t out[16]) const
+	{
+#if defined(DSI_NTR_BUILD)
+		if (packLog >= 0)
+		{
+			const ubyte_t *const read = packedRead;
+			const unsigned div = packDiv, cellMask = packCellMask, shift = packShift, valMask = packValMask;
+			const ubyte_t *const high = packHigh;
+			unsigned index = (unsigned)(y << 8 | x);
+			for (int_t z = 0; z < 16; ++z, index += 16u)
+			{
+				unsigned slot = ((unsigned)read[index >> div] >> ((index & cellMask) << shift)) & valMask;
+				if (high != nullptr)
+					slot |= (((unsigned)high[index >> 3] >> (index & 7u)) & 1u) << 2;
+				const unsigned id = idPalette[slot];
+				out[z] = (std::uint8_t)(id > 254u ? 254u : id);
+			}
+			return;
+		}
+#endif
+		for (int_t z = 0; z < 16; ++z)
+		{
+			const int_t v = getExtBlockID(x, y, z);
+			out[z] = (std::uint8_t)(v < 0 ? 0 : (v > 254 ? 254 : v));
+		}
+	}
 	// The id of storage cell `index` ([y << 8 | z << 4 | x]), either form.
 	int_t idAtIndex(int_t index) const
 	{

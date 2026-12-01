@@ -472,13 +472,44 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 		const int_t layer = ly == 0 ? 0 : (ly == kSlabSide - 1 ? 2 : 1);
 		const int_t rowY = (wy & 15) << 8;
 		const bool sectionRow = ly >= 1 && ly <= 16;
+		// The two x-border columns of this layer of the slab: cells 1..16 of
+		// each come from one chunk and one storage, decoded in one call
+		// (ExtendedBlockStorage::idColumnZ()) instead of 16 cellId() calls; the
+		// two corner cells from the chunks diagonal to the section.
+		std::uint8_t borderX[2][kSlabSide];
+		for (int_t side = 0; side < 2; ++side)
+		{
+			const ChunkSlot *const column = slots[side * 2];
+			const int_t bx = side == 0 ? 15 : 0;
+			std::uint8_t *const out = borderX[side];
+			out[0] = cellId(column[0], layer, bx, wy, 15, inWorld);
+			out[kSlabSide - 1] = cellId(column[2], layer, bx, wy, 0, inWorld);
+			const ChunkSlot &mid = column[1];
+			if (!inWorld)
+				std::memset(out + 1, 0, 16);
+			else if (!mid.resident)
+				std::memset(out + 1, kNotResident, 16);
+			else if (mid.plain[layer] != nullptr)
+			{
+				const byte_t *const plain = mid.plain[layer] + ((wy & 15) << 8 | bx);
+				for (int_t bz = 0; bz < 16; ++bz)
+				{
+					const std::uint8_t raw = static_cast<std::uint8_t>(plain[bz << 4]);
+					out[1 + bz] = raw > 254 ? 254 : raw;
+				}
+			}
+			else if (mid.storage[layer] != nullptr)
+				mid.storage[layer]->idColumnZ(bx, wy & 15, out + 1);
+			else
+				std::memset(out + 1, 0, 16);
+		}
 		for (int_t lz = 0; lz < kSlabSide; ++lz)
 		{
 			const int_t czi = lz == 0 ? 0 : (lz == kSlabSide - 1 ? 2 : 1);
 			const int_t bz = (oz - 1 + lz) & 15;
 			std::uint8_t *const row = ids + (ly * kSlabSide + lz) * kSlabSide;
-			row[0] = cellId(slots[0][czi], layer, 15, wy, bz, inWorld);
-			row[kSlabSide - 1] = cellId(slots[2][czi], layer, 0, wy, bz, inWorld);
+			row[0] = borderX[0][lz];
+			row[kSlabSide - 1] = borderX[1][lz];
 			const ChunkSlot &mid = slots[1][czi];
 			const byte_t *plainRow = inWorld && mid.resident && mid.plain[layer] != nullptr
 				? mid.plain[layer] + (rowY | bz << 4)
@@ -612,6 +643,9 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 			{
 				const std::uint32_t *const laneA = g_fillLaneA;
 				const std::uint32_t *const laneB = g_fillLaneB;
+				// Unrolled (-Os never does): the loop's own count, compare and
+				// branch were ~3 of the ~13 instructions a cell.
+#pragma GCC unroll 16
 				for (int_t lx = 1; lx <= 16; ++lx)
 				{
 					const std::uint8_t id = row[lx];
@@ -624,6 +658,7 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 			}
 			else
 			{
+#pragma GCC unroll 16
 				for (int_t lx = 1; lx <= 16; ++lx)
 				{
 					const std::uint32_t f = idFlags[row[lx]];
