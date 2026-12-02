@@ -133,8 +133,10 @@ public:
 	// crafts with one button. Off = the classic grid. OptiCraft Options.
 	bool legacyCrafting;
 	// Climb one-block steps by walking into them (EntityPlayerSP::
-	// queueAutoJump, from OptiCraft Heritage). Off by default, as in Java.
-	bool autoJump = false;
+	// queueAutoJump, from OptiCraft Heritage). On by default (user request);
+	// OptiCraft Options and Controls both toggle it. Saved as "autoJumpOn":
+	// the old "autoJump" line held the earlier off default, not a choice.
+	bool autoJump = true;
 	int_t renderBackend;
 	bool alternativeControllerLayout;
 	// Platform-neutral controller settings consumed through PlatformUserSettings.

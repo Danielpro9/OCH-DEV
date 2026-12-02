@@ -129,13 +129,24 @@ bool g_touchOnHotbar = false;
 int g_touchLastX = 0;
 int g_touchLastY = 0;
 
-// Double tap and hold to break / attack, as in Metroid Prime Hunters: a touch
-// that lands within kDsiDoubleTapUs of the last one's release, and close to
-// where it lifted, holds the break button (mouse button 0) until the stylus
-// leaves the screen. The camera keeps following the drag meanwhile.
+// Double tap and hold to break / attack. Three states (a tester's report: the
+// break started too soon and took crops by accident):
+//  - armed: a touch that lands within kDsiDoubleTapUs of the last one's
+//    release, close to where it lifted, starts a timer. Moving the stylus a
+//    little (kDsiBreakToleranceRadius) keeps it; moving further, or lifting
+//    it, cancels: the touch is an ordinary camera drag.
+//  - breaking: after kDsiBreakDelayUs held in the zone, the break button
+//    (mouse button 0) is held until the stylus leaves the screen, wherever it
+//    moves meanwhile (the camera keeps following the drag).
 constexpr std::uint64_t kDsiDoubleTapUs = 300000u;
-constexpr int kDsiDoubleTapRadius = 28; // touch-screen pixels
-bool g_touchBreakHeld = false;
+constexpr int kDsiDoubleTapRadius = 28;       // touch-screen pixels
+constexpr std::uint64_t kDsiBreakDelayUs = 1000000u;
+constexpr int kDsiBreakToleranceRadius = 10;  // touch-screen pixels
+enum DsiTouchBreakState { kTouchBreakIdle, kTouchBreakArmed, kTouchBreakActive };
+DsiTouchBreakState g_touchBreakState = kTouchBreakIdle;
+std::uint64_t g_touchArmUs = 0;
+int g_touchArmX = 0;
+int g_touchArmY = 0;
 std::uint64_t g_touchReleaseUs = 0;
 int g_touchReleaseX = -1000;
 int g_touchReleaseY = -1000;
@@ -377,7 +388,7 @@ void dsiUpdateTouchCameraDelta(bool inMenu)
 		}
 	}
 
-	// Double tap and hold: see g_touchBreakHeld.
+	// Double tap and hold: see DsiTouchBreakState.
 	if (touching && !g_touchWasDown && !inMenu && !g_touchOnHotbar)
 	{
 		const std::uint64_t now = PlatformCompat::getMonotonicMicros();
@@ -386,14 +397,29 @@ void dsiUpdateTouchCameraDelta(bool inMenu)
 		if (g_touchReleaseUs != 0 && now - g_touchReleaseUs <= kDsiDoubleTapUs &&
 			ddx * ddx + ddy * ddy <= kDsiDoubleTapRadius * kDsiDoubleTapRadius)
 		{
-			g_touchBreakHeld = true;
+			g_touchBreakState = kTouchBreakArmed;
+			g_touchArmUs = now;
+			g_touchArmX = touch.px;
+			g_touchArmY = touch.py;
 			g_touchReleaseUs = 0; // a third tap starts over
+		}
+	}
+	if (g_touchBreakState == kTouchBreakArmed)
+	{
+		const int adx = static_cast<int>(touch.px) - g_touchArmX;
+		const int ady = static_cast<int>(touch.py) - g_touchArmY;
+		if (!touching || inMenu ||
+			adx * adx + ady * ady > kDsiBreakToleranceRadius * kDsiBreakToleranceRadius)
+			g_touchBreakState = kTouchBreakIdle; // lifted or moved away: no break
+		else if (PlatformCompat::getMonotonicMicros() - g_touchArmUs >= kDsiBreakDelayUs)
+		{
+			g_touchBreakState = kTouchBreakActive;
 			lwjgl::Mouse::detail::pushButton(0, true, 0, 0);
 		}
 	}
-	if (g_touchBreakHeld && (!touching || inMenu))
+	if (g_touchBreakState == kTouchBreakActive && (!touching || inMenu))
 	{
-		g_touchBreakHeld = false;
+		g_touchBreakState = kTouchBreakIdle;
 		lwjgl::Mouse::detail::pushButton(0, false, 0, 0);
 	}
 	else if (!touching && g_touchWasDown && !inMenu)

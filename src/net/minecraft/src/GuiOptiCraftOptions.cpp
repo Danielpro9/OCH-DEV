@@ -49,6 +49,9 @@ void GuiOptiCraftOptions::initGui()
 	controlList.push_back(new GuiButton(205, width / 2 - 100, buttonY,
 		"Legacy Look: " + std::string(settings->legacyLook ? "ON" : "OFF")));
 	buttonY += 20;
+	controlList.push_back(new GuiButton(206, width / 2 - 100, buttonY,
+		"Auto-Jump: " + std::string(settings->autoJump ? "ON" : "OFF")));
+	buttonY += 20;
 #ifdef WII_PLATFORM
 	controlList.push_back(new GuiButton(201, width / 2 - 100, buttonY,
 		"Alternative controls: " + std::string(settings->alternativeControllerLayout ? "ON" : "OFF")));
@@ -142,6 +145,13 @@ void GuiOptiCraftOptions::actionPerformed(GuiButton *button)
 			return;
 		}
 		button->displayString = legacyUiOptionLabel(settings->legacyUI);
+		return;
+	}
+	if (button->id == 206)
+	{
+		settings->autoJump = !settings->autoJump;
+		button->displayString = "Auto-Jump: " + std::string(settings->autoJump ? "ON" : "OFF");
+		settings->saveOptions();
 		return;
 	}
 	if (button->id == 205)

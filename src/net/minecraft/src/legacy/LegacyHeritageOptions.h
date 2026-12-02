@@ -32,4 +32,5 @@ private:
     LegacyOptionCheckbox *legacyLookCheckbox;
     LegacyOptionCheckbox *legacyCraftingCheckbox;
     LegacyOptionCheckbox *alternativeControlsCheckbox;
+    LegacyOptionCheckbox *autoJumpCheckbox;
 };

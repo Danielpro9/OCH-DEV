@@ -35,6 +35,7 @@ constexpr int_t BUTTON_ALTERNATIVE_CONTROLS = 601;
 constexpr int_t BUTTON_DEADZONE = 602;
 constexpr int_t BUTTON_CHANGE_SKIN = 606;
 constexpr int_t BUTTON_LEGACY_CRAFTING = 607;
+constexpr int_t BUTTON_AUTO_JUMP = 608;
 constexpr int_t BUTTON_DONE = 600;
 
 }
@@ -42,7 +43,8 @@ constexpr int_t BUTTON_DONE = 600;
 LegacyHeritageOptions::LegacyHeritageOptions(GuiScreen *parent, GameSettings *settingsValue,
     LegacyOptionsBackgroundMode backgroundModeValue)
     : LegacyOptionsScreen(parent, settingsValue, backgroundModeValue), nameField(nullptr), legacyUiCheckbox(nullptr),
-      legacyLookCheckbox(nullptr), legacyCraftingCheckbox(nullptr), alternativeControlsCheckbox(nullptr)
+      legacyLookCheckbox(nullptr), legacyCraftingCheckbox(nullptr), alternativeControlsCheckbox(nullptr),
+      autoJumpCheckbox(nullptr)
 {
 }
 
@@ -54,7 +56,7 @@ LegacyHeritageOptions::~LegacyHeritageOptions()
 
 void LegacyHeritageOptions::initGui()
 {
-    int_t rowCount = 6; // player name label, player name field, Legacy UI, Legacy Look, Legacy Crafting, Done
+    int_t rowCount = 7; // player name label, player name field, Legacy UI, Legacy Look, Legacy Crafting, Auto-Jump, Done
 #if PLATFORM_HAS_ASPECT_RATIO_OPTION
     ++rowCount;
 #endif
@@ -99,6 +101,10 @@ void LegacyHeritageOptions::initGui()
     legacyCraftingCheckbox = new LegacyOptionCheckbox(BUTTON_LEGACY_CRAFTING, x, legacyLayout.rowY(row++), w, h,
         "Legacy Crafting", settings->legacyCrafting);
     controlList.push_back(legacyCraftingCheckbox);
+
+    autoJumpCheckbox = new LegacyOptionCheckbox(BUTTON_AUTO_JUMP, x, legacyLayout.rowY(row++), w, h,
+        "Auto-Jump", settings->autoJump);
+    controlList.push_back(autoJumpCheckbox);
 
 #ifdef WII_PLATFORM
     alternativeControlsCheckbox = new LegacyOptionCheckbox(BUTTON_ALTERNATIVE_CONTROLS, x,
@@ -205,6 +211,15 @@ void LegacyHeritageOptions::actionPerformed(GuiButton *button)
             mc->entityRenderer->updateWorldLightLevels();
             mc->entityRenderer->legacyLookChanged();
         }
+        return;
+    }
+
+    if (button->id == BUTTON_AUTO_JUMP)
+    {
+        settings->autoJump = !settings->autoJump;
+        if (autoJumpCheckbox != nullptr)
+            autoJumpCheckbox->setChecked(settings->autoJump);
+        settings->saveOptions();
         return;
     }
 

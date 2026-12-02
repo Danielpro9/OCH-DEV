@@ -181,7 +181,7 @@ DSI_BOOT_CODE void GameSettings::loadOptions()
 					legacyLook = value == "true";
 				if (key == "legacyCrafting")
 					legacyCrafting = value == "true";
-				if (key == "autoJump")
+				if (key == "autoJumpOn")
 					autoJump = value == "true";
 				if (key == "legacyGuiScaleRestore")
 				{
@@ -413,7 +413,7 @@ void GameSettings::saveOptions()
 		"music", "sound", "invertYMouse", "mouseSensitivity", "fov", "viewDistance",
 		"guiScale", "particles", "bobView", "anaglyph3d", "advancedOpengl", "fpsLimit",
 		"difficulty", "fancyGraphics", "ao", "skin", "selectedSkin", "lastServer", "lang", "playerName", "legacyUI",
-		"legacyLook", "legacyCrafting", "autoJump", "legacyGuiScaleRestore",
+		"legacyLook", "legacyCrafting", "autoJump", "autoJumpOn", "legacyGuiScaleRestore",
 		"alternativeControllerLayout", "wiiAlternativeControls", "controllerDeadzone", "wiiStickDeadzone",
 		"ofFogFancy", "ofFogOff", "ofFogStart", "ofLoadFar", "ofPreloadedChunks", "ofOcclusionFancy",
 		"ofSmoothFps", "ofSmoothInput", "ofBrightness", "ofAoLevel", "ofClouds",
@@ -516,7 +516,7 @@ void GameSettings::saveOptions()
 	printwriter << "legacyUI:" << (legacyUI ? "true" : "false") << "\n";
 	printwriter << "legacyLook:" << (legacyLook ? "true" : "false") << "\n";
 	printwriter << "legacyCrafting:" << (legacyCrafting ? "true" : "false") << "\n";
-	printwriter << "autoJump:" << (autoJump ? "true" : "false") << "\n";
+	printwriter << "autoJumpOn:" << (autoJump ? "true" : "false") << "\n";
 	printwriter << "legacyGuiScaleRestore:" << legacyGuiScaleRestore << "\n";
 	printwriter << "alternativeControllerLayout:" << (alternativeControllerLayout ? "true" : "false") << "\n";
 	printwriter << "controllerDeadzone:" << controllerDeadzone << "\n";
