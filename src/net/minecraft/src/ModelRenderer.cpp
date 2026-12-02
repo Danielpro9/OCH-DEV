@@ -91,8 +91,41 @@ ModelRenderer::~ModelRenderer()
     childModels.clear();
 }
 
+#if PLATFORM_DSI && PLATFORM_MODEL_IMMEDIATE
+unsigned g_dsiModelFrame = 0; // ClientProfilerBackend_DSI.cpp, once a frame
+namespace
+{
+std::vector<ModelRenderer *> g_dsiCompiledParts;
+}
+
+unsigned ModelRenderer::dsiReleaseIdleModels(unsigned now, unsigned idleFrames)
+{
+    unsigned bytes = 0;
+    for (std::size_t i = 0; i < g_dsiCompiledParts.size();)
+    {
+        ModelRenderer *part = g_dsiCompiledParts[i];
+        if (now - part->dsiLastDraw > idleFrames)
+        {
+            part->invalidateCompiledGeometry(); // takes it out of the list
+            continue;
+        }
+        bytes += static_cast<unsigned>(part->immediateMesh.captured.raw.capacity() * sizeof(std::int32_t));
+        ++i;
+    }
+    return bytes;
+}
+#endif
+
 void ModelRenderer::invalidateCompiledGeometry()
 {
+#if PLATFORM_DSI && PLATFORM_MODEL_IMMEDIATE
+    if (dsiListed)
+    {
+        g_dsiCompiledParts.erase(std::remove(g_dsiCompiledParts.begin(), g_dsiCompiledParts.end(), this),
+            g_dsiCompiledParts.end());
+        dsiListed = false;
+    }
+#endif
     if (displayList != 0)
     {
 #if PLATFORM_MODEL_PERSISTENT_MESH
@@ -194,6 +227,7 @@ void ModelRenderer::drawGeometry(float scale)
 #else
     const bool sameScale = scale == compiledScale;
 #endif
+    dsiLastDraw = g_dsiModelFrame;
     if (sameScale)
         dsiAdvanceMeshRepack(immediateMeshRepack, immediateMesh, false);
     if (!sameScale || !renderStaticMeshDraw(immediateMesh))
@@ -386,6 +420,14 @@ void ModelRenderer::compileDisplayList(float scale)
     // why a one-shot call here cannot finish it alone.
     if (meshCompiled)
         dsiAdvanceMeshRepack(immediateMeshRepack, immediateMesh, true);
+#if PLATFORM_DSI
+    dsiLastDraw = g_dsiModelFrame;
+    if (meshCompiled && !dsiListed)
+    {
+        g_dsiCompiledParts.push_back(this);
+        dsiListed = true;
+    }
+#endif
     compiledScale = scale;
     compiled = true;
 #else

@@ -74,6 +74,19 @@ private:
     // to pack -- see that function's own comment on the format this adds.
     DsiMeshRepackState immediateMeshRepack;
 #endif
+#if PLATFORM_DSI && PLATFORM_MODEL_IMMEDIATE
+    // Frame this part last drew on, and whether it sits in the idle sweep's list
+    // (dsiReleaseIdleModels()).
+    unsigned dsiLastDraw = 0;
+    bool dsiListed = false;
+public:
+    // Frees the compiled meshes of model parts no entity has drawn for
+    // idleFrames frames (a mob kind that came at night and is gone): they are
+    // compiled again the next time one draws. Returns the bytes the parts that
+    // stay compiled hold.
+    static unsigned dsiReleaseIdleModels(unsigned now, unsigned idleFrames);
+private:
+#endif
 
 public:
     float textureWidth;

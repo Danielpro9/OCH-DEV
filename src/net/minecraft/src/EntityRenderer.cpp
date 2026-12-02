@@ -811,7 +811,61 @@ void EntityRenderer::getMouseOver(float partialTicks)
     const bool testController = dynamic_cast<PlayerControllerTest *>(mc->playerController) != nullptr;
     double blockReach = testController ? 32.0 : mc->playerController->getBlockReachDistance();
     delete mc->objectMouseOver;
+#if PLATFORM_DSI
+    {
+        // The block the view ray hits: the same while the eye, the look
+        // direction, the reach, the world's blocks (g_dsiChunkWriteSerial) and
+        // its loaded chunks are -- the player standing, mining, in a menu.
+        // rayTraceBlocks() walks up to ~5 blocks of voxels with soft-float
+        // doubles (0.5 ms a tick at 67 MHz, 2.4 ms at 16.78 MHz in the logs).
+        struct RayMemo
+        {
+            bool valid = false;
+            const World *world = nullptr;
+            unsigned writeSerial = 0, topology = 0;
+            double sx, sy, sz, lx, ly, lz, reach;
+            bool hit;
+            int_t bx, by, bz, side;
+            double hx, hy, hz;
+        };
+        static RayMemo memo;
+        EntityLiving *viewer = mc->renderViewEntity;
+        Vec3D *start = viewer->getPosition(partialTicks);
+        Vec3D *look = viewer->getLook(partialTicks);
+        const double sx = start->xCoord, sy = start->yCoord, sz = start->zCoord;
+        const double lx = look->xCoord, ly = look->yCoord, lz = look->zCoord;
+        const unsigned topology = mc->theWorld->getChunkTopologyVersion();
+        if (memo.valid && memo.world == mc->theWorld && memo.writeSerial == g_dsiChunkWriteSerial &&
+            memo.topology == topology && topology != 0u && memo.sx == sx && memo.sy == sy && memo.sz == sz &&
+            memo.lx == lx && memo.ly == ly && memo.lz == lz && memo.reach == blockReach)
+        {
+            mc->objectMouseOver = memo.hit
+                ? new MovingObjectPosition(memo.bx, memo.by, memo.bz, memo.side, Vec3D::createVector(memo.hx, memo.hy, memo.hz))
+                : nullptr;
+        }
+        else
+        {
+            Vec3D *end = start->addVector(lx * blockReach, ly * blockReach, lz * blockReach);
+            mc->objectMouseOver = mc->theWorld->rayTraceBlocks(start, end);
+            MovingObjectPosition *r = mc->objectMouseOver;
+            memo.valid = r == nullptr || (r->typeOfHit == EnumMovingObjectType::TILE && r->hitVec != nullptr);
+            memo.world = mc->theWorld;
+            memo.writeSerial = g_dsiChunkWriteSerial;
+            memo.topology = topology;
+            memo.sx = sx; memo.sy = sy; memo.sz = sz;
+            memo.lx = lx; memo.ly = ly; memo.lz = lz;
+            memo.reach = blockReach;
+            memo.hit = r != nullptr;
+            if (r != nullptr && r->hitVec != nullptr)
+            {
+                memo.bx = r->blockX; memo.by = r->blockY; memo.bz = r->blockZ; memo.side = r->sideHit;
+                memo.hx = r->hitVec->xCoord; memo.hy = r->hitVec->yCoord; memo.hz = r->hitVec->zCoord;
+            }
+        }
+    }
+#else
     mc->objectMouseOver = mc->renderViewEntity->rayTrace(blockReach, partialTicks);
+#endif
 
     double closestBlockDistance = blockReach;
     Vec3D *viewPos = mc->renderViewEntity->getPosition(partialTicks);

@@ -3,6 +3,7 @@
 #include "platform/PlatformConfig.h"
 #if PLATFORM_DSI
 #include "dsi/system/DsiFramePhases.h"
+#include "net/minecraft/src/ModelRenderer.h"
 #else
 #define DSI_PHASE(p) ((void)0)
 #endif
@@ -2531,8 +2532,13 @@ void Minecraft::runTick()
                         (int)dsiSinTableBad, dsiGetStackLowWater(),
                         static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(MathHelper::sinTableAddress())));
 
-                MC_LOG_INFO("dsi.perf", "memtrend heap=%u/%uKB inUse=%uKB meshKB=%u vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u maxBlock=%uKB meshDrops=%u stackLow=0x%08lx(%s)\n",
-                    (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
+                // Mob model meshes no entity drew for ~60 s (at 30 fps) go: a
+                // night's zombies, skeletons and spiders left ~150 KB behind
+                // for the rest of the session (log 6df9b222).
+                extern unsigned g_dsiModelFrame;
+                const unsigned dsiModelKb = ModelRenderer::dsiReleaseIdleModels(g_dsiModelFrame, 1800u) / 1024u;
+                MC_LOG_INFO("dsi.perf", "memtrend modelKB=%u heap=%u/%uKB inUse=%uKB meshKB=%u vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u maxBlock=%uKB meshDrops=%u stackLow=0x%08lx(%s)\n",
+                    dsiModelKb, (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
                     s_dsiInUseKb,
                     (unsigned)((renderGlobal != nullptr ? renderGlobal->dsiMeshRamBytes() : 0u) / 1024u),
                     (unsigned)(dsiTotalTextureVramBytes() / 1024u),
