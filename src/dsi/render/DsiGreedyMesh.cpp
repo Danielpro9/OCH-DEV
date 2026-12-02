@@ -1989,7 +1989,12 @@ namespace
 // with shifts and ANDs.
 struct WaterTopMask
 {
-	unsigned serial = 0;
+	// Kept while no block or metadata was written and the loaded chunks
+	// stand: the per-block pass and the water merge of a build ask for the
+	// same layers, usually in different build steps, and over an ocean the
+	// rows were ~26% of a section build -- worked out twice.
+	unsigned writeSerial = 0;
+	unsigned epoch = 0;
 	int x0 = 0, y0 = 0, z0 = 0;
 	const DsiGreedySectionView *view = nullptr;
 	std::uint32_t layers = 0;      // bit ly: rows[ly] worked out this step
@@ -2000,9 +2005,11 @@ WaterTopMask g_waterTopMask;
 const std::uint32_t *waterTopRows(ChunkCache &cc, const DsiGreedySectionView *view, int x0, int y0, int z0, int ly)
 {
 	WaterTopMask &m = g_waterTopMask;
-	if (m.serial != g_greedyStepSerial || m.x0 != x0 || m.y0 != y0 || m.z0 != z0 || m.view != view)
+	if (m.writeSerial != g_dsiChunkWriteSerial || m.epoch != g_fluidColorEpoch ||
+		m.x0 != x0 || m.y0 != y0 || m.z0 != z0 || m.view != view)
 	{
-		m.serial = g_greedyStepSerial;
+		m.writeSerial = g_dsiChunkWriteSerial;
+		m.epoch = g_fluidColorEpoch;
 		m.x0 = x0; m.y0 = y0; m.z0 = z0;
 		m.view = view;
 		m.layers = 0;

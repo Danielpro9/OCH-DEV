@@ -1,5 +1,6 @@
 #ifdef DSI_PLATFORM
 
+#include <cstring>
 #include "net/minecraft/src/RenderGlobal.h"
 #include "net/minecraft/src/WorldRenderer.h"
 
@@ -233,7 +234,7 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
     if (!dsiGetTerrainViewerPosition(eyeX, eyeY, eyeZ))
         return;
     const ClippingHelper *clip = ClippingHelperImpl::current();
-    if (clip == nullptr || !DsiDepthOcclusion::beginFrame(clip->modelviewMatrix, clip->projectionMatrix, eyeX, eyeY, eyeZ))
+    if (clip == nullptr)
         return;
 
     static std::uint32_t order[DsiSectionOcclusion::kMaxSections];
@@ -250,6 +251,46 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
     }
     std::sort(order, order + count);
 
+    // The pass reads only the matrices, the eye, the sections in this order
+    // (which also says which are in the frustum and left by the walk) and
+    // what they published (g_dsiSectionGraphEpoch moves on every publish).
+    // All the same as last frame's -- the player standing still, mining,
+    // in a menu over the world -- gives the same answer: it is set again
+    // instead of rasterising every occluder again (~370k instructions a
+    // frame in an emulated cave scene).
+    struct DepthMemo
+    {
+        bool valid = false;
+        float mv[16], pj[16];
+        double ex, ey, ez;
+        unsigned graphEpoch, layoutEpoch;
+        int count;
+        std::uint32_t order[DsiSectionOcclusion::kMaxSections];
+        std::uint32_t hidden[(DsiSectionOcclusion::kMaxSections + 31) / 32];
+    };
+    static DepthMemo memo;
+    if (memo.valid && memo.count == count && memo.ex == eyeX && memo.ey == eyeY && memo.ez == eyeZ &&
+        memo.graphEpoch == g_dsiSectionGraphEpoch && memo.layoutEpoch == g_dsiSectionLayoutEpoch &&
+        std::memcmp(memo.mv, clip->modelviewMatrix, sizeof(memo.mv)) == 0 &&
+        std::memcmp(memo.pj, clip->projectionMatrix, sizeof(memo.pj)) == 0 &&
+        std::memcmp(memo.order, order, sizeof(std::uint32_t) * static_cast<std::size_t>(count)) == 0)
+    {
+        for (int_t i = 0; i < total && i < DsiSectionOcclusion::kMaxSections; ++i)
+        {
+            if ((memo.hidden[i >> 5] >> (i & 31)) & 1u)
+            {
+                worldRenderers[i]->dsiDepthOccluded = true;
+                s_depthSkippedQuads += worldRenderers[i]->dsiLiveQuadCount();
+            }
+        }
+        ++g_dsiDepthFrames;
+        return;
+    }
+    memo.valid = false;
+    if (!DsiDepthOcclusion::beginFrame(clip->modelviewMatrix, clip->projectionMatrix, eyeX, eyeY, eyeZ))
+        return;
+    std::memset(memo.hidden, 0, sizeof(memo.hidden));
+
     int budget = DSI_DEPTH_OCCLUDERS_PER_FRAME;
     for (int n = 0; n < count; ++n)
     {
@@ -260,6 +301,7 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
         {
             r->dsiDepthOccluded = true;
             s_depthSkippedQuads += r->dsiLiveQuadCount();
+            memo.hidden[(order[n] & 511u) >> 5] |= 1u << ((order[n] & 511u) & 31u);
             continue;
         }
         if (r->dsiOccluderCount == 0 || budget <= 0 || r->dsiOccluderOriginX != r->posX ||
@@ -280,6 +322,14 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
                 z0 + 2 * static_cast<int>((box >> 15 & 7u) + 1u));
         }
     }
+    std::memcpy(memo.mv, clip->modelviewMatrix, sizeof(memo.mv));
+    std::memcpy(memo.pj, clip->projectionMatrix, sizeof(memo.pj));
+    memo.ex = eyeX; memo.ey = eyeY; memo.ez = eyeZ;
+    memo.graphEpoch = g_dsiSectionGraphEpoch;
+    memo.layoutEpoch = g_dsiSectionLayoutEpoch;
+    memo.count = count;
+    std::memcpy(memo.order, order, sizeof(std::uint32_t) * static_cast<std::size_t>(count));
+    memo.valid = true;
     const DsiDepthOcclusion::Stats &st = DsiDepthOcclusion::stats();
     g_dsiDepthTested += st.tested;
     g_dsiDepthHidden += st.hidden;

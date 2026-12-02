@@ -1142,6 +1142,9 @@ int_t Chunk::getBlockMetadata(int_t i, int_t j, int_t k)
 	return section != nullptr ? section->getExtBlockMetadata(i, j & 15, k) : 0;
 }
 
+// Bumped by every block id or metadata write through a chunk (see Chunk.h).
+unsigned g_dsiChunkWriteSerial = 1;
+
 bool Chunk::setBlockID(int_t i, int_t j, int_t k, int_t l)
 {
 	return setBlockIDWithMetadata(i, j, k, l, 0);
@@ -1149,6 +1152,7 @@ bool Chunk::setBlockID(int_t i, int_t j, int_t k, int_t l)
 
 bool Chunk::setBlockIDWithMetadata(int_t i, int_t j, int_t k, int_t l, int_t i1)
 {
+	++g_dsiChunkWriteSerial;
 	if (!isValidLocalPosition(i, j, k) || !validBlockId(l))
 		return false;
 
@@ -1277,6 +1281,7 @@ bool Chunk::setBlockIDWithMetadata(int_t i, int_t j, int_t k, int_t l, int_t i1)
 bool Chunk::setVegetationBlockIDWithMetadataForPopulation(int_t i, int_t j, int_t k,
 	                                                       int_t blockId, int_t metadata)
 {
+	++g_dsiChunkWriteSerial;
 	if (!isValidLocalPosition(i, j, k) || !validBlockId(blockId))
 		return false;
 
@@ -1350,6 +1355,7 @@ int_t Chunk::flushPopulationSkylightColumns()
 bool Chunk::replaceBlockIDForPopulation(int_t i, int_t j, int_t k,
 	                                    int_t expectedId, int_t newId)
 {
+	++g_dsiChunkWriteSerial;
 	if (!isValidLocalPosition(i, j, k) || !validBlockId(newId) || expectedId == newId)
 		return false;
 	ExtendedBlockStorage *section = storageArrays[j >> 4];
@@ -1367,6 +1373,7 @@ bool Chunk::replaceBlockIDForPopulation(int_t i, int_t j, int_t k,
 
 bool Chunk::setBlockMetadata(int_t i, int_t j, int_t k, int_t l)
 {
+	++g_dsiChunkWriteSerial;
 	if (!isValidLocalPosition(i, j, k))
 		return false;
 	ExtendedBlockStorage *section = storageArrays[j >> 4];

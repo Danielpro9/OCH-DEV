@@ -27,6 +27,11 @@ class ExtendedBlockStorage;
 class IChunkProvider;
 class BiomeGenBase;
 class WorldChunkManager;
+// Counts block id and metadata writes through any chunk (setBlock*/
+// setBlockMetadata and the population writers): a memo of what blocks the
+// mesher read stands while this has not moved (DsiGreedyMesh.cpp).
+extern unsigned g_dsiChunkWriteSerial;
+
 class ChunkCoordIntPair;
 class TileEntity;
 class World;
