@@ -1,4 +1,11 @@
 #include "dsi/system/DsiActivity.h"
+#include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include "dsi/system/DsiFramePhases.h"
+#include "net/minecraft/src/Chunk.h"
+#else
+#define DSI_PHASE(p) ((void)0)
+#endif
 #include "EntityRenderer.h"
 #include "Minecraft.h"
 #include "ItemRenderer.h"
@@ -89,6 +96,8 @@
 #include "FontRenderer.h"
 #if defined(DSI_NTR_BUILD)
 #include "dsi/DsiEarlyInit.h"
+
+
 namespace
 {
 // Top-left: in use / ceiling, what is left, and the highest in-use so far.
@@ -1331,6 +1340,7 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
 
 void EntityRenderer::updateCameraAndRender(float partialTicks)
 {
+    DSI_PHASE(kDsiPhRender);
     Profiler::profilingEnabled = Config::isProfilerEnabled();
     PlatformCompat::setSmoothInputThreadPriority(Config::isSmoothInput());
 
@@ -1897,7 +1907,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
             const std::uint32_t cycSky = platformProfileRenderPhaseBegin();
 #endif
             MC_ACTIVITY("render: sky");
-            renderglobal->renderSky(partialTicks);
+            { DSI_PHASE(kDsiPhSky); renderglobal->renderSky(partialTicks); }
 #if PLATFORM_PROFILE_RENDER_PHASES
             platformProfileRenderPhaseEnd(cycSky, PlatformRenderPhase::Sky);
 #endif
@@ -1946,7 +1956,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_PROFILE_RENDER_PHASES
             const std::uint32_t cycBuild = platformProfileRenderPhaseBegin();
 #endif
-            mc->renderGlobal->updateRenderers(entityliving, false);
+            { DSI_PHASE(kDsiPhMeshUpdate); mc->renderGlobal->updateRenderers(entityliving, false); }
 #if PLATFORM_PROFILE_RENDER_PHASES
             platformProfileRenderPhaseEnd(cycBuild, PlatformRenderPhase::Build);
 #endif
@@ -1994,7 +2004,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
         const PlatformDrawSnapshot opaqueDrawStart = platformProfileDrawSnapshot();
 #endif
         MC_ACTIVITY("render: terrain");
-        renderglobal->sortAndRender(entityliving, 0, partialTicks);
+        { DSI_PHASE(kDsiPhTerrain0); renderglobal->sortAndRender(entityliving, 0, partialTicks); }
         if (terrainOpaquePass)
             renderTerrainEndPass(RenderTerrainPass::Opaque);
 #if PLATFORM_PROFILE_RENDER_PHASES
@@ -2016,12 +2026,12 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #endif
 #if !PLATFORM_SKIP_WORLD_ENTITIES
         MC_ACTIVITY("render: entities");
-        renderglobal->renderEntities(entityliving->getPosition(partialTicks), &frustrum, partialTicks);
+        { DSI_PHASE(kDsiPhEntities); renderglobal->renderEntities(entityliving->getPosition(partialTicks), &frustrum, partialTicks); }
 #else
         // Low-cost profiles may skip ordinary world entities, but keep the
         // camera/player entity in third person so F5 remains usable.
         if (mc->gameSettings->thirdPersonView)
-            renderglobal->renderEntities(entityliving->getPosition(partialTicks), &frustrum, partialTicks);
+            { DSI_PHASE(kDsiPhEntities); renderglobal->renderEntities(entityliving->getPosition(partialTicks), &frustrum, partialTicks); }
 #endif
 #if PLATFORM_PROFILE_RENDER_PHASES
         platformProfileRenderPhaseEnd(cycEnts, PlatformRenderPhase::Entities);
@@ -2039,7 +2049,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
         const PlatformDrawSnapshot particlesDrawStart = platformProfileDrawSnapshot();
 #endif
         enableLightmap(partialTicks);
-        effectrenderer->renderLitParticles(entityliving, partialTicks);
+        { DSI_PHASE(kDsiPhParticles); effectrenderer->renderLitParticles(entityliving, partialTicks); }
 #endif
         
         RenderHelper::disableStandardItemLighting();
@@ -2049,7 +2059,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
         // Particulas
 #if !PLATFORM_SKIP_WORLD_PARTICLES
         MC_ACTIVITY("render: particles");
-        effectrenderer->renderParticles(entityliving, partialTicks);
+        { DSI_PHASE(kDsiPhParticles); effectrenderer->renderParticles(entityliving, partialTicks); }
         disableLightmap(partialTicks);
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
         platformProfileDrawCategory(PlatformDrawCategory::Particles, particlesDrawStart);
@@ -2196,7 +2206,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
                 renderDisable(RenderCapability::CullFace);
             }
 #endif
-            renderglobal->sortAndRender(entityliving, 1, partialTicks);
+            { DSI_PHASE(kDsiPhTerrain1); renderglobal->sortAndRender(entityliving, 1, partialTicks); }
 #if PLATFORM_NATIVE_TERRAIN_PIPELINE
             if (nativeTransparentPass)
                 renderTerrainEndPass(RenderTerrainPass::Translucent);
@@ -2229,7 +2239,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
         // avoids translating a known fixed state every frame.
 		renderTerrainBeginPass(terrainTexture, RenderTerrainPass::Translucent);
 		const std::uint32_t cycPass1 = platformProfileRenderPhaseBegin();
-		renderglobal->sortAndRender(entityliving, 1, partialTicks);
+		{ DSI_PHASE(kDsiPhTerrain1); renderglobal->sortAndRender(entityliving, 1, partialTicks); }
 		renderTerrainEndPass(RenderTerrainPass::Translucent);
 		platformProfileRenderPhaseEnd(cycPass1, PlatformRenderPhase::Translucent);
 #endif
@@ -2278,7 +2288,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
         const PlatformDrawSnapshot weatherDrawStart = platformProfileDrawSnapshot();
 #endif
-        renderRainSnow(partialTicks);
+        { DSI_PHASE(kDsiPhWeather); renderRainSnow(partialTicks); }
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
         platformProfileDrawCategory(PlatformDrawCategory::Weather, weatherDrawStart);
 #endif
@@ -2305,7 +2315,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
         const PlatformDrawSnapshot cloudsDrawStart = platformProfileDrawSnapshot();
 #endif
-        renderglobal->renderClouds(partialTicks);
+        { DSI_PHASE(kDsiPhClouds); renderglobal->renderClouds(partialTicks); }
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
         platformProfileDrawCategory(PlatformDrawCategory::Clouds, cloudsDrawStart);
 #endif
@@ -2329,7 +2339,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
             const PlatformDrawSnapshot handDrawStart = platformProfileDrawSnapshot();
 #endif
             MC_ACTIVITY("render: hand");
-            renderHand(partialTicks, eye);
+            { DSI_PHASE(kDsiPhHand); renderHand(partialTicks, eye); }
 #if PLATFORM_PROFILE_RENDER_PHASES
             platformProfileRenderPhaseEnd(cycHand, PlatformRenderPhase::Hand);
 #endif
@@ -2533,11 +2543,59 @@ void EntityRenderer::renderRainSnow(float partialTicks)
             const int_t coordIndex = (z - centerZ + 16) * 32 + x - centerX + 16;
             const float offsetX = rainXCoords[coordIndex] * 0.5f;
             const float offsetZ = rainYCoords[coordIndex] * 0.5f;
+#if PLATFORM_DSI
+            // The column's biome, precipitation height and temperature: the
+            // same every frame until a block is written or a chunk comes or
+            // goes. Looked up per column per frame they were most of what rain
+            // cost (a biome lookup through the world, the height map, the
+            // temperature's float maths, for 121-441 columns).
+            struct RainColumn
+            {
+                unsigned writeSerial, topology;
+                int_t x, z;
+                BiomeGenBase *biome;
+                int_t precipitationY;
+                float temperature;
+                bool falls;
+            };
+            static RainColumn s_rainColumns[32 * 32];
+            static const World *s_rainWorld = nullptr;
+            if (s_rainWorld != world)
+            {
+                for (RainColumn &c : s_rainColumns)
+                    c.writeSerial = 0;
+                s_rainWorld = world;
+            }
+            RainColumn &column = s_rainColumns[(z & 31) << 5 | (x & 31)];
+            const unsigned rainTopology = world->getChunkTopologyVersion();
+            if (column.writeSerial != g_dsiChunkWriteSerial || column.topology != rainTopology || rainTopology == 0u ||
+                column.x != x || column.z != z)
+            {
+                column.writeSerial = g_dsiChunkWriteSerial;
+                column.topology = rainTopology;
+                column.x = x;
+                column.z = z;
+                column.biome = world->getBiomeGenForCoords(x, z);
+                column.falls = column.biome != nullptr &&
+                    (column.biome->canSpawnLightningBolt() || column.biome->getEnableSnow());
+                if (column.falls)
+                {
+                    column.precipitationY = world->getPrecipitationHeight(x, z);
+                    column.temperature = world->getWorldChunkManager()->getTemperatureAtHeight(
+                        column.biome->getFloatTemperature(), column.precipitationY);
+                }
+            }
+            if (!column.falls)
+                continue;
+            BiomeGenBase* biome = column.biome;
+            const int_t precipitationY = column.precipitationY;
+#else
             BiomeGenBase* biome = world->getBiomeGenForCoords(x, z);
             if (biome == nullptr || (!biome->canSpawnLightningBolt() && !biome->getEnableSnow()))
                 continue;
 
             const int_t precipitationY = world->getPrecipitationHeight(x, z);
+#endif
             int_t minY = centerY - range;
             int_t maxY = centerY + range;
             if (minY < precipitationY)
@@ -2560,8 +2618,13 @@ void EntityRenderer::renderRainSnow(float partialTicks)
                                                        JavaArithmetic::intMul(z, 13761));
             random.setSeed(static_cast<long_t>(xSeed ^ zSeed));
 
+#if PLATFORM_DSI
+            const float temperature = column.temperature;
+            (void)biome;
+#else
             const float temperature = world->getWorldChunkManager()->getTemperatureAtHeight(
                 biome->getFloatTemperature(), precipitationY);
+#endif
 
             if (temperature >= 0.15f)
             {

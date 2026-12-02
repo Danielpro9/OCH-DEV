@@ -159,6 +159,7 @@ public:
 	void setExtBlockMetadata(int_t x, int_t y, int_t z, int_t metadata)
 	{
 		blockMetadataArray.set(x, y, z, metadata);
+		dsiNoteWrite(x, y, z);
 	}
 
 	bool getIsEmpty() const;
@@ -170,6 +171,7 @@ public:
 	void setExtSkylightValue(int_t x, int_t y, int_t z, int_t value)
 	{
 		skylightArray.set(x, y, z, value);
+		dsiNoteWrite(x, y, z);
 	}
 	int_t getExtSkylightValue(int_t x, int_t y, int_t z) const
 	{
@@ -179,6 +181,7 @@ public:
 	void setExtBlocklightValue(int_t x, int_t y, int_t z, int_t value)
 	{
 		blocklightArray.set(x, y, z, value);
+		dsiNoteWrite(x, y, z);
 	}
 	int_t getExtBlocklightValue(int_t x, int_t y, int_t z) const
 	{
@@ -220,6 +223,30 @@ public:
 	void setBlocklightArray(NibbleArray array);
 	void setSkylightArray(NibbleArray array);
 	NibbleArray *createBlockMSBArray();
+
+	// Which section this is (unique for the program's run, never reused like an
+	// address) and how many times its ids, metadata or light were written --
+	// bumped by every setter and every accessor that hands out a writable
+	// array. Together: "is this section still exactly what it was", for the
+	// mesher's skip of rebuilds whose inputs did not change (WorldRendererDsi.cpp).
+	std::uint32_t dsiUid;
+	std::uint32_t dsiWriteSerial = 0;
+	// Per boundary plane (x 0, x 15, y 0, y 15, z 0, z 15): writes to a cell on
+	// it. A neighbouring section's mesh reads only the plane next to it.
+	std::uint32_t dsiPlaneSerial[6] = {0u, 0u, 0u, 0u, 0u, 0u};
+	void dsiNoteWrite(int_t x, int_t y, int_t z)
+	{
+		++dsiWriteSerial;
+		if (x == 0) ++dsiPlaneSerial[0]; else if (x == 15) ++dsiPlaneSerial[1];
+		if (y == 0) ++dsiPlaneSerial[2]; else if (y == 15) ++dsiPlaneSerial[3];
+		if (z == 0) ++dsiPlaneSerial[4]; else if (z == 15) ++dsiPlaneSerial[5];
+	}
+	void dsiNoteBulkWrite()
+	{
+		++dsiWriteSerial;
+		for (int i = 0; i < 6; ++i)
+			++dsiPlaneSerial[i];
+	}
 
 private:
 	static int_t getStorageIndex(int_t x, int_t y, int_t z)

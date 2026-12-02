@@ -845,6 +845,7 @@ void WorldRenderer::setDontDraw()
 	for (int_t face = 0; face < 6; ++face)
 		dsiPublishedVisibility[face] = 0x3f;
 	dsiOpacityDigestValid = false;
+	dsiInputDigestValid = false;
 	dsiCpuVisible = true;
 	dsiResetBuildState();
 	dsiFirstSoftMarkUs = 0;

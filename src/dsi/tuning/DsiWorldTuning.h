@@ -1643,6 +1643,11 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #define DSI_FLUID_ONLY_REBUILD 1
 // A build whose opacity map is the one already published (by a 64-bit digest)
 // keeps its visibility graph and occluders (WorldRendererDsi.cpp, publish).
+// A rebuild whose inputs (the 27 sections' ids, metadata and light, the
+// viewer's distance class) are the published mesh's is skipped.
+#ifndef DSI_SKIP_UNCHANGED_REBUILDS
+#define DSI_SKIP_UNCHANGED_REBUILDS 1
+#endif
 #ifndef DSI_KEEP_SAME_OPACITY
 #define DSI_KEEP_SAME_OPACITY 1
 #endif

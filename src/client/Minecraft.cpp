@@ -1,5 +1,11 @@
 #ifdef DSI_PLATFORM
 #include "net/minecraft/src/NetworkManager.h"
+#include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include "dsi/system/DsiFramePhases.h"
+#else
+#define DSI_PHASE(p) ((void)0)
+#endif
 #include "platform/BootCode.h"
 #endif
 #include "net/minecraft/src/WorldSettings.h"
@@ -989,6 +995,8 @@ static inline bool dsiPostPortalTrace(int &n)
 
 #if defined(DSI_EMU_VRAMTEST)
 #include "dsi/minecraft/DsiBottomIcons.h"
+
+
 // Emulator test builds only: the terrain/item atlases as the bottom screen reads
 // them (icons, whole-atlas sample) and an animation-style patch read back.
 static void dsiEmuVramTest(Minecraft *mc)
@@ -1275,7 +1283,10 @@ void Minecraft::run()
                 dsiArmVBlankSlackWork(theWorld != nullptr && !skipRenderWorld);
 #endif
                 if (!lwjgl::Keyboard::isKeyDown(0x41))
+                {
+                    DSI_PHASE(kDsiPhSwap);
                     lwjgl::Display::update();
+                }
 #if PLATFORM_DSI
                 dsiArmVBlankSlackWork(false);
 #endif
@@ -2070,6 +2081,7 @@ extern "C" int dsiNtrFull(void);
 
 void Minecraft::runTick()
 {
+    DSI_PHASE(kDsiPhTick);
     MC_ACTIVITY("game: tick");
 #if defined(DSI_NTR_BUILD)
     {
@@ -2463,14 +2475,14 @@ void Minecraft::runTick()
             if (theWorld->field_27172_i > 0)
                 theWorld->field_27172_i--;
             clientPhaseStartNs = System::nanoTime();
-            theWorld->updateEntities();
+            { DSI_PHASE(kDsiPhTickEntities); theWorld->updateEntities(); }
             ClientProfiler::tickPhase("entities", System::nanoTime() - clientPhaseStartNs);
         }
         if (!isGamePaused || isMultiplayerWorld())
         {
             theWorld->setAllowedMobSpawns(theWorld->difficultySetting > 0, true);
             clientPhaseStartNs = System::nanoTime();
-            theWorld->tick();
+            { DSI_PHASE(kDsiPhTickWorld); theWorld->tick(); }
             ClientProfiler::tickPhase("worldTick", System::nanoTime() - clientPhaseStartNs);
 #if PLATFORM_DSI
             // Real-hardware evidence: committed heap grew monotonically through an

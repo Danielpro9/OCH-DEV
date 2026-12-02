@@ -19,6 +19,8 @@ static_assert(Block::BLOCK_REGISTRY_SIZE == 256,
               "ExtendedBlockStorage::normalizeStoredBlockId assumes a 256-entry console registry");
 #endif
 
+static std::uint32_t s_dsiNextStorageUid = 1;
+
 ExtendedBlockStorage::ExtendedBlockStorage(int_t yBaseIn)
 	: yBase(yBaseIn)
 	, blockRefCount(0)
@@ -37,6 +39,7 @@ ExtendedBlockStorage::ExtendedBlockStorage(int_t yBaseIn)
 	, skylightArray(BLOCK_COUNT, NIBBLE_DEPTH_BITS)
 #endif
 {
+	dsiUid = s_dsiNextStorageUid++;
 }
 
 int_t ExtendedBlockStorage::compactNibbleArrays()
@@ -63,6 +66,7 @@ ExtendedBlockStorage::ExtendedBlockStorage(int_t yBaseIn, std::vector<byte_t> bl
 	, blocklightArray(std::move(blocklight))
 	, skylightArray(std::move(skylight))
 {
+	dsiUid = s_dsiNextStorageUid++;
 	validateBlockArraySize(blockLSBArray);
 	if (blockMSBArray != nullptr)
 		validateNibbleArraySize(*blockMSBArray);
@@ -333,6 +337,7 @@ const std::vector<byte_t> &ExtendedBlockStorage::readBlockIds() const
 
 void ExtendedBlockStorage::setExtBlockID(int_t x, int_t y, int_t z, int_t blockId)
 {
+	dsiNoteWrite(x, y, z);
 	blockId = normalizeStoredBlockId(blockId);
 	int_t oldBlockId = getExtBlockID(x, y, z);
 
@@ -436,6 +441,7 @@ int_t ExtendedBlockStorage::getYLocation() const
 
 void ExtendedBlockStorage::func_48708_d()
 {
+	dsiNoteBulkWrite();
 #if defined(DSI_NTR_BUILD)
 	unpackIds();
 #endif
@@ -550,6 +556,7 @@ int_t ExtendedBlockStorage::func_48700_f() const
 
 std::vector<byte_t> &ExtendedBlockStorage::func_48692_g()
 {
+	dsiNoteBulkWrite();
 #if defined(DSI_NTR_BUILD)
 	unpackIds(); // the caller may write the bytes
 #endif
@@ -572,6 +579,7 @@ void ExtendedBlockStorage::func_48715_h()
 
 NibbleArray *ExtendedBlockStorage::getBlockMSBArray()
 {
+	dsiNoteBulkWrite();
 	return blockMSBArray.get();
 }
 
@@ -582,6 +590,7 @@ const NibbleArray *ExtendedBlockStorage::getBlockMSBArray() const
 
 NibbleArray &ExtendedBlockStorage::func_48697_j()
 {
+	dsiNoteBulkWrite();
 	// The caller may work on the bytes themselves.
 	blockMetadataArray.materialize();
 	return blockMetadataArray;
@@ -594,6 +603,7 @@ const NibbleArray &ExtendedBlockStorage::func_48697_j() const
 
 NibbleArray &ExtendedBlockStorage::getBlocklightArray()
 {
+	dsiNoteBulkWrite();
 	// The caller may work on the bytes themselves.
 	blocklightArray.materialize();
 	return blocklightArray;
@@ -606,6 +616,7 @@ const NibbleArray &ExtendedBlockStorage::getBlocklightArray() const
 
 NibbleArray &ExtendedBlockStorage::getSkylightArray()
 {
+	dsiNoteBulkWrite();
 	// The caller may work on the bytes themselves.
 	skylightArray.materialize();
 	return skylightArray;
@@ -618,6 +629,7 @@ const NibbleArray &ExtendedBlockStorage::getSkylightArray() const
 
 void ExtendedBlockStorage::setBlockLSBArray(std::vector<byte_t> bytes)
 {
+	dsiNoteBulkWrite();
 #if defined(DSI_NTR_BUILD)
 	packedIds.reset();
 	setPackLog(-1);
@@ -629,6 +641,7 @@ void ExtendedBlockStorage::setBlockLSBArray(std::vector<byte_t> bytes)
 
 void ExtendedBlockStorage::setBlockMSBArray(std::unique_ptr<NibbleArray> array)
 {
+	dsiNoteBulkWrite();
 #if defined(DSI_NTR_BUILD)
 	if (array != nullptr)
 		unpackIds();
@@ -640,24 +653,28 @@ void ExtendedBlockStorage::setBlockMSBArray(std::unique_ptr<NibbleArray> array)
 
 void ExtendedBlockStorage::setBlockMetadataArray(NibbleArray array)
 {
+	dsiNoteBulkWrite();
 	validateNibbleArraySize(array);
 	blockMetadataArray = std::move(array);
 }
 
 void ExtendedBlockStorage::setBlocklightArray(NibbleArray array)
 {
+	dsiNoteBulkWrite();
 	validateNibbleArraySize(array);
 	blocklightArray = std::move(array);
 }
 
 void ExtendedBlockStorage::setSkylightArray(NibbleArray array)
 {
+	dsiNoteBulkWrite();
 	validateNibbleArraySize(array);
 	skylightArray = std::move(array);
 }
 
 NibbleArray *ExtendedBlockStorage::createBlockMSBArray()
 {
+	dsiNoteBulkWrite();
 #if defined(DSI_NTR_BUILD)
 	unpackIds();
 #endif

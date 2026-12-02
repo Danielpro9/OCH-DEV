@@ -1,4 +1,8 @@
 #if defined(DSI_PLATFORM)
+#include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include "dsi/system/DsiFramePhases.h"
+#endif
 #include "dsi/net/DsiLanHooks.h"
 #endif
 #include <typeinfo>
@@ -2364,6 +2368,18 @@ void World::setLightValue(EnumSkyBlock* enumSkyBlock, int x, int y, int z, int l
     }
     
     Chunk* chunk = getChunkFromChunkCoords(JavaArithmetic::intShr(x, 4), JavaArithmetic::intShr(z, 4));
+#if PLATFORM_DSI
+    // The light it already has (a section that exists, a kind this world
+    // stores): nothing to write and nothing for a renderer to redo.
+    if (enumSkyBlock != nullptr && chunk->getBlockStorage(y >> 4) != nullptr &&
+        (enumSkyBlock == EnumSkyBlock::Block || worldProvider == nullptr || !worldProvider->hasNoSky) &&
+        chunk->getSavedLightValue(enumSkyBlock, x & 0xf, y, z & 0xf) == lightValue)
+    {
+        ++g_dsiLightMarksSkipped;
+        return;
+    }
+    ++g_dsiLightMarks;
+#endif
     chunk->setLightValue(enumSkyBlock, x & 0xf, y, z & 0xf, lightValue);
     
     for (size_t i = 0; i < worldAccesses.size(); i++)

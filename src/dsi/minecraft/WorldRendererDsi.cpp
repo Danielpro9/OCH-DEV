@@ -130,6 +130,7 @@ extern bool g_dsiCropLod;     // RenderBlocks.cpp
 bool dsiHeapProbe(std::size_t bytes); // RenderAPI_DSI.cpp
 unsigned g_dsiMeshOomDrops = 0;
 unsigned g_dsiFluidOnlyBuilds = 0; // translucent-only rebuilds (dsiBuildFluidOnly)
+unsigned g_dsiBuildsSkipped = 0;   // rebuilds skipped: nothing they read had changed
 unsigned g_dsiOpacityKept = 0;     // builds that kept their visibility graph and occluders
 extern bool g_dsiCropLodUsed;
 
@@ -717,6 +718,8 @@ void WorldRenderer::dsiBeginBuildState()
 	dsiLastSoftMarkUs = 0;
 	dsiBuildReasons |= dsiDirtyReasons;
 	dsiDirtyReasons = 0;
+	dsiComputeInputDigest(dsiBuildInputDigest);
+	dsiBuildCamClass = -1;
 	// Water moved and nothing else: only the translucent pass can differ
 	// (World::dsiMarkFluidOnly). Needs a published opaque pass to keep.
 	dsiBuildFluidOnly = DSI_FLUID_ONLY_REBUILD && isInitialized && dsiBuildReasons == World::DsiMarkFluid;
@@ -822,12 +825,59 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		}
 	}
 
+	// How the viewer's distance enters this build (the decoration cull, the
+	// far merge and crop forms below): 3 not at all, 1 the whole section is
+	// near enough that none of them applies, 2 far enough that all of them
+	// do (whatever the exact distance), 0 anything in between.
+	const int dsiCamClass = [&]() -> int
+	{
+		Minecraft *mc = Minecraft::getMinecraft();
+		if (mc == nullptr || mc->renderViewEntity == nullptr || mc->theWorld == nullptr ||
+			mc->theWorld->worldProvider == nullptr || mc->theWorld->worldProvider->isNether)
+			return 3;
+		EntityLiving *e = mc->renderViewEntity;
+		const float ex = static_cast<float>(e->posX), ey = static_cast<float>(e->posY + e->getEyeHeight()),
+			ez = static_cast<float>(e->posZ);
+		const float bx0 = static_cast<float>(x0), by0 = static_cast<float>(y0), bz0 = static_cast<float>(z0);
+		const float bx1 = static_cast<float>(x1), by1 = static_cast<float>(y1), bz1 = static_cast<float>(z1);
+		const float nx = ex - std::max(bx0, std::min(ex, bx1)), ny = ey - std::max(by0, std::min(ey, by1)),
+			nz = ez - std::max(bz0, std::min(ez, bz1));
+		const float fx = std::max(ex - bx0, bx1 - ex), fy = std::max(ey - by0, by1 - ey), fz = std::max(ez - bz0, bz1 - ez);
+		const float nearSq = nx * nx + ny * ny + nz * nz, farSq = fx * fx + fy * fy + fz * fz;
+		if (farSq + 1.0f < DSI_DECORATIVE_CULL_DISTANCE_SQ && nearSq + 1.0f < DSI_CROP_LOD_DISTANCE_SQ)
+			return 1;
+		if (nearSq > DSI_DECORATIVE_CULL_DISTANCE_SQ + 1.0f && nearSq > DSI_CROP_LOD_DISTANCE_SQ + 1.0f)
+			return 2;
+		return 0;
+	}();
 	if (!dsiBuildActive)
 	{
+		// Nothing this build would read has changed since the published mesh's
+		// build started: it would make that same mesh again. Light marks a box
+		// around every cell a flood fill touches (darkened and refilled to the
+		// same level included) and edits mark the 27 sections around them, so
+		// many marks change nothing a section shows.
+		if (DSI_SKIP_UNCHANGED_REBUILDS && isInitialized && dsiInputDigestValid && dsiCamClass != 0 &&
+			dsiCamClass == dsiInputCamClass)
+		{
+			std::uint32_t digest[2];
+			dsiComputeInputDigest(digest);
+			if (digest[0] == dsiInputDigest[0] && digest[1] == dsiInputDigest[1])
+			{
+				++g_dsiBuildsSkipped;
+				dsiDirtyReasons = 0;
+				needsUpdate = false;
+				return true;
+			}
+		}
 		dsiBeginBuildState();
 		dsiBuildSourceAvailability = sourceAvailability;
 		dsiBuildSourceAvailabilityValid = true;
 	}
+	if (dsiBuildCamClass == -1)
+		dsiBuildCamClass = dsiCamClass;
+	else if (dsiBuildCamClass != dsiCamClass)
+		dsiBuildCamClass = 0;
 	dsiSetupTopology = dsiTopology;
 
 	const int_t totalBlocks = sizeWidth * sizeHeight * sizeDepth;
@@ -2084,6 +2134,10 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiPublishedVisibility[face] = 0x3f;
 #endif
 	isInitialized = true;
+	dsiInputDigestValid = dsiBuildCamClass > 0;
+	dsiInputDigest[0] = dsiBuildInputDigest[0];
+	dsiInputDigest[1] = dsiBuildInputDigest[1];
+	dsiInputCamClass = dsiBuildCamClass;
 	++g_dsiSectionGraphEpoch;
 	needsUpdate = dirtyDuringBuild;
 	chunksUpdated++;
@@ -2314,4 +2368,65 @@ void WorldRenderer::dsiForgetBuildTileEntity(TileEntity *te)
 	dsiBuildTileEntityRenderers.erase(
 		std::remove(dsiBuildTileEntityRenderers.begin(), dsiBuildTileEntityRenderers.end(), te),
 		dsiBuildTileEntityRenderers.end());
+}
+
+void WorldRenderer::dsiComputeInputDigest(std::uint32_t out[2]) const
+{
+	std::uint32_t a = 0x811C9DC5u, b = 0x9E3779B9u;
+	auto mix = [&](std::uint32_t v)
+	{
+		a = ((a << 5 | a >> 27) ^ v) * 0x01000193u;
+		b = (b ^ v ^ (a >> 7)) * 0x85EBCA77u;
+		b ^= b >> 13;
+	};
+	mix(static_cast<std::uint32_t>(posX));
+	mix(static_cast<std::uint32_t>(posY));
+	mix(static_cast<std::uint32_t>(posZ));
+	mix(RenderEngine::textureEpoch());
+	mix(static_cast<std::uint32_t>(ConnectedTextures::peekTerrainTextureId()));
+	if (worldObj != nullptr)
+	{
+		const int_t cx0 = JavaArithmetic::intShr(posX, 4), cz0 = JavaArithmetic::intShr(posZ, 4);
+		const int_t sy0 = JavaArithmetic::intShr(posY, 4);
+		for (int_t dx = -1; dx <= 1; ++dx)
+			for (int_t dz = -1; dz <= 1; ++dz)
+			{
+				Chunk *c = worldObj->getChunkIfExists(cx0 + dx, cz0 + dz);
+				if (c == nullptr || c->isEmptyChunk())
+				{
+					mix(c == nullptr ? 1u : 2u);
+					continue;
+				}
+				mix(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(c)));
+				const Chunk *cc = c;
+				for (int_t dy = -1; dy <= 1; ++dy)
+				{
+					const int_t sy = sy0 + dy;
+					if (sy < 0 || sy >= Chunk::SECTION_COUNT)
+					{
+						mix(5u);
+						continue;
+					}
+					const ExtendedBlockStorage *st = cc->getBlockStorage(sy);
+					if (st == nullptr)
+					{
+						mix(0u);
+						continue;
+					}
+					mix(st->dsiUid);
+					if (dx == 0 && dy == 0 && dz == 0)
+					{
+						mix(st->dsiWriteSerial); // the section itself: any write
+						continue;
+					}
+					// A neighbour: only its cells next to this section are read
+					// (one block past it), all on the planes facing it.
+					if (dx < 0) mix(st->dsiPlaneSerial[1]); else if (dx > 0) mix(st->dsiPlaneSerial[0]);
+					if (dy < 0) mix(st->dsiPlaneSerial[3]); else if (dy > 0) mix(st->dsiPlaneSerial[2]);
+					if (dz < 0) mix(st->dsiPlaneSerial[5]); else if (dz > 0) mix(st->dsiPlaneSerial[4]);
+				}
+			}
+	}
+	out[0] = a;
+	out[1] = b;
 }

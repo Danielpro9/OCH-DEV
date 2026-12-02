@@ -1230,6 +1230,9 @@ void RenderGlobal::markAllRenderersDirty()
 		// Keep the current renderer grid and invalidate only its compiled contents.
 		// Console staging builds restart here; desktop display lists are replaced by
 		// the normal renderer update path without discarding the entire grid first.
+#if PLATFORM_DSI
+		renderer->dsiForgetInputs(); // a setting changed: the same blocks mesh differently
+#endif
 		renderer->markDirty();
 		enqueueRendererUpdate(renderer);
 	}

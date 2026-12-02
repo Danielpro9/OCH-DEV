@@ -19,6 +19,7 @@
 #include <cstdint>
 
 // The perf log reads these whether or not depth occlusion is built in.
+unsigned g_dsiDepthMemoHits = 0;
 long g_dsiDepthTested = 0, g_dsiDepthHidden = 0, g_dsiDepthOccluders = 0, g_dsiDepthPixels = 0, g_dsiDepthFrames = 0;
 
 
@@ -284,6 +285,7 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
             }
         }
         ++g_dsiDepthFrames;
+        ++g_dsiDepthMemoHits;
         return;
     }
     memo.valid = false;

@@ -3,6 +3,7 @@
 #ifdef DSI_PLATFORM
 
 #include "platform/Log.h"
+#include "dsi/system/DsiFramePhases.h"
 
 // Minimal for now: logs one line every ~10 seconds with the frame/tick/render
 // average and worst times, the same window length ClientProfilerBackend_WII.cpp
@@ -40,6 +41,7 @@ void frameEnd(long long frameNs, long long tickNs, long long renderNs,
 	if (tickNs > g_dsi.maxTickNs) g_dsi.maxTickNs = tickNs;
 	if (renderNs > g_dsi.maxRenderNs) g_dsi.maxRenderNs = renderNs;
 	++g_dsi.frames;
+	dsiPhaseFrameEnd();
 
 	// currentTimeMillis()-style windowing lives in java/System.h, which pulls
 	// in more of the shared engine than this minimal placeholder needs; a

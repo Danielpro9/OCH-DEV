@@ -1,4 +1,10 @@
 #include "GuiIngame.h"
+#include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include "dsi/system/DsiFramePhases.h"
+#else
+#define DSI_PHASE(p) ((void)0)
+#endif
 #include "platform/PlatformTuning.h"
 #include "platform/Profiler.h"
 #include "platform/Log.h"
@@ -62,6 +68,8 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
+
+
 
 
 namespace
@@ -1173,6 +1181,7 @@ void GuiIngame::dsiRenderPlayerStatusHud(int_t sw, int_t sh)
 
 void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mouseX, int_t mouseY, const ScaledResolution &sr)
 {
+	DSI_PHASE(kDsiPhHud);
 	int_t sw = sr.getScaledWidth();
 	int_t sh = sr.getScaledHeight();
 	FontRenderer *fr = mc->fontRenderer;
@@ -1228,7 +1237,7 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	platformProfileRenderPhaseEnd(cycHudFx, PlatformRenderPhase::HudFx);
 	const std::uint32_t cycHudHotbar = platformProfileRenderPhaseBegin();
 #endif
-	dsiBottomHotbarFrame(mc);
+	{ DSI_PHASE(kDsiPhBottom); dsiBottomHotbarFrame(mc); }
 #if PLATFORM_PROFILE_RENDER_PHASES
 	platformProfileRenderPhaseEnd(cycHudHotbar, PlatformRenderPhase::HudHotbar);
 	const std::uint32_t cycHudStatus = platformProfileRenderPhaseBegin();

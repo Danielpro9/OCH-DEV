@@ -144,6 +144,18 @@ public:
 	// A tile entity being freed (RenderGlobal::doNothingWithTileEntity()): out
 	// of the list a build under way collected too.
 	void dsiForgetBuildTileEntity(TileEntity *te);
+	// Everything a build reads from the world (the ids, metadata and light of
+	// the 3x3x3 sections around it, by ExtendedBlockStorage::dsiUid/
+	// dsiWriteSerial) and how the viewer's distance enters it, as of the start
+	// of the build that made the published mesh: a build whose inputs are the
+	// same would make the same mesh, so it is skipped (dsiBuildRendererStep()).
+	std::uint32_t dsiInputDigest[2] = {0u, 0u};
+	bool dsiInputDigestValid = false;
+	std::uint32_t dsiBuildInputDigest[2] = {0u, 0u};
+	int dsiBuildCamClass = 0;  // -1 until the build's first step, 0 = the viewer's distance mattered
+	int dsiInputCamClass = 0;
+	void dsiComputeInputDigest(std::uint32_t out[2]) const;
+	void dsiForgetInputs() { dsiInputDigestValid = false; }
 	std::uint32_t dsiOpacityDigest[2] = {0u, 0u};
 	bool dsiOpacityDigestValid = false;
 	std::uint8_t dsiOpacityOccluders = 0;
