@@ -5302,9 +5302,34 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 	const std::uint32_t* words = mesh.compiledCommands.data();
 	const bool cull = table.cullable && g_sectionCullActive;
 
+	// The groups holding words, per part, worked out once per mesh: the loop
+	// below used to step through all 2 x 64 groups of both meshes of every
+	// section every frame, most of them empty.
+	if (table.dsiNonEmptyTotal != table.endWord[DsiGroups::kGroupCount - 1])
+	{
+		std::uint64_t mask[2] = {0u, 0u};
+		std::uint32_t begin = 0;
+		for (int g = 0; g < DsiGroups::kGroupCount; ++g)
+		{
+			if (table.endWord[g] > begin)
+				mask[g / DsiGroups::kCellCount] |= std::uint64_t{1} << (g % DsiGroups::kCellCount);
+			begin = table.endWord[g];
+		}
+		table.dsiNonEmpty[0] = mask[0];
+		table.dsiNonEmpty[1] = mask[1];
+		table.dsiNonEmptyTotal = table.endWord[DsiGroups::kGroupCount - 1];
+	}
+	// Frustum tests only for the clusters a kept group can be in.
+	unsigned usedClusters = 0;
+	{
+		const std::uint64_t any = table.dsiNonEmpty[0] | table.dsiNonEmpty[1];
+		for (int f = 0; f < DsiGroups::kFaceCount; ++f)
+			usedClusters |= static_cast<unsigned>(any >> (f * DsiGroups::kClusterCount)) & 0xFFu;
+	}
 	bool clusterVisible[DsiGroups::kClusterCount];
 	for (int c = 0; c < DsiGroups::kClusterCount; ++c)
-		clusterVisible[c] = !cull || !g_sectionCull.frustum || dsiClusterInFrustum(table, c);
+		clusterVisible[c] = !cull || !g_sectionCull.frustum || ((usedClusters >> c) & 1u) == 0u ||
+			dsiClusterInFrustum(table, c);
 
 	int sentQuads = 0;
 	bool twoSidedOn = false;
@@ -5313,14 +5338,17 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 		if (part == 1 && !(table.hasTilePart && dsiTilePartDrawable(table)))
 			break;
 		const int burstsBefore = burst.bursts;
-		std::uint32_t groupBegin = part == 0 ? 0 : table.endWord[DsiGroups::kCellCount - 1];
 		std::uint32_t runBegin = 0, runEnd = 0;
 		bool runOpen = false;
-		for (int cell = 0; cell < DsiGroups::kCellCount; ++cell)
+		// Two 32-bit halves: a 64-bit count-trailing-zeros is a libgcc call.
+		for (int half = 0; half < 2; ++half)
+		for (std::uint32_t pending = static_cast<std::uint32_t>(table.dsiNonEmpty[part] >> (half * 32));
+		     pending != 0u; pending &= pending - 1u)
 		{
+			const int cell = half * 32 + __builtin_ctz(pending);
 			const int g = part * DsiGroups::kCellCount + cell;
+			const std::uint32_t groupBegin = g == 0 ? 0u : table.endWord[g - 1];
 			const std::uint32_t groupEnd = table.endWord[g];
-			if (groupEnd > groupBegin)
 			{
 				const int face = cell / DsiGroups::kClusterCount;
 				const bool inFrustum = clusterVisible[cell % DsiGroups::kClusterCount];
@@ -5383,7 +5411,6 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 					g_dsiCullQuadsSkippedFace += static_cast<int>((groupEnd - groupBegin) / 13u);
 				}
 			}
-			groupBegin = groupEnd;
 		}
 		if (runOpen)
 			burst.send(words + runBegin, runEnd - runBegin);

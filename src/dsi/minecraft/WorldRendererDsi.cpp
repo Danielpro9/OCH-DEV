@@ -2414,16 +2414,7 @@ void WorldRenderer::dsiComputeInputDigest(std::uint32_t out[2]) const
 						continue;
 					}
 					mix(st->dsiUid);
-					if (dx == 0 && dy == 0 && dz == 0)
-					{
-						mix(st->dsiWriteSerial); // the section itself: any write
-						continue;
-					}
-					// A neighbour: only its cells next to this section are read
-					// (one block past it), all on the planes facing it.
-					if (dx < 0) mix(st->dsiPlaneSerial[1]); else if (dx > 0) mix(st->dsiPlaneSerial[0]);
-					if (dy < 0) mix(st->dsiPlaneSerial[3]); else if (dy > 0) mix(st->dsiPlaneSerial[2]);
-					if (dz < 0) mix(st->dsiPlaneSerial[5]); else if (dz > 0) mix(st->dsiPlaneSerial[4]);
+					mix(st->dsiWriteSerial);
 				}
 			}
 	}

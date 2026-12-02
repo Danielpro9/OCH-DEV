@@ -231,21 +231,15 @@ public:
 	// mesher's skip of rebuilds whose inputs did not change (WorldRendererDsi.cpp).
 	std::uint32_t dsiUid;
 	std::uint32_t dsiWriteSerial = 0;
-	// Per boundary plane (x 0, x 15, y 0, y 15, z 0, z 15): writes to a cell on
-	// it. A neighbouring section's mesh reads only the plane next to it.
-	std::uint32_t dsiPlaneSerial[6] = {0u, 0u, 0u, 0u, 0u, 0u};
-	void dsiNoteWrite(int_t x, int_t y, int_t z)
+	void dsiNoteWrite(int_t, int_t, int_t)
 	{
+		// One counter: the per-plane ones cost ~20% of the skylight pass and
+		// a flood fill's writes, for skips real-hardware logs never saw.
 		++dsiWriteSerial;
-		if (x == 0) ++dsiPlaneSerial[0]; else if (x == 15) ++dsiPlaneSerial[1];
-		if (y == 0) ++dsiPlaneSerial[2]; else if (y == 15) ++dsiPlaneSerial[3];
-		if (z == 0) ++dsiPlaneSerial[4]; else if (z == 15) ++dsiPlaneSerial[5];
 	}
 	void dsiNoteBulkWrite()
 	{
 		++dsiWriteSerial;
-		for (int i = 0; i < 6; ++i)
-			++dsiPlaneSerial[i];
 	}
 
 private:

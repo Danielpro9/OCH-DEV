@@ -266,6 +266,11 @@ struct DsiCompiledGroups
     bool droppedTiles;
     // false: grouped only to keep the tile part separate -- never cull.
     bool cullable;
+    // Draw-time cache (drawn meshes are final): which groups hold words, per
+    // part (bit = cell), and the total it was worked out for (a mismatch =
+    // the table changed: worked out again). mutable: filled by the first draw.
+    mutable std::uint64_t dsiNonEmpty[2] = {0u, 0u};
+    mutable std::uint32_t dsiNonEmptyTotal = 0xFFFFFFFFu;
     // Plain DS: the final command list could not be allocated (heap fragmented): the groups
     // are left empty, the write sweep copies nothing, and droppedTiles asks for a rebuild.
     bool aborted;
