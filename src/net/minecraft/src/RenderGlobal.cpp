@@ -1,4 +1,10 @@
 #include "platform/WorkProfiler.h"
+#include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include "dsi/system/DsiFramePhases.h"
+#else
+#define DSI_PHASE(p) ((void)0)
+#endif
 #include "platform/ExtendedProfiler.h"
 #include "RenderGlobal.h"
 #include "platform/Log.h"
@@ -1678,7 +1684,10 @@ int_t RenderGlobal::sortAndRender(EntityLiving *entityliving, int_t i, double d)
 #endif
 #if PLATFORM_DSI
 	if (i == 0)
+	{
+		DSI_PHASE(kDsiPhVisibility);
 		updateDsiSectionVisibility(entityliving);
+	}
 #endif
 
 #if PLATFORM_PC

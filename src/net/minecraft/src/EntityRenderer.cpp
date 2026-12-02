@@ -1700,7 +1700,7 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
             g_dsiSuppressTessDraw = true;
         }
 #endif
-        mc->currentScreen->drawScreen(scaledMouseX, scaledMouseY, partialTicks);
+        { DSI_PHASE(kDsiPhScreen); mc->currentScreen->drawScreen(scaledMouseX, scaledMouseY, partialTicks); }
 #if PLATFORM_DSI && DSI_BOTTOM_MENU
         g_dsiSuppressTessDraw = false;
         if (dsiSplitMenu)
@@ -1744,6 +1744,7 @@ unsigned s_fogFrameStamp = 0;
 
 void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano)
 {
+    DSI_PHASE(kDsiPhRenderWorld);
     ++s_fogFrameStamp;
     renderEnable(RenderCapability::CullFace);
     renderEnable(RenderCapability::DepthTest);

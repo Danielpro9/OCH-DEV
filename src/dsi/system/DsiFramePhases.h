@@ -32,6 +32,9 @@ enum DsiFramePhase
 	kDsiPhHud,         // GuiIngame (top screen)
 	kDsiPhBottom,      // bottom screen hotbar / minimap
 	kDsiPhSwap,        // Display::update(): vblank wait (and slack-time mesh work)
+	kDsiPhRenderWorld, // EntityRenderer::renderWorld() outside the parts above
+	kDsiPhVisibility,  // the section visibility walk and depth occlusion
+	kDsiPhScreen,      // an open GUI screen's drawScreen()
 	kDsiPhCount
 };
 
