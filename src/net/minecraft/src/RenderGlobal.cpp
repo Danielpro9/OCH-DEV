@@ -4306,6 +4306,12 @@ void RenderGlobal::doNothingWithTileEntity(int_t i, int_t j, int_t k, TileEntity
 			renderer->tileEntityRenderers.erase(
 				std::remove(renderer->tileEntityRenderers.begin(), renderer->tileEntityRenderers.end(), tileentity),
 				renderer->tileEntityRenderers.end());
+#if PLATFORM_DSI
+			// A build under way may have collected it too: left there, its
+			// publish would hand the freed object back to tileEntities (and a
+			// new one allocated at the same address would look already listed).
+			renderer->dsiForgetBuildTileEntity(tileentity);
+#endif
 		}
 	}
 }

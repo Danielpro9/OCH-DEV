@@ -2308,3 +2308,10 @@ std::size_t WorldRenderer::dsiMeshRamBytes() const
 		total += meshBytes(dsiLiveMesh[p].captured) + meshBytes(dsiLiveMeshFast[p].captured);
 	return total;
 }
+
+void WorldRenderer::dsiForgetBuildTileEntity(TileEntity *te)
+{
+	dsiBuildTileEntityRenderers.erase(
+		std::remove(dsiBuildTileEntityRenderers.begin(), dsiBuildTileEntityRenderers.end(), te),
+		dsiBuildTileEntityRenderers.end());
+}

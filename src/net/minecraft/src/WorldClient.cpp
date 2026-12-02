@@ -1,3 +1,4 @@
+#include "TileEntitySign.h"
 #include "WorldClient.h"
 #include "platform/PlatformConfig.h"
 #include "WorldSettings.h"
@@ -289,6 +290,7 @@ void WorldClient::cacheCompressedChunk(int_t chunkX, int_t chunkZ, bool includeI
         entry.compressed = std::move(compressed);
         entry.sectionUpdates.clear();
         entry.changes.clear();
+        entry.signs.clear(); // the server sends the chunk's signs again after it
         deferredChunkBytes += entry.compressed.size();
     }
     else if (!entry.compressed.empty())
@@ -343,6 +345,31 @@ void WorldClient::deferBlockChange(int_t x, int_t y, int_t z, int_t blockId, int
     entry.stamp = ++deferredChunkStamp;
 #else
     (void)x; (void)y; (void)z; (void)blockId; (void)metadata;
+#endif
+}
+
+void WorldClient::rememberSignText(int_t x, int_t y, int_t z, const jstring lines[4])
+{
+#if PLATFORM_MP_DEFERRED_CHUNKS
+    auto it = deferredChunks.find(ChunkCoordIntPair::chunkXZ2Long(JavaArithmetic::intShr(x, 4), JavaArithmetic::intShr(z, 4)));
+    if (it == deferredChunks.end())
+        return;
+    std::vector<DeferredChunk::Sign> &signs = it->second.signs;
+    DeferredChunk::Sign *slot = nullptr;
+    for (DeferredChunk::Sign &sign : signs)
+        if (sign.x == x && sign.y == y && sign.z == z)
+            slot = &sign;
+    if (slot == nullptr)
+    {
+        if (signs.size() >= 64)
+            return;
+        signs.push_back(DeferredChunk::Sign{x, y, z, {}});
+        slot = &signs.back();
+    }
+    for (int k = 0; k < 4; ++k)
+        slot->lines[k] = lines[k];
+#else
+    (void)x; (void)y; (void)z; (void)lines;
 #endif
 }
 
@@ -454,6 +481,16 @@ bool WorldClient::promoteDeferredChunk(int_t chunkX, int_t chunkZ)
     for (const DeferredBlockChange &change : entry.changes)
         setBlockAndMetadataAndInvalidate(change.x, change.y, change.z,
                                          change.blockId, change.metadata);
+    for (const DeferredChunk::Sign &sign : entry.signs)
+    {
+        TileEntitySign *te = dynamic_cast<TileEntitySign *>(getBlockTileEntity(sign.x, sign.y, sign.z));
+        if (te != nullptr)
+        {
+            for (int k = 0; k < 4; ++k)
+                te->signText[k] = sign.lines[k];
+            te->onInventoryChanged();
+        }
+    }
     entry.stamp = ++deferredChunkStamp;
     ++deferredChunkPromotions;
     return true;

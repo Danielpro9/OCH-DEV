@@ -1274,6 +1274,8 @@ void NetClientHandler::handleWindowItems(Packet104WindowItems* packet)
 
 void NetClientHandler::handleSignUpdate(Packet130UpdateSign* packet)
 {
+    if (worldClient != nullptr)
+        worldClient->rememberSignText(packet->xPosition, packet->yPosition, packet->zPosition, packet->signLines);
     if (mc->theWorld->blockExists(packet->xPosition, packet->yPosition, packet->zPosition))
     {
         TileEntity* tileEntity = mc->theWorld->getBlockTileEntity(

@@ -40,6 +40,10 @@ public:
 	                          int_t primaryMask, int_t addMask,
 	                          std::vector<byte_t> compressed);
 	void deferBlockChange(int_t x, int_t y, int_t z, int_t blockId, int_t metadata);
+	// A sign's text from the server (Packet130), kept with the chunk's cached
+	// copy so a chunk dropped outside the client's radius and promoted again
+	// from that copy gets it back (the server sends it once, with the chunk).
+	void rememberSignText(int_t x, int_t y, int_t z, const jstring lines[4]);
 	void prioritizePlayerChunk(int_t chunkX, int_t chunkZ);
 	std::size_t getDeferredChunkCount() const { return deferredChunks.size(); }
 	std::size_t getDeferredChunkBytes() const { return deferredChunkBytes; }
@@ -92,6 +96,8 @@ private:
 		std::vector<byte_t> compressed;
 		std::vector<DeferredMapUpdate> sectionUpdates;
 		std::vector<DeferredBlockChange> changes;
+		struct Sign { int_t x, y, z; jstring lines[4]; };
+		std::vector<Sign> signs;
 		ulong_t stamp = 0;
 	};
 	std::unordered_map<ulong_t, DeferredChunk> deferredChunks;

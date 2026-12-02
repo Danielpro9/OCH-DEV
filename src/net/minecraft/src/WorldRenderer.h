@@ -141,6 +141,9 @@ public:
 	// from, as a 64-bit digest (with its cell count), and how many occluders
 	// that build found: a build whose map is the same (a light-only rebuild,
 	// a torch or flower placed) keeps both instead of working them out again.
+	// A tile entity being freed (RenderGlobal::doNothingWithTileEntity()): out
+	// of the list a build under way collected too.
+	void dsiForgetBuildTileEntity(TileEntity *te);
 	std::uint32_t dsiOpacityDigest[2] = {0u, 0u};
 	bool dsiOpacityDigestValid = false;
 	std::uint8_t dsiOpacityOccluders = 0;
