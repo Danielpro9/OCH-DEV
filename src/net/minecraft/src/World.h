@@ -240,7 +240,8 @@ public:
 	// (WorldRendererDsi.cpp): set around the populate and chunk-publish marks;
 	// lighting and player edits have their own flags, anything else is a
 	// world tick (fluids, scheduled and random ticks).
-	enum : std::uint8_t { DsiMarkLight = 1, DsiMarkEdit = 2, DsiMarkPopulate = 4, DsiMarkPublish = 8, DsiMarkTick = 16 };
+	enum : std::uint8_t { DsiMarkLight = 1, DsiMarkEdit = 2, DsiMarkPopulate = 4, DsiMarkPublish = 8, DsiMarkTick = 16,
+		DsiMarkFluid = 32 };
 	std::uint8_t dsiMarkReason = 0;
 	// Set while a block change whose old and new blocks are both opaque cubes
 	// is being marked: the sections next to it draw the same (their faces
@@ -248,6 +249,15 @@ public:
 	// so only its own section is rebuilt instead of up to eight around it.
 	bool dsiMarkOwnSectionOnly = false;
 	bool dsiOpaqueSwap(int x, int y, int z, int newId);
+	// Set while a block change between air and water (or water and water:
+	// flowing/still, its level) is being marked. Water is drawn only in the
+	// translucent pass, and for the opaque pass's blocks it is exactly air
+	// (not opaque, not a cube, not their material), so a section whose only
+	// marks are these rebuilds its translucent pass alone (WorldRendererDsi:
+	// dsiBuildFluidOnly). Light the change moves arrives as its own lighting
+	// mark, which rebuilds both passes as before.
+	bool dsiMarkFluidOnly = false;
+	bool dsiFluidSwap(int x, int y, int z, int newId);
 #endif
 	class PlayerEditMarkScope
 	{

@@ -1813,6 +1813,31 @@ const std::uint32_t *waterTopRows(ChunkCache &cc, const DsiGreedySectionView *vi
 		const int_t z = z0 + lz;
 		const std::uint8_t *rowHere = viewRows ? &view->ids[((ly + 1) * 18 + (lz + 1)) * 18] : nullptr;
 		const std::uint8_t *rowAbove = viewRows ? rowHere + 18 * 18 : nullptr;
+		// The sixteen cells of the middle chunk column: their level-0 test as
+		// one read of the row's metadata nibbles (eight bytes) instead of a
+		// section lookup and a nibble read per water cell -- most of what an
+		// ocean section's translucent pass spent here.
+		std::uint32_t middleWater = 0;
+		if (viewRows)
+			for (int_t lx = 0; lx < 16; ++lx)
+				if (isWater(rowHere[lx + 1]))
+					middleWater |= 1u << (lx + 1);
+		bool middleDone = false;
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+		if (middleWater != 0 && resident[slot(lz)][1])
+		{
+			const ExtendedBlockStorage *section = cc.dsiFastSectionAt(x0, y, z);
+			if (section != nullptr)
+			{
+				const std::uint32_t zero = section->metadataNibbles().zeroMaskRow(y & 15, z & 15);
+				if (zero != 0xFFFFFFFFu)
+				{
+					st |= (zero << 1) & middleWater;
+					middleDone = true;
+				}
+			}
+		}
+#endif
 		for (int_t lx = -1; lx <= 16; ++lx)
 		{
 			const int_t x = x0 + lx;
@@ -1820,6 +1845,8 @@ const std::uint32_t *waterTopRows(ChunkCache &cc, const DsiGreedySectionView *vi
 			const int_t idHere = viewRows ? rowHere[lx + 1] : idAt(x, y, z);
 			if (isWater(viewRows ? rowAbove[lx + 1] : idAt(x, y + 1, z)))
 				ab |= bit;
+			if (middleDone && lx >= 0 && lx < 16)
+				continue; // done above
 			if (!isWater(idHere) || !resident[slot(lz)][slot(lx)])
 				continue;
 			int_t meta;

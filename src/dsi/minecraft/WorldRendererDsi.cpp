@@ -128,6 +128,7 @@
 extern bool g_dsiCropLod;     // RenderBlocks.cpp
 bool dsiHeapProbe(std::size_t bytes); // RenderAPI_DSI.cpp
 unsigned g_dsiMeshOomDrops = 0;
+unsigned g_dsiFluidOnlyBuilds = 0; // translucent-only rebuilds (dsiBuildFluidOnly)
 extern bool g_dsiCropLodUsed;
 
 namespace
@@ -461,7 +462,7 @@ struct DsiMeshBuildProfile
 	std::uint32_t rebuiltDrawn = 0;
 	std::uint64_t rebuildUs = 0;
 	// Per World::DsiMark* bit: rebuilds of a mesh with geometry it caused.
-	std::uint32_t reasonCount[5] = {};
+	std::uint32_t reasonCount[6] = {};
 };
 DsiMeshBuildProfile g_dsiMeshBuildProfile;
 
@@ -519,7 +520,7 @@ void WorldRenderer::updateRenderer()
 		if (hadGeometry)
 		{
 			++profile.rebuiltDrawn;
-			for (int bit = 0; bit < 5; ++bit)
+			for (int bit = 0; bit < 6; ++bit)
 				if ((dsiBuildReasons >> bit) & 1u)
 					++profile.reasonCount[bit];
 		}
@@ -566,9 +567,10 @@ void WorldRenderer::updateRenderer()
 				g_dsiTickMarkIds[id] = 0;
 			MC_LOG_INFO("dsi.perf", "tick marks by block id:%s\n", top);
 		}
-		MC_LOG_INFO("dsi.perf", "section rebuild causes (128): light=%u edit=%u populate=%u publish=%u tick=%u\n",
+		MC_LOG_INFO("dsi.perf", "section rebuild causes (128): light=%u edit=%u populate=%u publish=%u tick=%u fluid=%u (translucent-only builds so far: %u)\n",
 			(unsigned)profile.reasonCount[0], (unsigned)profile.reasonCount[1], (unsigned)profile.reasonCount[2],
-			(unsigned)profile.reasonCount[3], (unsigned)profile.reasonCount[4]);
+			(unsigned)profile.reasonCount[3], (unsigned)profile.reasonCount[4], (unsigned)profile.reasonCount[5],
+			g_dsiFluidOnlyBuilds);
 		profile = DsiMeshBuildProfile{};
 	}
 }
@@ -657,6 +659,7 @@ void WorldRenderer::dsiResetBuildState()
 	dsiBuildGreedySlice = 0;
 	dsiBuildSlabStarted = false;
 	dsiBuildSlabReady = false;
+	dsiBuildFluidOnly = false;
 	dsiBuildHasPass1 = false;
 	dsiBuildHasIce = false;
 	dsiBuildHasSnow = false;
@@ -702,6 +705,7 @@ void WorldRenderer::dsiReleaseScratch()
 
 void WorldRenderer::dsiBeginBuildState()
 {
+	const bool publishedCropLod = dsiCropLod;
 	dsiResetBuildState();
 	dsiCropLod = false;
 	dsiBuildActive = true;
@@ -711,6 +715,11 @@ void WorldRenderer::dsiBeginBuildState()
 	dsiLastSoftMarkUs = 0;
 	dsiBuildReasons |= dsiDirtyReasons;
 	dsiDirtyReasons = 0;
+	// Water moved and nothing else: only the translucent pass can differ
+	// (World::dsiMarkFluidOnly). Needs a published opaque pass to keep.
+	dsiBuildFluidOnly = DSI_FLUID_ONLY_REBUILD && isInitialized && dsiBuildReasons == World::DsiMarkFluid;
+	if (dsiBuildFluidOnly)
+		dsiCropLod = publishedCropLod; // the kept opaque pass's crops
 }
 
 bool WorldRenderer::isTerrainBuildInProgress() const
@@ -934,6 +943,35 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			dsiBuildPass = 2;
 			dsiBuildCursor = 0;
 			break;
+		}
+		if (dsiBuildFluidOnly && dsiBuildPass == 0)
+		{
+			// Translucent pass only. Its row tables come from the section's
+			// slab, which may hold the blocks of an earlier build: read
+			// again (a few percent of a full build), the faces and the opaque
+			// block walk skipped. Pass 1 always runs: water may have just
+			// arrived in a section that had none.
+			if (DSI_GREEDY_MESH_RUNTIME_ENABLED && !Config::isConnectedTextures() && !Config::isNaturalTextures() &&
+				!dsiBuildSlabReady)
+			{
+				DsiProfileScope prepScope(g_dsiMeshBuildProfile.prepUs, "prep");
+				ChunkCache &slabCache = dsiAcquireChunkCache(worldObj, dsiBuildSerial, x0, y0, z0, x1, y1, z1);
+				const bool done = dsi_greedy_prepare_section(slabCache, (int)x0, (int)y0, (int)z0, !dsiBuildSlabStarted);
+				dsiBuildSlabStarted = true;
+				++processed;
+				dsiStepDidWork = true;
+				if (!done)
+					return false; // the other half on the next step
+				dsiBuildSlabReady = true;
+			}
+			dsiBuildHasPass1 = true;
+			dsiBuildHasIce = true; // the end-of-pass ice/water merges find what is there
+			dsiRepackStage[0] = 2;
+			dsiRepackStageFast[0] = 2;
+			dsiBuildPass = 1;
+			dsiBuildCursor = 0;
+			dsiBuildWaterLayer = 0;
+			++g_dsiFluidOnlyBuilds;
 		}
 
 		const std::uint64_t dsiPrepStartUs = PlatformCompat::getMonotonicMicros();
@@ -1263,8 +1301,20 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			const bool dsiHaveSectionView = dsiAllowGreedyMesh &&
 				dsi_greedy_section_view((int)x0, (int)y0, (int)z0, dsiSectionView);
 #endif
+			// Drawn cells (water, plants, torches, smooth-lit odd shapes) cost
+			// from tens of microseconds to milliseconds each and were bounded
+			// only by the block count: single steps ran 17-21 ms past a 1-8 ms
+			// deadline (log 5dabf491). The clock is read every few of them.
+			unsigned dsiCellsSinceClock = 0;
 			while (dsiBuildCursor < totalBlocks && processed < blockBudget)
 			{
+				if (PLATFORM_CHUNK_BUILD_STEP_US > 0 && ++dsiCellsSinceClock >= DSI_BLOCK_CELLS_PER_CLOCK)
+				{
+					dsiCellsSinceClock = 0;
+					if (dsiMeshStepExpired(stepStartUs, PlatformCompat::getMonotonicMicros(),
+							(uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
+						break;
+				}
 #if PLATFORM_ENABLE_GREEDY_MESH
 				// A whole row (x = 0..15 at one y, z) with nothing for this pass
 				// to draw -- air, cubes the greedy pass already emitted (pass 0),
@@ -1875,6 +1925,10 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// Linear scans instead of hash sets -- see the PS2/Wii build paths in
 	// net/minecraft/src/WorldRenderer.cpp for why (small lists, called rarely
 	// relative to the per-block loop above).
+	// (A translucent-only build collected no tile entities: the published
+	// list stands, as nothing but air and water changed.)
+	if (!dsiBuildFluidOnly)
+	{
 	for (TileEntity *te : dsiBuildTileEntityRenderers)
 	{
 		if (std::find(tileEntityRenderers.begin(), tileEntityRenderers.end(), te) == tileEntityRenderers.end())
@@ -1884,6 +1938,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	{
 		if (std::find(dsiBuildTileEntityRenderers.begin(), dsiBuildTileEntityRenderers.end(), te) == dsiBuildTileEntityRenderers.end())
 			eraseAllTileEntityRefs(tileEntities, te);
+	}
 	}
 
 	// Publish: swap each pass's freshly compiled staging mesh into the live
@@ -1913,6 +1968,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	}
 	for (int_t p = 0; p < 2; ++p)
 	{
+		if (dsiBuildFluidOnly && p == 0)
+			continue; // the opaque pass stays published as it is
 		std::swap(dsiLiveMesh[p], dsiStagingMesh[p]);
 		dsiReleaseStaticMesh(dsiStagingMesh[p]);
 		std::swap(dsiLiveMeshFast[p], dsiStagingMeshFast[p]);
@@ -1947,10 +2004,15 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		_skipRenderPass[p] = !(dsiBuildDrew[p] &&
 			(dsiBuildVertexCount[p] > 0 || dsiBuildVertexCountFast[p] > 0 || !extraTextureMeshes[p].empty()));
 	}
-	tileEntityRenderers = dsiBuildTileEntityRenderers;
+	if (!dsiBuildFluidOnly)
+		tileEntityRenderers = dsiBuildTileEntityRenderers;
 	const bool dirtyDuringBuild = dsiBuildDirtyDuringBuild;
-	isChunkLit = dsiBuildChunkLit;
+	isChunkLit = dsiBuildFluidOnly ? (isChunkLit || dsiBuildChunkLit) : dsiBuildChunkLit;
 #if DSI_CPU_SECTION_OCCLUSION
+	// Water is never opaque: a translucent-only build keeps the opacity graph
+	// and occluders it would rebuild identically.
+	if (!dsiBuildFluidOnly)
+	{
 	// Ported from PS2's identically-placed publish-time call
 	// (WorldRendererPs2.cpp, right before its own isInitialized = true) --
 	// see dsiBuildOpaqueBits's own comment (WorldRenderer.h) for how the
@@ -1980,6 +2042,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiOccluderOriginZ = posZ;
 	}
 #endif
+	}
 #else
 	for (int_t face = 0; face < 6; ++face)
 		dsiPublishedVisibility[face] = 0x3f;

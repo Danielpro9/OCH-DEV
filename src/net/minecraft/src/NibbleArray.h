@@ -195,6 +195,34 @@ public:
 			data[(size_t)j1] = (byte_t)(data[(size_t)j1] & 0xf | (l & 0xf) << 4);
 	}
 
+	// Bit x (0-15) set where the row (y, z) holds 0: the sixteen nibbles of
+	// a row are eight consecutive bytes (4-bit depth only; else -1u = ask
+	// get() per cell).
+	std::uint32_t zeroMaskRow(int_t y, int_t z) const
+	{
+		if (depthBits != 4)
+			return 0xFFFFFFFFu;
+		if (data.empty())
+		{
+			if (twoBits.empty())
+				return (uniformByte & 15) == 0 ? 0xFFFFu : 0u;
+			std::uint32_t mask = 0;
+			for (int_t x = 0; x < 16; ++x)
+				if (twoValueAt(y << depthBitsPlusFour | z << depthBits | x) == 0)
+					mask |= 1u << x;
+			return mask;
+		}
+		const byte_t *row = &data[(size_t)((y << depthBitsPlusFour | z << depthBits) >> 1)];
+		std::uint32_t mask = 0;
+		for (int_t b = 0; b < 8; ++b)
+		{
+			const unsigned v = (unsigned char)row[b];
+			mask |= ((v & 15u) == 0u ? 1u : 0u) << (b * 2);
+			mask |= ((v >> 4) == 0u ? 1u : 0u) << (b * 2 + 1);
+		}
+		return mask;
+	}
+
 	int_t get(int_t x, int_t y, int_t z) const
 	{
 		if (data.empty())

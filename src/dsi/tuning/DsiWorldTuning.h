@@ -1635,6 +1635,17 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #define DSI_CPU_SECTION_OCCLUSION 1
 #endif
 
+// A section whose only marks since its last build are air/water changes
+// (World::dsiMarkFluidOnly) rebuilds its translucent pass alone and keeps the
+// published opaque one: water is air to every opaque-pass block. Rebuilds
+// marked by world ticks were about half of all rebuilds, mostly flowing
+// water, and the opaque pass is ~90% of a build. 0 = always both passes.
+#define DSI_FLUID_ONLY_REBUILD 1
+
+// The per-block pass reads the clock every this many cells (settled rows
+// count one): a cell can cost up to a few hundred microseconds.
+#define DSI_BLOCK_CELLS_PER_CLOCK 4
+
 // Software depth-based occlusion culling of terrain sections
 // (DsiDepthOcclusion.h): a 128x96 8-bit CPU depth buffer filled, nearest
 // section first, with boxes of solid opaque cubes; a section whose whole

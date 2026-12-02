@@ -569,6 +569,10 @@ private:
 	// face over one or two steps (dsi_greedy_prepare_section()).
 	bool dsiBuildSlabStarted = false;
 	bool dsiBuildSlabReady = false;
+	// This build's only marks were air/water changes (World::DsiMarkFluid):
+	// the translucent pass is built again and the published opaque pass, its
+	// tile entities, crop form and opacity graph stay as they are.
+	bool dsiBuildFluidOnly = false;
 	bool dsiBuildHasPass1;
 	// Pass 0 met ice: pass 1 meshes it whole at its end (dsi_greedy_mesh_ice()).
 	bool dsiBuildHasIce = false;

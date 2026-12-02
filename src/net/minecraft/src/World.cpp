@@ -1740,10 +1740,13 @@ void World::setBlockMetadataWithNotify(int x, int y, int z, int metadata)
 #if PLATFORM_DSI
             // Same opaque cube, other metadata: only its own section can change.
             dsiMarkOwnSectionOnly = dsiOpaqueSwap(x, y, z, blockId);
+            // A water level: only translucent passes can change.
+            dsiMarkFluidOnly = blockId == 8 || blockId == 9;
 #endif
             notifyBlockChange(x, y, z, blockId);
 #if PLATFORM_DSI
             dsiMarkOwnSectionOnly = false;
+            dsiMarkFluidOnly = false;
 #endif
         }
         else
@@ -1786,6 +1789,14 @@ bool World::setBlockMetadata(int x, int y, int z, int metadata)
 #if PLATFORM_DSI
 // Whether the block at (x, y, z) and blockId are both opaque cubes, and no
 // texture option makes a neighbour's look depend on which one it is.
+bool World::dsiFluidSwap(int x, int y, int z, int newId)
+{
+    if (chunkLocalDecoration.isActive() || !(newId == 0 || newId == 8 || newId == 9))
+        return false;
+    const int oldId = getBlockId(x, y, z);
+    return (oldId == 0 || oldId == 8 || oldId == 9) && (oldId != 0 || newId != 0);
+}
+
 bool World::dsiOpaqueSwap(int x, int y, int z, int newId)
 {
     if (chunkLocalDecoration.isActive() || newId <= 0 || newId >= Block::BLOCK_REGISTRY_SIZE ||
@@ -1800,6 +1811,7 @@ bool World::setBlockWithNotify(int x, int y, int z, int blockId)
 {
 #if PLATFORM_DSI
     const bool ownSection = dsiOpaqueSwap(x, y, z, blockId);
+    const bool fluidOnly = dsiFluidSwap(x, y, z, blockId);
 #endif
     if (setBlock(x, y, z, blockId))
     {
@@ -1808,10 +1820,12 @@ bool World::setBlockWithNotify(int x, int y, int z, int blockId)
         {
 #if PLATFORM_DSI
             dsiMarkOwnSectionOnly = ownSection;
+            dsiMarkFluidOnly = fluidOnly;
 #endif
             notifyBlockChange(x, y, z, blockId);
 #if PLATFORM_DSI
             dsiMarkOwnSectionOnly = false;
+            dsiMarkFluidOnly = false;
 #endif
         }
         return true;
@@ -1824,6 +1838,7 @@ bool World::setBlockAndMetadataWithNotify(int x, int y, int z, int blockId, int 
 {
 #if PLATFORM_DSI
     const bool ownSection = dsiOpaqueSwap(x, y, z, blockId);
+    const bool fluidOnly = dsiFluidSwap(x, y, z, blockId);
 #endif
     if (setBlockAndMetadata(x, y, z, blockId, metadata))
     {
@@ -1832,10 +1847,12 @@ bool World::setBlockAndMetadataWithNotify(int x, int y, int z, int blockId, int 
         {
 #if PLATFORM_DSI
             dsiMarkOwnSectionOnly = ownSection;
+            dsiMarkFluidOnly = fluidOnly;
 #endif
             notifyBlockChange(x, y, z, blockId);
 #if PLATFORM_DSI
             dsiMarkOwnSectionOnly = false;
+            dsiMarkFluidOnly = false;
 #endif
         }
         return true;
@@ -1867,11 +1884,18 @@ void World::notifyBlockChange(int x, int y, int z, int blockId)
     // neighbours to react; the chunk gets one light/mesh pass when published.
     if (chunkLocalDecoration.isActive())
         return;
+#if PLATFORM_DSI
+    const std::uint8_t savedReason = dsiMarkReason;
+    if (dsiMarkFluidOnly && dsiMarkReason == 0)
+        dsiMarkReason = DsiMarkFluid;
+#endif
     markBlockNeedsUpdate(x, y, z);
 #if PLATFORM_DSI
+    dsiMarkReason = savedReason;
     // Only this block's own mark: what its neighbours do in response is
     // marked by their own changes, in full.
     dsiMarkOwnSectionOnly = false;
+    dsiMarkFluidOnly = false;
 #endif
     notifyBlocksOfNeighborChange(x, y, z, blockId);
 }
