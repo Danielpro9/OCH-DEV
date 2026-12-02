@@ -1641,6 +1641,11 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 // marked by world ticks were about half of all rebuilds, mostly flowing
 // water, and the opaque pass is ~90% of a build. 0 = always both passes.
 #define DSI_FLUID_ONLY_REBUILD 1
+// A build whose opacity map is the one already published (by a 64-bit digest)
+// keeps its visibility graph and occluders (WorldRendererDsi.cpp, publish).
+#ifndef DSI_KEEP_SAME_OPACITY
+#define DSI_KEEP_SAME_OPACITY 1
+#endif
 
 // The per-block pass reads the clock every this many cells (settled rows
 // count one): a cell can cost up to a few hundred microseconds.

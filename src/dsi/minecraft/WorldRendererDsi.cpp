@@ -130,6 +130,7 @@ extern bool g_dsiCropLod;     // RenderBlocks.cpp
 bool dsiHeapProbe(std::size_t bytes); // RenderAPI_DSI.cpp
 unsigned g_dsiMeshOomDrops = 0;
 unsigned g_dsiFluidOnlyBuilds = 0; // translucent-only rebuilds (dsiBuildFluidOnly)
+unsigned g_dsiOpacityKept = 0;     // builds that kept their visibility graph and occluders
 extern bool g_dsiCropLodUsed;
 
 namespace
@@ -957,6 +958,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			{
 				DsiProfileScope prepScope(g_dsiMeshBuildProfile.prepUs, "prep");
 				ChunkCache &slabCache = dsiAcquireChunkCache(worldObj, dsiBuildSerial, x0, y0, z0, x1, y1, z1);
+				// The biome state a kept slab's tints are checked against.
+				dsi_fluid_color_context(worldObj, worldObj->getChunkTopologyVersion(), g_dsiSectionLayoutEpoch,
+					RenderEngine::textureEpoch());
 				const bool done = dsi_greedy_prepare_section(slabCache, (int)x0, (int)y0, (int)z0, !dsiBuildSlabStarted);
 				dsiBuildSlabStarted = true;
 				++processed;
@@ -2022,6 +2026,33 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// per-block loop above filled this section's opacity map, and
 	// dsiVisibleFacesFrom()'s own comment for what dsiPublishedVisibility
 	// means to this renderer's callers.
+	// Both are worked out from the opacity map alone: the same map as the
+	// published one's (by digest), at the same place, keeps them.
+	std::uint32_t digest0 = 0x811C9DC5u ^ static_cast<std::uint32_t>(dsiBuildOpaqueCount);
+	std::uint32_t digest1 = 0x9E3779B9u + static_cast<std::uint32_t>(dsiBuildOpaqueCount);
+	for (std::size_t w = 0; w < dsiBuildOpaqueBits.size(); ++w)
+	{
+		const std::uint32_t lo = static_cast<std::uint32_t>(dsiBuildOpaqueBits[w]);
+		const std::uint32_t hi = static_cast<std::uint32_t>(dsiBuildOpaqueBits[w] >> 32);
+		digest0 = ((digest0 << 5 | digest0 >> 27) ^ lo) * 0x01000193u;
+		digest0 = ((digest0 << 5 | digest0 >> 27) ^ hi) * 0x01000193u;
+		digest1 = (digest1 ^ lo ^ (hi << 7 | hi >> 25)) * 0x85EBCA77u;
+		digest1 ^= digest1 >> 15;
+	}
+	const bool opacitySame = DSI_KEEP_SAME_OPACITY && dsiOpacityDigestValid && isInitialized &&
+		dsiOpacityDigest[0] == digest0 && dsiOpacityDigest[1] == digest1
+#if DSI_DEPTH_OCCLUSION
+		&& dsiOccluderOriginX == posX && dsiOccluderOriginY == posY && dsiOccluderOriginZ == posZ &&
+		dsiOccluderCount == dsiOpacityOccluders
+#endif
+		;
+	if (opacitySame)
+		++g_dsiOpacityKept;
+	else
+	{
+	dsiOpacityDigest[0] = digest0;
+	dsiOpacityDigest[1] = digest1;
+	dsiOpacityDigestValid = true;
 	DsiSectionVisibility sectionVisibility;
 	sectionVisibility.build(dsiBuildOpaqueBits, dsiBuildOpaqueCount);
 	for (int_t face = 0; face < DsiSectionVisibility::kFaceCount; ++face)
@@ -2043,8 +2074,10 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiOccluderOriginX = posX;
 		dsiOccluderOriginY = posY;
 		dsiOccluderOriginZ = posZ;
+		dsiOpacityOccluders = static_cast<std::uint8_t>(n);
 	}
 #endif
+	}
 	}
 #else
 	for (int_t face = 0; face < 6; ++face)

@@ -129,27 +129,24 @@ bool g_touchOnHotbar = false;
 int g_touchLastX = 0;
 int g_touchLastY = 0;
 
-// Double tap and hold to break / attack. Three states (a tester's report: the
-// break started too soon and took crops by accident):
-//  - armed: a touch that lands within kDsiDoubleTapUs of the last one's
-//    release, close to where it lifted, starts a timer. Moving the stylus a
-//    little (kDsiBreakToleranceRadius) keeps it; moving further, or lifting
-//    it, cancels: the touch is an ordinary camera drag.
-//  - breaking: after kDsiBreakDelayUs held in the zone, the break button
-//    (mouse button 0) is held until the stylus leaves the screen, wherever it
-//    moves meanwhile (the camera keeps following the drag).
-constexpr std::uint64_t kDsiDoubleTapUs = 300000u;
-constexpr int kDsiDoubleTapRadius = 28;       // touch-screen pixels
-constexpr std::uint64_t kDsiBreakDelayUs = 1000000u;
+// Touch on the viewport, as in the pocket edition's touch controls (a tester's
+// report on the double-tap version: the tap to use was gone and the timer too
+// long). Every touch starts armed:
+//  - moving the stylus further than kDsiBreakToleranceRadius from where it
+//    landed: an ordinary camera drag, nothing else happens;
+//  - lifting it before kDsiBreakDelayUs inside the zone: a tap, which uses /
+//    places (mouse button 1, pressed then released on the next frame);
+//  - held inside the zone for kDsiBreakDelayUs: breaking / attacking (mouse
+//    button 0) until the stylus leaves the screen, wherever it moves
+//    meanwhile (the camera keeps following the drag).
+constexpr std::uint64_t kDsiBreakDelayUs = 350000u;
 constexpr int kDsiBreakToleranceRadius = 10;  // touch-screen pixels
 enum DsiTouchBreakState { kTouchBreakIdle, kTouchBreakArmed, kTouchBreakActive };
 DsiTouchBreakState g_touchBreakState = kTouchBreakIdle;
 std::uint64_t g_touchArmUs = 0;
 int g_touchArmX = 0;
 int g_touchArmY = 0;
-std::uint64_t g_touchReleaseUs = 0;
-int g_touchReleaseX = -1000;
-int g_touchReleaseY = -1000;
+bool g_touchUsePending = false; // a tap's use button, released next frame
 
 // Previous frame's held mask for the L/R/A/X/Y action buttons, so
 // dsiPushGameplayKeyEvents() can tell a fresh press/release apart from a
@@ -388,29 +385,32 @@ void dsiUpdateTouchCameraDelta(bool inMenu)
 		}
 	}
 
-	// Double tap and hold: see DsiTouchBreakState.
+	// Tap to use, hold to break: see DsiTouchBreakState.
+	if (g_touchUsePending)
+	{
+		g_touchUsePending = false;
+		lwjgl::Mouse::detail::pushButton(1, false, 0, 0);
+	}
 	if (touching && !g_touchWasDown && !inMenu && !g_touchOnHotbar)
 	{
-		const std::uint64_t now = PlatformCompat::getMonotonicMicros();
-		const int ddx = static_cast<int>(touch.px) - g_touchReleaseX;
-		const int ddy = static_cast<int>(touch.py) - g_touchReleaseY;
-		if (g_touchReleaseUs != 0 && now - g_touchReleaseUs <= kDsiDoubleTapUs &&
-			ddx * ddx + ddy * ddy <= kDsiDoubleTapRadius * kDsiDoubleTapRadius)
-		{
-			g_touchBreakState = kTouchBreakArmed;
-			g_touchArmUs = now;
-			g_touchArmX = touch.px;
-			g_touchArmY = touch.py;
-			g_touchReleaseUs = 0; // a third tap starts over
-		}
+		g_touchBreakState = kTouchBreakArmed;
+		g_touchArmUs = PlatformCompat::getMonotonicMicros();
+		g_touchArmX = touch.px;
+		g_touchArmY = touch.py;
 	}
 	if (g_touchBreakState == kTouchBreakArmed)
 	{
-		const int adx = static_cast<int>(touch.px) - g_touchArmX;
-		const int ady = static_cast<int>(touch.py) - g_touchArmY;
-		if (!touching || inMenu ||
-			adx * adx + ady * ady > kDsiBreakToleranceRadius * kDsiBreakToleranceRadius)
-			g_touchBreakState = kTouchBreakIdle; // lifted or moved away: no break
+		const int adx = static_cast<int>(touching ? touch.px : g_touchLastX) - g_touchArmX;
+		const int ady = static_cast<int>(touching ? touch.py : g_touchLastY) - g_touchArmY;
+		const bool inZone = adx * adx + ady * ady <= kDsiBreakToleranceRadius * kDsiBreakToleranceRadius;
+		if (inMenu || !inZone)
+			g_touchBreakState = kTouchBreakIdle; // a camera drag
+		else if (!touching)
+		{
+			g_touchBreakState = kTouchBreakIdle; // a tap
+			lwjgl::Mouse::detail::pushButton(1, true, 0, 0);
+			g_touchUsePending = true;
+		}
 		else if (PlatformCompat::getMonotonicMicros() - g_touchArmUs >= kDsiBreakDelayUs)
 		{
 			g_touchBreakState = kTouchBreakActive;
@@ -421,12 +421,6 @@ void dsiUpdateTouchCameraDelta(bool inMenu)
 	{
 		g_touchBreakState = kTouchBreakIdle;
 		lwjgl::Mouse::detail::pushButton(0, false, 0, 0);
-	}
-	else if (!touching && g_touchWasDown && !inMenu)
-	{
-		g_touchReleaseUs = PlatformCompat::getMonotonicMicros();
-		g_touchReleaseX = g_touchLastX;
-		g_touchReleaseY = g_touchLastY;
 	}
 
 	if (touching)

@@ -137,6 +137,13 @@ public:
 	std::uint32_t *dsiOccluders = nullptr;
 	std::uint8_t dsiOccluderCount = 0;
 	int dsiOccluderOriginX = 0, dsiOccluderOriginY = 0, dsiOccluderOriginZ = 0;
+	// The opacity map dsiPublishedVisibility and the occluders were built
+	// from, as a 64-bit digest (with its cell count), and how many occluders
+	// that build found: a build whose map is the same (a light-only rebuild,
+	// a torch or flower placed) keeps both instead of working them out again.
+	std::uint32_t dsiOpacityDigest[2] = {0u, 0u};
+	bool dsiOpacityDigestValid = false;
+	std::uint8_t dsiOpacityOccluders = 0;
 	// True when this section's published opaque meshes reference per-tile
 	// textures that no longer exist (the tile cache moved to a new epoch) or
 	// had to leave tiled quads out: the same sweep then queues a rebuild.

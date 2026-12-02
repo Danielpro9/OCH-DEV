@@ -105,6 +105,12 @@ static bool sameKey(const FaceKey &a, const FaceKey &b)
 // build, like the per-call checks they replace.
 constexpr int kSlabSide = 18;
 constexpr std::uint8_t kNotResident = 255;
+} // namespace
+// What biome colours read (the world, its loaded chunks, the renderers and the
+// textures): bumped by dsi_fluid_color_context() when any of it changes.
+static unsigned g_fluidColorEpoch = 1;
+namespace
+{
 struct SectionSlab
 {
 	bool valid = false;
@@ -112,6 +118,14 @@ struct SectionSlab
 	// that face's own "a build starts, read the blocks again" is already done.
 	bool prepared = false;
 	int_t ox = 0, oy = 0, oz = 0;
+	// The per-id tables' settings when the slab was filled (slabTableSignature()):
+	// a later build of the same section reuses the slab only under the same ones.
+	unsigned tableSignature = 0;
+	// The biome colour state the tints and the grid below were worked out
+	// under (g_fluidColorEpoch, smooth biomes): kept across builds of the
+	// section, and shared with the sections above and below it, while both stand.
+	unsigned biomeEpoch = 0;
+	bool biomeSmooth = false;
 	unsigned int lastUse = 0;
 	alignas(4) std::uint8_t ids[kSlabSide * kSlabSide * kSlabSide];
 	bool greedy[256];
@@ -329,6 +343,30 @@ void resolveSlabSlots(ChunkCache &cc, int_t ox, int_t oy, int_t oz, ChunkSlot sl
 	}
 }
 
+// The settings the per-id tables below read (fillSlabBegin()).
+unsigned slabTableSignature()
+{
+	return (RenderBlocks::fancyGrass ? 1u : 0u) | (Config::isBetterGrass() ? 2u : 0u) |
+		(Block::leaves != nullptr && static_cast<Block *>(Block::leaves)->isOpaqueCube() ? 4u : 0u);
+}
+
+// The tints and the biome grid of a slab whose section did not change: kept
+// while what they read stands, else cleared (worked out again on demand).
+void refreshSlabBiome(SectionSlab &slab)
+{
+	const bool smooth = Config::isSmoothBiomes();
+	if (slab.biomeEpoch == g_fluidColorEpoch && slab.biomeSmooth == smooth)
+		return;
+	for (int_t i = 0; i < 256; ++i)
+	{
+		slab.grassTint[i] = -1;
+		slab.foliageTint[i] = -1;
+	}
+	slab.biomeReady = false;
+	slab.biomeEpoch = g_fluidColorEpoch;
+	slab.biomeSmooth = smooth;
+}
+
 // Start of a fill: the slab's identity, its per-id tables.
 void fillSlabBegin(SectionSlab &slab, int_t ox, int_t oy, int_t oz)
 {
@@ -337,12 +375,39 @@ void fillSlabBegin(SectionSlab &slab, int_t ox, int_t oy, int_t oz)
 	slab.ox = ox;
 	slab.oy = oy;
 	slab.oz = oz;
-	for (int_t i = 0; i < 256; ++i)
+	// Tints and the biome grid depend on the column (x, z) only: a slab of the
+	// section above or below, worked out under the same biome state, hands
+	// them over (sections of a column are built one after another as it
+	// loads; the grid was ~6% of a surface section's build).
+	const bool smooth = Config::isSmoothBiomes();
+	const SectionSlab *column = nullptr;
+	for (const SectionSlab &other : g_slabs)
+		if (&other != &slab && other.valid && other.ox == ox && other.oz == oz &&
+			other.biomeEpoch == g_fluidColorEpoch && other.biomeSmooth == smooth)
+			column = &other;
+	if (column != nullptr)
 	{
-		slab.grassTint[i] = -1;
-		slab.foliageTint[i] = -1;
+		std::memcpy(slab.grassTint, column->grassTint, sizeof(slab.grassTint));
+		std::memcpy(slab.foliageTint, column->foliageTint, sizeof(slab.foliageTint));
+		slab.biomeReady = column->biomeReady;
+		slab.biomeUniform = column->biomeUniform;
+		if (column->biomeReady)
+		{
+			std::memcpy(slab.biomeGrass, column->biomeGrass, sizeof(slab.biomeGrass));
+			std::memcpy(slab.biomeFoliage, column->biomeFoliage, sizeof(slab.biomeFoliage));
+		}
 	}
-	slab.biomeReady = false;
+	else
+	{
+		for (int_t i = 0; i < 256; ++i)
+		{
+			slab.grassTint[i] = -1;
+			slab.foliageTint[i] = -1;
+		}
+		slab.biomeReady = false;
+	}
+	slab.biomeEpoch = g_fluidColorEpoch;
+	slab.biomeSmooth = smooth;
 	// The per-id answers below are the same for every section until a setting
 	// they read changes: Fancy grass and Better Grass (dsi_is_greedy_cube()) and
 	// the leaves' graphics level (their isOpaqueCube()). Working them out was
@@ -360,8 +425,8 @@ void fillSlabBegin(SectionSlab &slab, int_t ox, int_t oy, int_t oz)
 		std::uint32_t laneA[256];
 		std::uint32_t laneB[256];
 	} tables;
-	const unsigned signature = (RenderBlocks::fancyGrass ? 1u : 0u) | (Config::isBetterGrass() ? 2u : 0u) |
-		(Block::leaves != nullptr && static_cast<Block *>(Block::leaves)->isOpaqueCube() ? 4u : 0u);
+	const unsigned signature = slabTableSignature();
+	slab.tableSignature = signature;
 	if (!tables.valid || tables.signature != signature)
 	{
 		tables.greedy[0] = false;
@@ -426,8 +491,11 @@ void fillSlabBegin(SectionSlab &slab, int_t ox, int_t oy, int_t oz)
 	g_fillAnyFluid = false;
 }
 
-// Slab rows [lyBegin, lyEnd) of a fill: the ids and their bit rows.
-PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t lyBegin, int_t lyEnd)
+// Slab rows [lyBegin, lyEnd) of a fill: the ids and their bit rows. With
+// Verify, the ids are read the same way into a scratch row and only compared
+// with the slab's (nothing is written): false at the first row that differs.
+template <bool Verify>
+__attribute__((always_inline)) inline bool fillSlabRowsT(SectionSlab &slab, ChunkCache &cc, int_t lyBegin, int_t lyEnd)
 {
 	const int_t ox = slab.ox, oy = slab.oy, oz = slab.oz;
 	ChunkSlot slots[3][3]; // [x][z]: 0 = the chunk before the section, 1 = its own, 2 = after
@@ -507,7 +575,8 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 		{
 			const int_t czi = lz == 0 ? 0 : (lz == kSlabSide - 1 ? 2 : 1);
 			const int_t bz = (oz - 1 + lz) & 15;
-			std::uint8_t *const row = ids + (ly * kSlabSide + lz) * kSlabSide;
+			alignas(4) std::uint8_t verifyRow[kSlabSide];
+			std::uint8_t *const row = Verify ? verifyRow : ids + (ly * kSlabSide + lz) * kSlabSide;
 			row[0] = borderX[0][lz];
 			row[kSlabSide - 1] = borderX[1][lz];
 			const ChunkSlot &mid = slots[1][czi];
@@ -606,6 +675,12 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 					uniformMid = row[k] == row[1];
 			}
 
+			if (Verify)
+			{
+				if (std::memcmp(verifyRow, ids + (ly * kSlabSide + lz) * kSlabSide, kSlabSide) != 0)
+					return false;
+				continue;
+			}
 			// The row's per-cell flags as bytes, then each flag bit gathered
 			// into a bit row four cells at a time: a byte holding 0 or 1 per
 			// cell, times 0x01020408, lands the four cells in bits 24-27.
@@ -697,7 +772,18 @@ PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t
 		}
 	}
 
-	g_fillAnyFluid = anyFluid;
+	if (!Verify)
+		g_fillAnyFluid = anyFluid;
+	return true;
+}
+PLATFORM_NTR_HOT_CODE void fillSlabRows(SectionSlab &slab, ChunkCache &cc, int_t lyBegin, int_t lyEnd)
+{
+	fillSlabRowsT<false>(slab, cc, lyBegin, lyEnd);
+}
+// The verify reads stay in main RAM (ITCM is full); they are the cheap half.
+__attribute__((noinline)) bool verifySlabRows(SectionSlab &slab, ChunkCache &cc, int_t lyBegin, int_t lyEnd)
+{
+	return fillSlabRowsT<true>(slab, cc, lyBegin, lyEnd);
 }
 
 // End of a fill, once every row is in: the rows that need their neighbours.
@@ -805,22 +891,83 @@ PLATFORM_NTR_HOT_CODE void fillSlabFinish(SectionSlab &slab, ChunkCache &cc)
 	slab.valid = true;
 }
 
+// A section built again with the same blocks -- a light-only rebuild (the
+// light changed, the blocks did not), or one a mark from a neighbour asked for
+// -- still holds its slab from the last build when nothing evicted it. Its ids
+// are read again and compared (the cheap part of a fill); when every row is
+// the same, all the slab worked out from them (bit rows, exposed faces, the
+// per-block pass's rows, the fluid walls) is what a fill would work out again,
+// so it stands, and with it the tints while the biome state is the same. A
+// fill was ~18% of a surface section's build (ARM-emulated profile).
+#ifndef DSI_SLAB_REUSE
+#define DSI_SLAB_REUSE 1
+#endif
+} // namespace
+unsigned g_slabReuses = 0;   // builds that kept their slab
+unsigned g_slabRefills = 0;  // verifies that found a change
+bool g_slabReuseEnabled = true; // (the emulated lab's proof turns it off)
+namespace
+{
+bool slabReusable(const SectionSlab &slab, int_t ox, int_t oy, int_t oz)
+{
+	return DSI_SLAB_REUSE && g_slabReuseEnabled && slab.valid && slab.ox == ox && slab.oy == oy && slab.oz == oz &&
+		slab.tableSignature == slabTableSignature();
+}
+void slabKept(SectionSlab &slab)
+{
+	refreshSlabBiome(slab);
+	slab.prepared = true;
+	++g_slabReuses;
+}
+
 void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 {
 	g_fillOwner = nullptr; // the working rows are this fill's now
+	if (slabReusable(slab, ox, oy, oz))
+	{
+		if (verifySlabRows(slab, cc, 0, kSlabSide))
+		{
+			slabKept(slab);
+			return;
+		}
+		++g_slabRefills;
+	}
 	fillSlabBegin(slab, ox, oy, oz);
 	fillSlabRows(slab, cc, 0, kSlabSide);
 	fillSlabFinish(slab, cc);
 }
 
 // A fill in two calls, for a build step with a deadline: half the rows each,
-// the second also finishing. True once the slab is ready.
+// the second also finishing. True once the slab is ready. A slab that may be
+// kept is verified the same way, half the rows a call; a change found starts
+// the fill over from its first row.
+bool g_fillVerifying = false;
 bool fillSlabPart(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool restart)
 {
 	if (restart || g_fillOwner != &slab || slab.ox != ox || slab.oy != oy || slab.oz != oz)
 	{
-		fillSlabBegin(slab, ox, oy, oz);
+		g_fillVerifying = slabReusable(slab, ox, oy, oz);
+		if (!g_fillVerifying)
+			fillSlabBegin(slab, ox, oy, oz);
 		g_fillOwner = &slab;
+		g_fillNextRow = 0;
+	}
+	if (g_fillVerifying)
+	{
+		const int_t vEnd = g_fillNextRow + kSlabSide / 2 >= kSlabSide ? kSlabSide : g_fillNextRow + kSlabSide / 2;
+		if (verifySlabRows(slab, cc, g_fillNextRow, vEnd))
+		{
+			g_fillNextRow = vEnd;
+			if (vEnd < kSlabSide)
+				return false;
+			g_fillVerifying = false;
+			g_fillOwner = nullptr;
+			slabKept(slab);
+			return true;
+		}
+		++g_slabRefills;
+		g_fillVerifying = false;
+		fillSlabBegin(slab, ox, oy, oz);
 		g_fillNextRow = 0;
 	}
 	const int_t end = g_fillNextRow + kSlabSide / 2 >= kSlabSide ? kSlabSide : g_fillNextRow + kSlabSide / 2;
@@ -870,10 +1017,38 @@ SectionSlab &acquireSlab(ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool star
 // PLATFORM_FAST_CODE places no copy of it in ITCM -- nor did it in Thumb
 // builds before this file moved to ARM mode.)
 // The slab's biome colour grid (see SectionSlab::biomeReady).
+// The biomes of the last few slab grids, by column (a byte per cell, the
+// biome's id): the sections of a column, built at different times as it
+// loads, share one grid, and its 324 biome lookups were ~6% of a surface
+// section's build. Kept while the biome state (g_fluidColorEpoch) stands.
+struct BiomeColumnMemo
+{
+	unsigned epoch = 0;
+	int_t ox = 0, oz = 0;
+	std::uint8_t ids[kSlabSide * kSlabSide];
+};
+#ifdef DSI_NTR_BUILD
+BiomeColumnMemo g_biomeColumns[4];
+#else
+BiomeColumnMemo g_biomeColumns[8];
+#endif
+unsigned g_biomeColumnNext = 0;
+
 static void ensureBiomeGrid(ChunkCache &cc, const SectionSlab &slab)
 {
 	if (slab.biomeReady)
 		return;
+	const BiomeColumnMemo *memo = nullptr;
+	for (const BiomeColumnMemo &m : g_biomeColumns)
+		if (m.epoch == g_fluidColorEpoch && m.ox == slab.ox && m.oz == slab.oz)
+			memo = &m;
+	BiomeColumnMemo *record = nullptr;
+	if (memo == nullptr)
+	{
+		record = &g_biomeColumns[g_biomeColumnNext];
+		g_biomeColumnNext = (g_biomeColumnNext + 1) % (sizeof(g_biomeColumns) / sizeof(g_biomeColumns[0]));
+		record->epoch = 0; // until every cell is in
+	}
 	BiomeGenBase *last = nullptr;
 	int_t grass = 0, foliage = 0;
 	int_t biomesSeen = 0;
@@ -881,7 +1056,22 @@ static void ensureBiomeGrid(ChunkCache &cc, const SectionSlab &slab)
 	{
 		for (int_t lx = 0; lx < kSlabSide; ++lx)
 		{
-			BiomeGenBase *biome = cc.getBiomeGenForCoords(slab.ox - 1 + lx, slab.oz - 1 + lz);
+			BiomeGenBase *biome;
+			if (memo != nullptr)
+				biome = BiomeGenBase::biomeList[memo->ids[lz * kSlabSide + lx]];
+			else
+			{
+				biome = cc.getBiomeGenForCoords(slab.ox - 1 + lx, slab.oz - 1 + lz);
+				if (record != nullptr)
+				{
+					const int_t id = biome->biomeID;
+					if (id >= 0 && id < BiomeGenBase::BIOME_REGISTRY_SIZE && id < 256 &&
+						BiomeGenBase::biomeList[id] == biome)
+						record->ids[lz * kSlabSide + lx] = static_cast<std::uint8_t>(id);
+					else
+						record = nullptr; // not one the registry gives back: not kept
+				}
+			}
 			if (biome != last)
 			{
 				if (last != nullptr && biomesSeen < 2)
@@ -898,6 +1088,12 @@ static void ensureBiomeGrid(ChunkCache &cc, const SectionSlab &slab)
 	}
 	slab.biomeUniform = biomesSeen == 1;
 	slab.biomeReady = true;
+	if (record != nullptr)
+	{
+		record->ox = slab.ox;
+		record->oz = slab.oz;
+		record->epoch = g_fluidColorEpoch;
+	}
 }
 
 // BlockGrass/BlockLeaves::colorMultiplier() for section column (x, z) from the
@@ -1767,7 +1963,6 @@ void dsi_greedy_new_step()
 // same renderers (an option change rebuilds them) and textures. Water that
 // keeps flowing rebuilds the same sections over and over; their colours now
 // come from the memo instead of nine biome lookups a column each time.
-static unsigned g_fluidColorEpoch = 1;
 void dsi_fluid_color_context(const void *world, unsigned topology, unsigned layoutEpoch, unsigned textureEpoch)
 {
 	static const void *s_world = nullptr;
