@@ -105,6 +105,7 @@
 #include "net/minecraft/src/TileEntity.h"
 #include "net/minecraft/src/TileEntityRenderer.h"
 #include "net/minecraft/src/Config.h"
+#include "net/minecraft/src/RenderEngine.h"
 #include "net/minecraft/src/EntityLiving.h"
 #include "net/minecraft/src/GameSettings.h"
 #include "net/minecraft/src/WorldProvider.h"
@@ -990,6 +991,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		RenderBlocks::dsiFaceMergeBegin(dsiBuildPass == 0);
 #if PLATFORM_ENABLE_GREEDY_MESH
 		dsi_greedy_new_step();
+		dsi_fluid_color_context(worldObj, worldObj->getChunkTopologyVersion(), g_dsiSectionLayoutEpoch,
+			RenderEngine::textureEpoch());
 #endif
 		// The fast stream compiled to GX records as it is emitted, inside the
 		// loops below so their deadline checks see the compile's cost too.

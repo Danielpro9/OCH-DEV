@@ -1762,6 +1762,27 @@ void dsi_greedy_new_step()
 	++g_greedyStepSerial;
 }
 
+// Fluid colours (the biome blend under a column) stand while nothing they read
+// can have changed: the same world, the same loaded chunks (topology), the
+// same renderers (an option change rebuilds them) and textures. Water that
+// keeps flowing rebuilds the same sections over and over; their colours now
+// come from the memo instead of nine biome lookups a column each time.
+static unsigned g_fluidColorEpoch = 1;
+void dsi_fluid_color_context(const void *world, unsigned topology, unsigned layoutEpoch, unsigned textureEpoch)
+{
+	static const void *s_world = nullptr;
+	static unsigned s_topology = 0, s_layout = 0, s_texture = 0;
+	if (world != s_world || topology != s_topology || layoutEpoch != s_layout || textureEpoch != s_texture ||
+		topology == 0u)
+	{
+		s_world = world;
+		s_topology = topology;
+		s_layout = layoutEpoch;
+		s_texture = textureEpoch;
+		++g_fluidColorEpoch;
+	}
+}
+
 namespace
 {
 // dsi_water_top_mergeable() for a whole layer of a section at once, as bit
@@ -1911,16 +1932,15 @@ FluidColumnColors g_fluidColors;
 // cell of the column, and the blend was up to nine biome lookups per call.
 int dsi_fluid_color(Block *block, IBlockAccess *access, int x, int y, int z)
 {
-	struct Entry { unsigned serial; int_t x, z; Block *block; IBlockAccess *access; int_t color; };
+	struct Entry { unsigned epoch; int_t x, z; Block *block; int_t color; };
 	static Entry memo[256];
 	Entry &e = memo[((x & 15) << 4) | (z & 15)];
-	if (e.serial == g_greedyStepSerial && e.x == x && e.z == z && e.block == block && e.access == access)
+	if (e.epoch == g_fluidColorEpoch && e.x == x && e.z == z && e.block == block)
 		return e.color;
 	const int_t color = CustomColorizer::getFluidColor(block, access, x, y, z);
-	e.serial = g_greedyStepSerial;
+	e.epoch = g_fluidColorEpoch;
 	e.x = x; e.z = z;
 	e.block = block;
-	e.access = access;
 	e.color = color;
 	return color;
 }
@@ -2023,7 +2043,7 @@ bool dsi_greedy_mesh_water(ChunkCache &cc, int x0, int y0, int z0, const DsiGree
 				}
 				if (((fc.known[lz] >> lx) & 1u) == 0u)
 				{
-					fc.color[lz * 16 + lx] = CustomColorizer::getFluidColor(block, &cc, x, y, z) & 0xFFFFFF;
+					fc.color[lz * 16 + lx] = dsi_fluid_color(block, &cc, x, y, z) & 0xFFFFFF;
 					fc.known[lz] |= 1u << lx;
 				}
 				cells[lz * 16 + lx].color = fc.color[lz * 16 + lx];

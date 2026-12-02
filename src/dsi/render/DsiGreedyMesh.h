@@ -143,6 +143,8 @@ bool dsi_greedy_mesh_ice(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedy
 // water was one quad per block (two chunks of sea filled the GPU's vertices).
 // A new build step: the memos of the water merge are worked out again.
 void dsi_greedy_new_step();
+// What the fluid colour memo depends on, given before every build step.
+void dsi_fluid_color_context(const void* world, unsigned topology, unsigned layoutEpoch, unsigned textureEpoch);
 class Block;
 class IBlockAccess;
 // CustomColorizer::getFluidColor(), memoised per column for the build step.

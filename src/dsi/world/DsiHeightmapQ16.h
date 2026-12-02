@@ -1,5 +1,17 @@
 #pragma once
 
+// Simplified worlds (surfaceHeightQ16, the plain DS's only generator, and
+// surfaceHeightLightQ16): leave out the finest noise
+// octaves for smoother terrain (fewer exposed faces to mesh and draw). Changes
+// the terrain of new chunks: an existing simplified world shows a step where
+// they meet the old ones. Set per build in DsiWorldTuning.h.
+#ifndef DSI_SIMPLIFIED_DROP_FINE_DETAIL
+#define DSI_SIMPLIFIED_DROP_FINE_DETAIL 0
+#endif
+#ifndef DSI_SIMPLIFIED_DROP_FINEST_CONTINENTAL
+#define DSI_SIMPLIFIED_DROP_FINEST_CONTINENTAL 0
+#endif
+
 #include <cstdint>
 
 // The lite heightmap terrain's per-column height in 16.16 fixed point, for the
@@ -148,9 +160,17 @@ inline int32_t surfaceHeightQ16(const unsigned char *perm,
     const Shape &s00, const Shape &s10, const Shape &s01, const Shape &s11,
     int32_t fractionX, int32_t fractionZ, int32_t baseHeight, int32_t amplitude, int32_t &detailOut)
 {
+#if DSI_SIMPLIFIED_DROP_FINEST_CONTINENTAL
+    const int32_t continental = mulQ16(continentalCoarseQ16(perm, continentalX, continentalZ), 37449); // / 1.75
+#else
     const int32_t c3 = perlin2Q16(perm, continentalX[3], continentalZ[3]);
     const int32_t continental = mulQ16(continentalCoarseQ16(perm, continentalX, continentalZ) + (c3 >> 3), 34953); // / 1.875
+#endif
+#if DSI_SIMPLIFIED_DROP_FINE_DETAIL
+    const int32_t detail = perlin2Q16(perm, detailX[0], detailZ[0]);
+#else
     const int32_t detail = detailQ16(perm, detailX, detailZ);
+#endif
     detailOut = detail;
     return surfaceFromNoiseQ16(continental, detail, s00, s10, s01, s11, fractionX, fractionZ, baseHeight, amplitude);
 }
@@ -172,9 +192,20 @@ inline int32_t surfaceHeightLightQ16(const unsigned char *perm,
     const int32_t near = coarse00 + mulQ16(fractionX, coarse10 - coarse00);
     const int32_t far = coarse01 + mulQ16(fractionX, coarse11 - coarse01);
     const int32_t coarse = near + mulQ16(fractionZ, far - near);
+#if DSI_SIMPLIFIED_DROP_FINEST_CONTINENTAL
+    // Without the finest continental octave: the coarse three, normalised.
+    (void)finestX; (void)finestZ;
+    const int32_t continental = mulQ16(coarse, 37449); // / 1.75
+#else
     const int32_t c3 = perlin2Q16(perm, finestX, finestZ);
     const int32_t continental = mulQ16(coarse + (c3 >> 3), 34953); // / 1.875
+#endif
+#if DSI_SIMPLIFIED_DROP_FINE_DETAIL
+    // Only the 32-block detail octave (the 16-block one left out).
+    const int32_t detail = perlin2Q16(perm, detailX[0], detailZ[0]);
+#else
     const int32_t detail = detailQ16(perm, detailX, detailZ);
+#endif
     detailOut = detail;
     return surfaceFromNoiseQ16(continental, detail, s00, s10, s01, s11, fractionX, fractionZ, baseHeight, amplitude);
 }

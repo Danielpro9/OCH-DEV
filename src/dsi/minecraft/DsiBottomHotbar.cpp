@@ -507,6 +507,7 @@ int g_mapDirtyZ0 = 0x7fffffff, g_mapDirtyZ1 = -0x7fffffff;
 int g_mapSinceCompose = 99;
 int g_mapScanSlot = -1;   // chunk being read
 int g_mapPickDelay = 0;
+bool g_mapPickAgain = true; // a scan just finished: look for the next one now
 int g_mapDrawnYaw = -1;
 bool g_mapShown = false;  // the map's tiles are the ones on screen
 int g_markerYaw = 0;
@@ -736,6 +737,7 @@ void scanStep(Minecraft *mc, int playerY)
 		m.scannedAt = g_mapFrame;
 		g_mapScanSlot = -1;
 		g_mapDirty = true;
+		g_mapPickAgain = true; // the next chunk is looked for at once
 		if (m.z * 16 < g_mapDirtyZ0)
 			g_mapDirtyZ0 = m.z * 16;
 		if (m.z * 16 + 15 > g_mapDirtyZ1)
@@ -1029,8 +1031,26 @@ void minimapFrameImpl(Minecraft *mc)
 			scanStep(mc, py);
 		else if (++g_mapPickDelay >= 3)
 		{
-			g_mapPickDelay = 0;
-			pickScan(playerChunkX, playerChunkZ, py);
+			// Looking for a chunk to read walks up to 35 slots with a chunk
+			// lookup each; it can only find something new when a chunk was
+			// loaded or unloaded, the player entered another chunk, or (a
+			// decoration landed, a near chunk went stale) after a while: a
+			// full look every 30 frames covers those.
+			static std::uint32_t s_lastTopology = 0;
+			static int s_lastChunkX = 0x7fffffff, s_lastChunkZ = 0;
+			static unsigned s_lastFullPick = 0;
+			const std::uint32_t topology = mc->theWorld->getChunkTopologyVersion();
+			if (g_mapPickAgain || topology != s_lastTopology || playerChunkX != s_lastChunkX ||
+				playerChunkZ != s_lastChunkZ || g_mapFrame - s_lastFullPick >= 30u || topology == 0u)
+			{
+				g_mapPickAgain = false;
+				s_lastTopology = topology;
+				s_lastChunkX = playerChunkX;
+				s_lastChunkZ = playerChunkZ;
+				s_lastFullPick = g_mapFrame;
+				g_mapPickDelay = 0;
+				pickScan(playerChunkX, playerChunkZ, py);
+			}
 		}
 	}
 
