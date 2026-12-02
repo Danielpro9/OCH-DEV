@@ -677,7 +677,15 @@ __attribute__((always_inline)) inline bool fillSlabRowsT(SectionSlab &slab, Chun
 
 			if (Verify)
 			{
-				if (std::memcmp(verifyRow, ids + (ly * kSlabSide + lz) * kSlabSide, kSlabSide) != 0)
+				// Nine halfword compares (both rows are halfword aligned: slab
+				// rows start at multiples of 18): the out-of-line memcmp was
+				// over half of what a verify cost.
+				typedef std::uint16_t __attribute__((may_alias)) AliasU16v;
+				const AliasU16v *const a = reinterpret_cast<const AliasU16v *>(verifyRow);
+				const AliasU16v *const b = reinterpret_cast<const AliasU16v *>(ids + (ly * kSlabSide + lz) * kSlabSide);
+				const unsigned diff = (a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2]) | (a[3] ^ b[3]) | (a[4] ^ b[4]) |
+					(a[5] ^ b[5]) | (a[6] ^ b[6]) | (a[7] ^ b[7]) | (a[8] ^ b[8]);
+				if (diff != 0u)
 					return false;
 				continue;
 			}
@@ -906,6 +914,7 @@ PLATFORM_NTR_HOT_CODE void fillSlabFinish(SectionSlab &slab, ChunkCache &cc)
 unsigned g_slabReuses = 0;   // builds that kept their slab
 unsigned g_slabRefills = 0;  // verifies that found a change
 bool g_slabReuseEnabled = true; // (the emulated lab's proof turns it off)
+extern unsigned g_greedyStepSerial; // dsi_greedy_new_step()
 namespace
 {
 bool slabReusable(const SectionSlab &slab, int_t ox, int_t oy, int_t oz)
@@ -1127,6 +1136,37 @@ static bool g_dsiGreedyLighting = true;
 // Always inlined into its one caller: out of line it is 2.2 KB that either
 // takes ITCM from the mob tick or adds a call per cell from main RAM; an
 // I-cache model of the mesh phase put inlined vs ITCM within 3% either way.
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+// cc.dsiFastSectionAt() for the 3 x 3 x 3 sections around the one being
+// merged ([dy][dz][dx], 1 = the section itself), resolved once per
+// dsi_greedy_mesh_face() call: every visible face read it for its own cell's
+// metadata and its neighbour's light, bounds checks and chunk index each time.
+// It answers by section only (x >> 4, y >> 4, z >> 4 and whether y is in the
+// world), so one coordinate of each section gives every answer.
+static const ExtendedBlockStorage *g_faceSections[3][3][3];
+static void resolveFaceSections(ChunkCache &cc, int_t ox, int_t oy, int_t oz)
+{
+	// Once per build step and section (the cache's chunks hold still inside a step).
+	static const ChunkCache *s_cc = nullptr;
+	static unsigned s_serial = 0;
+	static int_t s_ox = 0, s_oy = 0, s_oz = 0;
+	if (s_cc == &cc && s_serial == g_greedyStepSerial && s_ox == ox && s_oy == oy && s_oz == oz)
+		return;
+	s_cc = &cc;
+	s_serial = g_greedyStepSerial;
+	s_ox = ox; s_oy = oy; s_oz = oz;
+	for (int_t dy = 0; dy < 3; ++dy)
+		for (int_t dz = 0; dz < 3; ++dz)
+			for (int_t dx = 0; dx < 3; ++dx)
+				g_faceSections[dy][dz][dx] = cc.dsiFastSectionAt(ox + (dx - 1) * 16, oy + (dy - 1) * 16, oz + (dz - 1) * 16);
+}
+// The section of (x, y, z), one block at most outside the slab's section.
+static inline const ExtendedBlockStorage *faceSectionAt(const SectionSlab &slab, int_t x, int_t y, int_t z)
+{
+	return g_faceSections[(y - slab.oy + 16) >> 4][(z - slab.oz + 16) >> 4][(x - slab.ox + 16) >> 4];
+}
+#endif
+
 __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
 {
 	FaceKey key = { 0, 0, 0, 0, 0, false };
@@ -1165,7 +1205,7 @@ __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc,
 		if (meta < 0)
 		{
 #if PLATFORM_FAST_CHUNK_BLOCK_READS
-			const ExtendedBlockStorage *section = cc.dsiFastSectionAt(x, y, z);
+			const ExtendedBlockStorage *section = faceSectionAt(slab, x, y, z);
 			meta = section != nullptr ? section->getExtBlockMetadata(x & 15, y & 15, z & 15) : cc.getBlockMetadata(x, y, z);
 #else
 			meta = cc.getBlockMetadata(x, y, z);
@@ -1267,7 +1307,7 @@ __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc,
 		key.brightness = -1;
 #if PLATFORM_FAST_CHUNK_BLOCK_READS
 		const int_t neighbourId = slab.ids[cellIndex + neighbourStep];
-		const ExtendedBlockStorage *section = Block::useNeighborBrightness[neighbourId] ? nullptr : cc.dsiFastSectionAt(nx, ny, nz);
+		const ExtendedBlockStorage *section = Block::useNeighborBrightness[neighbourId] ? nullptr : faceSectionAt(slab, nx, ny, nz);
 		if (section != nullptr)
 		{
 			const int_t sx = nx & 15, sy = ny & 15, sz = nz & 15;
@@ -1952,7 +1992,7 @@ inline int_t greedyIdAt(ChunkCache &cc, const DsiGreedySectionView *view, int_t 
 
 // Build-step serial (dsi_greedy_new_step()): what the memos below computed
 // stands for the rest of the step -- the world does not change inside one.
-static unsigned g_greedyStepSerial = 1;
+unsigned g_greedyStepSerial = 1;
 void dsi_greedy_new_step()
 {
 	++g_greedyStepSerial;
@@ -2795,6 +2835,9 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	const int_t sectionZ = (z0 >> 4) << 4;
 	const bool startsBuild = face == 0 && y0 == sectionY;
 	const SectionSlab &slab = acquireSlab(cc, sectionX, sectionY, sectionZ, startsBuild);
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+	resolveFaceSections(cc, sectionX, sectionY, sectionZ);
+#endif
 	g_dsiGreedySmooth = Minecraft::isAmbientOcclusionEnabled();
 	g_dsiGreedyLighting = dsiGetLighting();
 #ifdef DSI_BENCH_FORCE_SMOOTH
