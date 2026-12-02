@@ -154,6 +154,7 @@ public:
 	std::uint32_t dsiBuildInputDigest[2] = {0u, 0u};
 	int dsiBuildCamClass = 0;  // -1 until the build's first step, 0 = the viewer's distance mattered
 	int dsiInputCamClass = 0;
+	bool dsiDigestPrecomputed = false; // dsiBuildInputDigest already holds this build's
 	void dsiComputeInputDigest(std::uint32_t out[2]) const;
 	void dsiForgetInputs() { dsiInputDigestValid = false; }
 	std::uint32_t dsiOpacityDigest[2] = {0u, 0u};

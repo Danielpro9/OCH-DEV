@@ -718,7 +718,10 @@ void WorldRenderer::dsiBeginBuildState()
 	dsiLastSoftMarkUs = 0;
 	dsiBuildReasons |= dsiDirtyReasons;
 	dsiDirtyReasons = 0;
-	dsiComputeInputDigest(dsiBuildInputDigest);
+	if (dsiDigestPrecomputed)
+		dsiDigestPrecomputed = false; // the skip check just worked it out
+	else
+		dsiComputeInputDigest(dsiBuildInputDigest);
 	dsiBuildCamClass = -1;
 	// Water moved and nothing else: only the translucent pass can differ
 	// (World::dsiMarkFluidOnly). Needs a published opaque pass to keep.
@@ -862,8 +865,12 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		{
 			std::uint32_t digest[2];
 			dsiComputeInputDigest(digest);
+			dsiBuildInputDigest[0] = digest[0];
+			dsiBuildInputDigest[1] = digest[1];
+			dsiDigestPrecomputed = true; // dsiBeginBuildState() below takes it
 			if (digest[0] == dsiInputDigest[0] && digest[1] == dsiInputDigest[1])
 			{
+				dsiDigestPrecomputed = false;
 				++g_dsiBuildsSkipped;
 				dsiDirtyReasons = 0;
 				needsUpdate = false;
@@ -1394,7 +1401,14 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						{
 							dsiBuildOpaqueBits[static_cast<std::size_t>(dsiBuildCursor >> 6)] |=
 								static_cast<std::uint64_t>(opaqueRow) << (dsiBuildCursor & 63);
-							dsiBuildOpaqueCount += __builtin_popcount(opaqueRow);
+							{
+								// SWAR popcount: __builtin_popcount was a libgcc call here.
+								std::uint32_t v = static_cast<std::uint32_t>(opaqueRow);
+								v = v - ((v >> 1) & 0x55555555u);
+								v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u);
+								v = (v + (v >> 4)) & 0x0F0F0F0Fu;
+								dsiBuildOpaqueCount += static_cast<int_t>((v * 0x01010101u) >> 24);
+							}
 						}
 #endif
 						dsiBuildCursor += 16;
