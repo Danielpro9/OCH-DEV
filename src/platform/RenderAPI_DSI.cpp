@@ -737,7 +737,6 @@ DsiTexture* textureSlot(int name)
 	return &g_textures[name];
 }
 
-#if defined(DSI_NTR_BUILD)
 // Texture VRAM (banks A-D) is mapped to the 3D engine, where the CPU reads
 // zeros and its writes go nowhere. For the length of one copy the banks used
 // for textures are put in LCDC mode, as glTexImage2D() does for an upload; the
@@ -757,7 +756,7 @@ static std::uint32_t dsiTexVramUnlock()
 static std::uint32_t g_vramIndexEpoch = 1;
 
 // Copies a rectangle of an 8-bit texture's index image out of texture VRAM.
-static bool dsiVramIndexRect(int name, int texWidth, int x0, int y0, int w, int h, std::uint8_t* dst)
+[[maybe_unused]] static bool dsiVramIndexRect(int name, int texWidth, int x0, int y0, int w, int h, std::uint8_t* dst)
 {
 	const std::uint8_t* base = static_cast<const std::uint8_t*>(glGetTexturePointer(name));
 	if (base == nullptr)
@@ -804,6 +803,7 @@ static bool dsiVramWriteIndexRect(int name, int texWidth, int x0, int y0, int w,
 	return true;
 }
 
+#if defined(DSI_NTR_BUILD)
 // After a full (re)load of a median-cut atlas: if texture VRAM reads back as
 // the index image just uploaded, drop the CPU copy of it (64 KB for 256x256).
 static void dsiMoveIndexImageToVram(int name, DsiTexture& tex)
@@ -6193,6 +6193,46 @@ static std::uint8_t dsiQuantizedIndex(DsiTexture& tex, std::uint16_t c)
 	return medianCutResolve(tex, static_cast<std::uint16_t>(c & 0x7fffu), true);
 }
 
+#if !defined(DSI_NTR_BUILD)
+// DSi: an animation patch (water, lava, fire, portal, compass, clock) of a
+// median-cut atlas whose palette did not change is written straight into its
+// index image in texture VRAM, right after the next vblank (as the plain DS
+// does, and as EaglercraftDS animates its cells). The old way re-uploaded the
+// whole 256x256 atlas and re-allocated its palette on every animation tick:
+// 64 KB a tick, and the texture and palette VRAM reshuffled under every other
+// texture all session long.
+namespace
+{
+struct DsiVramPatch
+{
+	int name;
+	std::int16_t x, y, w, h;
+};
+std::vector<DsiVramPatch> g_vramPatches;
+}
+
+void dsiFlushVramPatches()
+{
+	if (g_vramPatches.empty())
+		return;
+	std::vector<std::uint8_t> rect;
+	for (const DsiVramPatch &p : g_vramPatches)
+	{
+		DsiTexture* tex = textureSlot(p.name);
+		if (tex == nullptr || !tex->allocated || !tex->quantizedCopy || tex->pendingUploadFlush ||
+			tex->rgba.index.size() != static_cast<std::size_t>(tex->width) * tex->height)
+			continue;
+		rect.resize(static_cast<std::size_t>(p.w) * p.h);
+		for (int row = 0; row < p.h; ++row)
+			std::memcpy(&rect[static_cast<std::size_t>(row) * p.w],
+				&tex->rgba.index[static_cast<std::size_t>(p.y + row) * tex->width + p.x], p.w);
+		if (!dsiVramWriteIndexRect(p.name, tex->width, p.x, p.y, p.w, p.h, rect.data()))
+			tex->pendingUploadFlush = true; // no pointer: the old full re-upload
+	}
+	g_vramPatches.clear();
+}
+#endif
+
 void renderTextureSubImageRgba(int level, int x, int y, int width, int height, const void* pixels)
 {
 	// Mip levels other than 0 are not tracked in the CPU-side shadow copy yet
@@ -6249,6 +6289,9 @@ void renderTextureSubImageRgba(int level, int x, int y, int width, int height, c
 	}
 #endif
 
+#if !defined(DSI_NTR_BUILD)
+	const std::size_t dsiPaletteBefore = tex->stablePalette.size();
+#endif
 	for (int row = 0; row < height; ++row)
 	{
 		const std::uint8_t* srcRow = static_cast<const std::uint8_t*>(pixels) + (std::size_t)row * width * 4;
@@ -6269,6 +6312,16 @@ void renderTextureSubImageRgba(int level, int x, int y, int width, int height, c
 		}
 	}
 
+#if !defined(DSI_NTR_BUILD)
+	if (tex->medianCutPalette && tex->quantizedCopy && !tex->pendingUploadFlush &&
+		tex->stablePalette.size() == dsiPaletteBefore && x >= 0 && y >= 0 &&
+		x + width <= tex->width && y + height <= tex->height && glGetTexturePointer(g_boundTexture) != nullptr)
+	{
+		g_vramPatches.push_back({g_boundTexture, static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+			static_cast<std::int16_t>(width), static_cast<std::int16_t>(height)});
+		return;
+	}
+#endif
 	if (tex->medianCutPalette)
 	{
 		// Only this rectangle needs re-mapping to palette indices.
@@ -7011,12 +7064,44 @@ void renderLoadIdentity()
 	}
 	glLoadIdentity();
 }
-void renderPushMatrix() { glPushMatrix(); }
+// Push/pop balance of the shared engine's matrix calls, per matrix mode, and
+// the GX matrix stack error flag, checked once a frame (dsiCheckMatrixStacks()):
+// one unpaired push a frame fills the 31-deep model-view stack within a second,
+// after which every push and pop fails and models land anywhere (or nowhere)
+// until the console is restarted -- the flag is sticky, so it outlives a world.
+static int g_dsiPushDepth[3] = {0, 0, 0};
+void renderPushMatrix()
+{
+	++g_dsiPushDepth[static_cast<int>(g_dsiMatrixMode)];
+	glPushMatrix();
+}
+
+void dsiCheckMatrixStacks()
+{
+	const bool stackError = (GFX_STATUS & GFX_STATUS_MATRIX_STACK_ERROR) != 0;
+	if (!stackError && g_dsiPushDepth[0] == 0 && g_dsiPushDepth[1] == 0 && g_dsiPushDepth[2] == 0)
+		return;
+	static unsigned reports = 0;
+	if (reports < 16)
+	{
+		++reports;
+		MC_LOG_WARN("dsi", "matrix stacks unbalanced at frame end: modelview %+d projection %+d texture %+d%s -- reset\n",
+			g_dsiPushDepth[0], g_dsiPushDepth[1], g_dsiPushDepth[2], stackError ? ", GX stack error flag set" : "");
+	}
+	glResetMatrixStack();
+	GFX_STATUS |= GFX_STATUS_MATRIX_STACK_ERROR; // acknowledge (write 1 clears)
+	g_dsiPushDepth[0] = g_dsiPushDepth[1] = g_dsiPushDepth[2] = 0;
+	renderMatrixMode(g_dsiMatrixMode);
+}
 // glPopMatrix() takes a count (how many matrices to pop); RenderAPI.h's
 // renderPopMatrix() always pops exactly one, matching every call site in the
 // shared engine, which always pairs one renderPushMatrix() with one
 // renderPopMatrix().
-void renderPopMatrix() { glPopMatrix(1); }
+void renderPopMatrix()
+{
+	--g_dsiPushDepth[static_cast<int>(g_dsiMatrixMode)];
+	glPopMatrix(1);
+}
 // float -> 20.12 fixed point (floattof32(): (int)(v * 4096)) from the bit
 // pattern: the scale by 4096 is a power of two, so the product is exact and
 // truncating the shifted mantissa is the same value the soft-float multiply

@@ -25,6 +25,12 @@
 //     256x192, so setDisplayMode() has nothing to apply.
 #ifdef DSI_PLATFORM
 #include "platform/Profiler.h"
+
+// RenderAPI_DSI.cpp
+void dsiCheckMatrixStacks();
+#if !defined(DSI_NTR_BUILD)
+void dsiFlushVramPatches();
+#endif
 #include "platform/PlatformConfig.h"
 
 #include "lwjgl/Display.h"
@@ -176,6 +182,7 @@ void swapBuffers()
 	// dsiCommitRenderEngineState() (dsi/DsiEarlyInit.h) for the white flash
 	// this closes.
 	dsiCommitRenderEngineState();
+	::dsiCheckMatrixStacks();
 	glFlush(0);
 	// The vblank this swap lands on, as seen at the flush.
 	const std::uint64_t dsiFlushUs = PlatformCompat::getMonotonicMicros();
@@ -190,6 +197,9 @@ void swapBuffers()
 	const std::uint32_t cycSwap = platformProfileRenderPhaseBegin();
 #endif
 	dsiWaitForSwapVBlank(dsiFlushUs, dsiUntilSwapUs);
+#if !defined(DSI_NTR_BUILD)
+	::dsiFlushVramPatches();
+#endif
 #if PLATFORM_PROFILE_RENDER_PHASES
 	platformProfileRenderPhaseEnd(cycSwap, PlatformRenderPhase::SwapWait);
 #endif
