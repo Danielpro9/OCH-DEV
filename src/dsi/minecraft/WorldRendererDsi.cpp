@@ -95,6 +95,7 @@
 #include <cstring>
 #include "net/minecraft/src/ConnectedTextures.h"
 #include "net/minecraft/src/Block.h"
+#include "net/minecraft/src/Material.h"
 #include "net/minecraft/src/RenderBlocks.h"
 #include "net/minecraft/src/Tessellator.h"
 #include "net/minecraft/src/Chunk.h"
@@ -853,6 +854,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			return 2;
 		return 0;
 	}();
+	// Far terrain or full blocks, for where the viewer is now.
+	const bool dsiLodNow = dsiWantsLod();
 	if (!dsiBuildActive)
 	{
 		// Nothing this build would read has changed since the published mesh's
@@ -861,7 +864,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// same level included) and edits mark the 27 sections around them, so
 		// many marks change nothing a section shows.
 		if (DSI_SKIP_UNCHANGED_REBUILDS && isInitialized && dsiInputDigestValid && dsiCamClass != 0 &&
-			dsiCamClass == dsiInputCamClass)
+			dsiCamClass == dsiInputCamClass && dsiLodNow == dsiBuiltLod)
 		{
 			std::uint32_t digest[2];
 			dsiComputeInputDigest(digest);
@@ -880,6 +883,10 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiBeginBuildState();
 		dsiBuildSourceAvailability = sourceAvailability;
 		dsiBuildSourceAvailabilityValid = true;
+		dsiBuildLod = dsiLodNow;
+		// Far terrain is one quick pass; a change of form is a whole build.
+		if (dsiBuildLod || dsiBuildLod != dsiBuiltLod)
+			dsiBuildFluidOnly = false;
 	}
 	if (dsiBuildCamClass == -1)
 		dsiBuildCamClass = dsiCamClass;
@@ -1112,6 +1119,20 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// chunks) on all six sides has every face hidden: skipped the same way,
 		// with the opacity map the full build would have recorded (all 4096
 		// cells opaque cubes) so the published visibility is the same.
+		if (dsiBuildLod && dsiBuildPass == 0 && dsiBuildGreedyFace == 0 && dsiBuildGreedySlice == 0 &&
+			dsiBuildCursor == 0)
+		{
+			// Far terrain: column tops and walls instead of every block, in one
+			// step (a few dozen quads); no greedy pass, no block loop, no
+			// translucent pass.
+			dsiEmitFarLod(tessellator, &chunkcache);
+			dsiBuildGreedyFace = RENDER_TERRAIN_GREEDY_FACE_COUNT;
+			processed += totalBlocks;
+			dsiBuildCursor = totalBlocks;
+			dsiBuildHasPass1 = false;
+			stepDrew = true;
+			dsiStepDidWork = true;
+		}
 		if (dsiAllowGreedyMesh && dsiBuildPass == 0 && dsiBuildGreedyFace == 0 && dsiBuildGreedySlice == 0 &&
 			dsiBuildCursor == 0)
 		{
@@ -2148,6 +2169,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiPublishedVisibility[face] = 0x3f;
 #endif
 	isInitialized = true;
+	dsiBuiltLod = dsiBuildLod;
 	dsiInputDigestValid = dsiBuildCamClass > 0;
 	dsiInputDigest[0] = dsiBuildInputDigest[0];
 	dsiInputDigest[1] = dsiBuildInputDigest[1];
@@ -2434,4 +2456,200 @@ void WorldRenderer::dsiComputeInputDigest(std::uint32_t out[2]) const
 	}
 	out[0] = a;
 	out[1] = b;
+}
+
+// -----------------------------------------------------------------------------
+// Far terrain (LOD). The outer ring of the chunk window (dsiFarLodRing()) is
+// drawn as EaglercraftDS draws its far chunks: each 4 x 4-column cell of a
+// chunk is one top quad at its highest surface (the column's own top texture
+// and tint), with one stretched wall per side down to the lower neighbour
+// cell (at most 4 blocks, 2 for leaves), shaded like block faces and lit as
+// open sky. About 16 tops and a few dozen walls a chunk, against hundreds of
+// faces for its full mesh; a section emits the cells whose top lies in it.
+// -----------------------------------------------------------------------------
+namespace
+{
+constexpr int kLodCell = 4;
+constexpr int kLodCells = 16 / kLodCell;
+
+struct LodCell
+{
+	int top = -1; // y of the top block, -1: none
+	int id = 0;
+	int meta = 0;
+	int lx = 0, lz = 0; // the column it comes from
+};
+
+void lodCellsOf(Chunk *chunk, LodCell (&cells)[kLodCells][kLodCells])
+{
+	for (int cx = 0; cx < kLodCells; ++cx)
+		for (int cz = 0; cz < kLodCells; ++cz)
+		{
+			LodCell best;
+			for (int a = 0; a < kLodCell; ++a)
+				for (int b = 0; b < kLodCell; ++b)
+				{
+					const int lx = cx * kLodCell + a, lz = cz * kLodCell + b;
+					const int h = chunk->getHeightValue(lx, lz);
+					if (h - 1 > best.top)
+					{
+						best.top = h - 1;
+						best.lx = lx;
+						best.lz = lz;
+					}
+				}
+			if (best.top >= 0)
+			{
+				best.id = chunk->getBlockID(best.lx, best.top, best.lz);
+				best.meta = chunk->getBlockMetadata(best.lx, best.top, best.lz);
+				// A snow layer has no opacity, so the height map stops under it.
+				if (best.top + 1 < 128 && chunk->getBlockID(best.lx, best.top + 1, best.lz) == 78)
+				{
+					++best.top;
+					best.id = 78;
+					best.meta = 0;
+				}
+			}
+			cells[cx][cz] = best;
+		}
+}
+}
+
+bool WorldRenderer::dsiWantsLodAt(int viewerChunkX, int viewerChunkZ, int ring) const
+{
+	if (ring <= 0)
+		return false;
+	const int dx = JavaArithmetic::intShr(posX, 4) - viewerChunkX;
+	const int dz = JavaArithmetic::intShr(posZ, 4) - viewerChunkZ;
+	const int adx = dx < 0 ? -dx : dx, adz = dz < 0 ? -dz : dz;
+	return (adx > adz ? adx : adz) >= ring;
+}
+
+bool WorldRenderer::dsiWantsLod() const
+{
+	const int ring = dsiFarLodRing();
+	if (ring <= 0)
+		return false;
+	Minecraft *mc = Minecraft::getMinecraft();
+	if (mc == nullptr || mc->renderViewEntity == nullptr)
+		return false;
+	return dsiWantsLodAt(MathHelper::floor_double(mc->renderViewEntity->posX) >> 4,
+		MathHelper::floor_double(mc->renderViewEntity->posZ) >> 4, ring);
+}
+
+void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access)
+{
+	if (worldObj == nullptr)
+		return;
+	const int chunkX = JavaArithmetic::intShr(posX, 4), chunkZ = JavaArithmetic::intShr(posZ, 4);
+	Chunk *chunk = worldObj->getChunkIfExists(chunkX, chunkZ);
+	if (chunk == nullptr)
+		return;
+	LodCell cells[kLodCells][kLodCells];
+	lodCellsOf(chunk, cells);
+	// The neighbour chunks' edge cells, for the walls at this chunk's edge.
+	LodCell edge[4][kLodCells]; // -z, +z, -x, +x
+	bool haveEdge[4] = {false, false, false, false};
+	{
+		static const int kNdx[4] = {0, 0, -1, 1}, kNdz[4] = {-1, 1, 0, 0};
+		for (int d = 0; d < 4; ++d)
+		{
+			Chunk *n = worldObj->getChunkIfExists(chunkX + kNdx[d], chunkZ + kNdz[d]);
+			if (n == nullptr)
+				continue;
+			LodCell nc[kLodCells][kLodCells];
+			lodCellsOf(n, nc);
+			for (int i = 0; i < kLodCells; ++i)
+				edge[d][i] = d == 0 ? nc[i][kLodCells - 1] : d == 1 ? nc[i][0] : d == 2 ? nc[kLodCells - 1][i] : nc[0][i];
+			haveEdge[d] = true;
+		}
+	}
+	tessellator->setBrightness(15 << 20); // open sky, no block light
+	const int y0 = posY, y1 = posY + sizeHeight;
+	for (int cx = 0; cx < kLodCells; ++cx)
+		for (int cz = 0; cz < kLodCells; ++cz)
+		{
+			const LodCell &c = cells[cx][cz];
+			if (c.top < y0 || c.top >= y1)
+				continue;
+			Block *block = c.id > 0 && c.id < 256 ? Block::blocksList[c.id] : nullptr;
+			if (block == nullptr)
+				continue;
+			const int wx = chunkX * 16 + c.lx, wz = chunkZ * 16 + c.lz;
+			const int tint = block->colorMultiplier(access, wx, c.top, wz);
+			const float tr = static_cast<float>((tint >> 16) & 255) / 255.0f;
+			const float tg = static_cast<float>((tint >> 8) & 255) / 255.0f;
+			const float tb = static_cast<float>(tint & 255) / 255.0f;
+			const double x0 = chunkX * 16 + cx * kLodCell, x1 = x0 + kLodCell;
+			const double z0 = chunkZ * 16 + cz * kLodCell, z1 = z0 + kLodCell;
+			const double yt = c.top + 1.0;
+			auto uv = [](int tex, double &u0, double &v0, double &u1, double &v1)
+			{
+				u0 = ((tex & 15) << 4) / 256.0;
+				v0 = (tex & 0xf0) / 256.0;
+				u1 = u0 + 15.99 / 256.0;
+				v1 = v0 + 15.99 / 256.0;
+			};
+			double u0, v0, u1, v1;
+			uv(block->getBlockTextureFromSideAndMetadata(1, c.meta), u0, v0, u1, v1);
+			tessellator->setColorOpaque_F(tr, tg, tb);
+			tessellator->addVertexWithUV(x1, yt, z1, u1, v1);
+			tessellator->addVertexWithUV(x1, yt, z0, u1, v0);
+			tessellator->addVertexWithUV(x0, yt, z0, u0, v0);
+			tessellator->addVertexWithUV(x0, yt, z1, u0, v1);
+
+			// Walls: -z, +z, -x, +x, down to the lower neighbour cell.
+			const bool leaves = block->blockMaterial == Material::leaves;
+			const bool grass = c.id == 2;
+			uv(block->getBlockTextureFromSideAndMetadata(2, c.meta), u0, v0, u1, v1);
+			for (int d = 0; d < 4; ++d)
+			{
+				int ny;
+				if (d == 0)
+					ny = cz > 0 ? cells[cx][cz - 1].top : (haveEdge[0] ? edge[0][cx].top : c.top - 2);
+				else if (d == 1)
+					ny = cz < kLodCells - 1 ? cells[cx][cz + 1].top : (haveEdge[1] ? edge[1][cx].top : c.top - 2);
+				else if (d == 2)
+					ny = cx > 0 ? cells[cx - 1][cz].top : (haveEdge[2] ? edge[2][cz].top : c.top - 2);
+				else
+					ny = cx < kLodCells - 1 ? cells[cx + 1][cz].top : (haveEdge[3] ? edge[3][cz].top : c.top - 2);
+				int depth = c.top - ny;
+				if (depth <= 0)
+					continue;
+				if (depth > (leaves ? 2 : 4))
+					depth = leaves ? 2 : 4;
+				const float shade = d < 2 ? 0.8f : 0.6f;
+				const float wr = (grass ? 1.0f : tr) * shade, wg = (grass ? 1.0f : tg) * shade, wb = (grass ? 1.0f : tb) * shade;
+				tessellator->setColorOpaque_F(wr, wg, wb);
+				const double yb = yt - depth;
+				if (d == 0)
+				{
+					tessellator->addVertexWithUV(x0, yt, z0, u1, v0);
+					tessellator->addVertexWithUV(x1, yt, z0, u0, v0);
+					tessellator->addVertexWithUV(x1, yb, z0, u0, v1);
+					tessellator->addVertexWithUV(x0, yb, z0, u1, v1);
+				}
+				else if (d == 1)
+				{
+					tessellator->addVertexWithUV(x0, yt, z1, u0, v0);
+					tessellator->addVertexWithUV(x0, yb, z1, u0, v1);
+					tessellator->addVertexWithUV(x1, yb, z1, u1, v1);
+					tessellator->addVertexWithUV(x1, yt, z1, u1, v0);
+				}
+				else if (d == 2)
+				{
+					tessellator->addVertexWithUV(x0, yt, z1, u1, v0);
+					tessellator->addVertexWithUV(x0, yt, z0, u0, v0);
+					tessellator->addVertexWithUV(x0, yb, z0, u0, v1);
+					tessellator->addVertexWithUV(x0, yb, z1, u1, v1);
+				}
+				else
+				{
+					tessellator->addVertexWithUV(x1, yb, z1, u0, v1);
+					tessellator->addVertexWithUV(x1, yb, z0, u1, v1);
+					tessellator->addVertexWithUV(x1, yt, z0, u1, v0);
+					tessellator->addVertexWithUV(x1, yt, z1, u0, v0);
+				}
+			}
+		}
 }

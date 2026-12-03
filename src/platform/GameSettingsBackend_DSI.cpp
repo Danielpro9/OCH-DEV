@@ -96,6 +96,8 @@ bool dsiNtrRadiusTwoFits();
 namespace
 {
 #endif
+// The far LOD option (DSi; the plain DS always has it at 2 chunks).
+bool g_dsiFarLod = true;
 // options.txt still carried the button map (builds before controls.txt).
 bool g_dsiLegacyButtonLine = false;
 int clampViewRadius(int radius)
@@ -128,6 +130,23 @@ extern "C" int dsiViewRadius(void)
 #endif
 }
 
+bool dsiGetFarLodOption() { return g_dsiFarLod; }
+void dsiSetFarLodOption(bool on) { g_dsiFarLod = on; }
+
+extern "C" int dsiFarLodRing(void)
+{
+	if (g_dsiNetherView)
+		return 0; // column tops of the Nether are its bedrock roof
+	const int radius = dsiViewRadius();
+#if defined(DSI_NTR_BUILD)
+	return g_dsiNtrFull && radius == 2 && !g_dsiViewHalf ? 2 : 0;
+#else
+	if (!g_dsiFarLod || g_dsiViewHalf)
+		return 0;
+	return radius == 2 || radius == 3 ? radius : 0;
+#endif
+}
+
 // The Nether keeps a 4x4-chunk window at radius 2 and up (ChunkProvider::
 // dsiUpdateNetherWindow()); at radius 1 it is the usual 3x3.
 extern "C" int dsiNetherFourByFour(void)
@@ -152,6 +171,10 @@ extern "C" int dsiViewEdgeBlocks(void)
 		return radius <= 1 ? 16 : 24;
 	if (g_dsiViewHalf && radius == 2)
 		return 24;
+	// Far terrain: the whole outer ring is drawn (it is cheap), to the edge of
+	// the loaded window.
+	if (dsiFarLodRing() > 0)
+		return radius * 16 + 16;
 	return radius * 16;
 }
 
@@ -266,6 +289,11 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 	if (key == "dsiShadows")
 	{
 		dsiSetShadows(value == "true");
+		return true;
+	}
+	if (key == "dsiFarLod")
+	{
+		g_dsiFarLod = value != "false";
 		return true;
 	}
 	if (key == "dsiMinimap")
@@ -400,6 +428,7 @@ void platformGameSettingsAddKnownKeys(std::unordered_set<std::string>& keys)
 	keys.insert("dsiNtr3x3");
 	keys.insert("dsiShadows");
 	keys.insert("dsiMinimap");
+	keys.insert("dsiFarLod");
 	keys.insert("dsiButtons"); // moved to controls.txt: dropped on save
 }
 void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
@@ -411,6 +440,7 @@ void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 	out << "dsiLighting:" << (dsiGetLighting() ? "true" : "false") << "\n";
 	out << "dsiShadows:" << (dsiGetShadows() ? "true" : "false") << "\n";
 	out << "dsiMinimap:" << (dsiGetMinimap() ? "true" : "false") << "\n";
+	out << "dsiFarLod:" << (g_dsiFarLod ? "true" : "false") << "\n";
 }
 
 #endif // DSI_PLATFORM

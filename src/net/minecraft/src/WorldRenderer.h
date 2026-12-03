@@ -156,6 +156,17 @@ public:
 	int dsiInputCamClass = 0;
 	bool dsiDigestPrecomputed = false; // dsiBuildInputDigest already holds this build's
 	void dsiComputeInputDigest(std::uint32_t out[2]) const;
+	// Far terrain (LOD, DsiWorldTuning.h dsiFarLodRing()): this section is in
+	// the window's outer ring and is built as column tops with short walls.
+	// dsiBuildLod: what the build under way makes; dsiBuiltLod: what is shown.
+	bool dsiBuildLod = false;
+	bool dsiBuiltLod = false;
+	// Whether a build now would be far terrain, for the viewer in chunk
+	// (viewerChunkX, viewerChunkZ) and the LOD ring `ring` (0: none).
+	bool dsiWantsLodAt(int viewerChunkX, int viewerChunkZ, int ring) const;
+	bool dsiWantsLod() const; // the same for the current viewer
+	// Emits this section's far terrain into the tessellator (pass 0).
+	void dsiEmitFarLod(class Tessellator *tessellator, class IBlockAccess *access);
 	void dsiForgetInputs() { dsiInputDigestValid = false; }
 	std::uint32_t dsiOpacityDigest[2] = {0u, 0u};
 	bool dsiOpacityDigestValid = false;

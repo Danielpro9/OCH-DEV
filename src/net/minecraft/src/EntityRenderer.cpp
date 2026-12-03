@@ -1228,6 +1228,11 @@ void EntityRenderer::orientCamera(float partialTicks)
 void EntityRenderer::setupCameraTransform(float partialTicks, int anaglyphPass)
 {
     farPlaneDistance = static_cast<float>(Config::getRenderDistanceFine());
+#ifdef DSI_PLATFORM
+    // Far terrain draws the window's outer ring whole: the far plane reaches it.
+    if (static_cast<float>(dsiViewEdgeBlocks()) > farPlaneDistance)
+        farPlaneDistance = static_cast<float>(dsiViewEdgeBlocks());
+#endif
 #if PLATFORM_FLOAT_VERTEX_MATH
     const float projectionAspect = static_cast<float>(ConsoleAspectRatio::getProjectionAspect(
         mc->displayWidth, mc->displayHeight, mc->gameSettings->widescreen));
