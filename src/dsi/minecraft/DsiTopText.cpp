@@ -249,6 +249,17 @@ void dsiTopTextAfterFrame()
 	g_kept = false;
 }
 
+const unsigned char *dsiFontGlyphMask(int textureId, int glyph)
+{
+	return glyphMask(textureId, glyph);
+}
+
+void dsiFontGlyphMasksDone()
+{
+	if (!g_writing)
+		g_decoded.reset();
+}
+
 DsiGlyphSink *dsiTopTextSink()
 {
 	return g_writing ? &g_sink : nullptr;

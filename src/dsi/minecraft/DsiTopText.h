@@ -38,4 +38,9 @@ protected:
 };
 DsiGlyphSink *dsiTopTextSink();
 
+// The font's glyph as an 8x8 mask (a byte a row, bit 7 = left), from the font
+// texture; dsiFontGlyphMasksDone() frees what was decoded to read it.
+const unsigned char *dsiFontGlyphMask(int textureId, int glyph);
+void dsiFontGlyphMasksDone();
+
 #endif
