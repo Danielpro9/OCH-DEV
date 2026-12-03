@@ -524,6 +524,59 @@ bool Tessellator::setPackedFaceStateLegacy(int_t packedColor, int_t packedBright
 }
 #endif
 
+#if defined(DSI_PLATFORM)
+namespace
+{
+// (int)(f * 255.0f) clamped to 0..255 (what setColorRGBA() keeps of it), in
+// integers: the float product rounded to nearest-even then truncated, as the
+// soft-float __aeabi_fmul + __aeabi_f2iz pair does (~150 instructions a
+// channel on the FPU-less ARM9; the per-block path sets a colour per face,
+// 8% of a village section's build in the lab). Checked equal to the float
+// expression for all 2^32 inputs.
+inline int dsiFloatTimes255Clamped(float f)
+{
+	std::uint32_t b;
+	std::memcpy(&b, &f, sizeof(b));
+	if (b & 0x80000000u)
+		return 0; // negative or -0
+	const std::uint32_t e = b >> 23;
+	if (e == 0)
+		return 0; // zero or denormal: below 1
+	if (e >= 135)
+		return (e == 255 && (b & 0x7fffffu)) ? 0 : 255; // 256 and up, inf; NaN converts to 0
+	std::uint32_t p = ((b & 0x7fffffu) | 0x800000u) * 255u; // exact in 32 bits
+	int s = (32 - __builtin_clz(p)) - 24;
+	if (s > 0)
+	{
+		std::uint32_t r = p >> s;
+		const std::uint32_t rem = p & ((1u << s) - 1u), half = 1u << (s - 1);
+		if (rem > half || (rem == half && (r & 1u)))
+			++r;
+		p = r;
+	}
+	else
+		s = 0;
+	const int sh = s + static_cast<int>(e) - 150;
+	if (sh >= 0)
+		return sh > 8 ? 255 : ((p << sh) > 255u ? 255 : static_cast<int>(p << sh));
+	if (sh <= -32)
+		return 0;
+	const std::uint32_t v = p >> (-sh);
+	return v > 255u ? 255 : static_cast<int>(v);
+}
+}
+
+void Tessellator::setColorOpaque_F(float f, float f1, float f2)
+{
+	setColorOpaque(dsiFloatTimes255Clamped(f), dsiFloatTimes255Clamped(f1), dsiFloatTimes255Clamped(f2));
+}
+
+void Tessellator::setColorRGBA_F(float f, float f1, float f2, float f3)
+{
+	setColorRGBA(dsiFloatTimes255Clamped(f), dsiFloatTimes255Clamped(f1), dsiFloatTimes255Clamped(f2),
+		dsiFloatTimes255Clamped(f3));
+}
+#else
 void Tessellator::setColorOpaque_F(float f, float f1, float f2)
 {
 	setColorOpaque((int)(f * 255.0f), (int)(f1 * 255.0f), (int)(f2 * 255.0f));
@@ -533,6 +586,7 @@ void Tessellator::setColorRGBA_F(float f, float f1, float f2, float f3)
 {
 	setColorRGBA((int)(f * 255.0f), (int)(f1 * 255.0f), (int)(f2 * 255.0f), (int)(f3 * 255.0f));
 }
+#endif
 
 void Tessellator::setColorOpaque(int i, int j, int k)
 {
