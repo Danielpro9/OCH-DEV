@@ -599,25 +599,30 @@ std::uint8_t markerPixel(int x, int y)
 void uploadMapTileRows(int first, int count)
 {
 	volatile std::uint32_t *tiles = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + kMapFirstTile * 16;
-	std::uint8_t rows[8][kMapW];
+	static_assert(kMapW % 8 == 0, "map rows are read a word at a time");
+	alignas(4) static std::uint8_t marked[8][kMapW];
 	for (int ty = first; ty < first + count && ty < kMapTileRows; ++ty)
 	{
-		std::memcpy(rows, g_mapPixels[ty * 8], sizeof(rows));
+		// The rows as they are, or (the marker's rows) a copy with it laid over.
+		const std::uint8_t *src = g_mapPixels[ty * 8];
 		if (ty * 8 + 8 > kMapVisibleH / 2 - 6 && ty * 8 < kMapVisibleH / 2 + 6)
+		{
+			std::memcpy(marked, g_mapPixels[ty * 8], sizeof(marked));
 			for (int y = 0; y < 8; ++y)
 				for (int x = kMapW / 2 - 6; x < kMapW / 2 + 6; ++x)
 					if (const std::uint8_t m = markerPixel(x, ty * 8 + y))
-						rows[y][x] = m;
+						marked[y][x] = m;
+			src = marked[0];
+		}
+		const std::uint32_t *words = reinterpret_cast<const std::uint32_t *>(src);
 		for (int tx = 0; tx < kMapTileCols; ++tx)
 		{
 			volatile std::uint32_t *dst = tiles + (ty * kMapTileCols + tx) * 16;
-			for (int y = 0; y < 8; ++y)
+			const std::uint32_t *w = words + tx * 2;
+			for (int y = 0; y < 8; ++y, w += kMapW / 4)
 			{
-				std::uint32_t w0, w1;
-				std::memcpy(&w0, &rows[y][tx * 8], 4);
-				std::memcpy(&w1, &rows[y][tx * 8 + 4], 4);
-				dst[y * 2] = w0;
-				dst[y * 2 + 1] = w1;
+				dst[y * 2] = w[0];
+				dst[y * 2 + 1] = w[1];
 			}
 		}
 	}
@@ -672,7 +677,7 @@ constexpr int kMapVisibleBlocksH = kMapVisibleH / 2;
 
 // Composes map rows [first, last] of the window around (centreX, centreZ)
 // into g_mapPixels; composeMap() is all of them.
-void composeMapRows(int first, int last)
+void composeMapRows(int first, int last, int c0 = 0, int c1 = kMapBlocksW)
 {
 	const int x0 = g_mapCentreX - kMapBlocksW / 2;
 	const int z0 = g_mapCentreZ - kMapVisibleH / 4;
@@ -683,12 +688,12 @@ void composeMapRows(int first, int last)
 		sampleMapRow(z0 + r, x0);
 		std::uint16_t *line0 = reinterpret_cast<std::uint16_t *>(g_mapPixels[r * 2]);
 		std::uint16_t *line1 = reinterpret_cast<std::uint16_t *>(g_mapPixels[r * 2 + 1]);
-		for (int c = 0; c < kMapBlocksW; ++c)
+		for (int c = c0; c < c1; ++c)
 		{
 			const int h = g_mapRowH[c];
 			int shade;
 			if (h == 0)
-				shade = 1 + ((c + r) & 1); // never seen: a dim checker
+				shade = 1 + ((x0 + c + z0 + r) & 1); // never seen: a dim checker, fixed to the world
 			else
 			{
 				const int north = g_mapPrevH[c];
@@ -706,6 +711,43 @@ void composeMapRows(int first, int last)
 void composeMap()
 {
 	composeMapRows(0, kMapVisibleBlocksH - 1);
+}
+
+// The window moved by (dx, dz) blocks: what stays in it is moved by as many
+// pixels and only the blocks that came in are composed (a full compose was
+// ~7 ms at 67 MHz, on every block the player crossed). Every block's pixels
+// depend only on its world column and the one north of it, so the result is
+// the full compose's. Returns false when nothing of the old window stays.
+bool scrollMap(int dx, int dz)
+{
+	const int adx = dx < 0 ? -dx : dx, adz = dz < 0 ? -dz : dz;
+	if (adx >= kMapBlocksW || adz >= kMapVisibleBlocksH)
+		return false;
+	const int sx = dx * 2, sz = dz * 2; // pixels
+	const int rowBytes = kMapW - (sx < 0 ? -sx : sx);
+	if (sz >= 0)
+	{
+		for (int y = 0; y + sz < kMapVisibleH; ++y)
+			std::memmove(&g_mapPixels[y][sx < 0 ? -sx : 0], &g_mapPixels[y + sz][sx > 0 ? sx : 0], rowBytes);
+	}
+	else
+	{
+		for (int y = kMapVisibleH - 1; y + sz >= 0; --y)
+			std::memmove(&g_mapPixels[y][sx < 0 ? -sx : 0], &g_mapPixels[y + sz][sx > 0 ? sx : 0], rowBytes);
+	}
+	g_mapCentreX += dx;
+	g_mapCentreZ += dz;
+	// The rows that came in (all columns), then the columns that came in.
+	if (dz > 0)
+		composeMapRows(kMapVisibleBlocksH - dz, kMapVisibleBlocksH - 1);
+	else if (dz < 0)
+		composeMapRows(0, -dz - 1);
+	const int rf = dz > 0 ? 0 : -dz, rl = dz > 0 ? kMapVisibleBlocksH - 1 - dz : kMapVisibleBlocksH - 1;
+	if (dx > 0 && rf <= rl)
+		composeMapRows(rf, rl, kMapBlocksW - dx, kMapBlocksW);
+	else if (dx < 0 && rf <= rl)
+		composeMapRows(rf, rl, 0, -dx);
+	return true;
 }
 
 // Reads up to kMapScanRowsPerFrame rows of the chunk being scanned.
@@ -1092,12 +1134,28 @@ void minimapFrameImpl(Minecraft *mc)
 	}
 	else if (g_mapDirty && g_mapSinceCompose >= kMapComposeGap)
 	{
-		g_mapCentreX = px;
-		g_mapCentreZ = pz;
 		++g_mapProf.composes;
 		{
 			MapTimer t(g_mapProf.composeUs);
-			composeMap();
+			if (g_mapFullDirty || !scrollMap(px - g_mapCentreX, pz - g_mapCentreZ))
+			{
+				g_mapCentreX = px;
+				g_mapCentreZ = pz;
+				composeMap();
+			}
+			else if (g_mapDirtyZ0 <= g_mapDirtyZ1)
+			{
+				// Chunks read since the last compose: their rows, and the one
+				// under them, at the new centre.
+				const int z0 = g_mapCentreZ - kMapVisibleH / 4;
+				int first = g_mapDirtyZ0 - z0, last = g_mapDirtyZ1 - z0 + 1;
+				if (first < 0)
+					first = 0;
+				if (last > kMapVisibleBlocksH - 1)
+					last = kMapVisibleBlocksH - 1;
+				if (first <= last)
+					composeMapRows(first, last);
+			}
 			drawCoordBar(px, py, pz);
 		}
 		{

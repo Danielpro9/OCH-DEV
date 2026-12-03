@@ -35,6 +35,9 @@ enum DsiFramePhase
 	kDsiPhRenderWorld, // EntityRenderer::renderWorld() outside the parts above
 	kDsiPhVisibility,  // the section visibility walk and depth occlusion
 	kDsiPhScreen,      // an open GUI screen's drawScreen()
+	kDsiPhPick,        // EntityRenderer::getMouseOver(): the block and entity under the crosshair
+	kDsiPhFrameGen,    // chunk generation done in the frame (serviceFrameGeneration)
+	kDsiPhFrustum,     // frustum planes and the sections' frustum tests
 	kDsiPhCount
 };
 

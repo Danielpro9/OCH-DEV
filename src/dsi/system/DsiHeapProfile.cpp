@@ -29,8 +29,10 @@ constexpr std::size_t kMinBytes = 1024;
 // Blocks from kSampleMin up to kMinBytes are sampled: one in eight is tracked and counts
 // for eight (the object registries -- blocks, items, recipes, strings, maps -- are
 // thousands of small blocks no exact table could hold on a 4 MB machine).
-constexpr std::size_t kSampleMin = 48;
-constexpr std::uint32_t kSampleWeight = 8;
+// Release builds track the >= 1 KB blocks only: the sampled tier put a 96-word
+// stack scan in one of eight of the game's countless small allocations.
+constexpr std::size_t kSampleMin = DSI_NTR_HEAPDIAG ? 48 : 0;
+constexpr std::uint32_t kSampleWeight = DSI_NTR_HEAPDIAG ? 8 : 1;
 // Site tables: full size only in a heap-report build (DSI_NTR_HEAPDIAG=1). Otherwise
 // they stay small and a full table just counts what it dropped (dropped=...).
 constexpr std::uint32_t kTableSize = DSI_NTR_HEAPDIAG ? 2048u : 128u;
@@ -62,6 +64,14 @@ std::uint32_t g_liveCount = 0;
 std::uint32_t g_dropped = 0;
 std::uint32_t g_droppedSites = 0; // of those: no free call-site slot
 bool g_busy = false;
+// How many tracked blocks hash to each of these buckets: operator delete of a
+// block that was never tracked (nearly all of them) stops here instead of
+// probing the table.
+constexpr std::uint32_t kFilterSize = kTableSize * 8u < 16384u ? kTableSize * 8u : 16384u; // hashPointer() has 14 bits
+std::uint8_t g_maybeTracked[kFilterSize];
+// Keys in the table: kept under 3/4 of it, so a probe always ends on an empty
+// slot (a full table made forget()'s backward shift loop forever).
+std::uint32_t g_tableUsed = 0;
 
 #if defined(DSI_NTR_BUILD)
 // The boot-code page pool (see dsiReclaimBootCode()).
@@ -266,6 +276,12 @@ void record(void *p, std::size_t n, std::uint32_t lr, const std::uint32_t *frame
 		i = (i + 1u) & (kTableSize - 1u);
 		++probes;
 	}
+	if (g_tableUsed >= kTableSize / 4u * 3u)
+	{
+		++g_dropped;
+		g_busy = false;
+		return;
+	}
 	const std::uint16_t site = siteFor(lr, frame);
 	if (g_keys[i] != nullptr || site == 0xffffu)
 	{
@@ -276,6 +292,12 @@ void record(void *p, std::size_t n, std::uint32_t lr, const std::uint32_t *frame
 		return;
 	}
 	g_keys[i] = p;
+	++g_tableUsed;
+	{
+		std::uint8_t &f = g_maybeTracked[hashPointer(p) & (kFilterSize - 1u)];
+		if (f != 255u)
+			++f; // a full bucket stays "maybe" for good
+	}
 	g_sizes[i] = static_cast<std::uint32_t>(n);
 	g_siteOf[i] = static_cast<std::uint16_t>(site | (weight > 1u ? 0x8000u : 0u));
 	g_sites[site].bytes += static_cast<std::uint32_t>(n) * weight;
@@ -287,6 +309,9 @@ void record(void *p, std::size_t n, std::uint32_t lr, const std::uint32_t *frame
 
 void forget(void *p)
 {
+	std::uint8_t &filter = g_maybeTracked[hashPointer(p) & (kFilterSize - 1u)];
+	if (filter == 0u)
+		return;
 	std::uint32_t i = hashPointer(p) & (kTableSize - 1u);
 	bool found = false;
 	for (std::uint32_t probes = 0; probes <= 64u; ++probes)
@@ -302,6 +327,8 @@ void forget(void *p)
 	}
 	if (!found)
 		return;
+	if (filter != 255u)
+		--filter;
 	const std::uint32_t weight = (g_siteOf[i] & 0x8000u) ? kSampleWeight : 1u;
 	Site &s = g_sites[g_siteOf[i] & 0x7fffu];
 	s.bytes -= g_sizes[i] * weight;
@@ -327,6 +354,7 @@ void forget(void *p)
 		hole = j;
 	}
 	g_keys[hole] = nullptr;
+	--g_tableUsed;
 }
 
 inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std::uint32_t *frame)

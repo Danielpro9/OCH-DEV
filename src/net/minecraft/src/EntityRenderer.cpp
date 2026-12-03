@@ -1833,6 +1833,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
     else
     {
         s_dsiFramesSinceMouseOver = 0;
+        DSI_PHASE(kDsiPhPick);
         getMouseOver(partialTicks);
     }
 #else
@@ -1892,7 +1893,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
         // accounted for.
         const std::uint32_t cycFrameGen = platformProfileRenderPhaseBegin();
 #endif
-        chunkProviderMap->serviceFrameGeneration();
+        { DSI_PHASE(kDsiPhFrameGen); chunkProviderMap->serviceFrameGeneration(); }
 #if PLATFORM_PROFILE_RENDER_PHASES
         platformProfileRenderPhaseEnd(cycFrameGen, PlatformRenderPhase::FrameGeneration);
 #endif
@@ -1989,7 +1990,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
         // the same matrices and position).
         renderTerrainSetViewerPosition(renderPosX, renderPosY, renderPosZ);
 #endif
-        mc->renderGlobal->clipRenderersByFrustrum(&frustrum, partialTicks);
+        { DSI_PHASE(kDsiPhFrustum); mc->renderGlobal->clipRenderersByFrustrum(&frustrum, partialTicks); }
 #if PLATFORM_PROFILE_RENDER_PHASES
         platformProfileRenderPhaseEnd(cycFrustum, PlatformRenderPhase::Frustum);
 #endif
