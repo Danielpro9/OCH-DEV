@@ -1,4 +1,7 @@
 #pragma once
+#if defined(DSI_PLATFORM)
+#include "dsi/system/DsiMeshArena.h"
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -46,13 +49,20 @@ struct RenderNoInitAllocator : std::allocator<T>
         const std::size_t step = bytes >= 32768 ? 4096 : 1024;
         return (bytes + step - 1) & ~(step - 1);
     }
+    // Mesh-sized blocks come from the mesh arena (DsiMeshArena.h) while it
+    // has room, so their holes never break up the general heap.
     T* allocate(std::size_t n)
     {
-        return static_cast<T*>(::operator new(roundedBytes(n * sizeof(T))));
+        const std::size_t bytes = roundedBytes(n * sizeof(T));
+        if (bytes >= 2048)
+            if (void* p = dsiMeshArenaAlloc(bytes))
+                return static_cast<T*>(p);
+        return static_cast<T*>(::operator new(bytes));
     }
     void deallocate(T* p, std::size_t) noexcept
     {
-        ::operator delete(p);
+        if (!dsiMeshArenaFree(p))
+            ::operator delete(p);
     }
 #endif
 };

@@ -246,6 +246,11 @@ private:
 	std::vector<LiteTerrain::BiomeBlendSample> liteBiomeSamples;
 	byte_t liteColumnTop[256] = {};
 	byte_t liteTerrainHeight[256] = {};
+#if defined(DSI_PLATFORM)
+	// The column's surface-detail noise in 16.16 (heightmapColumns()):
+	// replaceBlocksForBiomeHeightmap() works its dirt depth from it in integers.
+	std::int32_t liteDetailQ16[256] = {};
+#endif
 	// The blended biome shape at the 5x5 lattice points of the chunk being
 	// generated: written by heightmapPrepareBlend(), read by heightmapColumns().
 	LiteTerrain::BiomeShape liteLatticeShape[5][5];

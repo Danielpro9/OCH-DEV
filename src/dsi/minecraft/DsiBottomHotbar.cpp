@@ -85,6 +85,12 @@ constexpr int kLayoutPaletteBase = 256 - kLayoutColours;
 // distinct 8x8 cell: the dirt repeats every 32 pixels), then the minimap's.
 constexpr int kCoordFirstTile = 1 + (DSI_BOTTOM_HOTBAR_HEIGHT / 8) * (256 / 8);
 constexpr int kCoordTileRow0 = 4, kCoordTileRowCount = 3;
+// drawCoordBar()'s cache: the bar's background tiles, and the text bits the
+// tiles hold now. Dropped whenever the panel is laid out or its VRAM reused.
+bool g_coordCacheValid = false;
+alignas(4) std::uint8_t g_coordBg[kCoordTileRowCount * 32][64];
+std::uint32_t g_coordPrevBits[24][8];
+
 constexpr int kLayoutFirstTile = kCoordFirstTile + kCoordTileRowCount * 32;
 constexpr int kLayoutMaxTiles = 200;
 
@@ -1268,6 +1274,7 @@ bool buildLayout(Minecraft *mc)
 	g_mapShown = false;   // the minimap's cells were just set to the panel's
 	g_drawnValid = false; // the strip is drawn again on its new background
 	g_coordX = 0x7fffffff;
+	g_coordCacheValid = false;
 	MC_LOG_INFO("dsi", "bottom panel: %d tiles, %d colours%s\n", count, g_layoutPalCount, complete ? "" : " (textures missing, again later)");
 	return complete;
 }
@@ -1363,28 +1370,56 @@ void drawCoordBar(Minecraft *mc, int x, int y, int z)
 	}
 	const std::uint8_t white = layoutColour(RGB15(31, 31, 31));
 	volatile std::uint32_t *tiles = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + kCoordFirstTile * 16;
+	// The bar's background, worked out once per layout (it was every pixel
+	// of every redraw), and only the tiles whose text changed written again:
+	// a step of the player changes a digit or two (log c14522e4: ~3.4 ms a
+	// redraw on the plain DS for all 96 tiles).
+	if (!g_coordCacheValid)
+	{
+		for (int ty = 0; ty < kCoordTileRowCount; ++ty)
+			for (int tx = 0; tx < 32; ++tx)
+				for (int yy = 0; yy < 8; ++yy)
+				{
+					const int y0 = kCoordTileRow0 * 8 + ty * 8 + yy;
+					const bool bar = y0 >= kCoordBarTop && y0 < kCoordBarBottom;
+					for (int xx = 0; xx < 8; ++xx)
+					{
+						const int sx = tx * 8 + xx;
+						g_coordBg[ty * 32 + tx][yy * 8 + xx] =
+							bar ? g_stripIdx[(y0 >> 1) & 15][(sx >> 1) & 15] : g_dirtIdx[(y0 >> 1) & 15][(sx >> 1) & 15];
+					}
+				}
+	}
 	for (int ty = 0; ty < kCoordTileRowCount; ++ty)
 		for (int tx = 0; tx < 32; ++tx)
 		{
+			// The tile's text bits, old and new: one byte a pixel row.
+			bool same = g_coordCacheValid;
+			for (int yy = 0; yy < 8 && same; ++yy)
+			{
+				const int sy = ty * 8 + yy;
+				same = ((textBits[sy][tx >> 2] ^ g_coordPrevBits[sy][tx >> 2]) >> ((tx & 3) * 8) & 0xFFu) == 0u;
+			}
+			if (same)
+				continue;
 			alignas(4) std::uint8_t px[64];
+			std::memcpy(px, g_coordBg[ty * 32 + tx], 64);
 			for (int yy = 0; yy < 8; ++yy)
 			{
-				const int sy = ty * 8 + yy, y0 = kCoordTileRow0 * 8 + sy;
-				const bool bar = y0 >= kCoordBarTop && y0 < kCoordBarBottom;
+				const std::uint32_t row = textBits[ty * 8 + yy][tx >> 2] >> ((tx & 3) * 8) & 0xFFu;
+				if (row == 0u)
+					continue;
 				for (int xx = 0; xx < 8; ++xx)
-				{
-					const int sx = tx * 8 + xx;
-					std::uint8_t i = bar ? g_stripIdx[(y0 >> 1) & 15][(sx >> 1) & 15] : g_dirtIdx[(y0 >> 1) & 15][(sx >> 1) & 15];
-					if (textBits[sy][sx >> 5] & (1u << (sx & 31)))
-						i = white;
-					px[yy * 8 + xx] = i;
-				}
+					if (row & (1u << xx))
+						px[yy * 8 + xx] = white;
 			}
 			volatile std::uint32_t *dst = tiles + (ty * 32 + tx) * 16;
 			const std::uint32_t *src = reinterpret_cast<const std::uint32_t *>(px);
 			for (int w = 0; w < 16; ++w)
 				dst[w] = src[w];
 		}
+	std::memcpy(g_coordPrevBits, textBits, sizeof(g_coordPrevBits));
+	g_coordCacheValid = true;
 }
 } // namespace
 
@@ -1405,6 +1440,7 @@ void dsiBottomHotbarReset()
 	g_mapShown = false;
 	g_mapSinceCompose = 99;
 	g_coordX = 0x7fffffff;
+	g_coordCacheValid = false;
 }
 
 void dsiBottomHotbarFrame(Minecraft *mc)

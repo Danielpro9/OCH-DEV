@@ -23,6 +23,7 @@
 #if PLATFORM_USE_HEIGHTMAP_TERRAIN
 
 #include "ChunkProviderGenerate.h"
+#include <type_traits>
 
 #include "BiomeGenBase.h"
 #include "LiteTerrainShape.h"
@@ -482,6 +483,7 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 			liteColumnTop[col] = static_cast<byte_t>(h < seaLevel ? seaLevel - 1 : h);
 			liteTerrainHeight[col] = static_cast<byte_t>(h);
 			stoneNoise[col] = static_cast<terrain_noise_real_t>(static_cast<float>(detailQ16) * kQ16ToStoneNoise);
+			liteDetailQ16[col] = detailQ16;
 
 			const bool cold = generatedTemperatures[col] < PLATFORM_HEIGHTMAP_FREEZE_TEMP;
 
@@ -597,7 +599,44 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, Biome
 
 			const terrain_noise_real_t depthRandom =
 				static_cast<terrain_noise_real_t>(rand.nextDoubleFloat());
-			const int_t depth = JavaArithmetic::floatToInt(
+			int_t depth;
+#if defined(DSI_PLATFORM)
+			// stoneNoise is exactly 3d / 32768 (d: liteDetailQ16, 3d within 24
+			// bits), so the float path's / 3 and + 3 are exact: b = (d + 98304)
+			// / 32768. Only + depthRandom / 4 rounds, and it can only change the
+			// truncated result when the sum lies within half an ulp below an
+			// integer: there (a 2^-19 margin) the float expression decides.
+			// Five soft-float operations a column otherwise.
+			bool depthDone = false;
+			if (std::is_same<terrain_noise_real_t, float>::value)
+			{
+				const std::int32_t d = liteDetailQ16[columnIndex];
+				if (d > -98304 && d < 163840) // 0 < b < 8: an ulp of the sum is at most 2^-21
+				{
+					const std::uint32_t b = static_cast<std::uint32_t>(d + 98304);
+					const std::uint32_t whole = b >> 15, frac15 = b & 32767u;
+					const float r = static_cast<float>(depthRandom);
+					std::uint32_t bits;
+					std::memcpy(&bits, &r, sizeof(bits));
+					std::uint64_t rQ32 = 0; // floor(r * 2^32), r in [0, 1)
+					if ((bits & 0x7fffffffu) != 0u && (bits >> 31) == 0u)
+					{
+						const int shift = static_cast<int>(bits >> 23) - 127 + 32 - 23;
+						const std::uint64_t m = (bits & 0x7fffffu) | 0x800000u;
+						rQ32 = shift >= 0 ? (m << shift) : (shift > -40 ? (m >> -shift) : 0u);
+					}
+					const std::uint64_t fracQ32 = (static_cast<std::uint64_t>(frac15) << 17) + (rQ32 >> 2);
+					const std::uint64_t one = 1ull << 32;
+					if (fracQ32 < one - (1u << 13) || fracQ32 >= one)
+					{
+						depth = static_cast<int_t>(whole + (fracQ32 >= one ? 1u : 0u));
+						depthDone = true;
+					}
+				}
+			}
+			if (!depthDone)
+#endif
+			depth = JavaArithmetic::floatToInt(
 				stoneNoise[columnIndex] / static_cast<terrain_noise_real_t>(3.0f)
 				+ static_cast<terrain_noise_real_t>(3.0f)
 				+ depthRandom * static_cast<terrain_noise_real_t>(0.25f));

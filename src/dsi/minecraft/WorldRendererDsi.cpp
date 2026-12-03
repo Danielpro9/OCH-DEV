@@ -999,6 +999,10 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	} cropLodNote{this};
 
 	const uint64_t stepStartUs = PlatformCompat::getMonotonicMicros();
+	// The last clock read of the per-block loop: a drawn block's time runs
+	// from there (one read a block instead of two; the cells skipped between
+	// two drawn blocks are a few instructions each).
+	std::uint64_t dsiLastBlockUs = stepStartUs;
 	g_dsiMeshBuildProfile.setupUs += stepStartUs - dsiStepEntryUs;
 	// The repack at the end of this step runs on this step's clock.
 	struct DsiStepClock
@@ -1397,6 +1401,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			// only by the block count: single steps ran 17-21 ms past a 1-8 ms
 			// deadline (log 5dabf491). The clock is read every few of them.
 			unsigned dsiCellsSinceClock = 0;
+			dsiLastBlockUs = PlatformCompat::getMonotonicMicros(); // the per-block loop starts
 			while (dsiBuildCursor < totalBlocks && processed < blockBudget)
 			{
 				if (PLATFORM_CHUNK_BUILD_STEP_US > 0 && ++dsiCellsSinceClock >= DSI_BLOCK_CELLS_PER_CLOCK)
@@ -1586,7 +1591,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 					{
 						const int_t dsiType = block->getRenderType();
 						const int dsiSlot = dsiType >= 0 && dsiType <= 6 ? (int)dsiType : 7;
-						const std::uint64_t dsiTypeStartUs = PlatformCompat::getMonotonicMicros();
+						const std::uint64_t dsiTypeStartUs = dsiLastBlockUs;
 #if PLATFORM_ENABLE_GREEDY_MESH
 						if (id == 78 && dsiAllowGreedyMesh &&
 							dsi_fast_snow_layer(chunkcache, (int)x, (int)y, (int)z,
@@ -1605,6 +1610,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						stepDrew |= renderblocks.renderBlockByRenderType(block, x, y, z);
 						dsiDrainFastStream();
 						const std::uint64_t dsiTypeEndUs = PlatformCompat::getMonotonicMicros();
+						dsiLastBlockUs = dsiTypeEndUs;
 						g_dsiMeshBuildProfile.typeUs[dsiSlot] += dsiTypeEndUs - dsiTypeStartUs;
 						++g_dsiMeshBuildProfile.typeCount[dsiSlot];
 						// The deadline after every block that was drawn (with

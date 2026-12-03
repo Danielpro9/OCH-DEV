@@ -10,6 +10,7 @@
 #include "platform/PlatformTuning.h"
 #include "dsi/DsiButtonMap.h"
 #include "dsi/minecraft/DsiLodStore.h"
+#include "dsi/system/DsiMeshArena.h"
 #include "dsi/DsiEarlyInit.h"
 #include "platform/Storage.h"
 #include "platform/Log.h"
@@ -243,7 +244,9 @@ bool dsiNtrRadiusTwoFits()
 {
 	const unsigned ceilingKb = dsiGetHeapCeiling() / 1024u;
 	const unsigned inUseKb = dsiGetHeapInUse() / 1024u;
-	const unsigned freeKb = ceilingKb > inUseKb ? ceilingKb - inUseKb : 0u;
+	unsigned freeKb = ceilingKb > inUseKb ? ceilingKb - inUseKb : 0u;
+	// The meshes' share of that lives in their own arena now (DsiMeshArena.h).
+	freeKb += static_cast<unsigned>((dsiMeshArenaSizeBytes() - dsiMeshArenaUsedBytes()) / 1024u);
 	if (freeKb >= kDsiNtrRadiusTwoKb)
 		return true;
 	MC_LOG_WARN("dsi", "render distance 1.5/2 needs ~%u KB free, only %u KB: staying at 1\n",

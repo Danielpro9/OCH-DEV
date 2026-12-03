@@ -4294,8 +4294,9 @@ inline void dsiCompileSizeGroups(RenderCapturedMesh& mesh, DsiGroups& table)
 	}
 	mesh.compiledCommands.clear();
 #if defined(DSI_NTR_BUILD)
-	if (!dsiHeapCanTake(RenderNoInitAllocator<std::uint32_t>::roundedBytes(
-		static_cast<std::size_t>(running) * sizeof(std::uint32_t)) + 256u))
+	const std::size_t finalBytes = RenderNoInitAllocator<std::uint32_t>::roundedBytes(
+		static_cast<std::size_t>(running) * sizeof(std::uint32_t));
+	if (!dsiMeshArenaCanTake(finalBytes) && !dsiHeapCanTake(finalBytes + 256u))
 	{
 		// No block for the final list (log 03064703: new(68104) with 213 KB free in
 		// pieces): leave this mesh empty and have the section built again later.
@@ -5248,9 +5249,10 @@ struct DsiGxBurstWriter
 			DC_FlushAll();
 			s_dsiCleanSerial = g_dsiCompiledWriteSerial;
 		}
+		// Not waited for here: the CPU goes on with the next run's cull
+		// test while the DMA feeds the FIFO. The next send() waits at its
+		// top, and end() before the next command the CPU writes (glEnd()).
 		dmaSetParams(0, words, (void*)&GFX_FIFO, DMA_FIFO | count);
-		while (dmaBusy(0))
-			;
 		++bursts;
 	}
 
@@ -5258,6 +5260,8 @@ struct DsiGxBurstWriter
 	{
 		if (!begun)
 			return;
+		while (dmaBusy(0))
+			;
 		glEnd();
 		begun = false;
 		dsiRecordDmaWait((long long)(PlatformCompat::getMonotonicMicros() - startUs));
