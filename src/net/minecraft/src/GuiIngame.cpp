@@ -1,4 +1,7 @@
 #include "GuiIngame.h"
+#ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiTopText.h"
+#endif
 #include "platform/PlatformConfig.h"
 #if PLATFORM_DSI
 #include "dsi/system/DsiFramePhases.h"
@@ -516,7 +519,30 @@ void GuiIngame::renderDebugOverlay(FontRenderer *fontRenderer, int_t screenWidth
 	// coordinates below go through an integer formatter instead of the
 	// soft-float double -> text conversion that made this expensive.
 	static DsiTextOverlay debugOverlay;
-	if (!dsiTextOverlayNeedsBuild(debugOverlay, fontRenderer, nullptr, 100000))
+	// The 2D layer over the 3D picture (DsiTopText.h): no polygon per glyph
+	// (the text took ~700 of the frame's 2048 and terrain went missing --
+	// tester). Written again ten times a second, as the cached text was.
+	bool dsiTopText = false;
+	if (dsiTopTextAvailable())
+	{
+		extern unsigned g_dsiModelFrame; // ModelRenderer.cpp, once a frame
+		static unsigned lastFrame = 0;
+		static std::uint64_t lastBuildUs = 0;
+		const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+		const bool fresh = lastFrame + 1 != g_dsiModelFrame && lastFrame != g_dsiModelFrame;
+		lastFrame = g_dsiModelFrame;
+		if (!fresh && nowUs - lastBuildUs < 100000)
+		{
+			dsiTopTextKeep();
+			renderPopMatrix();
+			return;
+		}
+		lastBuildUs = nowUs;
+		const int_t pixelScale = screenWidth > 0 ? mc->displayWidth / screenWidth : 1;
+		dsiTopTextBegin(pixelScale);
+		dsiTopText = true;
+	}
+	if (!dsiTopText && !dsiTextOverlayNeedsBuild(debugOverlay, fontRenderer, nullptr, 100000))
 	{
 		if (dsiTextOverlayDraw(debugOverlay, fontRenderer))
 		{
@@ -531,7 +557,8 @@ void GuiIngame::renderDebugOverlay(FontRenderer *fontRenderer, int_t screenWidth
 			return;
 		}
 	}
-	fontRenderer->beginTextBatch();
+	if (!dsiTopText)
+		fontRenderer->beginTextBatch();
 #endif
 #ifdef DSI_PLATFORM
 	// Console layout: the "OptiCraft (...)" title line stays, and one left-aligned column from the top edge instead of the
@@ -604,6 +631,12 @@ void GuiIngame::renderDebugOverlay(FontRenderer *fontRenderer, int_t screenWidth
 	drawString(fontRenderer, "f: " + std::to_string(MathHelper::floor_float((mc->thePlayer->rotationYaw * 4.0f) / 360.0f + 0.5f) & 3), 2, 88, 0xe0e0e0);
 #endif
 #ifdef DSI_PLATFORM
+	if (dsiTopText)
+	{
+		dsiTopTextEnd();
+		renderPopMatrix();
+		return;
+	}
 	dsiTextOverlayStore(debugOverlay, fontRenderer, nullptr);
 	(void)dsiTextOverlayDraw(debugOverlay, fontRenderer);
 #endif

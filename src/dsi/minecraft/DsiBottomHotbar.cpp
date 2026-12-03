@@ -18,6 +18,7 @@
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/minecraft/DsiBottomCanvas.h"
 #include "dsi/minecraft/DsiBottomIcons.h"
+#include "net/minecraft/src/TextureFX.h"
 #include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/BlockGrass.h"
 #include "net/minecraft/src/Chunk.h"
@@ -1176,6 +1177,34 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 		g_drawn[i].stackSize = size;
 
 		IconSignature &sig = g_iconSig[i];
+		// The clock and the compass are animated tiles (TextureFX) the atlas
+		// copy does not follow: drawn from the animation's own 16x16 pixels,
+		// again every 4 animation ticks (they showed the atlas placeholder,
+		// pink, and only changed when the inventory redrew them -- tester).
+		const TextureFX *fx = nullptr;
+		if (stack != nullptr && ((Item::compass != nullptr && itemID == Item::compass->shiftedIndex) ||
+				(Item::pocketSundial != nullptr && itemID == Item::pocketSundial->shiftedIndex)))
+			fx = mc->renderEngine->dsiItemFx(stack->getIconIndex());
+		if (fx != nullptr)
+		{
+			const int tick = mc->renderEngine->dsiDynamicTick() >> 2;
+			if (sig.itemID == itemID && sig.damage == tick && sig.epoch == epoch)
+				continue;
+			std::uint16_t *icon = g_icons[i];
+			for (int y = 0; y < kIconSize; ++y)
+				for (int x = 0; x < kIconSize; ++x)
+				{
+					const byte_t *p = &fx->imageData[((y * 16 / kIconSize) * 16 + x * 16 / kIconSize) * 4];
+					const unsigned r = static_cast<std::uint8_t>(p[0]), g = static_cast<std::uint8_t>(p[1]),
+						b = static_cast<std::uint8_t>(p[2]), a = static_cast<std::uint8_t>(p[3]);
+					icon[y * kIconSize + x] = a < 128 ? 0 : static_cast<std::uint16_t>(0x8000 | RGB15(r >> 3, g >> 3, b >> 3));
+				}
+			sig.itemID = itemID;
+			sig.damage = tick;
+			sig.epoch = epoch;
+			changed = true;
+			continue;
+		}
 		if (sig.itemID == itemID && sig.damage == damage && sig.epoch == epoch)
 			continue;
 		if (!atlasesLoaded)

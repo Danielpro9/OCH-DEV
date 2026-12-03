@@ -4,6 +4,7 @@
 
 #include "platform/Log.h"
 #include "dsi/system/DsiFramePhases.h"
+#include "dsi/minecraft/DsiTopText.h"
 extern unsigned g_dsiModelFrame; // ModelRenderer.cpp
 
 // Minimal for now: logs one line every ~10 seconds with the frame/tick/render
@@ -44,6 +45,7 @@ void frameEnd(long long frameNs, long long tickNs, long long renderNs,
 	++g_dsi.frames;
 	++g_dsiModelFrame;
 	dsiPhaseFrameEnd();
+	dsiTopTextAfterFrame();
 
 	// currentTimeMillis()-style windowing lives in java/System.h, which pulls
 	// in more of the shared engine than this minimal placeholder needs; a

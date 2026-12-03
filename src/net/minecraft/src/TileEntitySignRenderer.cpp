@@ -72,7 +72,14 @@ bool TileEntitySignRenderer::renderTileEntitySignParts(TileEntitySign *tileentit
         if (fontrenderer != nullptr)
         {
             const float f4 = (1.0f / 60.0f) * f1;
+#ifdef DSI_PLATFORM
+            // 0.07 put the text 0.005 blocks off the board's face, less than
+            // the DS depth buffer tells apart at a few blocks: the letters
+            // flickered through the wood (tester report). 0.11: ~0.03 blocks.
+            renderTranslate(0.0f, 0.5f * f1, 0.11f * f1);
+#else
             renderTranslate(0.0f, 0.5f * f1, 0.07f * f1);
+#endif
             renderScale(f4, -f4, f4);
             renderNormal3f(0.0f, 0.0f, -1.0f * f4);
             renderDepthMask(false);

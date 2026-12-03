@@ -1,4 +1,7 @@
 #include "FontRenderer.h"
+#ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiTopText.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -325,7 +328,7 @@ int_t FontRenderer::renderString(const std::string &s, int_t i, int_t j, int_t k
 }
 
 #ifdef DSI_PLATFORM
-float_t FontRenderer::dsiRenderStringToCanvas(const std::string &s, float_t x, float_t y, int_t k, bool shadow)
+float_t FontRenderer::dsiRenderStringToCanvas(const std::string &s, float_t x, float_t y, int_t k, bool shadow, DsiGlyphSink *sink)
 {
 	auto shaded = [shadow](int_t colour)
 	{
@@ -386,13 +389,27 @@ float_t FontRenderer::dsiRenderStringToCanvas(const std::string &s, float_t x, f
 			continue;
 		const int_t glyph = charIndex + 32;
 		const int_t advance = static_cast<int_t>(charWidth[glyph]) + (bold ? 1 : 0);
-		dsiBottomCanvasGlyph(currentFontTexture(), glyph, originX + cursor, originY, static_cast<unsigned int>(colour));
+		auto drawGlyph = [&](int gx)
+		{
+			if (sink != nullptr)
+				sink->glyph(currentFontTexture(), glyph, gx, originY, static_cast<unsigned int>(colour));
+			else
+				dsiBottomCanvasGlyph(currentFontTexture(), glyph, gx, originY, static_cast<unsigned int>(colour));
+		};
+		auto fill = [&](int x0, int y0, int x1, int y1)
+		{
+			if (sink != nullptr)
+				sink->fill(x0, y0, x1, y1, static_cast<unsigned int>(colour) | 0xff000000u);
+			else
+				dsiBottomCanvasFill(x0, y0, x1, y1, static_cast<unsigned int>(colour) | 0xff000000u);
+		};
+		drawGlyph(originX + cursor);
 		if (bold)
-			dsiBottomCanvasGlyph(currentFontTexture(), glyph, originX + cursor + 1, originY, static_cast<unsigned int>(colour));
+			drawGlyph(originX + cursor + 1);
 		if (strikethrough)
-			dsiBottomCanvasFill(originX + cursor, originY + 4, originX + cursor + advance, originY + 5, static_cast<unsigned int>(colour) | 0xff000000u);
+			fill(originX + cursor, originY + 4, originX + cursor + advance, originY + 5);
 		if (underline)
-			dsiBottomCanvasFill(originX + cursor - 1, originY + 8, originX + cursor + advance, originY + 9, static_cast<unsigned int>(colour) | 0xff000000u);
+			fill(originX + cursor - 1, originY + 8, originX + cursor + advance, originY + 9);
 		cursor += advance;
 	}
 	return x + static_cast<float_t>(cursor);
@@ -404,6 +421,8 @@ float_t FontRenderer::renderStringScaled(const std::string &s, float_t x, float_
 	if (s.empty())
 		return x;
 #ifdef DSI_PLATFORM
+	if (DsiGlyphSink *topSink = dsiTopTextSink())
+		return dsiRenderStringToCanvas(s, x, y, k, flag, topSink);
 	if (dsiBottomCanvasActive() && scale == 1.0f)
 		return dsiRenderStringToCanvas(s, x, y, k, flag);
 #endif

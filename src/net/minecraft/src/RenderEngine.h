@@ -120,6 +120,12 @@ public:
 
 	static bool useMipmaps;
 
+#ifdef DSI_PLATFORM
+	// The animated items.png tile (TextureFX: the clock, the compass) drawn at
+	// iconIndex, or nullptr; and how many animation ticks have run.
+	const TextureFX *dsiItemFx(int_t iconIndex) const;
+	int_t dsiDynamicTick() const { return dynamicTextureTickCounter; }
+#endif
 private:
 	std::vector<int_t> getImagePixelsARGB(BufferedImage *bufferedimage);
 	void copyImagePixelsARGB(BufferedImage *bufferedimage, std::vector<int_t> &ai);

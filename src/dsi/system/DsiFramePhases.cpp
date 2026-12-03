@@ -5,6 +5,8 @@
 #include <nds.h>
 
 #include "platform/Log.h"
+#include "client/Minecraft.h"
+#include "net/minecraft/src/EntityLiving.h"
 
 unsigned g_dsiLightMarksSkipped = 0;
 unsigned g_dsiLightMarks = 0;
@@ -65,14 +67,20 @@ int g_current = kDsiPhOther;
 std::uint64_t g_since = 0;      // system counter when the current phase was entered
 std::uint64_t g_frameStart = 0;
 std::uint64_t g_acc[kDsiPhCount];
+// The frame being measured, then added to the still or the turning totals:
+// a frame whose camera turned (yaw or pitch moved since the last frame) is
+// "turning" -- testers see the frame rate drop while the camera moves.
+std::uint64_t g_frame[kDsiPhCount];
+std::uint64_t g_accTurn[kDsiPhCount];
 std::uint64_t g_worstFrame = 0;
-int g_frames = 0;
+int g_frames = 0, g_turnFrames = 0;
+float g_lastYaw = 0.0f, g_lastPitch = 0.0f;
 
 inline std::uint64_t now() { return systemCounterGetTicks(); }
 
 inline void charge(std::uint64_t t)
 {
-	g_acc[g_current] += t - g_since;
+	g_frame[g_current] += t - g_since;
 	g_since = t;
 }
 
@@ -107,21 +115,49 @@ void dsiPhaseFrameEnd()
 	if (g_frameStart != 0 && t - g_frameStart > g_worstFrame)
 		g_worstFrame = t - g_frameStart;
 	g_frameStart = t;
+	bool turning = false;
+	if (Minecraft *mc = Minecraft::getMinecraft())
+		if (EntityLiving *v = mc->renderViewEntity)
+		{
+			turning = v->rotationYaw != g_lastYaw || v->rotationPitch != g_lastPitch;
+			g_lastYaw = v->rotationYaw;
+			g_lastPitch = v->rotationPitch;
+		}
+	std::uint64_t *into = turning ? g_accTurn : g_acc;
+	for (int p = 0; p < kDsiPhCount; ++p)
+	{
+		into[p] += g_frame[p];
+		g_frame[p] = 0;
+	}
+	if (turning)
+		++g_turnFrames;
 	if (++g_frames < 600)
 		return;
 
-	char line[384];
-	int n = 0;
-	std::uint64_t total = 0;
-	for (int p = 0; p < kDsiPhCount; ++p)
+	// Still frames and turning frames, each its own average.
+	for (int pass = 0; pass < 2; ++pass)
 	{
-		total += g_acc[p];
-		const unsigned us = toUs(g_acc[p], g_frames);
-		if (us != 0 && n < static_cast<int>(sizeof(line)) - 24)
-			n += snprintf(line + n, sizeof(line) - n, " %s=%u", kNames[p], us);
+		const std::uint64_t *acc = pass == 0 ? g_acc : g_accTurn;
+		const int frames = pass == 0 ? g_frames - g_turnFrames : g_turnFrames;
+		if (frames <= 0)
+			continue;
+		char line[384];
+		int n = 0;
+		std::uint64_t total = 0;
+		for (int p = 0; p < kDsiPhCount; ++p)
+		{
+			total += acc[p];
+			const unsigned us = toUs(acc[p], frames);
+			if (us != 0 && n < static_cast<int>(sizeof(line)) - 24)
+				n += snprintf(line + n, sizeof(line) - n, " %s=%u", kNames[p], us);
+		}
+		if (pass == 0)
+			MC_LOG_INFO("dsi.perf", "phases us/frame (still, %d frames):%s | total=%u worst=%u\n", frames, line,
+				toUs(total, frames), toUs(g_worstFrame, 1));
+		else
+			MC_LOG_INFO("dsi.perf", "phases us/frame (camera turning, %d frames):%s | total=%u\n", frames, line,
+				toUs(total, frames));
 	}
-	MC_LOG_INFO("dsi.perf", "phases us/frame:%s | total=%u worst=%u\n", line, toUs(total, g_frames),
-		toUs(g_worstFrame, 1));
 
 	struct mallinfo mi = mallinfo();
 	MC_LOG_INFO("dsi.perf", "mesh: rebuilds skipped (inputs unchanged)=%u, slab kept=%u refilled=%u, vis kept=%u, transl-only=%u, depth memo=%u/%d frames, "
@@ -133,8 +169,8 @@ void dsiPhaseFrameEnd()
 	g_dsiLightMarks = g_dsiLightMarksSkipped = 0;
 
 	for (int p = 0; p < kDsiPhCount; ++p)
-		g_acc[p] = 0;
+		g_acc[p] = g_accTurn[p] = 0;
 	g_worstFrame = 0;
-	g_frames = 0;
+	g_frames = g_turnFrames = 0;
 }
 #endif

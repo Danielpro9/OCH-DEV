@@ -13,6 +13,7 @@
 #include "lwjgl/Keyboard.h"
 #include "lwjgl/Mouse.h"
 #include "platform/PlatformCompat.h"
+#include "client/Minecraft.h"
 
 // Menu-navigation input: the D-pad and A/B drive the console-style menu list
 // (GuiMainMenu.cpp's updateScreen() PLATFORM_PS2 || PLATFORM_WII branch, now
@@ -138,7 +139,10 @@ int g_touchLastY = 0;
 //    places (mouse button 1, pressed then released on the next frame);
 //  - held inside the zone for kDsiBreakDelayUs: breaking / attacking (mouse
 //    button 0) until the stylus leaves the screen, wherever it moves
-//    meanwhile (the camera keeps following the drag).
+//    meanwhile (the camera keeps following the drag) -- but only while the
+//    crosshair is on a block or an entity: a hold over open air is a camera
+//    drag, and the button lets go whenever the target is lost (tester: steering
+//    the camera with the stylus while running ended up punching the air).
 constexpr std::uint64_t kDsiBreakDelayUs = 350000u;
 constexpr int kDsiBreakToleranceRadius = 10;  // touch-screen pixels
 enum DsiTouchBreakState { kTouchBreakIdle, kTouchBreakArmed, kTouchBreakActive };
@@ -147,6 +151,13 @@ std::uint64_t g_touchArmUs = 0;
 int g_touchArmX = 0;
 int g_touchArmY = 0;
 bool g_touchUsePending = false; // a tap's use button, released next frame
+bool g_touchBreakPressed = false; // the break button is down (breaking state)
+// The crosshair is on a block or an entity (Minecraft::objectMouseOver).
+bool dsiTouchHasTarget()
+{
+	Minecraft *mc = Minecraft::getMinecraft();
+	return mc != nullptr && mc->objectMouseOver != nullptr;
+}
 
 // Previous frame's held mask for the L/R/A/X/Y action buttons, so
 // dsiPushGameplayKeyEvents() can tell a fresh press/release apart from a
@@ -413,14 +424,34 @@ void dsiUpdateTouchCameraDelta(bool inMenu)
 		}
 		else if (PlatformCompat::getMonotonicMicros() - g_touchArmUs >= kDsiBreakDelayUs)
 		{
-			g_touchBreakState = kTouchBreakActive;
-			lwjgl::Mouse::detail::pushButton(0, true, 0, 0);
+			if (dsiTouchHasTarget())
+			{
+				g_touchBreakState = kTouchBreakActive;
+				g_touchBreakPressed = true;
+				lwjgl::Mouse::detail::pushButton(0, true, 0, 0);
+			}
+			else
+			{
+				g_touchBreakState = kTouchBreakIdle; // over open air: a camera drag
+			}
 		}
 	}
 	if (g_touchBreakState == kTouchBreakActive && (!touching || inMenu))
 	{
 		g_touchBreakState = kTouchBreakIdle;
-		lwjgl::Mouse::detail::pushButton(0, false, 0, 0);
+		if (g_touchBreakPressed)
+			lwjgl::Mouse::detail::pushButton(0, false, 0, 0);
+		g_touchBreakPressed = false;
+	}
+	else if (g_touchBreakState == kTouchBreakActive)
+	{
+		// The button follows the target while the stylus stays down.
+		const bool target = dsiTouchHasTarget();
+		if (target != g_touchBreakPressed)
+		{
+			g_touchBreakPressed = target;
+			lwjgl::Mouse::detail::pushButton(0, target, 0, 0);
+		}
 	}
 
 	if (touching)

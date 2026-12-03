@@ -2717,6 +2717,16 @@ void RenderEngine::registerTextureFX(TextureFX *texturefx, bool takeOwnership)
 	dynamicTexturesUpdated = false;
 }
 
+#ifdef DSI_PLATFORM
+const TextureFX *RenderEngine::dsiItemFx(int_t iconIndex) const
+{
+	for (const TextureFX *fx : textureList)
+		if (fx != nullptr && fx->tileImage == 1 && fx->iconIndex == iconIndex)
+			return fx;
+	return nullptr;
+}
+#endif
+
 void RenderEngine::updateDynamicTextures()
 {
 	// Same class of fix as this session's other CachedTextureId sites: these

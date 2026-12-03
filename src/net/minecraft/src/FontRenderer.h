@@ -49,7 +49,8 @@ private:
 #ifdef DSI_PLATFORM
 	// renderStringScaled() while a container is being drawn on the bottom
 	// screen (DsiBottomCanvas.h): records the glyphs instead of drawing them.
-	float_t dsiRenderStringToCanvas(const std::string &s, float_t x, float_t y, int_t color, bool shadow);
+	float_t dsiRenderStringToCanvas(const std::string &s, float_t x, float_t y, int_t color, bool shadow,
+		struct DsiGlyphSink *sink = nullptr);
 #endif
 	int_t getCharIndex(char_t c);
 	void readCustomCharWidths(const std::string &textureFile, RenderEngine *renderEngine);

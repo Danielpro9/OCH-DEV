@@ -222,9 +222,15 @@ void EntityPlayerSP::queueAutoJump(double prevX, double prevZ, double moveX, dou
 	const double dist = MathHelper::sqrt_double(moveX * moveX + moveZ * moveZ);
 	if (dist <= 0.0)
 		return;
-	// One block ahead along the movement direction, as in the reference.
-	const int_t blockX = MathHelper::floor_double(posX + moveX / dist);
-	const int_t blockZ = MathHelper::floor_double(posZ + moveZ / dist);
+	// The tile just past the player's front edge along the movement
+	// direction: 0.6 from the centre (half the 0.6 width plus 0.3). A whole
+	// block ahead fired ~0.7 blocks before touching anything and, when
+	// running at an angle, at blocks the player was only passing by -- the
+	// early hop that cut the sprint (tester report).
+	const int_t blockX = MathHelper::floor_double(posX + moveX / dist * 0.6);
+	const int_t blockZ = MathHelper::floor_double(posZ + moveZ / dist * 0.6);
+	if (blockX == MathHelper::floor_double(posX) && blockZ == MathHelper::floor_double(posZ))
+		return;
 	// Measure from the TRUE feet. posY carries the ySize step-smoothing
 	// offset (Entity::moveEntity subtracts it so the camera glides up after
 	// every 0.5 step), and for the ~2-4 ticks after stepping onto a
@@ -240,9 +246,14 @@ void EntityPlayerSP::queueAutoJump(double prevX, double prevZ, double moveX, dou
 	const int_t stepY = MathHelper::floor_double(feetY + (double)yOffset - 1.0);
 	if (!autoJumpIsSolidTile(worldObj, blockX, stepY, blockZ))
 		return;
-	// Two blocks of headroom above the step.
+	// Two blocks of headroom above the step, and room for the hop itself:
+	// its apex puts the head in the third block above the floor, over the
+	// player and over the step. A three-high room (a crafting table under the
+	// ceiling) cannot be hopped onto, so it must not fire (tester report).
 	if (autoJumpIsSolidTile(worldObj, blockX, stepY + 1, blockZ) ||
-		autoJumpIsSolidTile(worldObj, blockX, stepY + 2, blockZ))
+		autoJumpIsSolidTile(worldObj, blockX, stepY + 2, blockZ) ||
+		autoJumpIsSolidTile(worldObj, blockX, stepY + 3, blockZ) ||
+		autoJumpIsSolidTile(worldObj, MathHelper::floor_double(posX), stepY + 3, MathHelper::floor_double(posZ)))
 		return;
 	if (!autoJumpIsJumpable(worldObj, blockX, stepY, blockZ, feetY))
 		return;
