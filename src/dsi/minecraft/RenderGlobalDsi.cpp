@@ -230,6 +230,17 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
     s_depthSkippedQuads = 0;
     if (s_depthOnFrames == 0)
         return;
+    // A pass that keeps hiding nothing (open ground: the log had hidden=0 in
+    // every window) pays its rasterising on every frame the camera turns
+    // (4-5 ms) for nothing: after 20 such passes in a row it rests for 120
+    // frames, then tries again. Resting only draws what it would not have
+    // skipped, the picture is the same.
+    static int s_emptyPasses = 0, s_restFrames = 0;
+    if (s_restFrames > 0)
+    {
+        --s_restFrames;
+        return;
+    }
 
     double eyeX, eyeY, eyeZ;
     if (!dsiGetTerrainViewerPosition(eyeX, eyeY, eyeZ))
@@ -333,6 +344,16 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
     std::memcpy(memo.order, order, sizeof(std::uint32_t) * static_cast<std::size_t>(count));
     memo.valid = true;
     const DsiDepthOcclusion::Stats &st = DsiDepthOcclusion::stats();
+    if (st.hidden == 0)
+    {
+        if (++s_emptyPasses >= 20)
+        {
+            s_emptyPasses = 0;
+            s_restFrames = 120;
+        }
+    }
+    else
+        s_emptyPasses = 0;
     g_dsiDepthTested += st.tested;
     g_dsiDepthHidden += st.hidden;
     g_dsiDepthOccluders += st.occluders;

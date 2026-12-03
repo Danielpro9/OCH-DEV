@@ -121,7 +121,7 @@ bool g_visible = false;
 int g_bg = -1;
 int g_framesSinceHud = 0;
 
-std::uint8_t g_pixels[kHeight][kWidth];
+alignas(4) std::uint8_t g_pixels[kHeight][kWidth];
 
 std::uint16_t g_palette[256];
 int g_paletteCount = kFirstDynamic;
@@ -352,9 +352,29 @@ void upload()
 }
 
 bool g_layoutBuilt = false;
+int g_layoutRetry = 0; // frames before buildLayout() is tried again
 // The panel's tile under each screen cell (tile rows 4-23), for the minimap's
 // cells when it is off.
 std::uint16_t g_layoutMap[24][32];
+
+// Tile columns [tx0, tx1] of the strip and the dynamic palette entries only.
+void uploadColumns(int tx0, int tx1)
+{
+	volatile std::uint32_t *vram = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + 16;
+	for (int ty = 0; ty < kTileRows; ++ty)
+		for (int tx = tx0; tx <= tx1 && tx < kTileCols; ++tx)
+		{
+			volatile std::uint32_t *dst = vram + (ty * kTileCols + tx) * 16;
+			for (int y = 0; y < 8; ++y)
+			{
+				const std::uint32_t *src = reinterpret_cast<const std::uint32_t *>(&g_pixels[ty * 8 + y][tx * 8]);
+				dst[y * 2] = src[0];
+				dst[y * 2 + 1] = src[1];
+			}
+		}
+	for (int i = kFirstDynamic; i < g_paletteCount; ++i)
+		BG_PALETTE_SUB[i] = g_palette[i];
+}
 
 bool ensureReady()
 {
@@ -1136,7 +1156,13 @@ std::uint16_t whiten(std::uint16_t c, int a)
 		(((c >> 10) & 31) * k + 31 * a) / 255));
 }
 
-PanelTex g_texBg, g_texGui, g_texTerrain, g_texChest;
+// Only the terrain atlas (always resident): the dirt (tile 2, the same picture
+// as the menu background), the chest front (27) and the workbench top (43).
+// gui/background.png and item/chest.png are not kept in memory in a world, so
+// the panel kept waiting for them and was rebuilt every second (tester:
+// stutter, minimap flicker, chest icon missing).
+PanelTex g_texTerrain;
+std::uint16_t g_panelIcon[2][24][24]; // chest, workbench: 15-bit, bit 15 = opaque
 // The dirt behind everything (menu background, 2x, tinted 0x404040) and the
 // same under the coordinates strip, as palette entries: 16x16 texels.
 std::uint8_t g_dirtIdx[16][16], g_stripIdx[16][16];
@@ -1171,26 +1197,11 @@ std::uint16_t panelColour(int x, int y)
 		if (ix < 0 || ix >= 24 || iy < 0 || iy >= 24)
 			return c;
 		auto inRect = [&](int x0, int y0r, int x1, int y1) { return ix >= x0 && ix < x1 && iy >= y0r && iy < y1; };
-		if (b == 0 && g_texChest.ok)
+		if (b == 0 || b == 1)
 		{
-			// Lid front (u 14-28, v 14-19) over 8 rows, body front (v 33-43)
-			// over 16, the latch (u 1-3, v 1-5) at 10-13 x 5-11 (of 64x64).
-			std::uint16_t t;
-			if (inRect(10, 5, 13, 11))
-				t = g_texChest.at((1 * 256 + ((ix - 10) * 2 * 256 + 128) / 3) / 64, (1 * 256 + ((iy - 5) * 4 * 256 + 128) / 6) / 64);
-			else if (iy < 8)
-				t = g_texChest.at((14 * 256 + (ix * 14 * 256 + 128) / 24) / 64, (14 * 256 + (iy * 5 * 256 + 128) / 8) / 64);
-			else
-				t = g_texChest.at((14 * 256 + (ix * 14 * 256 + 128) / 24) / 64, (33 * 256 + ((iy - 8) * 10 * 256 + 128) / 16) / 64);
+			const std::uint16_t t = g_panelIcon[b][iy][ix];
 			if (t & 0x8000)
 				c = t;
-		}
-		else if (b == 1 && g_texTerrain.ok)
-		{
-			const int u = (43 % 16) * 16 + (ix * 16) / 24, v = (43 / 16) * 16 + (iy * 16) / 24;
-			const std::uint16_t w = g_texTerrain.at(u, v);
-			if (w & 0x8000)
-				c = w;
 		}
 		else if (b == 2)
 		{
@@ -1212,19 +1223,26 @@ std::uint16_t panelColour(int x, int y)
 // textures; false (try again later) when one is not there yet.
 bool buildLayout(Minecraft *mc)
 {
-	static CachedTextureId cBg, cGui, cTerrain, cChest;
-	loadPanelTex(mc, cBg, "/gui/background.png", g_texBg);
-	loadPanelTex(mc, cGui, "/gui/gui.png", g_texGui);
+	static CachedTextureId cTerrain;
 	loadPanelTex(mc, cTerrain, "/terrain.png", g_texTerrain);
-	loadPanelTex(mc, cChest, "/item/chest.png", g_texChest);
-	const bool complete = g_texBg.ok && g_texGui.ok && g_texTerrain.ok && g_texChest.ok;
+	const bool complete = g_texTerrain.ok;
+	// Every texel the panel needs, read once (plain DS: each read goes through
+	// texture VRAM), so the cells below cost no texture reads at all.
+	for (int k = 0; k < 2; ++k)
+	{
+		const int tile = k == 0 ? 27 : 43;
+		for (int y = 0; y < 24; ++y)
+			for (int x = 0; x < 24; ++x)
+				g_panelIcon[k][y][x] = g_texTerrain.ok
+					? g_texTerrain.at((tile % 16) * 16 + (x * 16) / 24, (tile / 16) * 16 + (y * 16) / 24) : 0;
+	}
 	g_layoutPalCount = 0;
 	std::memset(g_layoutKey, 0, sizeof(g_layoutKey));
 	layoutColour(RGB15(31, 31, 31)); // the coordinates text first: exact
 	for (int y = 0; y < 16; ++y)
 		for (int x = 0; x < 16; ++x)
 		{
-			const std::uint16_t c = g_texBg.ok ? g_texBg.at(x * 16 + 8, y * 16 + 8) : RGB15(16, 12, 8);
+			const std::uint16_t c = g_texTerrain.ok ? g_texTerrain.at(2 * 16 + x, y) : RGB15(16, 12, 8);
 			g_dirt[y][x] = static_cast<std::uint16_t>(RGB15((c & 31) * 64 / 255, ((c >> 5) & 31) * 64 / 255, ((c >> 10) & 31) * 64 / 255));
 		}
 
@@ -1335,14 +1353,41 @@ void drawCoordBar(Minecraft *mc, int x, int y, int z)
 	FontRenderer *fr = mc->fontRenderer;
 	if (fr != nullptr)
 	{
+		// The 15 characters it can show, read from the font once (the glyph
+		// reads re-decoded the font whenever the texture epoch moved: ~16 ms
+		// a redraw on the plain DS, log 6d271e4f).
+		static const char kChars[] = "0123456789XYZ:- ";
+		static std::uint8_t s_mask[sizeof(kChars)][8];
+		static std::uint8_t s_adv[sizeof(kChars)];
+		static int s_tex = -1;
 		const int tex = fr->currentFontTexture();
-		int width = fr->getStringWidth(text) * 2;
+		if (tex != s_tex)
+		{
+			s_tex = tex;
+			for (unsigned k = 0; k + 1 < sizeof(kChars); ++k)
+			{
+				std::memcpy(s_mask[k], dsiFontGlyphMask(tex, static_cast<unsigned char>(kChars[k])), 8);
+				const char one[2] = {kChars[k], 0};
+				s_adv[k] = static_cast<std::uint8_t>(fr->getStringWidth(one));
+			}
+			dsiFontGlyphMasksDone();
+		}
+		auto slot = [](char ch) -> int
+		{
+			for (unsigned k = 0; k + 1 < sizeof(kChars); ++k)
+				if (kChars[k] == ch)
+					return static_cast<int>(k);
+			return static_cast<int>(sizeof(kChars)) - 2; // space
+		};
+		int width = 0;
+		for (const char *c = text; *c; ++c)
+			width += s_adv[slot(*c)] * 2;
 		int pen = (kWidth - width) / 2;
 		const int top = kCoordTextY - kCoordTileRow0 * 8;
 		for (const char *c = text; *c; ++c)
 		{
-			const char one[2] = {*c, 0};
-			const unsigned char *mask = dsiFontGlyphMask(tex, static_cast<unsigned char>(*c));
+			const int k = slot(*c);
+			const unsigned char *mask = s_mask[k];
 			for (int row = 0; row < 8; ++row)
 				for (int col = 0; col < 8; ++col)
 					if (mask[row] & (0x80u >> col))
@@ -1352,9 +1397,8 @@ void drawCoordBar(Minecraft *mc, int x, int y, int z)
 							if (px >= 0 && px < kWidth && py >= 0 && py < 24)
 								textBits[py][px >> 5] |= 1u << (px & 31);
 						}
-			pen += fr->getStringWidth(one) * 2;
+			pen += s_adv[k] * 2;
 		}
-		dsiFontGlyphMasksDone();
 	}
 	const std::uint8_t white = layoutColour(RGB15(31, 31, 31));
 	volatile std::uint32_t *tiles = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + kCoordFirstTile * 16;
@@ -1390,6 +1434,7 @@ void dsiBottomHotbarReset()
 	g_bg = -1;
 	g_drawnValid = false;
 	g_layoutBuilt = false;
+	g_layoutRetry = 0; // the canvas used the screen: the panel is drawn again at once
 	for (int i = 0; i < kSlots; ++i)
 		g_iconSig[i].itemID = -2;
 	// The tiles were overwritten: the minimap is composed again.
@@ -1415,15 +1460,14 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 	{
 		// The panel (again a second later while a texture is missing, and
 		// after a texture reload).
-		static int s_layoutRetry = 0;
 		static unsigned s_layoutEpoch = ~0u;
 		if (!g_layoutBuilt || s_layoutEpoch != epoch)
 		{
-			if (s_layoutRetry > 0)
-				--s_layoutRetry;
+			if (g_layoutRetry > 0)
+				--g_layoutRetry;
 			else
 			{
-				g_layoutBuilt = buildLayout(mc) || (s_layoutRetry = 60, false);
+				g_layoutBuilt = buildLayout(mc) || (g_layoutRetry = 60, false);
 				s_layoutEpoch = epoch;
 				if (!g_layoutBuilt)
 					s_layoutEpoch = ~0u;
@@ -1437,6 +1481,10 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 	// Icons whose item changed (or whose atlas was reloaded) are rebuilt; the
 	// strip is recomposed if anything visible changed.
 	bool changed = !g_drawnValid || g_drawnSelected != inv->currentItem;
+	// Slots whose only change is the clock / compass animation: redrawn and
+	// uploaded on their own (a full recompose every few ticks was a visible
+	// hitch and a palette swap under the minimap -- tester).
+	unsigned fxSlots = 0;
 	DsiIconAtlas terrain, items;
 	bool atlasesLoaded = false, haveTerrain = false, haveItems = false;
 	for (int i = 0; i < kSlots; ++i)
@@ -1474,10 +1522,14 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 						b = static_cast<std::uint8_t>(p[2]), a = static_cast<std::uint8_t>(p[3]);
 					icon[y * kIconSize + x] = a < 128 ? 0 : static_cast<std::uint16_t>(0x8000 | RGB15(r >> 3, g >> 3, b >> 3));
 				}
+			const bool sameItem = sig.itemID == itemID && sig.epoch == epoch;
 			sig.itemID = itemID;
 			sig.damage = tick;
 			sig.epoch = epoch;
-			changed = true;
+			if (sameItem)
+				fxSlots |= 1u << i;
+			else
+				changed = true;
 			continue;
 		}
 		if (sig.itemID == itemID && sig.damage == damage && sig.epoch == epoch)
@@ -1501,7 +1553,27 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 	if (atlasesLoaded && (!haveTerrain || !haveItems) && g_iconRetryFrames == 0)
 		g_iconRetryFrames = 30;
 
-	if (changed)
+	if (!changed && fxSlots != 0 && g_paletteCount < kMapPaletteBase - 64)
+	{
+		for (int i = 0; i < kSlots; ++i)
+		{
+			if (!(fxSlots & (1u << i)))
+				continue;
+			const int x = kStripX + i * kSlotSize;
+			const int y = kStripY;
+			fillRect(x, y, kSlotSize, kSlotSize, kSlotInner);
+			if (i == inv->currentItem)
+			{
+				frameRect(x, y, kSlotSize, kSlotSize, 2, kSelectOuter);
+				frameRect(x + 2, y + 2, kSlotSize - 4, kSlotSize - 4, 1, kSelectInner);
+			}
+			else
+				frameRect(x, y, kSlotSize, kSlotSize, 1, kSlotBorder);
+			drawSlot(i, inv->mainInventory[i], x + (kSlotSize - kIconSize) / 2, y + (kSlotSize - kIconSize) / 2);
+			uploadColumns(x / 8, (x + kSlotSize - 1) / 8);
+		}
+	}
+	else if (changed || fxSlots != 0)
 	{
 		resetPalette();
 		std::memset(g_pixels, kPanel, sizeof(g_pixels));
