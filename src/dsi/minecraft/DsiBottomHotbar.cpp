@@ -49,9 +49,8 @@ constexpr int kIconSize = 24;
 // at 0.8 scale: the hotbar frame (gui.png's strip) across the width, the
 // coordinates strip under it, the minimap on the left, a column of four
 // buttons (inventory, crafting, pause, jump) on the right.
-constexpr int kStripX = (kWidth - kSlots * kSlotSize) / 2; // 2
-constexpr int kStripY = 3;
-constexpr int kStripH = 29;
+constexpr int kStripX = (kWidth - kSlots * kSlotSize) / 2;
+constexpr int kStripY = (kHeight - kSlotSize) / 2;
 constexpr int kCoordBarTop = 35, kCoordBarBottom = 53, kCoordTextY = 37;
 constexpr int kButtonX = 189, kButtonW = 64, kButtonH = 29;
 constexpr int kButtonY[4] = {57, 91, 125, 159}; // inventory, crafting, pause, jump
@@ -258,6 +257,14 @@ void fillRect(int x, int y, int w, int h, std::uint8_t c)
 	}
 }
 
+
+void frameRect(int x, int y, int w, int h, int thickness, std::uint8_t c)
+{
+	fillRect(x, y, w, thickness, c);
+	fillRect(x, y + h - thickness, w, thickness, c);
+	fillRect(x, y, thickness, h, c);
+	fillRect(x + w - thickness, y, thickness, h, c);
+}
 
 // One icon as 15-bit colour, bit 15 set = opaque. Rebuilt only when that
 // slot's item changes; composing the strip from these is integer-only, so a
@@ -1133,10 +1140,6 @@ PanelTex g_texBg, g_texGui, g_texTerrain, g_texChest;
 // The dirt behind everything (menu background, 2x, tinted 0x404040) and the
 // same under the coordinates strip, as palette entries: 16x16 texels.
 std::uint8_t g_dirtIdx[16][16], g_stripIdx[16][16];
-// The hotbar strip without its selection frame (dirt + gui.png's bar), and
-// the selection frame's own pixels (15-bit, bit 15 = opaque).
-std::uint8_t g_stripBase[kHeight][kWidth];
-std::uint16_t g_selFrame[22][24];
 
 std::uint16_t g_dirt[16][16]; // filled by buildLayout() first
 std::uint16_t dirtColour(int x, int y)
@@ -1217,8 +1220,7 @@ bool buildLayout(Minecraft *mc)
 	const bool complete = g_texBg.ok && g_texGui.ok && g_texTerrain.ok && g_texChest.ok;
 	g_layoutPalCount = 0;
 	std::memset(g_layoutKey, 0, sizeof(g_layoutKey));
-	layoutColour(RGB15(31, 31, 31)); // the coordinates' text and shadow first: exact
-	layoutColour(RGB15(7, 7, 7));
+	layoutColour(RGB15(31, 31, 31)); // the coordinates text first: exact
 	for (int y = 0; y < 16; ++y)
 		for (int x = 0; x < 16; ++x)
 		{
@@ -1233,25 +1235,6 @@ bool buildLayout(Minecraft *mc)
 			g_dirtIdx[y][x] = layoutColour(d);
 			g_stripIdx[y][x] = layoutColour(darken(d, 0x88));
 		}
-	// The hotbar strip: dirt, then gui.png's 182x22 bar stretched over the
-	// nine 28-pixel slots, and the selection frame (24x22 at v 22) kept apart.
-	for (int y = 0; y < kHeight; ++y)
-		for (int x = 0; x < kWidth; ++x)
-		{
-			std::uint8_t idx = g_dirtIdx[(y >> 1) & 15][(x >> 1) & 15];
-			if (g_texGui.ok && x >= kStripX && x < kStripX + kSlots * kSlotSize && y >= kStripY && y < kStripY + kStripH)
-			{
-				const int sx = ((x - kStripX) * 182) / (kSlots * kSlotSize), sy = ((y - kStripY) * 22) / kStripH;
-				const std::uint16_t t = g_texGui.at((sx * 256 + 128) / 256, (sy * 256 + 128) / 256);
-				if (t & 0x8000)
-					idx = layoutColour(t);
-			}
-			g_stripBase[y][x] = idx;
-		}
-	for (int y = 0; y < 22; ++y)
-		for (int x = 0; x < 24; ++x)
-			g_selFrame[y][x] = g_texGui.ok ? g_texGui.at((x * 256 + 128) / 256, ((22 + y) * 256 + 128) / 256) : 0;
-
 	// The cells below the strip.
 	volatile std::uint16_t *map = bgGetMapPtr(g_bg);
 	volatile std::uint32_t *tiles = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg));
@@ -1311,7 +1294,7 @@ bool buildLayout(Minecraft *mc)
 }
 
 // The coordinates, centred on their strip in the font at twice its size with
-// its shadow (as the 3DS port's panel), redrawn only when they change.
+// (no shadow: it cost more than it added), redrawn only when they change.
 void drawCoordBar(Minecraft *mc, int x, int y, int z)
 {
 	g_coordX = x;
@@ -1346,10 +1329,9 @@ void drawCoordBar(Minecraft *mc, int x, int y, int z)
 		}
 		*p = '\0';
 	}
-	// Text and shadow as bits, 256 x 24 pixels (tile rows 4-6).
-	std::uint32_t textBits[24][8], shadowBits[24][8];
+	// Text as bits, 256 x 24 pixels (tile rows 4-6).
+	std::uint32_t textBits[24][8];
 	std::memset(textBits, 0, sizeof(textBits));
-	std::memset(shadowBits, 0, sizeof(shadowBits));
 	FontRenderer *fr = mc->fontRenderer;
 	if (fr != nullptr)
 	{
@@ -1369,16 +1351,12 @@ void drawCoordBar(Minecraft *mc, int x, int y, int z)
 							const int px = pen + col * 2 + (d & 1), py = top + row * 2 + (d >> 1);
 							if (px >= 0 && px < kWidth && py >= 0 && py < 24)
 								textBits[py][px >> 5] |= 1u << (px & 31);
-							const int sx = px + 2, sy = py + 2;
-							if (sx >= 0 && sx < kWidth && sy >= 0 && sy < 24)
-								shadowBits[sy][sx >> 5] |= 1u << (sx & 31);
 						}
 			pen += fr->getStringWidth(one) * 2;
 		}
 		dsiFontGlyphMasksDone();
 	}
 	const std::uint8_t white = layoutColour(RGB15(31, 31, 31));
-	const std::uint8_t shadow = layoutColour(RGB15(7, 7, 7));
 	volatile std::uint32_t *tiles = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + kCoordFirstTile * 16;
 	for (int ty = 0; ty < kCoordTileRowCount; ++ty)
 		for (int tx = 0; tx < 32; ++tx)
@@ -1394,8 +1372,6 @@ void drawCoordBar(Minecraft *mc, int x, int y, int z)
 					std::uint8_t i = bar ? g_stripIdx[(y0 >> 1) & 15][(sx >> 1) & 15] : g_dirtIdx[(y0 >> 1) & 15][(sx >> 1) & 15];
 					if (textBits[sy][sx >> 5] & (1u << (sx & 31)))
 						i = white;
-					else if (shadowBits[sy][sx >> 5] & (1u << (sx & 31)))
-						i = shadow;
 					px[yy * 8 + xx] = i;
 				}
 			}
@@ -1528,24 +1504,22 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 	if (changed)
 	{
 		resetPalette();
-		std::memcpy(g_pixels, g_stripBase, sizeof(g_pixels));
-		{
-			// The selection frame (gui.png's 24x22) stretched over the slot,
-			// a pixel past it on each side.
-			const int fx = kStripX + inv->currentItem * kSlotSize - 1, fy = kStripY - 1;
-			const int fw = kSlotSize + 2, fh = kStripH;
-			for (int y = 0; y < fh; ++y)
-				for (int x = 0; x < fw; ++x)
-				{
-					const std::uint16_t c = g_selFrame[(y * 22) / fh][(x * 24) / fw];
-					if ((c & 0x8000) && fx + x >= 0 && fx + x < kWidth && fy + y >= 0 && fy + y < kHeight)
-						g_pixels[fy + y][fx + x] = colourIndex(static_cast<std::uint16_t>(c & 0x7fff));
-				}
-		}
+		std::memset(g_pixels, kPanel, sizeof(g_pixels));
 		for (int i = 0; i < kSlots; ++i)
 		{
 			const int x = kStripX + i * kSlotSize;
-			drawSlot(i, inv->mainInventory[i], x + (kSlotSize - kIconSize) / 2, kStripY + (kStripH - kIconSize) / 2);
+			const int y = kStripY;
+			fillRect(x, y, kSlotSize, kSlotSize, kSlotInner);
+			if (i == inv->currentItem)
+			{
+				frameRect(x, y, kSlotSize, kSlotSize, 2, kSelectOuter);
+				frameRect(x + 2, y + 2, kSlotSize - 4, kSlotSize - 4, 1, kSelectInner);
+			}
+			else
+			{
+				frameRect(x, y, kSlotSize, kSlotSize, 1, kSlotBorder);
+			}
+			drawSlot(i, inv->mainInventory[i], x + (kSlotSize - kIconSize) / 2, y + (kSlotSize - kIconSize) / 2);
 		}
 		g_drawnSelected = inv->currentItem;
 		g_drawnValid = true;
