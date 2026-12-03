@@ -1985,7 +1985,7 @@ void LegacyCraftingScreen::enterInventoryZone()
     const int_t carouselW = visibleCount * 22;
     const int_t carouselStartX = guiLeft + (xSize - carouselW) / 2;
     const int_t activeSlotX = carouselStartX + (selectedGroup[selectedCategory] - scrollOffset[selectedCategory]) * 22;
-    const int_t invX = guiLeft + 104;
+    const int_t invX = guiLeft + 114; // where the strip is drawn
     int_t col = (activeSlotX + 9 - invX) / 18;
     if (col < 0) col = 0;
     if (col > 8) col = 8;
@@ -3353,6 +3353,12 @@ void LegacyCraftingScreen::keyTyped(char_t c, int_t key)
 
     if (key == lwjgl::Keyboard::KEY_RETURN || key == lwjgl::Keyboard::KEY_SPACE)
     {
+#if defined(DSI_PLATFORM)
+        // DSi: A already crafted (or moved a stack) through the pad channel
+        // (PLATFORM_TEXT_TYPE above) and also arrives here as a key: every
+        // press crafted twice (user report), as it once did on 3DS.
+        return;
+#endif
         // Desktop shares the pad's zone semantics: Enter on the strip moves
         // items, on the recipes it crafts.
         if (invZoneActive)
@@ -3456,8 +3462,8 @@ void LegacyCraftingScreen::mouseClicked(int_t mouseX, int_t mouseY, int_t button
     // strip cursor uses, so touch and pad move the same stacks; the pad's
     // zone cursor itself is untouched (touch acts where it lands, as it does
     // on the tabs and recipes above).
-    const int_t stripX = guiLeft + 104;
-    const int_t stripY = panelTop + 60;
+    const int_t stripX = guiLeft + 114; // where the strip is drawn (it was 10 px off: a touch took the slot to the left)
+    const int_t stripY = panelTop + 62;
     if (mouseX >= stripX && mouseX < stripX + 9 * 18 && mouseY >= stripY && mouseY < stripY + 4 * 18 + 3)
     {
         int_t col = (mouseX - stripX) / 18;

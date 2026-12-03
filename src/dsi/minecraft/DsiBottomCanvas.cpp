@@ -147,6 +147,7 @@ struct Canvas
 	Minecraft *mc = nullptr;
 	bool active = false;
 	bool hardwareOn = false;
+	bool parked = false; // DSi: closed but kept (its decoded sheets with it)
 	bool shown = false;
 	bool forceBase = false;
 	int idleFrames = 0;
@@ -1148,6 +1149,21 @@ void release()
 	if (g_c->shown)
 		videoSetModeSub(MODE_0_2D);
 #endif
+#if !defined(DSI_NTR_BUILD)
+	// DSi: kept, hidden. Freed, every screen opened decoded its textures
+	// again (128x128 font, 256x256 sheets): the 1-2 s frames of log 5c9b2e0b
+	// came with each inventory or chat opened. It is repainted whole when it
+	// comes back (the hotbar uses its VRAM meanwhile).
+	g_c->parked = true;
+	g_c->shown = false;
+	g_c->hardwareOn = false;
+	g_c->lastHash[0] = 0;
+	g_c->lastHash[1] = 1;
+	g_c->forceBase = true;
+	g_c->palDirty = true;
+	dsiBottomHotbarReset();
+	return;
+#endif
 	delete g_c;
 	g_c = nullptr;
 #if defined(DSI_NTR_BUILD) && !defined(DSI_CANVAS_TEST)
@@ -1266,6 +1282,7 @@ bool dsiBottomCanvasBegin(Minecraft *mc, int guiWidth, int guiHeight)
 		McLog::flush(); // a hang while a screen is open would otherwise lose the last 255 lines
 	}
 	Canvas &c = *g_c;
+	c.parked = false;
 	c.mc = mc;
 	c.active = true;
 	c.idleFrames = 0;
@@ -1295,7 +1312,7 @@ bool dsiBottomCanvasActive()
 
 bool dsiBottomCanvasOwnsDisplay()
 {
-	return g_c != nullptr;
+	return g_c != nullptr && !g_c->parked;
 }
 
 void dsiBottomCanvasLayer(int layer)
@@ -1538,7 +1555,7 @@ void dsiBottomCanvasAfterSwap()
 {
 	if (g_c == nullptr)
 		return;
-	if (!g_c->active && ++g_c->idleFrames > 3)
+	if (!g_c->active && !g_c->parked && ++g_c->idleFrames > 3)
 		release();
 }
 

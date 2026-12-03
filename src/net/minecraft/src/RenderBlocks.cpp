@@ -4233,15 +4233,31 @@ bool RenderBlocks::renderBlockDoor(Block *block, int_t i, int_t j, int_t k)
 	float f5 = block->getBlockBrightness(blockAccess, i, j - 1, k);
 	const int_t packedBrightness = block->getMixedBrightnessForBlock(blockAccess, i, j, k);
 	(void)f5;
+	// Faces nobody can see are left out (user request: a door was 12 quads):
+	// the one between the door's two halves, and one lying on the block's
+	// edge against an opaque cube (the floor, the wall around the frame).
+	const int_t doorId = block->blockID;
+	auto hiddenFace = [&](bool onEdge, int_t nx, int_t ny, int_t nz) -> bool
+	{
+		return onEdge && blockAccess->isBlockOpaqueCube(nx, ny, nz);
+	};
+	const bool skipBottom = blockAccess->getBlockId(i, j - 1, k) == doorId || hiddenFace(block->minY <= 0.0, i, j - 1, k);
+	const bool skipTop = blockAccess->getBlockId(i, j + 1, k) == doorId || hiddenFace(block->maxY >= 1.0, i, j + 1, k);
+	const bool skipEast = hiddenFace(block->minZ <= 0.0, i, j, k - 1);
+	const bool skipWest = hiddenFace(block->maxZ >= 1.0, i, j, k + 1);
+	const bool skipNorth = hiddenFace(block->minX <= 0.0, i - 1, j, k);
+	const bool skipSouth = hiddenFace(block->maxX >= 1.0, i + 1, j, k);
 	tessellator->setBrightness(block->minY > 0.0 ? packedBrightness : block->getMixedBrightnessForBlock(blockAccess, i, j - 1, k));
 	tessellator->setColorOpaque_F(f, f, f);
-	renderBottomFace(block, i, j, k, block->getBlockTexture(blockAccess, i, j, k, 0));
+	if (!skipBottom)
+		renderBottomFace(block, i, j, k, block->getBlockTexture(blockAccess, i, j, k, 0));
 	flag = true;
 	f5 = block->getBlockBrightness(blockAccess, i, j + 1, k);
 	(void)f5;
 	tessellator->setBrightness(block->maxY < 1.0 ? packedBrightness : block->getMixedBrightnessForBlock(blockAccess, i, j + 1, k));
 	tessellator->setColorOpaque_F(f1, f1, f1);
-	renderTopFace(block, i, j, k, block->getBlockTexture(blockAccess, i, j, k, 1));
+	if (!skipTop)
+		renderTopFace(block, i, j, k, block->getBlockTexture(blockAccess, i, j, k, 1));
 	flag = true;
 	f5 = block->getBlockBrightness(blockAccess, i, j, k - 1);
 	(void)f5;
@@ -4253,7 +4269,8 @@ bool RenderBlocks::renderBlockDoor(Block *block, int_t i, int_t j, int_t k)
 		flipTexture = true;
 		l = -l;
 	}
-	renderEastFace(block, i, j, k, l);
+	if (!skipEast)
+		renderEastFace(block, i, j, k, l);
 	flag = true;
 	flipTexture = false;
 	f5 = block->getBlockBrightness(blockAccess, i, j, k + 1);
@@ -4266,7 +4283,8 @@ bool RenderBlocks::renderBlockDoor(Block *block, int_t i, int_t j, int_t k)
 		flipTexture = true;
 		l = -l;
 	}
-	renderWestFace(block, i, j, k, l);
+	if (!skipWest)
+		renderWestFace(block, i, j, k, l);
 	flag = true;
 	flipTexture = false;
 	f5 = block->getBlockBrightness(blockAccess, i - 1, j, k);
@@ -4279,7 +4297,8 @@ bool RenderBlocks::renderBlockDoor(Block *block, int_t i, int_t j, int_t k)
 		flipTexture = true;
 		l = -l;
 	}
-	renderNorthFace(block, i, j, k, l);
+	if (!skipNorth)
+		renderNorthFace(block, i, j, k, l);
 	flag = true;
 	flipTexture = false;
 	f5 = block->getBlockBrightness(blockAccess, i + 1, j, k);
@@ -4292,7 +4311,8 @@ bool RenderBlocks::renderBlockDoor(Block *block, int_t i, int_t j, int_t k)
 		flipTexture = true;
 		l = -l;
 	}
-	renderSouthFace(block, i, j, k, l);
+	if (!skipSouth)
+		renderSouthFace(block, i, j, k, l);
 	flag = true;
 	flipTexture = false;
 	return flag;

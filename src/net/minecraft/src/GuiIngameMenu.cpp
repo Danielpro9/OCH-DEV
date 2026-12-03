@@ -81,6 +81,7 @@ std::string GuiIngameMenu::dsiLanButtonLabel() const { return std::string(); }
 void GuiIngameMenu::initGui()
 {
 	updateCounter2 = 0;
+	savePending = true;
 	controlList.clear();
 
 	const bool legacyPause = mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->legacyUI;
@@ -326,6 +327,15 @@ void GuiIngameMenu::updateScreen()
 {
 	GuiScreen::updateScreen();
 	updateCounter++;
+#if PLATFORM_DSI
+	// The save runs here, one step a tick (a chunk or two), instead of in
+	// drawScreen() on every frame it is drawn: written to the SD card a
+	// chunk takes 20-450 ms, and a save step per drawn frame made the pause
+	// screen hang for seconds (log 5c9b2e0b: a 1.3 s screen switch, a 2.4 s
+	// frame). The world is paused meanwhile, so nothing waits for it.
+	if (savePending && mc != nullptr && mc->theWorld != nullptr)
+		savePending = !mc->theWorld->isSafeToSave(updateCounter2++);
+#endif
 	const bool legacyPause = mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->legacyUI;
 	if (!legacyPause)
 		return;
@@ -379,7 +389,11 @@ void GuiIngameMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 		if (!legacyDrawTitleTexture(mc, layout, width, zLevel, nullptr))
 			drawCenteredString(fontRenderer, "HERITAGE EDITION", width / 2, layout.titleY + 8, 0xffffff);
 
+#if PLATFORM_DSI
+		const bool saving = savePending;
+#else
 		bool saving = !mc->theWorld->isSafeToSave(updateCounter2++);
+#endif
 		if (saving || updateCounter < 20)
 		{
 			float_t f1 = ((float_t)(updateCounter % 10) + partialTick) / 10.0f;
@@ -395,7 +409,11 @@ void GuiIngameMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 	}
 
 	drawDefaultBackground();
+#if PLATFORM_DSI
+	const bool saving = savePending;
+#else
 	bool saving = !mc->theWorld->isSafeToSave(updateCounter2++);
+#endif
 	if (saving || updateCounter < 20)
 	{
 		float_t f1 = ((float_t)(updateCounter % 10) + partialTick) / 10.0f;

@@ -2497,7 +2497,10 @@ bool dsi_fast_snow_layer(ChunkCache &cc, int x, int y, int z, const DsiGreedySec
 	// RenderBlocks' float path was ~290 us a layer, and a snowy biome has one
 	// on nearly every surface column (log 9025c4b6: 59 a section, 17 ms).
 	// Same faces, shades and brightness as renderStandardBlock() without AO.
-	if (g_dsiGreedySmooth || Block::snow == nullptr)
+	// With Smooth Lighting on too (user request): a snowy biome's layers
+	// went one by one through the AO path (5 quads and ~290 us each), the
+	// polygons that ran out on servers; flat-lit like the leaves' merge.
+	if (Block::snow == nullptr)
 		return false;
 	Block *snow = Block::snow;
 	const int_t texture = snow->getBlockTextureFromSideAndMetadata(1, 0);
@@ -2574,7 +2577,7 @@ bool dsi_greedy_mesh_snow(ChunkCache &cc, int x0, int y0, int z0, const DsiGreed
 	g_snowRowsValid = false;
 	g_snowOrigin[0] = 0x7fffffff;
 	// dsi_fast_snow_layer()'s conditions: where it ran, it left the top here.
-	if (g_dsiGreedySmooth || Block::snow == nullptr)
+	if (Block::snow == nullptr)
 		return false;
 	Block *snow = Block::snow;
 	const int atlas = ConnectedTextures::peekTerrainTextureId();

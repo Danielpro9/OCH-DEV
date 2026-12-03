@@ -32,6 +32,8 @@ private:
 	std::string dsiLanButtonLabel() const;
 
 	int_t updateCounter2;
+	// DSi: still saving (the save runs a step a tick in updateScreen()).
+	bool savePending = true;
 	int_t updateCounter;
 	int_t selectedControlIndex;
 	int_t hoveredControlIndex;

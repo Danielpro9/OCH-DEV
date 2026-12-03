@@ -37,5 +37,10 @@
 // survived, so a future thread_local cannot reintroduce this quietly.
 #define STBI_NO_THREAD_LOCALS
 
+#if defined(DSI_PLATFORM)
+// DS/DSi: only PNG is read (skins, SkinManager.cpp); the JPEG, GIF, BMP, PSD,
+// TGA, HDR, PIC and PNM decoders were ~20 KB of the plain DS's 4 MB.
+#define STBI_ONLY_PNG
+#endif
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"

@@ -94,7 +94,7 @@ int dsiViewEdgeBlocks(void);
 #if defined(DSI_NTR_BUILD)
 #define DSI_MAX_VIEW_RADIUS                      2
 #else
-#define DSI_MAX_VIEW_RADIUS                      4 // DSi: up to 4 chunks (user request), the outer rings far LOD
+#define DSI_MAX_VIEW_RADIUS                      3 // DSi: 3 at most (user request: at 4 the GPU ran out of polygons)
 #endif
 // Far terrain (LOD): the outer ring of chunks of the window drawn as column
 // tops with short walls instead of full blocks. Plain DS: always at 2 chunks.
@@ -129,8 +129,9 @@ extern "C"
 #endif
 int dsiNtrFull(void); // 0 only in the one-chunk out-of-memory fallback
 #else
-#define DSI_VIEW_STOP_COUNT                      5
-static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48, 64};
+// DSi: 1, 2 and 3 chunks (user request: "1.5" left the DSi menu).
+#define DSI_VIEW_STOP_COUNT                      3
+static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 32, 48};
 #endif
 #undef  PLATFORM_VISIBLE_CHUNK_RADIUS
 #define PLATFORM_VISIBLE_CHUNK_RADIUS            (dsiViewRadius())

@@ -71,8 +71,8 @@ void LegacyVideoOptions::initGui()
     smoothLightingCheckbox = new LegacyOptionCheckbox(BUTTON_SMOOTH_LIGHTING, x, legacyLayout.rowY(row++), w, h,
         "Smooth Lighting", legacySmoothLightingChecked(settings->ofAoLevel));
 #if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
-    // DSi: View Bobbing and Far LOD (the outer ring at 2 and 3 chunks drawn as
-    // far terrain) share a row. The plain DS always has it at 2 chunks.
+    // DSi: View Bobbing and Far LOD (the outer ring at 3 chunks drawn as far
+    // terrain) share a row. The plain DS has no far terrain.
     viewBobbingCheckbox = new LegacyOptionCheckbox(BUTTON_VIEW_BOBBING, x, legacyLayout.rowY(row), w / 2 - 2, h,
         "View Bobbing", settings->viewBobbing);
     farLodCheckbox = new LegacyOptionCheckbox(BUTTON_FAR_LOD, x + w / 2 + 2, legacyLayout.rowY(row++), w - (w / 2 + 2), h,

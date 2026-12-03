@@ -355,7 +355,17 @@ static void dsiRenderBlobShadow(RenderManager *manager, World *world, Entity *en
 void Render::doRenderShadowAndFire(Entity* entity, double x, double y, double z, float yaw, float partialTicks) {
 #if defined(DSI_PLATFORM)
     (void)yaw;
-    if (dsiGetShadows() && shadowSize > 0.0f)
+    // Only within 8 blocks of the player (user request): each shadow is
+    // polygons and a block scan, and far away it is barely seen.
+    bool dsiShadowNear = true;
+    if (renderManager->livingPlayer != nullptr && renderManager->livingPlayer != entity)
+    {
+        const double dx = entity->posX - renderManager->livingPlayer->posX;
+        const double dy = entity->posY - renderManager->livingPlayer->posY;
+        const double dz = entity->posZ - renderManager->livingPlayer->posZ;
+        dsiShadowNear = dx * dx + dy * dy + dz * dz <= 64.0;
+    }
+    if (dsiShadowNear && dsiGetShadows() && shadowSize > 0.0f)
         dsiRenderBlobShadow(renderManager, getWorldFromRenderManager(), entity, x, y, z, shadowSize, shadowOpaque, partialTicks);
 #elif PLATFORM_SKIP_ENTITY_SHADOWS
     // See PS2_SKIP_ENTITY_SHADOWS: a 1-bit-alpha framebuffer turns the soft

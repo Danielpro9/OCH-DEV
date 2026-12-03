@@ -119,15 +119,10 @@ void dsiLodSummarize(Chunk *chunk, World *world, DsiLodGrid &out)
 			int id = chunk->getBlockID(tlx, top, tlz);
 			int meta = chunk->getBlockMetadata(tlx, top, tlz);
 			int ground = top;
-			// A snow layer has no opacity, so the height map stops under it.
-			if (top + 1 < 128 && chunk->getBlockID(tlx, top + 1, tlz) == 78)
-			{
-				++top;
-				id = 78;
-				meta = 0;
-				ground = top;
-			}
-			else if (id == 18)
+			// A snow layer (no opacity: the height map stops under it) is not
+			// drawn: the block under it is (user request; snowy biomes showed
+			// nothing but snow far away).
+			if (id == 18)
 			{
 				// A crown: the trunk under it (a column of the cell where
 				// leaves and air end on a log), and the ground the trunk stands on.

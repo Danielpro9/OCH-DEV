@@ -139,10 +139,11 @@ extern "C" int dsiFarLodRing(void)
 	(void)radius;
 	return 0; // the plain DS has no far terrain (it cost more than it gave)
 #else
-	if (!g_dsiFarLod || g_dsiViewHalf || radius < 2)
+	// Only at 3 chunks, its outer ring (user request); the Video option
+	// turns it off.
+	if (!g_dsiFarLod || radius != 3)
 		return 0;
-	// The first far ring: 2 at radius 2, 3 at radius 3 and 4 (rings 3 and 4).
-	return radius == 2 ? 2 : 3;
+	return 3;
 #endif
 }
 
@@ -204,8 +205,10 @@ int_t platformGameSettingsClampFineRenderDistance(int_t value)
 	if (value < 12)
 		return 8; // the one-chunk out-of-memory fallback
 #endif
+#if defined(DSI_NTR_BUILD)
 	if (value >= 20 && value < 28)
 		return 24;
+#endif
 	const int radius = clampViewRadius((int)((value + 8) / 16));
 	return radius * 16;
 }
@@ -226,8 +229,9 @@ void platformGameSettingsUpdateRenderDistanceFromFine(int_t fine, int_t&)
 		g_dsiViewRadius = 1, g_dsiViewHalf = false;
 	return;
 #endif
-	g_dsiViewHalf = fine >= 20 && fine < 28;
-	g_dsiViewRadius = g_dsiViewHalf ? 2 : clampViewRadius((int)(fine / 16));
+	// DSi: no "1.5" stop (user request); a saved 24 rounds up to 2 chunks.
+	g_dsiViewHalf = false;
+	g_dsiViewRadius = clampViewRadius((int)((fine + 8) / 16));
 }
 
 #if defined(DSI_NTR_BUILD)
@@ -299,7 +303,11 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 	}
 	if (key == "dsiViewHalf")
 	{
+#if defined(DSI_NTR_BUILD)
 		g_dsiViewHalf = value == "true";
+#else
+		(void)value; // DSi: the "1.5" stop is gone
+#endif
 		return true;
 	}
 	if (key == "dsiLighting")

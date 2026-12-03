@@ -504,7 +504,15 @@ struct DsiPixelCopy
 	{
 		if (argb.empty())
 			return isCompact();
-		std::vector<std::uint8_t> lut(32768, 0); // colour -> index (0 = not seen)
+		std::vector<std::uint8_t> lut; // colour -> index (0 = not seen)
+		try
+		{
+			lut.assign(32768, 0);
+		}
+		catch (const std::bad_alloc &)
+		{
+			return false; // no 32 KB block: the copy stays ARGB1555
+		}
 		std::vector<std::uint16_t> pal(1, 0);
 		pal.reserve(256);
 		for (std::uint16_t c : argb)
@@ -1567,7 +1575,30 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 // wholly different content now. A sub-image patch (renderTextureSubImageRgba)
 // passes false and reuses whatever was already established -- see
 // tryUploadWithStablePalette above for why.
+static bool tryUploadPalettedImpl(int name, DsiTexture& tex, int param, bool forceRebuild);
+
+// Plain DS: the colour tables of a paletted upload are 32-64 KB taken at
+// once; with the heap fragmented (log c14522e4: 153 KB free, 40 KB the
+// largest block) one of them threw std::bad_alloc and the game ended in
+// terminate(). The upload fails instead (it is retried like any refused one).
 bool tryUploadPaletted(int name, DsiTexture& tex, int param, bool forceRebuild)
+{
+#if defined(DSI_NTR_BUILD)
+	try
+	{
+		return tryUploadPalettedImpl(name, tex, param, forceRebuild);
+	}
+	catch (const std::bad_alloc &)
+	{
+		MC_LOG_WARN("dsi", "paletted upload: out of memory for its tables, %dx%d id=%d\n", tex.width, tex.height, name);
+		return false;
+	}
+#else
+	return tryUploadPalettedImpl(name, tex, param, forceRebuild);
+#endif
+}
+
+static bool tryUploadPalettedImpl(int name, DsiTexture& tex, int param, bool forceRebuild)
 {
 	if (tex.medianCutPalette)
 		return tryUploadMedianCut(name, tex, param, forceRebuild);
