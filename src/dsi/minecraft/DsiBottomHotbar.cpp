@@ -35,6 +35,7 @@
 #include "net/minecraft/src/RenderEngine.h"
 #include "platform/Log.h"
 #include "dsi/minecraft/DsiTopText.h"
+#include "dsi/minecraft/DsiPanelIcons.h"
 #include "net/minecraft/src/FontRenderer.h"
 #include "lwjgl/Keyboard.h"
 
@@ -1085,23 +1086,6 @@ void minimapFrameImpl(Minecraft *mc)
 // ------------------------------------------------------------ panel layout
 namespace
 {
-// The game's textures as the 3D engine has them (see dsiGetTexturePixels()).
-struct PanelTex
-{
-	DsiTexturePixels px;
-	bool ok = false;
-	std::uint16_t at(int u, int v) const // u, v in 1/256ths of the texture
-	{
-		const int x = (u * px.width) >> 8, y = (v * px.height) >> 8;
-		return px.at(static_cast<std::size_t>(y) * px.width + x);
-	}
-};
-bool loadPanelTex(Minecraft *mc, CachedTextureId &cached, const char *path, PanelTex &out)
-{
-	const int id = static_cast<int>(cached.get(mc->renderEngine, path));
-	out.ok = id > 0 && dsiGetTexturePixels(id, &out.px) && out.px.width > 0 && out.px.height > 0;
-	return out.ok;
-}
 
 // Colour -> entry memo (key = colour + 1, 0 = empty), cleared with the palette.
 std::uint16_t g_layoutKey[256];
@@ -1156,21 +1140,17 @@ std::uint16_t whiten(std::uint16_t c, int a)
 		(((c >> 10) & 31) * k + 31 * a) / 255));
 }
 
-// Only the terrain atlas (always resident): the dirt (tile 2, the same picture
-// as the menu background), the chest front (27) and the workbench top (43).
-// gui/background.png and item/chest.png are not kept in memory in a world, so
-// the panel kept waiting for them and was rebuilt every second (tester:
-// stutter, minimap flicker, chest icon missing).
-PanelTex g_texTerrain;
-std::uint16_t g_panelIcon[2][24][24]; // chest, workbench: 15-bit, bit 15 = opaque
+// The panel's pictures are baked in (DsiPanelIcons.h, from the game's PNGs by
+// scripts/gen_panel_icons.py): no texture is read, so nothing waits for one to
+// be resident in a world.
+const std::uint16_t (*g_panelIcon[2])[24] = {kPanelChest, kPanelTable}; // 15-bit, bit 15 = opaque
 // The dirt behind everything (menu background, 2x, tinted 0x404040) and the
 // same under the coordinates strip, as palette entries: 16x16 texels.
 std::uint8_t g_dirtIdx[16][16], g_stripIdx[16][16];
 
-std::uint16_t g_dirt[16][16]; // filled by buildLayout() first
 std::uint16_t dirtColour(int x, int y)
 {
-	return g_dirt[(y >> 1) & 15][(x >> 1) & 15];
+	return kPanelDirt[(y >> 1) & 15][(x >> 1) & 15];
 }
 
 // The panel's colour at screen pixel (x, y) below the hotbar strip (the
@@ -1223,29 +1203,10 @@ std::uint16_t panelColour(int x, int y)
 // textures; false (try again later) when one is not there yet.
 bool buildLayout(Minecraft *mc)
 {
-	static CachedTextureId cTerrain;
-	loadPanelTex(mc, cTerrain, "/terrain.png", g_texTerrain);
-	const bool complete = g_texTerrain.ok;
-	// Every texel the panel needs, read once (plain DS: each read goes through
-	// texture VRAM), so the cells below cost no texture reads at all.
-	for (int k = 0; k < 2; ++k)
-	{
-		const int tile = k == 0 ? 27 : 43;
-		for (int y = 0; y < 24; ++y)
-			for (int x = 0; x < 24; ++x)
-				g_panelIcon[k][y][x] = g_texTerrain.ok
-					? g_texTerrain.at((tile % 16) * 16 + (x * 16) / 24, (tile / 16) * 16 + (y * 16) / 24) : 0;
-	}
+	const bool complete = true; // nothing to wait for: the pictures are baked in
 	g_layoutPalCount = 0;
 	std::memset(g_layoutKey, 0, sizeof(g_layoutKey));
 	layoutColour(RGB15(31, 31, 31)); // the coordinates text first: exact
-	for (int y = 0; y < 16; ++y)
-		for (int x = 0; x < 16; ++x)
-		{
-			const std::uint16_t c = g_texTerrain.ok ? g_texTerrain.at(2 * 16 + x, y) : RGB15(16, 12, 8);
-			g_dirt[y][x] = static_cast<std::uint16_t>(RGB15((c & 31) * 64 / 255, ((c >> 5) & 31) * 64 / 255, ((c >> 10) & 31) * 64 / 255));
-		}
-
 	for (int y = 0; y < 16; ++y)
 		for (int x = 0; x < 16; ++x)
 		{
