@@ -196,6 +196,9 @@ public:
 	// World::DsiMark* bits: why this section was marked since its last build
 	// started, and what the build under way answers (rebuild causes line).
 	std::uint8_t dsiDirtyReasons = 0;
+	// When a world tick (grass, leaves, water...) first dirtied it: such
+	// rebuilds away from the player are batched (RenderGlobal::updateRenderers()).
+	std::uint64_t dsiTickMarkUs = 0;
 	std::uint8_t dsiBuildReasons = 0;
 #endif
 #ifdef DSI_PLATFORM

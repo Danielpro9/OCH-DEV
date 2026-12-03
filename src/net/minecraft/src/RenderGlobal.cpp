@@ -3066,6 +3066,18 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		if (flag && !candidate->isInFrustum)
 			continue;
 #endif
+#if PLATFORM_DSI
+		// Rebuilds asked only by world ticks (grass spreading, leaves, a
+		// flowing liquid), on a section already drawn and away from the
+		// player: one rebuild for every change of the next 2 s instead of one
+		// each (a quarter of the rebuilds of log c14522e4 were these).
+		if (!candidate->isTerrainBuildInProgress() && !candidate->urgentRebuild &&
+			candidate->hasPublishedTerrain() && candidate->dsiDirtyReasons == World::DsiMarkTick &&
+			candidate->dsiTickMarkUs != 0 &&
+			PlatformCompat::getMonotonicMicros() - candidate->dsiTickMarkUs < 2000000ull &&
+			candidate->distanceToEntitySquared(entityliving) > 16.0f * 16.0f)
+			continue;
+#endif
 #if PLATFORM_DEFER_MESH_DURING_POPULATE
 		if (!candidate->isTerrainBuildInProgress() && candidate->hasPublishedTerrain() &&
 			candidate->worldObj != nullptr &&
@@ -3905,6 +3917,11 @@ void RenderGlobal::onChunkPublished(int_t chunkX, int_t chunkZ)
 		if ((renderer->dsiMissingSources & bit) == 0u)
 			continue;
 		renderer->dsiMissingSources &= ~bit;
+		// A corner column (diagonal neighbour) only changes what a section
+		// draws through smooth lighting's corners or a liquid's corner
+		// height: without either, its faces are the same, so no rebuild.
+		if (dx != 1 && dz != 1 && !Minecraft::isAmbientOcclusionEnabled() && renderer->skipRenderPass(1))
+			continue;
 		if (!renderer->needsUpdate)
 			renderer->markDirty();
 		enqueueRendererUpdate(renderer);
@@ -3999,6 +4016,9 @@ void RenderGlobal::markRenderersInRange(int_t i, int_t j, int_t k, int_t l, int_
 				enqueueRendererUpdatePriority(worldrenderer);
 #endif
 #if PLATFORM_DSI
+				if (worldObj != nullptr && worldrenderer->dsiDirtyReasons == 0 && !playerEdit &&
+					!worldObj->isMarkingFromLighting() && worldObj->dsiMarkReason == 0)
+					worldrenderer->dsiTickMarkUs = PlatformCompat::getMonotonicMicros();
 				if (worldObj != nullptr)
 					worldrenderer->dsiDirtyReasons |= worldObj->isMarkingFromLighting() ? World::DsiMarkLight
 						: playerEdit ? World::DsiMarkEdit

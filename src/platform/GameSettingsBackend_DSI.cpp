@@ -141,9 +141,10 @@ extern "C" int dsiFarLodRing(void)
 #else
 	// Only at 3 chunks, its outer ring (user request); the Video option
 	// turns it off.
-	if (!g_dsiFarLod || radius != 3)
+	// At 2 chunks too (user request), with one cell a column there.
+	if (!g_dsiFarLod || (radius != 2 && radius != 3))
 		return 0;
-	return 3;
+	return radius;
 #endif
 }
 

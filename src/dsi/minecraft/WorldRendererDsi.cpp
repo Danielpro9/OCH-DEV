@@ -2478,7 +2478,7 @@ void WorldRenderer::dsiComputeInputDigest(std::uint32_t out[2]) const
 // -----------------------------------------------------------------------------
 namespace
 {
-constexpr int kLodMaxCells = 8;
+constexpr int kLodMaxCells = 16;
 
 struct LodCell
 {
@@ -2490,6 +2490,46 @@ struct LodCell
 	int trunkMeta = 0;
 	unsigned tint = 0x7fff;
 };
+
+// One column of a loaded chunk as a cell (the 1-column detail of 2 chunks).
+void lodColumnOf(Chunk *chunk, World *world, int lx, int lz, LodCell &out)
+{
+	out = LodCell();
+	int top = chunk->getHeightValue(lx, lz) - 1;
+	if (top < 0)
+		return;
+	const int id = chunk->getBlockID(lx, top, lz);
+	Block *block = id > 0 && id < 256 ? Block::blocksList[id] : nullptr;
+	if (block == nullptr)
+		return;
+	out.top = top;
+	out.id = id;
+	out.meta = chunk->getBlockMetadata(lx, top, lz) & 15;
+	out.ground = top;
+	if (id == 18)
+	{
+		int y = top, below = id;
+		while (y > 0 && (below == 18 || below == 0))
+			below = chunk->getBlockID(lx, --y, lz);
+		if (below == 17)
+		{
+			out.trunk = lx | lz << 4;
+			out.trunkMeta = chunk->getBlockMetadata(lx, y, lz) & 3;
+			while (y > 0 && chunk->getBlockID(lx, y, lz) == 17)
+				--y;
+		}
+		out.ground = y;
+	}
+	const int argb = block->colorMultiplier(world, chunk->xPosition * 16 + lx, top, chunk->zPosition * 16 + lz);
+	out.tint = static_cast<unsigned>(((argb >> 19) & 31) | (((argb >> 11) & 31) << 5) | (((argb >> 3) & 31) << 10));
+}
+
+void lodColumnsOf(Chunk *chunk, World *world, LodCell (&cells)[kLodMaxCells][kLodMaxCells])
+{
+	for (int x = 0; x < 16; ++x)
+		for (int z = 0; z < 16; ++z)
+			lodColumnOf(chunk, world, x, z, cells[x][z]);
+}
 
 // The chunk's cells of `cell` x `cell` columns from its 2 x 2 summary.
 void lodCellsOf(const DsiLodGrid &grid, int cell, LodCell (&cells)[kLodMaxCells][kLodMaxCells])
@@ -2537,7 +2577,9 @@ int WorldRenderer::dsiWantsLodAt(int viewerChunkX, int viewerChunkZ, int ring) c
 	const int dz = JavaArithmetic::intShr(posZ, 4) - viewerChunkZ;
 	const int adx = dx < 0 ? -dx : dx, adz = dz < 0 ? -dz : dz;
 	const int d = adx > adz ? adx : adz;
-	return d < ring ? 0 : (d == ring ? 2 : 4);
+	// Cell size: 1 column at 2 chunks (the ring is loaded, full detail of
+	// its surface), 2 x 2 in the first ring at 3, 4 x 4 beyond.
+	return d < ring ? 0 : (d == ring ? (ring == 2 ? 1 : 2) : 4);
 }
 
 
@@ -2559,9 +2601,18 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 	if (worldObj == nullptr)
 		return;
 	const int chunkX = JavaArithmetic::intShr(posX, 4), chunkZ = JavaArithmetic::intShr(posZ, 4);
-	const int kLodCell = dsiBuildLod == 2 ? 2 : 4;
+	const int kLodCell = dsiBuildLod;
 	const int kLodCells = 16 / kLodCell;
-	LodCell cells[kLodMaxCells][kLodMaxCells];
+	static LodCell cells[kLodMaxCells][kLodMaxCells];
+	static LodCell nc[kLodMaxCells][kLodMaxCells];
+	if (kLodCell == 1)
+	{
+		Chunk *own = worldObj->getChunkIfExists(chunkX, chunkZ);
+		if (own == nullptr || own->isEmptyChunk())
+			return;
+		lodColumnsOf(own, worldObj, cells);
+	}
+	else
 	{
 		DsiLodGrid scratch;
 		const DsiLodGrid *grid = dsiLodGridFor(worldObj, chunkX, chunkZ, scratch);
@@ -2576,12 +2627,21 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 		static const int kNdx[4] = {0, 0, -1, 1}, kNdz[4] = {-1, 1, 0, 0};
 		for (int d = 0; d < 4; ++d)
 		{
-			DsiLodGrid scratch;
-			const DsiLodGrid *grid = dsiLodGridFor(worldObj, chunkX + kNdx[d], chunkZ + kNdz[d], scratch);
-			if (grid == nullptr)
-				continue;
-			LodCell nc[kLodMaxCells][kLodMaxCells];
-			lodCellsOf(*grid, kLodCell, nc);
+			if (kLodCell == 1)
+			{
+				Chunk *n = worldObj->getChunkIfExists(chunkX + kNdx[d], chunkZ + kNdz[d]);
+				if (n == nullptr || n->isEmptyChunk())
+					continue;
+				lodColumnsOf(n, worldObj, nc);
+			}
+			else
+			{
+				DsiLodGrid scratch;
+				const DsiLodGrid *grid = dsiLodGridFor(worldObj, chunkX + kNdx[d], chunkZ + kNdz[d], scratch);
+				if (grid == nullptr)
+					continue;
+				lodCellsOf(*grid, kLodCell, nc);
+			}
 			for (int i = 0; i < kLodCells; ++i)
 				edge[d][i] = d == 0 ? nc[i][kLodCells - 1] : d == 1 ? nc[i][0] : d == 2 ? nc[kLodCells - 1][i] : nc[0][i];
 			haveEdge[d] = true;
@@ -2589,7 +2649,13 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 	}
 	tessellator->setBrightness(15 << 20); // open sky, no block light
 	const int y0 = posY, y1 = posY + sizeHeight;
+	auto sameTop = [](const LodCell &a, const LodCell &b)
+	{
+		return a.top == b.top && a.id == b.id && a.meta == b.meta && a.tint == b.tint;
+	};
 	for (int cx = 0; cx < kLodCells; ++cx)
+	{
+		int runLeft = 0; // 1-column cells: tops of a run already drawn
 		for (int cz = 0; cz < kLodCells; ++cz)
 		{
 			const LodCell &c = cells[cx][cz];
@@ -2602,8 +2668,29 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 			const float tg = static_cast<float>((c.tint >> 5) & 31) / 31.0f;
 			const float tb = static_cast<float>((c.tint >> 10) & 31) / 31.0f;
 			const double x0 = chunkX * 16 + cx * kLodCell, x1 = x0 + kLodCell;
-			const double z0 = chunkZ * 16 + cz * kLodCell, z1 = z0 + kLodCell;
+			const double z0 = chunkZ * 16 + cz * kLodCell;
+			double z1 = z0 + kLodCell;
 			const double yt = c.top + 1.0;
+			// 1-column cells: up to 4 equal tops in a row are one quad (the
+			// texture stretched, as a 4 x 4 cell's is), or the ring at 2
+			// chunks would be ~256 tops a chunk.
+			bool drawTop = true;
+			if (kLodCell == 1)
+			{
+				if (runLeft > 0)
+				{
+					--runLeft;
+					drawTop = false;
+				}
+				else
+				{
+					int run = 1;
+					while (run < 4 && cz + run < kLodCells && sameTop(cells[cx][cz + run], c))
+						++run;
+					runLeft = run - 1;
+					z1 = z0 + run;
+				}
+			}
 			auto uv = [](int tex, double &u0, double &v0, double &u1, double &v1)
 			{
 				u0 = ((tex & 15) << 4) / 256.0;
@@ -2613,11 +2700,15 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 			};
 			double u0, v0, u1, v1;
 			uv(block->getBlockTextureFromSideAndMetadata(1, c.meta), u0, v0, u1, v1);
-			tessellator->setColorOpaque_F(tr, tg, tb);
-			tessellator->addVertexWithUV(x1, yt, z1, u1, v1);
-			tessellator->addVertexWithUV(x1, yt, z0, u1, v0);
-			tessellator->addVertexWithUV(x0, yt, z0, u0, v0);
-			tessellator->addVertexWithUV(x0, yt, z1, u0, v1);
+			if (drawTop)
+			{
+				tessellator->setColorOpaque_F(tr, tg, tb);
+				tessellator->addVertexWithUV(x1, yt, z1, u1, v1);
+				tessellator->addVertexWithUV(x1, yt, z0, u1, v0);
+				tessellator->addVertexWithUV(x0, yt, z0, u0, v0);
+				tessellator->addVertexWithUV(x0, yt, z1, u0, v1);
+			}
+			z1 = z0 + kLodCell; // the walls are the cell's own
 
 			// Walls: -z, +z, -x, +x, down to the lower neighbour cell.
 			const bool grass = c.id == 2;
@@ -2709,4 +2800,5 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 				}
 			}
 		}
+	}
 }
