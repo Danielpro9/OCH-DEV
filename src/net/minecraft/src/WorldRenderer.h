@@ -156,15 +156,16 @@ public:
 	int dsiInputCamClass = 0;
 	bool dsiDigestPrecomputed = false; // dsiBuildInputDigest already holds this build's
 	void dsiComputeInputDigest(std::uint32_t out[2]) const;
-	// Far terrain (LOD, DsiWorldTuning.h dsiFarLodRing()): this section is in
-	// the window's outer ring and is built as column tops with short walls.
-	// dsiBuildLod: what the build under way makes; dsiBuiltLod: what is shown.
-	bool dsiBuildLod = false;
-	bool dsiBuiltLod = false;
-	// Whether a build now would be far terrain, for the viewer in chunk
-	// (viewerChunkX, viewerChunkZ) and the LOD ring `ring` (0: none).
-	bool dsiWantsLodAt(int viewerChunkX, int viewerChunkZ, int ring) const;
-	bool dsiWantsLod() const; // the same for the current viewer
+	// Far terrain (LOD, DsiWorldTuning.h dsiFarLodRing()): the form a section
+	// is built in -- 0 full blocks, else the far terrain's cell size (2 in the
+	// first far ring, 4 beyond). dsiBuildLod: the build under way; dsiBuiltLod:
+	// what is shown.
+	int dsiBuildLod = 0;
+	int dsiBuiltLod = 0;
+	// The form a build now would have, for the viewer in chunk
+	// (viewerChunkX, viewerChunkZ) and first far ring `ring` (0: none).
+	int dsiWantsLodAt(int viewerChunkX, int viewerChunkZ, int ring) const;
+	int dsiWantsLod() const; // the same for the current viewer
 	// Emits this section's far terrain into the tessellator (pass 0).
 	void dsiEmitFarLod(class Tessellator *tessellator, class IBlockAccess *access);
 	void dsiForgetInputs() { dsiInputDigestValid = false; }

@@ -40,8 +40,10 @@ constexpr std::uint32_t kSiteCount = DSI_NTR_HEAPDIAG ? 1024u : 32u;
 constexpr int kReportRanks = DSI_NTR_HEAPDIAG ? 48 : 8;
 #else
 constexpr std::size_t kMinBytes = 512; // the blocks that hold the megabytes; small ones pay nothing
-constexpr std::uint32_t kTableSize = 8192;  // power of two
-constexpr std::uint32_t kSiteCount = 2048;  // power of two (512 filled up: log f4939ed4 dropped 6492 blocks, half the heap unseen)
+// Smaller than before (8192 / 2048: ~150 KB of tables): RAM for the game
+// matters more now than a complete site report.
+constexpr std::uint32_t kTableSize = 2048;  // power of two
+constexpr std::uint32_t kSiteCount = 512;   // power of two
 constexpr int kReportRanks = 16;
 constexpr std::size_t kSampleMin = 0;
 constexpr std::uint32_t kSampleWeight = 1;

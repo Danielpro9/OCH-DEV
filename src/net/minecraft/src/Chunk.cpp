@@ -29,6 +29,9 @@
 #include "World.h"
 #include "WorldProvider.h"
 #include "Entity.h"
+#if PLATFORM_DSI
+#include "dsi/minecraft/DsiLodStore.h"
+#endif
 
 bool Chunk::isLit = false;
 
@@ -1698,6 +1701,9 @@ void Chunk::onChunkLoad()
 
 void Chunk::onChunkUnload()
 {
+#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
+	dsiLodCapture(this); // drawn from it if it is in the outer ring
+#endif
 	field_50120_o = false;
 	isChunkLoaded = false;
 	std::vector<TileEntity *> tileEntitiesToDelete;

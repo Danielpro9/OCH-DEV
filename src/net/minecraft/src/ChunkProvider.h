@@ -278,6 +278,22 @@ private:
 	IncrementalGenerator *incrementalCache = nullptr;
 	bool incrementalCacheResolved = false;
 	IncrementalGenerator *incrementalGenerator();
+#if PLATFORM_DSI
+	// Far terrain summaries of the rings beyond the window (DsiLodStore.h):
+	// the next chunk that has none, read from the save or generated (and
+	// dropped) in the frame's spare time when no chunk of the window waits.
+	bool dsiNextLodChunk(int_t &x, int_t &z);
+	bool dsiStartLodWork(IncrementalGenerator *generator);
+	bool dsiLodTaskActive = false;
+	int_t dsiLodTaskX = 0, dsiLodTaskZ = 0;
+	bool dsiLodWantValid = false, dsiLodWantNone = true;
+	unsigned dsiLodWantVersion = 0;
+	std::uint32_t dsiLodWantTopology = 0;
+	int_t dsiLodWantCX = 0, dsiLodWantCZ = 0, dsiLodWantX = 0, dsiLodWantZ = 0;
+public:
+	bool dsiLodWorkPending() { int_t x, z; return dsiNextLodChunk(x, z); }
+private:
+#endif
 	IChunkLoader                         *chunkLoader;
 	std::unordered_map<std::uint64_t, Chunk *> chunkMap;
 	std::vector<Chunk *>                   chunkList;

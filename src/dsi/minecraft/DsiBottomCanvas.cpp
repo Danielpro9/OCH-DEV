@@ -174,7 +174,18 @@ struct Canvas
 #else
 	std::uint8_t display[kH][kW];
 #endif
+#if defined(DSI_NTR_BUILD)
+	// 15-bit colour -> palette index, as a hash (linear probing): a screen
+	// uses a few hundred colours, and the 32 KB direct table was a third of
+	// the block this canvas needs at once (log 683f6a7f: "out of memory"
+	// opening the inventory with 108 KB the largest free block).
+	static constexpr int kIdxSlots = 2048;
+	std::uint16_t idxKey[kIdxSlots]; // 0xffff: empty
+	std::uint8_t idxVal[kIdxSlots];
+	int idxUsed = 0;
+#else
 	std::uint8_t idxOf[32768]; // 15-bit colour -> palette index (0 = none yet)
+#endif
 	std::uint16_t pal[256];
 	int palCount = 1;
 	int baseCount = 1;
@@ -221,6 +232,81 @@ int clampi(int v, int lo, int hi)
 
 // --- palette ---------------------------------------------------------------
 
+#if defined(DSI_NTR_BUILD)
+inline unsigned idxHash(std::uint16_t c15)
+{
+	return (c15 * 40503u >> 5) & (Canvas::kIdxSlots - 1);
+}
+inline std::uint8_t idxGet(const Canvas &c, std::uint16_t c15)
+{
+	for (unsigned i = idxHash(c15);; i = (i + 1) & (Canvas::kIdxSlots - 1))
+	{
+		const std::uint16_t k = c.idxKey[i];
+		if (k == c15)
+			return c.idxVal[i];
+		if (k == 0xffff)
+			return 0;
+	}
+}
+inline void idxSet(Canvas &c, std::uint16_t c15, std::uint8_t v)
+{
+	unsigned i = idxHash(c15);
+	for (;; i = (i + 1) & (Canvas::kIdxSlots - 1))
+	{
+		if (c.idxKey[i] == c15)
+		{
+			c.idxVal[i] = v;
+			return;
+		}
+		if (c.idxKey[i] == 0xffff)
+			break;
+	}
+	if (c.idxUsed >= Canvas::kIdxSlots * 3 / 4)
+		return; // full: the colour is looked up the slow way each time
+	c.idxKey[i] = c15;
+	c.idxVal[i] = v;
+	++c.idxUsed;
+}
+inline void idxErase(Canvas &c, std::uint16_t c15)
+{
+	constexpr unsigned mask = Canvas::kIdxSlots - 1;
+	unsigned i = idxHash(c15);
+	for (;; i = (i + 1) & mask)
+	{
+		if (c.idxKey[i] == 0xffff)
+			return;
+		if (c.idxKey[i] == c15)
+			break;
+	}
+	// Backward-shift deletion: the entries after it that probed past it move up.
+	for (unsigned j = i;;)
+	{
+		j = (j + 1) & mask;
+		if (c.idxKey[j] == 0xffff)
+			break;
+		const unsigned k = idxHash(c.idxKey[j]);
+		if (((j - k) & mask) >= ((j - i) & mask))
+		{
+			c.idxKey[i] = c.idxKey[j];
+			c.idxVal[i] = c.idxVal[j];
+			i = j;
+		}
+	}
+	c.idxKey[i] = 0xffff;
+	--c.idxUsed;
+}
+inline void idxClear(Canvas &c)
+{
+	std::memset(c.idxKey, 0xff, sizeof(c.idxKey));
+	c.idxUsed = 0;
+}
+#else
+inline std::uint8_t idxGet(const Canvas &c, std::uint16_t c15) { return c.idxOf[c15]; }
+inline void idxSet(Canvas &c, std::uint16_t c15, std::uint8_t v) { c.idxOf[c15] = v; }
+inline void idxErase(Canvas &c, std::uint16_t c15) { c.idxOf[c15] = 0; }
+inline void idxClear(Canvas &c) { std::memset(c.idxOf, 0, sizeof(c.idxOf)); }
+#endif
+
 std::uint8_t paletteIndexSlow(Canvas &c, std::uint16_t c15)
 {
 	const int limit = c.inOverlay ? 256 : 256 - kOverlayColours;
@@ -229,7 +315,7 @@ std::uint8_t paletteIndexSlow(Canvas &c, std::uint16_t c15)
 		const int index = c.palCount++;
 		c.pal[index] = c15;
 		c.palDirty = true;
-		c.idxOf[c15] = static_cast<std::uint8_t>(index);
+		idxSet(c, c15, static_cast<std::uint8_t>(index));
 		if (c.inOverlay && c.overlayColourCount < kOverlayMemo)
 			c.overlayColours[c.overlayColourCount++] = c15;
 		return static_cast<std::uint8_t>(index);
@@ -264,11 +350,11 @@ std::uint8_t paletteIndexSlow(Canvas &c, std::uint16_t c15)
 	// repaint forgets it again.
 	if (!c.inOverlay)
 	{
-		c.idxOf[c15] = static_cast<std::uint8_t>(best);
+		idxSet(c, c15, static_cast<std::uint8_t>(best));
 	}
 	else if (c.overlayColourCount < kOverlayMemo)
 	{
-		c.idxOf[c15] = static_cast<std::uint8_t>(best);
+		idxSet(c, c15, static_cast<std::uint8_t>(best));
 		c.overlayColours[c.overlayColourCount++] = c15;
 	}
 	return static_cast<std::uint8_t>(best);
@@ -277,13 +363,13 @@ std::uint8_t paletteIndexSlow(Canvas &c, std::uint16_t c15)
 inline std::uint8_t paletteIndex(Canvas &c, std::uint16_t c15)
 {
 	c15 &= 0x7fff;
-	const std::uint8_t known = c.idxOf[c15];
+	const std::uint8_t known = idxGet(c, c15);
 	return known != 0 ? known : paletteIndexSlow(c, c15);
 }
 
 void resetPalette(Canvas &c)
 {
-	std::memset(c.idxOf, 0, sizeof(c.idxOf));
+	idxClear(c);
 	std::memset(c.coarseBase, 0, sizeof(c.coarseBase));
 	std::memset(c.coarseOverlay, 0, sizeof(c.coarseOverlay));
 	c.palCount = 1;
@@ -297,7 +383,7 @@ void resetPalette(Canvas &c)
 void resetOverlayPalette(Canvas &c)
 {
 	for (int i = 0; i < c.overlayColourCount; ++i)
-		c.idxOf[c.overlayColours[i]] = 0;
+		idxErase(c, c.overlayColours[i]);
 	c.overlayColourCount = 0;
 	std::memset(c.coarseOverlay, 0, sizeof(c.coarseOverlay));
 	c.palCount = c.baseCount;
@@ -1392,7 +1478,7 @@ void dsiBottomCanvasEnd()
 		std::memset(c.base, 1, sizeof(c.base)); // index 1 is added below as the backdrop
 		c.palCount = 1;
 		c.pal[c.palCount++] = kBackdrop;
-		c.idxOf[kBackdrop] = 1;
+		idxSet(c, kBackdrop, 1);
 		c.forceBase = false;
 		runCommands(c, c.base, 0, screen);
 		c.baseCount = c.palCount;

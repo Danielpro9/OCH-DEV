@@ -483,7 +483,13 @@ bool RenderEngine::loadTextureInto(const std::string &s, int_t texture, bool app
 	std::istream *inputstream = texturepackbase != nullptr
 		? texturepackbase->getResourceAsStream(normalizedTexturePath(s))
 		: nullptr;
-	return loadTextureStreamInto(s, texture, inputstream, applyResidencyPolicy);
+	const bool loaded = loadTextureStreamInto(s, texture, inputstream, applyResidencyPolicy);
+	// The atlases come back with terrain.png's / items.png's own pictures in
+	// the procedural tiles (the "Fire" placeholder, the portal): those not
+	// animated every tick go up again on the next update.
+	if (loaded && (s == "/terrain.png" || s == "/gui/items.png"))
+		dynamicTexturesUpdated = false;
+	return loaded;
 }
 
 #if PLATFORM_DSI
@@ -2484,15 +2490,11 @@ bool RenderEngine::updateStaticProceduralTextureFx(TextureFX *texturefx)
 	auto anaglyphIt = textureFxFrameAnaglyph.find(texturefx);
 	if (hasFrame && anaglyphIt != textureFxFrameAnaglyph.end() && anaglyphIt->second == anaglyph)
 	{
-		// Already uploaded this exact (static, unchanging) frame and the
-		// anaglyph state hasn't flipped since -- returning true here used to
-		// make the caller re-upload the identical fire/portal tile into the
-		// terrain/items atlas on every single tick regardless, which is what
-		// was driving the atlas back through paletted-quantization every
-		// tick for a texture that never actually changed. false tells the
-		// caller (which does `continue` on false) there is nothing new to
-		// push this tick.
-		return false;
+		// Only reached once after the atlas was uploaded again (the gate on
+		// dynamicTexturesUpdated above): refreshTextures(), a reload after an
+		// eviction. The atlas has its own tile back -- terrain.png's "Fire" /
+		// portal placeholder pictures -- so the frame goes up again, unchanged.
+		return true;
 	}
 
 	if (fire && !hasFrame)

@@ -41,6 +41,7 @@
 //                     comment)
 //   Y                 nothing in gameplay for now (kept free on request)
 //   B + D-pad Left/Right   step the hotbar selection
+//   B + D-pad Down         next camera view (F5)
 //   B + D-pad Up           chat (keyBindChat's default key T) -- now that
 //                     multiplayer is live (see NetworkManager.h's own
 //                     DSI_PLATFORM comment), chat has somewhere to open
@@ -732,6 +733,13 @@ void dsiPushGameplayKeyEvents(bool inMenu)
 			{
 				lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_T, true);
 				lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_T, false);
+			}
+			// B + Down: the next camera view (F5: first person, behind, in
+			// front), on request.
+			if (pressedEdge & KEY_DOWN)
+			{
+				lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_F5, true);
+				lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_F5, false);
 			}
 		}
 	}

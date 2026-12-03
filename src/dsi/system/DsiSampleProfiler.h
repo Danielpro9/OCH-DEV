@@ -16,7 +16,9 @@
 // window since the previous call and starts a new one. Addresses resolve
 // offline against dist/dsi/OptiCraftDsi.sym.gz.
 #ifndef DSI_SAMPLE_PROFILER
-#define DSI_SAMPLE_PROFILER 1
+// Off by default (48 KB of buffers on the DSi): -DDSI_SAMPLE_PROFILER=1 for a
+// profiling build.
+#define DSI_SAMPLE_PROFILER 0
 #endif
 
 // The "sp"/"sc" lines themselves: off -- the per-millisecond bucket inserts

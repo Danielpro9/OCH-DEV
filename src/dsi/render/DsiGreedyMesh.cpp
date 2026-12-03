@@ -3007,6 +3007,7 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 		};
 		if (g_dsiGreedySmooth && st.stage == 1)
 		{
+			const int_t leavesId = Block::leaves != nullptr ? static_cast<Block *>(Block::leaves)->blockID : -1;
 			// Smooth Lighting on: every face gets its corners. A flat one takes
 			// their common light and shade and stays in the merge; one with a
 			// gradient leaves it (validRows) and is written on its own, before
@@ -3022,7 +3023,27 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					FaceKey &key = mask[v * 16 + u];
 					cellsSinceClock += 3; // corners cost ~3 keys
 					SmoothCorners sc;
-					if (computeSmoothCorners(cc, slab, face, x, y, z, sc))
+					const bool flat = computeSmoothCorners(cc, slab, face, x, y, z, sc);
+					if (!flat && leavesId > 0 && cc.getBlockId(x, y, z) == leavesId)
+					{
+						// Leaves: one light for the face, the brightest of its
+						// corners, and no shade gradient, so a crown merges
+						// like any face instead of one quad a leaf face (with
+						// smooth lighting on, trees went past the polygon limit
+						// and vanished; the leaf texture hides the gradient).
+						int_t sky = 0, blk = 0;
+						for (int_t c = 0; c < 4; ++c)
+						{
+							const int_t sl = (sc.light[c] >> 16) & 0xFF, bl = sc.light[c] & 0xFF;
+							if (sl > sky)
+								sky = sl;
+							if (bl > blk)
+								blk = bl;
+						}
+						key.brightness = sky << 16 | blk;
+						continue;
+					}
+					if (flat)
 					{
 						key.brightness = sc.light[0];
 						if (sc.shade[0] == 256)

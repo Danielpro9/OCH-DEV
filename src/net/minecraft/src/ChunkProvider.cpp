@@ -42,6 +42,8 @@
 
 #include "platform/Profiler.h"
 #include "dsi/system/DsiActivity.h"
+#include "dsi/minecraft/DsiLodStore.h"
+#include "dsi/tuning/DsiWorldTuning.h"
 
 namespace
 {
@@ -195,6 +197,9 @@ ChunkProvider::~ChunkProvider()
 	chunkLoader = nullptr;
 	chunkProvider = nullptr;
 	worldObj = nullptr;
+#if PLATFORM_DSI
+	dsiLodReset();
+#endif
 }
 
 std::uint64_t ChunkProvider::chunkKey(int_t i, int_t j)
@@ -1090,7 +1095,7 @@ bool ChunkProvider::dsiServiceSlackGeneration(long_t budgetUs, long_t softLimitU
 	for (;;)
 	{
 		const bool hasTask = generator->hasGenerationTask();
-		if (!hasTask && generationQueue.empty())
+		if (!hasTask && generationQueue.empty() && !dsiLodWorkPending())
 			break;
 		const unsigned long long nowUs = PlatformCompat::getMonotonicMicros();
 		const long_t leftUs = budgetUs - static_cast<long_t>(nowUs - startUs);
@@ -1262,6 +1267,19 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 				generationQueue.emplace_back(coord);
 				return didWork;
 			}
+#if PLATFORM_DSI
+			if (!started && generationQueue.empty())
+			{
+				dsiLodTaskActive = false;
+				if (!dsiStartLodWork(generator))
+					break;
+				didWork = true;
+				++steps;
+				if (!generator->hasGenerationTask())
+					continue; // read from the save: done
+				started = true;
+			}
+#endif
 			if (!started)
 				break;
 		}
@@ -1269,12 +1287,21 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 		const int_t taskX = generator->generationTaskX();
 		const int_t taskZ = generator->generationTaskZ();
 		const std::uint64_t key = chunkKey(taskX, taskZ);
-		const bool wanted = chunkMap.count(key) == 0
+		bool wanted = chunkMap.count(key) == 0
 			&& (worldObj == nullptr || worldObj->findingSpawnPoint || canChunkExist(taskX, taskZ));
+#if PLATFORM_DSI
+		// A summary-only task gives way to any chunk the window waits for.
+		const bool dsiLodTask = dsiLodTaskActive && taskX == dsiLodTaskX && taskZ == dsiLodTaskZ;
+		if (!wanted && dsiLodTask)
+			wanted = generationQueue.empty() && chunkMap.count(key) == 0 && !dsiLodHas(worldObj, taskX, taskZ);
+#endif
 		if (!wanted)
 		{
 			generator->cancelGenerationTask();
 			generationQueued.erase(key);
+#if PLATFORM_DSI
+			dsiLodTaskActive = false;
+#endif
 			continue;
 		}
 
@@ -1375,6 +1402,10 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 			generationQueued.erase(key);
 			const bool stillWanted = chunkMap.count(key) == 0
 				&& (worldObj == nullptr || worldObj->findingSpawnPoint || canChunkExist(taskX, taskZ));
+#if PLATFORM_DSI
+			const bool dsiForLod = dsiLodTaskActive && taskX == dsiLodTaskX && taskZ == dsiLodTaskZ;
+			dsiLodTaskActive = false;
+#endif
 			if (stillWanted)
 			{
 				publishPreparedChunk(taskX, taskZ, completed);
@@ -1382,6 +1413,12 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 			}
 			else
 			{
+#if PLATFORM_DSI
+				// Not decorated (that needs its neighbours): the summary of a
+				// chunk never visited shows its terrain; a visit replaces it.
+				if (dsiForLod && worldObj != nullptr)
+					dsiLodStoreFresh(completed, worldObj);
+#endif
 				delete completed;
 			}
 		}
@@ -1391,6 +1428,83 @@ bool ChunkProvider::drainPendingGeneration(int_t stepBudget, long_t budgetNs, bo
 	}
 	return didWork;
 }
+
+#if PLATFORM_DSI
+bool ChunkProvider::dsiNextLodChunk(int_t &x, int_t &z)
+{
+	const int from = dsiLodSummaryFrom();
+	if (from <= 0 || worldObj == nullptr || worldObj->findingSpawnPoint)
+		return false;
+	const unsigned version = dsiLodVersion();
+	if (!(dsiLodWantValid && dsiLodWantVersion == version && dsiLodWantTopology == chunkTopologyVersion &&
+			dsiLodWantCX == curChunkX && dsiLodWantCZ == curChunkZ))
+	{
+		dsiLodWantValid = true;
+		dsiLodWantVersion = version;
+		dsiLodWantTopology = chunkTopologyVersion;
+		dsiLodWantCX = curChunkX;
+		dsiLodWantCZ = curChunkZ;
+		dsiLodWantNone = true;
+		const int to = dsiViewRadius();
+		for (int d = from; d <= to && dsiLodWantNone; ++d)
+			for (int a = -d; a <= d && dsiLodWantNone; ++a)
+				for (int side = 0; side < 4 && dsiLodWantNone; ++side)
+				{
+					// The ring's four sides, corners once (on the z sides).
+					if (side >= 2 && (a == -d || a == d))
+						continue;
+					const int_t cx = curChunkX + (side == 0 ? a : side == 1 ? a : side == 2 ? -d : d);
+					const int_t cz = curChunkZ + (side == 0 ? -d : side == 1 ? d : a);
+					if (chunkMap.count(chunkKey(cx, cz)) != 0 || dsiLodHas(worldObj, cx, cz))
+						continue;
+					bool queuedForSave = false;
+					for (Chunk *c : pendingSaveQueue)
+						if (c != nullptr && c->xPosition == cx && c->zPosition == cz)
+						{
+							queuedForSave = true; // summarised when it is unloaded
+							break;
+						}
+					if (queuedForSave)
+						continue;
+					dsiLodWantNone = false;
+					dsiLodWantX = cx;
+					dsiLodWantZ = cz;
+				}
+	}
+	if (dsiLodWantNone)
+		return false;
+	x = dsiLodWantX;
+	z = dsiLodWantZ;
+	return true;
+}
+
+bool ChunkProvider::dsiStartLodWork(IncrementalGenerator *generator)
+{
+	int_t x, z;
+	if (!dsiNextLodChunk(x, z))
+		return false;
+	MC_ACTIVITY("far terrain");
+	bool readFailed = false;
+	g_dsiLodPeek = true;
+	Chunk *chunk = loadChunkFromFile(x, z, readFailed);
+	g_dsiLodPeek = false;
+	if (chunk != nullptr)
+	{
+		dsiLodStoreFresh(chunk, worldObj);
+		delete chunk;
+		return true;
+	}
+	if (!readFailed && generator != nullptr && generator->beginGenerationTask(x, z))
+	{
+		dsiLodTaskActive = true;
+		dsiLodTaskX = x;
+		dsiLodTaskZ = z;
+		return true;
+	}
+	dsiLodStoreMissing(worldObj, x, z); // unreadable: not asked again
+	return true;
+}
+#endif
 
 bool ChunkProvider::isChunkGenerationPending(int_t i, int_t j) const
 {

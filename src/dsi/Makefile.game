@@ -32,7 +32,7 @@ NAME		:= $(VARIANT_NAME)
 endif
 EXTRA_DEFINES	?=
 # Optimisation level; the NTR build (4 MB of RAM for the whole image) uses -Os.
-OPT		?= -O2
+OPT		?= -Os
 
 # DSi/TWiLight Menu++ home-menu banner. icon.bmp is a hand-built 32x32, 4bpp
 # (16-colour indexed) BMP -- the format ndstool's -b flag expects (see
@@ -539,13 +539,26 @@ DSI_ARM_MODE_CPP := ../java/Random.cpp \
 # each (Nether generation -5.4%), same output.
 # ARM code is ~30% larger than Thumb: the NTR build (4 MB for everything) keeps
 # these in Thumb with the rest.
+# DSi: -Os for everything (the code is the RAM the heap does not get: -O2
+# made it 2.9 MB), -O2 for these hot files and the NTR fast list below.
 ifneq ($(NTR_COMPAT),1)
-$(addsuffix .o,$(addprefix $(OBJDIR)/,$(DSI_ARM_MODE_CPP))) : CXXFLAGS += -marm
+$(addsuffix .o,$(addprefix $(OBJDIR)/,$(DSI_ARM_MODE_CPP))) : CXXFLAGS += -marm -O2
 endif
 
 # NTR builds everything with -Os for the 4 MB budget; the loops that decide how
 # fast terrain generates and meshes are the exception: -O2 (still Thumb) trades
 # a few KB of code for fewer cycles per voxel. Later flag wins over -Os.
+DSI_FAST_CPP := ../net/minecraft/src/NoiseGeneratorPerlin.cpp \
+		   ../net/minecraft/src/NoiseGeneratorOctaves.cpp \
+		   ../net/minecraft/src/ExtendedBlockStorage.cpp \
+		   ../net/minecraft/src/World.cpp \
+		   ../net/minecraft/src/Entity.cpp \
+		   ../net/minecraft/src/EntityLiving.cpp \
+		   ../net/minecraft/src/ModelRenderer.cpp \
+		   ../net/minecraft/src/EntityRenderer.cpp
+ifneq ($(NTR_COMPAT),1)
+$(addsuffix .o,$(addprefix $(OBJDIR)/,$(DSI_FAST_CPP))) : CXXFLAGS += -O2
+endif
 ifeq ($(NTR_COMPAT),1)
 NTR_FAST_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/NoiseGeneratorPerlin.cpp \

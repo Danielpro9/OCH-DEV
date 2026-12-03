@@ -94,7 +94,7 @@ int dsiViewEdgeBlocks(void);
 #if defined(DSI_NTR_BUILD)
 #define DSI_MAX_VIEW_RADIUS                      2
 #else
-#define DSI_MAX_VIEW_RADIUS                      3 // DSi: 3 chunks is back (user request), its outer ring far LOD
+#define DSI_MAX_VIEW_RADIUS                      4 // DSi: up to 4 chunks (user request), the outer rings far LOD
 #endif
 // Far terrain (LOD): the outer ring of chunks of the window drawn as column
 // tops with short walls instead of full blocks. Plain DS: always at 2 chunks.
@@ -104,6 +104,10 @@ int dsiViewEdgeBlocks(void);
 extern "C"
 #endif
 int dsiFarLodRing(void);
+#ifdef __cplusplus
+extern "C"
+#endif
+int dsiLodLoadRadius(void);
 #ifdef __cplusplus
 bool dsiGetFarLodOption();
 void dsiSetFarLodOption(bool on);
@@ -125,8 +129,8 @@ extern "C"
 #endif
 int dsiNtrFull(void); // 0 only in the one-chunk out-of-memory fallback
 #else
-#define DSI_VIEW_STOP_COUNT                      4
-static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48};
+#define DSI_VIEW_STOP_COUNT                      5
+static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48, 64};
 #endif
 #undef  PLATFORM_VISIBLE_CHUNK_RADIUS
 #define PLATFORM_VISIBLE_CHUNK_RADIUS            (dsiViewRadius())
@@ -220,9 +224,9 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48};
 // Unload radius keeps PS2's one-larger hysteresis margin so crossing a chunk
 // border does not immediately delete/reload the column just left.
 #undef  PLATFORM_CHUNK_CACHE_RADIUS
-#define PLATFORM_CHUNK_CACHE_RADIUS              (dsiViewRadius())
+#define PLATFORM_CHUNK_CACHE_RADIUS              (dsiLodLoadRadius())
 #undef  PLATFORM_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_CHUNK_UNLOAD_RADIUS             (dsiViewRadius() + 1)
+#define PLATFORM_CHUNK_UNLOAD_RADIUS             (dsiLodLoadRadius() + 1)
 #undef  PLATFORM_CHUNK_MAP_RESERVE
 #define PLATFORM_CHUNK_MAP_RESERVE               16
 

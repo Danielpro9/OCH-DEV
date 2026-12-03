@@ -9,6 +9,7 @@
 #include "net/minecraft/src/GameSettings.h"
 #include "platform/PlatformTuning.h"
 #include "dsi/DsiButtonMap.h"
+#include "dsi/minecraft/DsiLodStore.h"
 #include "dsi/DsiEarlyInit.h"
 #include "platform/Storage.h"
 #include "platform/Log.h"
@@ -77,11 +78,7 @@ bool g_dsiNetherView = false;
 bool g_dsiFogOff = false;
 // "1.5": radius 2 loaded, drawn to 24 blocks (dsiViewEdgeBlocks()).
 // DSi: "1.5" at first boot (user request); a saved options.txt keeps its own.
-#if defined(DSI_NTR_BUILD)
-bool g_dsiViewHalf = false;
-#else
-bool g_dsiViewHalf = true;
-#endif
+bool g_dsiViewHalf = false; // DSi first boot: 2 chunks (user request)
 // Plain DS: the "1" stop (3x3 chunks) instead of "DS" (one chunk). On by
 // default (user request): the one-chunk window is what left the player in the
 // void exploring and kept a LAN guest from ever counting its chunk populated.
@@ -139,12 +136,34 @@ extern "C" int dsiFarLodRing(void)
 		return 0; // column tops of the Nether are its bedrock roof
 	const int radius = dsiViewRadius();
 #if defined(DSI_NTR_BUILD)
-	return g_dsiNtrFull && radius == 2 && !g_dsiViewHalf ? 2 : 0;
+	(void)radius;
+	return 0; // the plain DS has no far terrain (it cost more than it gave)
 #else
-	if (!g_dsiFarLod || g_dsiViewHalf)
+	if (!g_dsiFarLod || g_dsiViewHalf || radius < 2)
 		return 0;
-	return radius == 2 || radius == 3 ? radius : 0;
+	// The first far ring: 2 at radius 2, 3 at radius 3 and 4 (rings 3 and 4).
+	return radius == 2 ? 2 : 3;
 #endif
+}
+
+// The chunk window: the view radius, but at 4 the outer ring is never loaded
+// (drawn from summaries, DsiLodStore.h); ring 3 stays, as the decoration of
+// ring 2 reaches into it.
+extern "C" int dsiLodLoadRadius(void)
+{
+	const int radius = dsiViewRadius();
+#if !defined(DSI_NTR_BUILD)
+	const int ring = dsiFarLodRing();
+	if (ring > 0 && radius > ring)
+		return ring;
+#endif
+	return radius;
+}
+
+int dsiLodSummaryFrom()
+{
+	const int load = dsiLodLoadRadius();
+	return load < dsiViewRadius() ? load + 1 : 0;
 }
 
 // The Nether keeps a 4x4-chunk window at radius 2 and up (ChunkProvider::
@@ -256,7 +275,9 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 {
 	if (key == "dsiUnlock60")
 	{
-		dsiSetFrameUnlock60(value == "true");
+		// Every boot starts at 30 FPS (user request: the 60 FPS mode leaves
+		// chunk loading less time); the switch is turned on in the world.
+		(void)value;
 		return true;
 	}
 	if (key == "dsiViewRadius")

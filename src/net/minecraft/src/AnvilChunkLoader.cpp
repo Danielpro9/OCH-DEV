@@ -43,6 +43,15 @@
 #include "platform/Storage.h"
 #endif
 
+#if PLATFORM_DSI
+#include "dsi/minecraft/DsiLodStore.h"
+// A chunk read only for its far-terrain summary: no entities, tile entities or
+// scheduled ticks (they would join the world).
+static inline bool kLodPeek() { return g_dsiLodPeek; }
+#else
+static inline bool kLodPeek() { return false; }
+#endif
+
 // Plain DS (4 MB): zlib's default deflate state (32 KB window, memLevel 8) is
 // ~270 KB; 4 KB window / memLevel 6 is ~50 KB and still a standard zlib stream.
 #if defined(DSI_NTR_BUILD)
@@ -1471,7 +1480,7 @@ Chunk *AnvilChunkLoader::readChunkFromLevel(World *world, NBTTagCompound *level)
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
     const std::uint32_t entityDecodeStart = platformProfileRenderPhaseBegin();
 #endif
-    if (level->hasKey("Entities"))
+    if (level->hasKey("Entities") && !kLodPeek())
     {
         NBTTagList *entities = level->getTagList("Entities");
         for (int_t index = 0; index < entities->tagCount(); ++index)
@@ -1492,7 +1501,7 @@ Chunk *AnvilChunkLoader::readChunkFromLevel(World *world, NBTTagCompound *level)
     const std::uint32_t tileEntityDecodeStart = platformProfileRenderPhaseBegin();
 #endif
 
-    if (level->hasKey("TileEntities"))
+    if (level->hasKey("TileEntities") && !kLodPeek())
     {
         NBTTagList *tileEntities = level->getTagList("TileEntities");
         for (int_t index = 0; index < tileEntities->tagCount(); ++index)
@@ -1510,7 +1519,7 @@ Chunk *AnvilChunkLoader::readChunkFromLevel(World *world, NBTTagCompound *level)
     const std::uint32_t tileTickDecodeStart = platformProfileRenderPhaseBegin();
 #endif
 
-    if (level->hasKey("TileTicks"))
+    if (level->hasKey("TileTicks") && !kLodPeek())
     {
         NBTTagList *ticks = level->getTagList("TileTicks");
         for (int_t index = 0; index < ticks->tagCount(); ++index)
