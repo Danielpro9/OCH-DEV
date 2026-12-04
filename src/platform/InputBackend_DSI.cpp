@@ -176,6 +176,11 @@ int g_dsiButtonActions[kDsiMapButtonCount] = {
 // D-pad several times" report). dsiLatchMenuEdges() runs every frame,
 // dsiClearMenuEdges() once at the end of every tick.
 std::uint32_t g_latchedDown = 0;
+}
+// OptiCraft Options "Button Look": X/B/Y/A turn the camera up/down/left/right
+// (set from GameSettings::buttonLook every tick, Minecraft.cpp).
+bool g_dsiButtonLook = false;
+namespace {
 bool g_latchInMenu = false; // outside a menu (startup screens, loading) the plain per-frame edge is used
 // The touch panel, sampled every frame while a menu is open: the screens read
 // input once a game tick, and a tap that went down and up between two ticks
@@ -628,6 +633,8 @@ void dsiPushGameplayKeyEvents(bool inMenu)
 		{
 			if ((changed & kMapBits[button]) == 0)
 				continue;
+			if (g_dsiButtonLook && (kMapBits[button] & (KEY_A | KEY_X | KEY_Y)))
+				continue;
 			const int action = g_dsiButtonActions[button];
 			if (action == kDsiActPlace)
 				lwjgl::Mouse::detail::pushButton(1, (held & kMapBits[button]) != 0, 0, 0);
@@ -665,6 +672,10 @@ void dsiPushGameplayKeyEvents(bool inMenu)
 			if ((changed & kMapBits[button]) == 0)
 				continue;
 			const bool down = (held & kMapBits[button]) != 0;
+			// Button look: A/X/Y turn the camera in the game; in a screen
+			// they keep their actions, and a key held when it turned on lets go.
+			if (g_dsiButtonLook && !inMenu && down && (kMapBits[button] & (KEY_A | KEY_X | KEY_Y)))
+				continue;
 			// With a screen open L and R are that screen's own actions (place
 			// one / drop in a container, see mapTextButtons()): they only let
 			// go of what they were holding, they press nothing.
@@ -723,7 +734,21 @@ void dsiPushGameplayKeyEvents(bool inMenu)
 		// on their own down edge), but a synthesized T only needs to exist for
 		// the one instant that opens GuiChat -- once that screen is up, further
 		// typing comes from the on-screen keyboard, not from T staying "held".
-		if (held & KEY_B)
+		if (g_dsiButtonLook && !inMenu)
+		{
+			// X up, B down, Y left, A right; faster after a short hold.
+			static int lookHeldFrames = 0;
+			const std::uint32_t look = held & (KEY_A | KEY_B | KEY_X | KEY_Y);
+			lookHeldFrames = look ? (lookHeldFrames < 30 ? lookHeldFrames + 1 : 30) : 0;
+			const int step = lookHeldFrames < 12 ? 4 : 7;
+			const int dx = ((look & KEY_A) ? step : 0) - ((look & KEY_Y) ? step : 0);
+			const int dy = ((look & KEY_X) ? step : 0) - ((look & KEY_B) ? step : 0);
+			if (dx != 0 || dy != 0)
+				lwjgl::Mouse::detail::pushMotion(128, 96,
+					static_cast<int>(std::lround(dx * kTouchCameraSensitivityScaleX)),
+					static_cast<int>(std::lround(dy * kTouchCameraSensitivityScaleY)));
+		}
+		else if (held & KEY_B)
 		{
 			if (pressedEdge & KEY_LEFT)
 				lwjgl::Mouse::detail::pushWheel(1, 0, 0);
@@ -770,7 +795,7 @@ PlatformGamepadSnapshot platformGamepadSnapshot(int)
 	// at the same time as gameplay movement). Down has no chord of its own
 	// yet, but gets held to the same "B means stand still" rule rather than
 	// left as a special case that only some directions follow.
-	const bool bChordActive = (held & KEY_B) != 0;
+	const bool bChordActive = !g_dsiButtonLook && (held & KEY_B) != 0;
 	out.leftX = bChordActive ? 0.0f : (held & KEY_LEFT) ? -1.0f : (held & KEY_RIGHT) ? 1.0f : 0.0f;
 	out.leftY = bChordActive ? 0.0f : (held & KEY_UP)   ? -1.0f : (held & KEY_DOWN)  ? 1.0f : 0.0f;
 

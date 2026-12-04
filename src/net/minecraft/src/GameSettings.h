@@ -137,6 +137,8 @@ public:
 	// OptiCraft Options and Controls both toggle it. Saved as "autoJumpOn":
 	// the old "autoJump" line held the earlier off default, not a choice.
 	bool autoJump = true;
+	// DSi/DS: X/B/Y/A turn the camera (OptiCraft Options, user request).
+	bool buttonLook = false;
 	int_t renderBackend;
 	bool alternativeControllerLayout;
 	// Platform-neutral controller settings consumed through PlatformUserSettings.

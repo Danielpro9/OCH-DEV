@@ -48,6 +48,10 @@ private:
 protected:
 	std::vector<SaveFormatComparator *> saveList;
 
+protected:
+	// The delete question for world i (the same as the Delete button's).
+	void askDeleteWorld(int_t i);
+
 private:
 	GuiWorldSlot *worldSlotContainer;
 	std::string worldLabel;

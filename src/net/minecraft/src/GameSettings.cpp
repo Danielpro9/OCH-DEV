@@ -491,7 +491,7 @@ void GameSettings::setOptionFloatValue(const EnumOptions *enumoptions, float f)
 #if PLATFORM_DSI
 		// DSi: the stops 1, 1.5, 2 and 3 chunks (kDsiViewStops), evenly spaced
 		// on the slider.
-		int_t stop = (int_t)(f * (float)(DSI_VIEW_STOP_COUNT - 1) + 0.5f);
+		int_t stop = (int_t)(f * (float)(DSI_VIEW_STOP_COUNT > 1 ? DSI_VIEW_STOP_COUNT - 1 : 1) + 0.5f);
 		stop = Config::limit(stop, 0, DSI_VIEW_STOP_COUNT - 1);
 		const int_t newDistance = kDsiViewStops[stop];
 #else
@@ -907,7 +907,7 @@ float GameSettings::getOptionFloatValue(const EnumOptions *enumoptions)
 		for (int_t i = 0; i < DSI_VIEW_STOP_COUNT; ++i)
 			if (ofRenderDistanceFine >= kDsiViewStops[i])
 				stop = i;
-		return (float)stop / (float)(DSI_VIEW_STOP_COUNT - 1);
+		return (float)stop / (float)(DSI_VIEW_STOP_COUNT > 1 ? DSI_VIEW_STOP_COUNT - 1 : 1);
 	}
 #else
 		return (float)(ofRenderDistanceFine - 32) /

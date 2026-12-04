@@ -208,6 +208,12 @@ int_t platformGameSettingsClampFineRenderDistance(int_t value)
 		return 8; // the one-chunk out-of-memory fallback
 #endif
 #if defined(DSI_NTR_BUILD)
+	// The ROM's highest stop (net: 1 chunk, no-net: 1.5); a saved larger one
+	// reads as that.
+	if (value > kDsiViewStops[DSI_VIEW_STOP_COUNT - 1])
+		value = kDsiViewStops[DSI_VIEW_STOP_COUNT - 1];
+#endif
+#if defined(DSI_NTR_BUILD)
 	if (value >= 20 && value < 28)
 		return 24;
 #endif
@@ -218,6 +224,8 @@ int_t platformGameSettingsClampFineRenderDistance(int_t value)
 void platformGameSettingsUpdateRenderDistanceFromFine(int_t fine, int_t&)
 {
 #if defined(DSI_NTR_BUILD)
+	if (fine > kDsiViewStops[DSI_VIEW_STOP_COUNT - 1])
+		fine = kDsiViewStops[DSI_VIEW_STOP_COUNT - 1];
 	g_dsiNtrFull = fine >= 12;
 	g_dsiViewHalf = fine >= 20 && fine < 28;
 	g_dsiViewRadius = g_dsiViewHalf ? 2 : clampViewRadius((int)(fine / 16));

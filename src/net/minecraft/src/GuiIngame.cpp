@@ -1406,50 +1406,15 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 		const std::string &level = cachedLevelText;
 		const int_t color = 0x80ff20;
 		const int_t x = (sw - cachedLevelWidth) / 2;
+#if defined(DSI_PLATFORM) && DSI_BOTTOM_SCREEN_HOTBAR
+		// The status row (and its xp bar) moved down 22px with the hotbar on
+		// the bottom screen; the level number follows it.
+		const int_t y = hudHeight + 22 - 35;
+#else
 		const int_t y = hudHeight - 35;
-#ifdef DSI_PLATFORM
-		// The five outline passes were five separate text batches every frame
-		// (string conversion, glyph math and a draw each). Captured once per
-		// level/position into one mesh and compiled into the packed command
-		// stream like the control hints (LegacyControlTooltipHud.cpp).
-		static RenderCapturedMesh levelMesh;
-		static bool levelMeshValid = false;
-		static int_t levelMeshLevel = -1;
-		static int_t levelMeshX = 0;
-		static int_t levelMeshY = 0;
-		static int_t levelMeshFont = 0;
-		static unsigned int levelMeshEpoch = 0;
-		static int levelRepackStage = 0;
-		static int levelRepackCursor = 0;
-		static int levelRepackRetries = 0;
-		if (!levelMeshValid || levelMeshLevel != cachedLevel || levelMeshX != x || levelMeshY != y ||
-		    levelMeshFont != fr->fontTextureName || levelMeshEpoch != RenderEngine::textureEpoch())
-		{
-			fr->beginTextBatch();
-			fr->drawString(level, x + 1, y, 0);
-			fr->drawString(level, x - 1, y, 0);
-			fr->drawString(level, x, y + 1, 0);
-			fr->drawString(level, x, y - 1, 0);
-			fr->drawString(level, x, y, color);
-			levelMeshValid = fr->captureTextBatch(levelMesh);
-			levelMeshLevel = cachedLevel;
-			levelMeshX = x;
-			levelMeshY = y;
-			levelMeshFont = fr->fontTextureName;
-			levelMeshEpoch = RenderEngine::textureEpoch();
-			levelRepackStage = 0;
-			levelRepackCursor = 0;
-			levelRepackRetries = 0;
-		}
-		// Finished in the frame it was captured: a half-converted mesh drew
-		// black and out of place for the frames the steps took (log
-		// 55ef4fc6: the level number jumped up and went black on a level-up).
-		// A few dozen glyph quads -- the whole conversion is cheap.
-		for (int guard = 0; levelMeshValid && levelRepackStage < 2 && guard < 16; ++guard)
-			(void)dsiRepackCapturedMeshStep(levelMesh, static_cast<int>(fr->fontTextureName), 256,
-			                                levelRepackStage, levelRepackCursor, levelRepackRetries);
-		if (!(levelMeshValid && fr->drawCapturedText(levelMesh)))
 #endif
+		// Drawn directly: the captured mesh drew black, out of place and over
+		// an open screen (user photo, V52).
 		{
 		fr->drawString(level, x + 1, y, 0);
 		fr->drawString(level, x - 1, y, 0);

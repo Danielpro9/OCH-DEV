@@ -122,8 +122,15 @@ void dsiSetFarLodOption(bool on);
 // Plain DS: the DSi's stops 1, 1.5 and 2 (user request; the one-chunk "DS"
 // stop left the menu). 8 = one chunk survives only as the out-of-memory
 // fallback. GameSettingsBackend_DSI.cpp.
-#define DSI_VIEW_STOP_COUNT                      3
-static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
+#if defined(DSI_NTR_NET)
+// Net ROM: one chunk only (user request: the Wi-Fi stack's RAM).
+#define DSI_VIEW_STOP_COUNT                      1
+static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16};
+#else
+// No-net ROM: up to 1.5 (user request: 2 cost too much RAM).
+#define DSI_VIEW_STOP_COUNT                      2
+static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24};
+#endif
 #ifdef __cplusplus
 extern "C"
 #endif

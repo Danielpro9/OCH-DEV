@@ -26,6 +26,9 @@
 #include "platform/Input.h"
 #include "platform/PlatformConfig.h"
 #include "pc/lwjgl/Mouse.h"
+#ifdef DSI_PLATFORM
+#include <nds.h>
+#endif
 
 namespace
 {
@@ -33,7 +36,8 @@ enum LegacyPlayButtonId
 {
     BUTTON_CREATE_WORLD = 100,
     BUTTON_TUTORIAL = 101,
-    BUTTON_WORLD_BASE = 200
+    BUTTON_WORLD_BASE = 200,
+    BUTTON_DELETE_BASE = 1000
 };
 
 constexpr int_t PLAY_PANEL_TARGET_HEIGHT = 274;
@@ -100,8 +104,8 @@ Block *entryIconBlock(int_t buttonId)
         return Block::grass;
     if (buttonId == BUTTON_TUTORIAL)
         return Block::workbench;
-    if (buttonId < BUTTON_WORLD_BASE)
-        return nullptr;
+    if (buttonId < BUTTON_WORLD_BASE || buttonId >= BUTTON_DELETE_BASE)
+        return nullptr; // the delete buttons have no icon
 
     switch ((buttonId - BUTTON_WORLD_BASE) % 4)
     {
@@ -229,9 +233,15 @@ void LegacyPlayGameScreen::rebuildButtons()
     for (int_t i = 0; i < visibleWorldCount; ++i)
     {
         const int_t saveIndex = firstWorldIndex + i;
+        // The world, and beside it a small button to delete it (user request:
+        // without taking the SD card out), asked to confirm first.
+        const int_t deleteWidth = layout.rowHeight;
+        const int_t rowY = layout.rowY(row++);
         controlList.push_back(new LegacyGuiButton(BUTTON_WORLD_BASE + saveIndex,
-            layout.contentX, layout.rowY(row++), layout.contentWidth, layout.rowHeight,
+            layout.contentX, rowY, layout.contentWidth - deleteWidth - 4, layout.rowHeight,
             saveIndex == 0 && saveList.size() > 1 ? getSaveName(saveIndex) + " (Reciente)" : getSaveName(saveIndex)));
+        controlList.push_back(new LegacyGuiButton(BUTTON_DELETE_BASE + saveIndex,
+            layout.contentX + layout.contentWidth - deleteWidth, rowY, deleteWidth, layout.rowHeight, "X"));
     }
 
     if (controlList.empty())
@@ -314,6 +324,26 @@ void LegacyPlayGameScreen::moveSelection(int_t direction)
 void LegacyPlayGameScreen::updateScreen()
 {
     GuiSelectWorld::updateScreen();
+#ifdef DSI_PLATFORM
+    // X on a selected world: ask to delete it (user request).
+    {
+        static bool xWasHeld = true;
+        const bool xHeld = (keysHeld() & KEY_X) != 0;
+        if (xHeld && !xWasHeld && selectedControlIndex >= 0 &&
+            selectedControlIndex < static_cast<int_t>(controlList.size()))
+        {
+            const int_t id = controlList[selectedControlIndex]->id;
+            const int_t index = id >= BUTTON_DELETE_BASE ? id - BUTTON_DELETE_BASE : id - BUTTON_WORLD_BASE;
+            if (id >= BUTTON_WORLD_BASE && index >= 0 && index < static_cast<int_t>(saveList.size()))
+            {
+                xWasHeld = true;
+                askDeleteWorld(index);
+                return;
+            }
+        }
+        xWasHeld = xHeld;
+    }
+#endif
     if (tutorialMessageTicks > 0)
         --tutorialMessageTicks;
 #if PLATFORM_PS2 || PLATFORM_WII || PLATFORM_DSI
@@ -367,6 +397,13 @@ void LegacyPlayGameScreen::actionPerformed(GuiButton *button)
             tutorialMessage = errorMessage.empty() ? "Could not load Tutorial World" : errorMessage;
             tutorialMessageTicks = 120;
         }
+        return;
+    }
+    if (button->id >= BUTTON_DELETE_BASE)
+    {
+        const int_t index = button->id - BUTTON_DELETE_BASE;
+        if (index >= 0 && index < static_cast<int_t>(saveList.size()))
+            askDeleteWorld(index);
         return;
     }
     if (button->id >= BUTTON_WORLD_BASE)

@@ -2090,6 +2090,10 @@ extern "C" int dsiNtrFull(void);
 
 void Minecraft::runTick()
 {
+#ifdef DSI_PLATFORM
+	extern bool g_dsiButtonLook;
+	g_dsiButtonLook = gameSettings != nullptr && gameSettings->buttonLook;
+#endif
     DSI_PHASE(kDsiPhTick);
     MC_ACTIVITY("game: tick");
 #if defined(DSI_NTR_BUILD)
@@ -2565,7 +2569,9 @@ void Minecraft::runTick()
                     char diag[400];
                     theWorld->formatMemDiag(diag, sizeof(diag));
                     MC_LOG_INFO("dsi.perf", "memdiag %s\n", diag);
+#if DSI_HEAP_PROFILE
                     dsiHeapProfileReport();
+#endif
                     dsiSampleProfilerTick();
                 }
 

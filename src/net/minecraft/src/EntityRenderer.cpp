@@ -1868,6 +1868,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
     const double renderPosZ = entityliving->lastTickPosZ + (entityliving->posZ - entityliving->lastTickPosZ) * (double)partialTicks;
 #endif
     
+    DsiPhaseScopeOpt dsiWindowPhase(kDsiPhWindow);
     IChunkProvider* chunkProvider = mc->theWorld->getIChunkProvider();
     
     int chunkX = JavaArithmetic::intShr(MathHelper::floor_double(renderPosX), 4);
@@ -1909,6 +1910,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
                          entityliving->motionX, entityliving->motionZ);
 #endif
     
+    dsiWindowPhase.leave();
     // Loop para anaglifo (0 = ojo izquierdo, 1 = ojo derecho)
     for (int eye = 0; eye < 2; eye++)
     {
@@ -1934,7 +1936,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_PROFILE_RENDER_PHASES
         const std::uint32_t cycFogColor = platformProfileRenderPhaseBegin();
 #endif
-        updateFogColor(partialTicks);
+        { DSI_PHASE(kDsiPhCamera); updateFogColor(partialTicks); }
 #if PLATFORM_PROFILE_RENDER_PHASES
         platformProfileRenderPhaseEnd(cycFogColor, PlatformRenderPhase::FogColor);
 #endif
@@ -1946,8 +1948,8 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_PROFILE_RENDER_PHASES
         const std::uint32_t cycCamera = platformProfileRenderPhaseBegin();
 #endif
-        setupCameraTransform(partialTicks, eye);
-        ActiveRenderInfo::updateRenderInfo(mc->thePlayer, mc->gameSettings->thirdPersonView == 2);
+        { DSI_PHASE(kDsiPhCamera); setupCameraTransform(partialTicks, eye);
+        ActiveRenderInfo::updateRenderInfo(mc->thePlayer, mc->gameSettings->thirdPersonView == 2); }
 #if PLATFORM_PROFILE_RENDER_PHASES
         platformProfileRenderPhaseEnd(cycCamera, PlatformRenderPhase::Camera);
 #endif
@@ -2144,6 +2146,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_PROFILE_RENDER_PHASES
             const std::uint32_t cycSelection = platformProfileRenderPhaseBegin();
 #endif
+            DsiPhaseScopeOpt dsiSel(kDsiPhSelect);
             renderDisable(RenderCapability::AlphaTest);
             renderglobal->drawBlockBreaking(entityplayer, mc->objectMouseOver, 0, 
                                            entityplayer->inventory->getCurrentItem(), partialTicks);
@@ -2152,6 +2155,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
                                           entityplayer->inventory->getCurrentItem(), partialTicks);
 #endif
             renderEnable(RenderCapability::AlphaTest);
+            dsiSel.leave();
 #if PLATFORM_PROFILE_RENDER_PHASES
             platformProfileRenderPhaseEnd(cycSelection, PlatformRenderPhase::Selection);
 #endif
@@ -2324,6 +2328,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_PROFILE_RENDER_PHASES
             const std::uint32_t cycSelection1 = platformProfileRenderPhaseBegin();
 #endif
+            DsiPhaseScopeOpt dsiSel(kDsiPhSelect);
             renderDisable(RenderCapability::AlphaTest);
             renderglobal->drawBlockBreaking(entityplayer1, mc->objectMouseOver, 0,
                                            entityplayer1->inventory->getCurrentItem(), partialTicks);
@@ -2332,6 +2337,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
                                           entityplayer1->inventory->getCurrentItem(), partialTicks);
 #endif
             renderEnable(RenderCapability::AlphaTest);
+            dsiSel.leave();
 #if PLATFORM_PROFILE_RENDER_PHASES
             platformProfileRenderPhaseEnd(cycSelection1, PlatformRenderPhase::Selection);
 #endif

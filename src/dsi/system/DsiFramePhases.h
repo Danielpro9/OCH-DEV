@@ -38,6 +38,9 @@ enum DsiFramePhase
 	kDsiPhPick,        // EntityRenderer::getMouseOver(): the block and entity under the crosshair
 	kDsiPhFrameGen,    // chunk generation done in the frame (serviceFrameGeneration)
 	kDsiPhFrustum,     // frustum planes and the sections' frustum tests
+	kDsiPhWindow,      // chunk window, async streaming, prefetch (renderWorld)
+	kDsiPhCamera,      // fog colour, camera transform, fog setup
+	kDsiPhSelect,      // block breaking overlay and selection box
 	kDsiPhCount
 };
 
@@ -58,7 +61,19 @@ struct DsiPhaseScope
 #define DSI_PHASE_CAT2(a, b) a##b
 #define DSI_PHASE_CAT(a, b) DSI_PHASE_CAT2(a, b)
 #define DSI_PHASE(p) DsiPhaseScope DSI_PHASE_CAT(dsiPhaseScope_, __LINE__)(p)
+// A phase left before the end of its scope.
+struct DsiPhaseScopeOpt
+{
+	int saved;
+	bool open = true;
+	explicit DsiPhaseScopeOpt(int phase) { dsiPhaseEnter(phase, saved); }
+	void leave() { if (open) { open = false; dsiPhaseLeave(saved); } }
+	~DsiPhaseScopeOpt() { leave(); }
+	DsiPhaseScopeOpt(const DsiPhaseScopeOpt &) = delete;
+	DsiPhaseScopeOpt &operator=(const DsiPhaseScopeOpt &) = delete;
+};
 #else
+struct DsiPhaseScopeOpt { explicit DsiPhaseScopeOpt(int) {} void leave() {} };
 inline void dsiPhaseFrameEnd() {}
 #define DSI_PHASE(p) ((void)0)
 #endif

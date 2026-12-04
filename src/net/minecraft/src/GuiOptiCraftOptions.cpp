@@ -52,6 +52,11 @@ void GuiOptiCraftOptions::initGui()
 	controlList.push_back(new GuiButton(206, width / 2 - 100, buttonY,
 		"Auto-Jump: " + std::string(settings->autoJump ? "ON" : "OFF")));
 	buttonY += 20;
+#ifdef DSI_PLATFORM
+	controlList.push_back(new GuiButton(207, width / 2 - 100, buttonY,
+		"Look with ABXY: " + std::string(settings->buttonLook ? "ON" : "OFF")));
+	buttonY += 20;
+#endif
 #ifdef WII_PLATFORM
 	controlList.push_back(new GuiButton(201, width / 2 - 100, buttonY,
 		"Alternative controls: " + std::string(settings->alternativeControllerLayout ? "ON" : "OFF")));
@@ -145,6 +150,13 @@ void GuiOptiCraftOptions::actionPerformed(GuiButton *button)
 			return;
 		}
 		button->displayString = legacyUiOptionLabel(settings->legacyUI);
+		return;
+	}
+	if (button->id == 207)
+	{
+		settings->buttonLook = !settings->buttonLook;
+		button->displayString = "Look with ABXY: " + std::string(settings->buttonLook ? "ON" : "OFF");
+		settings->saveOptions();
 		return;
 	}
 	if (button->id == 206)

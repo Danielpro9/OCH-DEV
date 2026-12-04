@@ -183,7 +183,7 @@ float_t LegacyOptionSlider::keyboardStep() const
         // rounding of the previous value does.
 #if PLATFORM_DSI
         // One stop of kDsiViewStops (evenly spaced, rounded to the nearest).
-        return 1.0f / static_cast<float_t>(DSI_VIEW_STOP_COUNT - 1);
+        return 1.0f / static_cast<float_t>(DSI_VIEW_STOP_COUNT > 1 ? DSI_VIEW_STOP_COUNT - 1 : 1);
 #else
         const int_t range = Config::getMaxRenderDistanceFine() - 32;
         if (range <= 0)

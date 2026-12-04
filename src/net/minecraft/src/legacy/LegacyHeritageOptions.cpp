@@ -36,6 +36,7 @@ constexpr int_t BUTTON_DEADZONE = 602;
 constexpr int_t BUTTON_CHANGE_SKIN = 606;
 constexpr int_t BUTTON_LEGACY_CRAFTING = 607;
 constexpr int_t BUTTON_AUTO_JUMP = 608;
+constexpr int_t BUTTON_BUTTON_LOOK = 609;
 constexpr int_t BUTTON_DONE = 600;
 
 }
@@ -68,6 +69,7 @@ void LegacyHeritageOptions::initGui()
 #endif
 #if PLATFORM_DSI
     ++rowCount; // Change Skin -- see GuiSkinSelector.h
+    ++rowCount; // Look with ABXY
 #endif
 
     configureLegacyLayout(rowCount, true, LegacyOptionsLayoutPreset::Compact);
@@ -105,6 +107,11 @@ void LegacyHeritageOptions::initGui()
     autoJumpCheckbox = new LegacyOptionCheckbox(BUTTON_AUTO_JUMP, x, legacyLayout.rowY(row++), w, h,
         "Auto-Jump", settings->autoJump);
     controlList.push_back(autoJumpCheckbox);
+
+#if PLATFORM_DSI
+    controlList.push_back(new LegacyOptionCheckbox(BUTTON_BUTTON_LOOK, x, legacyLayout.rowY(row++), w, h,
+        "Look with ABXY", settings->buttonLook));
+#endif
 
 #ifdef WII_PLATFORM
     alternativeControlsCheckbox = new LegacyOptionCheckbox(BUTTON_ALTERNATIVE_CONTROLS, x,
@@ -211,6 +218,14 @@ void LegacyHeritageOptions::actionPerformed(GuiButton *button)
             mc->entityRenderer->updateWorldLightLevels();
             mc->entityRenderer->legacyLookChanged();
         }
+        return;
+    }
+
+    if (button->id == BUTTON_BUTTON_LOOK)
+    {
+        settings->buttonLook = !settings->buttonLook;
+        static_cast<LegacyOptionCheckbox *>(button)->setChecked(settings->buttonLook);
+        settings->saveOptions();
         return;
     }
 

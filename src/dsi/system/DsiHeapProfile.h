@@ -26,7 +26,9 @@
 #endif
 #define DSI_HEAP_PROFILE 1
 #else
-#define DSI_HEAP_PROFILE 1
+// DSi: off (no longer used; every allocation of 512 B or more paid a stack
+// scan and a table insert for it).
+#define DSI_HEAP_PROFILE 0
 #endif
 #endif
 

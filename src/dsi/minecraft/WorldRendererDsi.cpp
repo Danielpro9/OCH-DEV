@@ -2737,6 +2737,9 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 				// over its trunk's place, not a green pillar to the ground.
 				if (depth > 4)
 					depth = 4;
+				// Leaves: 3 thick, the crowns looked oversized (user report).
+				if (c.id == 18 && depth > 3)
+					depth = 3;
 				if (c.id == 18 && c.top - c.ground < depth && c.top > c.ground)
 					depth = c.top - c.ground;
 				const float shade = d < 2 ? 0.8f : 0.6f;
@@ -2776,7 +2779,7 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 			// crown's underside.
 			if (c.id == 18 && c.trunk >= 0)
 			{
-				const int crownBottom = c.top - 3;
+				const int crownBottom = c.top - 2;
 				const int trunkTop = crownBottom > c.ground + 1 ? crownBottom : c.ground + 1;
 				Block *log = Block::blocksList[17];
 				if (log != nullptr && trunkTop > c.ground + 1)

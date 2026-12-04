@@ -92,7 +92,9 @@ WorldInfo::WorldInfo(WorldSettings *settings, const jstring &s)
 	spawnX = 0;
 	spawnY = 0;
 	spawnZ = 0;
-	worldTime = 0;
+	// A new world starts in full daylight (time 1000, as "set day"); at 0
+	// the sun is still rising and the world looked dark (user report).
+	worldTime = 1000;
 	lastTimePlayed = 0;
 	sizeOnDisk = 0;
 	playerTag = nullptr;
