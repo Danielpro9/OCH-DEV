@@ -1314,7 +1314,7 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 		// Hearts/armour/food/xp sit 22px above the hotbar in vanilla's layout;
 		// with the hotbar on the bottom screen that row moves down into the
 		// space it left, to the bottom edge of the top screen.
-		dsiRenderPlayerStatusHud(sw, hudHeight + 22);
+		dsiRenderPlayerStatusHud(sw, hudHeight + 28); // 6 px lower than the 22 the hotbar left (user request)
 #else
 		dsiRenderPlayerStatusHud(sw, hudHeight);
 #endif
@@ -1410,7 +1410,7 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 #if defined(DSI_PLATFORM) && DSI_BOTTOM_SCREEN_HOTBAR
 		// The status row (and its xp bar) moved down 22px with the hotbar on
 		// the bottom screen; the level number follows it.
-		const int_t y = hudHeight + 22 - 39; // 4 px higher: it sat in the bar (user photo)
+		const int_t y = hudHeight + 28 - 39; // follows the status row
 #else
 		const int_t y = hudHeight - 35;
 #endif

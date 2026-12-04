@@ -2638,7 +2638,9 @@ int WorldRenderer::dsiWantsLodAt(int viewerChunkX, int viewerChunkZ, int ring) c
 	// Cell size: 2 x 2 in the first ring, 4 x 4 beyond. One column a cell at
 	// 2 chunks was 4x the cells and quads: 5-12 ms of block time a section
 	// against ~1 ms (logs 50301cbc / 71db87fb), the LOD hitches.
-	return d < ring ? 0 : (d == ring ? 2 : 4);
+	// 2 chunks: one column a cell again (user request, now with the 2 s
+	// column cache). 3 chunks: 2 x 2 in both far rings (was 4 x 4 beyond).
+	return d < ring ? 0 : (ring == 2 ? 1 : 2);
 }
 
 
