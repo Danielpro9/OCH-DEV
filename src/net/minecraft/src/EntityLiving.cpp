@@ -1634,6 +1634,12 @@ void EntityLiving::onLivingUpdate()
 			      JavaArithmetic::intAdd(ticksExisted, entityId) % DSI_IDLE_MOB_PHYSICS_INTERVAL != 0 &&
 			      getCachedNearestPlayerDistanceSq() > DSI_IDLE_AI_NEAR_BLOCKS * DSI_IDLE_AI_NEAR_BLOCKS))
 #endif
+#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
+			// DSi (user request): a mob farther than 16 blocks decides every
+			// other tick, staggered by id. Its physics still run every tick
+			// (moving at the same speed), only its next decision comes a tick later.
+			if (!((ticksExisted + entityId) & 1) || getCachedNearestPlayerDistanceSq() <= 256.0)
+#endif
 			updateAITasks();
 		}
 		else

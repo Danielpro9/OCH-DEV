@@ -1410,6 +1410,7 @@ void Minecraft::run()
                     {
                         extern int dsiProbePotentialFps();
                         debug += " (cpu: " + std::to_string(dsiProbePotentialFps()) + " fps)";
+                        (void)0;
                     }
 #endif
                     if (cpuGpuFrameNs > 0L)

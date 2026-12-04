@@ -236,7 +236,10 @@ void dsiRunVBlankSlackWork()
 	// Generation, meshes and lighting stop at the vblank: they get the slack
 	// and nothing more (user rule: the chunk work is made cheaper, never given
 	// more time).
-	const uint64_t slackEndUs = startUs + (uint64_t)(slackAtStart > 0 ? slackAtStart : 0);
+	// With 60 FPS unlocked a slack that runs past the vblank costs a whole
+	// frame (log a2445e3b: 36 frames in 300): it ends 2 ms earlier there.
+	const long slackUsable = dsiGetFrameUnlock60() ? slackAtStart - 2000L : slackAtStart;
+	const uint64_t slackEndUs = startUs + (uint64_t)(slackUsable > 0 ? slackUsable : 0);
 
 	// The lighting queue, before generation and meshes: its result is what
 	// the meshes are built from, and the frame no longer waits on it.
@@ -402,6 +405,9 @@ extern "C" int dsiJavaTerrain(void);
 // g_dsiUnlock60 stays what the player chose (it is saved), it just does not apply.
 bool dsiGetFrameUnlock60()
 {
+#if defined(DSI_FPS_PROBE)
+	return true; // test build: no frame cap (user request)
+#endif
 	return g_dsiUnlock60 && !dsiJavaTerrain(); // the plain DS offers it again (user request)
 }
 
@@ -509,6 +515,14 @@ void dsiPaceFrameBeforeFlush()
 
 void dsiWaitForSwapVBlank(std::uint64_t flushUs, long untilVBlankUs)
 {
+#if defined(DSI_FPS_PROBE)
+	// Test build: the next frame starts at once, without waiting for the refresh.
+	(void)flushUs;
+	(void)untilVBlankUs;
+	g_dsiLastVBlankUs = PlatformCompat::getMonotonicMicros();
+	g_dsiFrameStartUs = g_dsiLastVBlankUs;
+	return;
+#endif
 	// The swap was queued for the vblank untilVBlankUs after the flush (the
 	// GPU swaps on its own). If the slack work has run past it, that frame is
 	// up and the next one can start now: swiWaitForVBlank() would wait for
