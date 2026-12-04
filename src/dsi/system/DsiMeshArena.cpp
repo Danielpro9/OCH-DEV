@@ -24,12 +24,13 @@ constexpr std::size_t kHeader = sizeof(Header);
 constexpr std::size_t kMinSplit = 64; // smaller remainders stay with the block
 
 #if defined(DSI_NTR_BUILD)
-// About the meshes of the 5x5 window over plain ground (log c14522e4: 177-307
-// KB in all); beyond it they go to the heap.
-constexpr std::size_t kArenaBytes = 224 * 1024;
-alignas(32) std::uint8_t g_storage[kArenaBytes];
+// Plain DS: no arena. Reserved in .bss it took 224 KB off the heap ceiling
+// (1915 -> 1693 KB, log 4036473a) while the meshes used 29-67 KB of it.
+constexpr std::size_t kArenaBytes = 0;
+std::uint8_t *g_storage = nullptr;
 #else
-constexpr std::size_t kArenaBytes = 1536 * 1024;
+// DSi: the meshes used up to 156 KB of the 1.5 MB first reserved (log f5b154b0).
+constexpr std::size_t kArenaBytes = 512 * 1024;
 std::uint8_t *g_storage = nullptr;
 #endif
 
@@ -45,7 +46,7 @@ bool ready()
 {
 	if (g_base != nullptr)
 		return true;
-	if (g_tried)
+	if (g_tried || kArenaBytes == 0)
 		return false;
 	g_tried = true;
 	std::size_t bytes = kArenaBytes;
@@ -153,9 +154,6 @@ bool dsiMeshArenaCanTake(std::size_t bytes)
 std::size_t dsiMeshArenaUsedBytes() { return g_used; }
 std::size_t dsiMeshArenaSizeBytes()
 {
-#if defined(DSI_NTR_BUILD)
-	ready(); // static: always there
-#endif
 	return g_base != nullptr ? static_cast<std::size_t>(g_end - g_base) + kHeader : 0;
 }
 

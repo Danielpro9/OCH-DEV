@@ -289,9 +289,19 @@ void dsiRunVBlankSlackWork()
 	// smooth-lit section is ~75 ms of work: placed blocks showed up 0.4-2.8 s
 	// late (log 2d4032ef).
 	const bool urgentWaiting = meshWaiting && mc->renderGlobal->dsiHasUrgentRendererUpdate();
-	if (provider != nullptr && !urgentWaiting && (!meshWaiting || s_passesSinceGeneration >= 1))
+#if defined(DSI_NTR_BUILD)
+	// Plain DS (user request): the meshes first. While sections wait,
+	// generation goes first one pass in three with 30% of the slack; the
+	// meshes get the rest, and generation what they leave over.
+	constexpr int kGenEveryPasses = 2;
+	constexpr long kGenSharePct = 30;
+#else
+	constexpr int kGenEveryPasses = 1;
+	constexpr long kGenSharePct = DSI_SLACK_GENERATION_SHARE_PCT;
+#endif
+	if (provider != nullptr && !urgentWaiting && (!meshWaiting || s_passesSinceGeneration >= kGenEveryPasses))
 	{
-		const long share = meshWaiting ? budgetUs * DSI_SLACK_GENERATION_SHARE_PCT / 100 : budgetUs;
+		const long share = meshWaiting ? budgetUs * kGenSharePct / 100 : budgetUs;
 		genRan = provider->dsiServiceSlackGeneration(budgetUs, share, genPending);
 	}
 	else if (provider != nullptr)
@@ -400,6 +410,21 @@ bool dsiFrameUnlock60Preference()
 	return g_dsiUnlock60;
 }
 
+#if defined(DSI_FPS_PROBE)
+// Test build (user request): what the CPU could do without the 60 Hz screen.
+// The display swaps once a vblank, so no more than 60 frames a second can be
+// shown; this is the frame rate the frame's CPU work alone would allow.
+static long long g_dsiProbeWorkUs = 0;
+static int g_dsiProbeFrames = 0;
+int dsiProbePotentialFps()
+{
+	const int fps = g_dsiProbeWorkUs > 0 ? (int)((long long)g_dsiProbeFrames * 1000000LL / g_dsiProbeWorkUs) : 0;
+	g_dsiProbeWorkUs = 0;
+	g_dsiProbeFrames = 0;
+	return fps;
+}
+#endif
+
 extern "C" int dsiFrameLimited30(void)
 {
 	return dsiGetFrameUnlock60() ? 0 : 1;
@@ -421,6 +446,10 @@ void dsiPaceFrameBeforeFlush()
 		// whether a frame can go up on the next vblank.
 		const long long workUs = (long long)(PlatformCompat::getMonotonicMicros() -
 			(g_dsiFrameStartUs != 0 ? g_dsiFrameStartUs : g_dsiLastVBlankUs));
+#if defined(DSI_FPS_PROBE)
+		g_dsiProbeWorkUs += workUs;
+		++g_dsiProbeFrames;
+#endif
 		++g_dsiWorkBuckets[workUs < 8000 ? 0 : workUs < 12000 ? 1 : workUs < kDsiVBlankPeriodUs ? 2 : workUs < 2 * kDsiVBlankPeriodUs ? 3 : 4];
 		// What a frame costs without its game tick: how much of the next
 		// period a tick run ahead in this slack may take (see the slack).

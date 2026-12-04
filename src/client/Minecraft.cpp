@@ -51,6 +51,7 @@
 #include <windows.h>
 #endif
 #include "platform/RenderAPI.h"
+#include "net/minecraft/src/WorldGenProfile.h"
 #if PLATFORM_CLIENT_PAID_CHECK
 #include <thread>
 #endif
@@ -1405,6 +1406,12 @@ void Minecraft::run()
                 {
                     debug = std::to_string(i) + " fps, " +
                             std::to_string(WorldRenderer::chunksUpdated) + " chunk updates";
+#if defined(DSI_FPS_PROBE)
+                    {
+                        extern int dsiProbePotentialFps();
+                        debug += " (cpu: " + std::to_string(dsiProbePotentialFps()) + " fps)";
+                    }
+#endif
                     if (cpuGpuFrameNs > 0L)
                     {
                         gpuUsagePercent = (float)(100.0 * (double)cpuGpuSwapNs / (double)cpuGpuFrameNs);
@@ -3542,9 +3549,20 @@ void Minecraft::preloadWorld(const std::string &s)
 #endif
     };
 
-    for (int_t k = -c; k <= c; k += 16)
+    int_t kLo = -c, kHi = c, lLo = -c, lHi = c;
+#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
+    // DSi, simplified terrain: 4 x 4 columns (user request), the extra row
+    // and column on the side of its chunk the player stands nearer to.
+    if (c > 0 && dsiViewRadius() >= 2 && WorldGenProfile::terrainGenerator() == WorldGenProfile::kSimplified)
     {
-        for (int_t l = -c; l <= c; l += 16)
+        if ((chunkcoordinates.x & 15) >= 8) kHi += 16; else kLo -= 16;
+        if ((chunkcoordinates.z & 15) >= 8) lHi += 16; else lLo -= 16;
+        j = ((kHi - kLo) / 16 + 1) * ((lHi - lLo) / 16 + 1);
+    }
+#endif
+    for (int_t k = kLo; k <= kHi; k += 16)
+    {
+        for (int_t l = lLo; l <= lHi; l += 16)
         {
             loadingScreen->setLoadingProgress((i++ * 100) / j);
             preloadColumn(chunkcoordinates.x + k, chunkcoordinates.z + l);
