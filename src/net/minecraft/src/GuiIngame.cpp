@@ -1,3 +1,6 @@
+#ifndef DSI_STATUS_ROW_Y
+#define DSI_STATUS_ROW_Y 34
+#endif
 #include "GuiIngame.h"
 #ifdef DSI_PLATFORM
 #include "dsi/minecraft/DsiTopText.h"
@@ -1314,7 +1317,7 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 		// Hearts/armour/food/xp sit 22px above the hotbar in vanilla's layout;
 		// with the hotbar on the bottom screen that row moves down into the
 		// space it left, to the bottom edge of the top screen.
-		dsiRenderPlayerStatusHud(sw, hudHeight + 34); // 12 px lower than the 22 the hotbar left (user request)
+		dsiRenderPlayerStatusHud(sw, hudHeight + DSI_STATUS_ROW_Y); // 22 = the hotbar's old row; more = lower
 #else
 		dsiRenderPlayerStatusHud(sw, hudHeight);
 #endif
@@ -1410,7 +1413,7 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 #if defined(DSI_PLATFORM) && DSI_BOTTOM_SCREEN_HOTBAR
 		// The status row (and its xp bar) moved down 22px with the hotbar on
 		// the bottom screen; the level number follows it.
-		const int_t y = hudHeight + 34 - 39; // follows the status row
+		const int_t y = hudHeight + DSI_STATUS_ROW_Y - 39; // follows the status row
 #else
 		const int_t y = hudHeight - 35;
 #endif
