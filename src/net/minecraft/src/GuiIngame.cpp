@@ -1409,12 +1409,15 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 #if defined(DSI_PLATFORM) && DSI_BOTTOM_SCREEN_HOTBAR
 		// The status row (and its xp bar) moved down 22px with the hotbar on
 		// the bottom screen; the level number follows it.
-		const int_t y = hudHeight + 22 - 35;
+		const int_t y = hudHeight + 22 - 39; // 4 px higher: it sat in the bar (user photo)
 #else
 		const int_t y = hudHeight - 35;
 #endif
 		// Drawn directly: the captured mesh drew black, out of place and over
 		// an open screen (user photo, V52).
+		// No depth test: the black outline at the same depth kept the green
+		// out (strictly-less test), the number showed nearly black.
+		renderDisable(RenderCapability::DepthTest);
 		{
 		fr->drawString(level, x + 1, y, 0);
 		fr->drawString(level, x - 1, y, 0);
@@ -1422,6 +1425,9 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 		fr->drawString(level, x, y - 1, 0);
 		fr->drawString(level, x, y, color);
 		}
+#if !PLATFORM_GUI_FORCE_DEPTH_DISABLED
+		renderEnable(RenderCapability::DepthTest);
+#endif
 	}
 
 	if (mc->gameSettings->showFps && !mc->gameSettings->showDebugInfo)

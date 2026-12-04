@@ -3557,16 +3557,6 @@ void Minecraft::preloadWorld(const std::string &s)
     };
 
     int_t kLo = -c, kHi = c, lLo = -c, lHi = c;
-#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
-    // DSi, simplified terrain: 4 x 4 columns (user request), the extra row
-    // and column on the side of its chunk the player stands nearer to.
-    if (c > 0 && dsiViewRadius() >= 2 && WorldGenProfile::terrainGenerator() == WorldGenProfile::kSimplified)
-    {
-        if ((chunkcoordinates.x & 15) >= 8) kHi += 16; else kLo -= 16;
-        if ((chunkcoordinates.z & 15) >= 8) lHi += 16; else lLo -= 16;
-        j = ((kHi - kLo) / 16 + 1) * ((lHi - lLo) / 16 + 1);
-    }
-#endif
     for (int_t k = kLo; k <= kHi; k += 16)
     {
         for (int_t l = lLo; l <= lHi; l += 16)

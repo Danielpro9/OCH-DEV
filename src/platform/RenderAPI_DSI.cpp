@@ -5253,6 +5253,10 @@ struct DsiGxBurstWriter
 		// test while the DMA feeds the FIFO. The next send() waits at its
 		// top, and end() before the next command the CPU writes (glEnd()).
 		dmaSetParams(0, words, (void*)&GFX_FIFO, DMA_FIFO | count);
+#if defined(DSI_AB_LEGACY)
+		while (dmaBusy(0)) // A/B test build: the DMA waited for, as before
+			;
+#endif
 		++bursts;
 	}
 

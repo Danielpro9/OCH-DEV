@@ -28,6 +28,10 @@ constexpr std::size_t kMinSplit = 64; // smaller remainders stay with the block
 // (1915 -> 1693 KB, log 4036473a) while the meshes used 29-67 KB of it.
 constexpr std::size_t kArenaBytes = 0;
 std::uint8_t *g_storage = nullptr;
+#elif defined(DSI_AB_LEGACY)
+// A/B test build: no arena, as before it existed.
+constexpr std::size_t kArenaBytes = 0;
+std::uint8_t *g_storage = nullptr;
 #else
 // DSi: the meshes used up to 156 KB of the 1.5 MB first reserved (log f5b154b0).
 constexpr std::size_t kArenaBytes = 512 * 1024;
