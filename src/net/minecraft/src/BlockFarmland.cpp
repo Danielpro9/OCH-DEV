@@ -21,6 +21,15 @@ AxisAlignedBB *BlockFarmland::getCollisionBoundingBoxFromPool(World *world, int_
 bool  BlockFarmland::isOpaqueCube()        { return false; }
 bool  BlockFarmland::renderAsNormalBlock() { return false; }
 
+// A side against another farmland block (same 15/16 height) is covered by it
+// whole: never seen, it was up to four hidden quads a block across a field.
+bool BlockFarmland::shouldSideBeRendered(IBlockAccess *access, int_t i, int_t j, int_t k, int_t side)
+{
+	if (side >= 2 && access != nullptr && access->getBlockId(i, j, k) == blockID)
+		return false;
+	return Block::shouldSideBeRendered(access, i, j, k, side);
+}
+
 int_t BlockFarmland::getBlockTextureFromSideAndMetadata(int_t i, int_t j)
 {
 	if (i == 1 && j > 0) return blockIndexInTexture - 1;

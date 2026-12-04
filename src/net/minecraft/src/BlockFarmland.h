@@ -13,6 +13,7 @@ public:
 	AxisAlignedBB *getCollisionBoundingBoxFromPool(World *world, int_t i, int_t j, int_t k) override;
 	bool isOpaqueCube() override;
 	bool renderAsNormalBlock() override;
+	bool shouldSideBeRendered(IBlockAccess *access, int_t i, int_t j, int_t k, int_t side) override;
 	int_t getBlockTextureFromSideAndMetadata(int_t i, int_t j) override;
 	void updateTick(World *world, int_t i, int_t j, int_t k, Random &random) override;
 	void onFallenUpon(World *world, int_t i, int_t j, int_t k, Entity *entity, float fallDistance) override;

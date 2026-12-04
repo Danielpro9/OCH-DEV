@@ -2640,7 +2640,9 @@ int WorldRenderer::dsiWantsLodAt(int viewerChunkX, int viewerChunkZ, int ring) c
 	// against ~1 ms (logs 50301cbc / 71db87fb), the LOD hitches.
 	// 2 chunks: one column a cell again (user request, now with the 2 s
 	// column cache). 3 chunks: 2 x 2 in both far rings (was 4 x 4 beyond).
-	return d < ring ? 0 : (ring == 2 ? 1 : 2);
+	// 3 chunks (user request, more detail): the first far ring one column a
+	// cell too, the outer ring 2 x 2.
+	return d < ring ? 0 : (d == ring ? 1 : 2);
 }
 
 
@@ -2656,21 +2658,25 @@ int WorldRenderer::dsiWantsLod() const
 		MathHelper::floor_double(mc->renderViewEntity->posZ) >> 4, ring);
 }
 
+// Floats throughout (were doubles: software double maths on the ARM9, the
+// values are small integers and 1/256 steps, exact in float either way).
 void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access)
 {
 	(void)access;
 	if (worldObj == nullptr)
 		return;
 	const int chunkX = JavaArithmetic::intShr(posX, 4), chunkZ = JavaArithmetic::intShr(posZ, 4);
-	const int kLodCell = dsiBuildLod;
+	int lodCell = dsiBuildLod;
+	Chunk *own = lodCell == 1 ? worldObj->getChunkIfExists(chunkX, chunkZ) : nullptr;
+	// One column a cell needs the chunk loaded; else 2 x 2 from its summary.
+	if (lodCell == 1 && (own == nullptr || own->isEmptyChunk()))
+		lodCell = 2;
+	const int kLodCell = lodCell;
 	const int kLodCells = 16 / kLodCell;
 	static LodCell cells[kLodMaxCells][kLodMaxCells];
 	static LodCell nc[kLodMaxCells][kLodMaxCells];
 	if (kLodCell == 1)
 	{
-		Chunk *own = worldObj->getChunkIfExists(chunkX, chunkZ);
-		if (own == nullptr || own->isEmptyChunk())
-			return;
 		lodColumnsCached(own, worldObj, cells);
 	}
 	else
@@ -2725,13 +2731,23 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 			Block *block = c.id > 0 && c.id < 256 ? Block::blocksList[c.id] : nullptr;
 			if (block == nullptr)
 				continue;
-			const float tr = static_cast<float>(c.tint & 31) / 31.0f;
-			const float tg = static_cast<float>((c.tint >> 5) & 31) / 31.0f;
-			const float tb = static_cast<float>((c.tint >> 10) & 31) / 31.0f;
-			const double x0 = chunkX * 16 + cx * kLodCell, x1 = x0 + kLodCell;
-			const double z0 = chunkZ * 16 + cz * kLodCell;
-			double z1 = z0 + kLodCell;
-			const double yt = c.top + 1.0;
+			// The same i / 31.0f values, worked out once instead of three
+			// divisions a cell.
+			static float s_c31[32];
+			static bool s_c31Ready = false;
+			if (!s_c31Ready)
+			{
+				for (int i = 0; i < 32; ++i)
+					s_c31[i] = static_cast<float>(i) / 31.0f;
+				s_c31Ready = true;
+			}
+			const float tr = s_c31[c.tint & 31];
+			const float tg = s_c31[(c.tint >> 5) & 31];
+			const float tb = s_c31[(c.tint >> 10) & 31];
+			const float x0 = static_cast<float>(chunkX * 16 + cx * kLodCell), x1 = x0 + kLodCell;
+			const float z0 = static_cast<float>(chunkZ * 16 + cz * kLodCell);
+			float z1 = z0 + kLodCell;
+			const float yt = c.top + 1.0f;
 			// 1-column cells: up to 4 equal tops in a row are one quad (the
 			// texture stretched, as a 4 x 4 cell's is), or the ring at 2
 			// chunks would be ~256 tops a chunk.
@@ -2752,14 +2768,14 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 					z1 = z0 + run;
 				}
 			}
-			auto uv = [](int tex, double &u0, double &v0, double &u1, double &v1)
+			auto uv = [](int tex, float &u0, float &v0, float &u1, float &v1)
 			{
-				u0 = ((tex & 15) << 4) / 256.0;
-				v0 = (tex & 0xf0) / 256.0;
-				u1 = u0 + 15.99 / 256.0;
-				v1 = v0 + 15.99 / 256.0;
+				u0 = ((tex & 15) << 4) / 256.0f;
+				v0 = (tex & 0xf0) / 256.0f;
+				u1 = u0 + 15.99f / 256.0f;
+				v1 = v0 + 15.99f / 256.0f;
 			};
-			double u0, v0, u1, v1;
+			float u0, v0, u1, v1;
 			uv(block->getBlockTextureFromSideAndMetadata(1, c.meta), u0, v0, u1, v1);
 			if (drawTop)
 			{
@@ -2800,7 +2816,7 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 				const float shade = d < 2 ? 0.8f : 0.6f;
 				const float wr = (grass ? 1.0f : tr) * shade, wg = (grass ? 1.0f : tg) * shade, wb = (grass ? 1.0f : tb) * shade;
 				tessellator->setColorOpaque_F(wr, wg, wb);
-				const double yb = yt - depth;
+				const float yb = yt - depth;
 				if (d == 0)
 				{
 					tessellator->addVertexWithUV(x0, yt, z0, u1, v0);
@@ -2840,9 +2856,9 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 				if (log != nullptr && trunkTop > c.ground + 1)
 				{
 					uv(log->getBlockTextureFromSideAndMetadata(2, c.trunkMeta), u0, v0, u1, v1);
-					const double tx0 = chunkX * 16 + (c.trunk & 15), tx1 = tx0 + 1.0;
-					const double tz0 = chunkZ * 16 + (c.trunk >> 4), tz1 = tz0 + 1.0;
-					const double ya = c.ground + 1.0, yb = trunkTop;
+					const float tx0 = chunkX * 16 + (c.trunk & 15), tx1 = tx0 + 1.0f;
+					const float tz0 = chunkZ * 16 + (c.trunk >> 4), tz1 = tz0 + 1.0f;
+					const float ya = c.ground + 1.0f, yb = trunkTop;
 					tessellator->setColorOpaque_F(0.8f, 0.8f, 0.8f);
 					tessellator->addVertexWithUV(tx0, yb, tz0, u1, v0);
 					tessellator->addVertexWithUV(tx1, yb, tz0, u0, v0);
