@@ -6,6 +6,7 @@
 #include <memory>
 
 #include "platform/PlatformTuning.h"
+#include "platform/PlatformCompat.h"
 #include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/Chunk.h"
 #include "net/minecraft/src/EntityPlayer.h"
@@ -167,7 +168,39 @@ const DsiLodGrid *dsiLodGridFor(World *world, int chunkX, int chunkZ, DsiLodGrid
 	Chunk *chunk = world->getChunkIfExists(chunkX, chunkZ);
 	if (chunk != nullptr && !chunk->isEmptyChunk())
 	{
+		// Kept 2 s: each LOD section summarised its chunk and four
+		// neighbours (64 biome tints each), twice a column.
+		struct Recent
+		{
+			Chunk *chunk = nullptr;
+			World *world = nullptr;
+			int x = 0, z = 0;
+			std::uint64_t whenUs = 0;
+			DsiLodGrid grid;
+		};
+		constexpr int kRecent = 12;
+		static Recent s_recent[kRecent];
+		const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+		Recent *slot = &s_recent[0];
+		for (int i = 0; i < kRecent; ++i)
+		{
+			Recent &r = s_recent[i];
+			if (r.chunk == chunk && r.world == world && r.x == chunkX && r.z == chunkZ && r.whenUs != 0 &&
+				nowUs - r.whenUs < 2000000u)
+			{
+				std::memcpy(&scratch, &r.grid, sizeof(DsiLodGrid));
+				return &scratch;
+			}
+			if (r.whenUs < slot->whenUs)
+				slot = &r;
+		}
 		dsiLodSummarize(chunk, world, scratch);
+		slot->chunk = chunk;
+		slot->world = world;
+		slot->x = chunkX;
+		slot->z = chunkZ;
+		slot->whenUs = nowUs;
+		std::memcpy(&slot->grid, &scratch, sizeof(DsiLodGrid));
 		return &scratch;
 	}
 	Entry *e = find(world, chunkX, chunkZ);

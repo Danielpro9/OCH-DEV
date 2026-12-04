@@ -2635,9 +2635,10 @@ int WorldRenderer::dsiWantsLodAt(int viewerChunkX, int viewerChunkZ, int ring) c
 	const int dz = JavaArithmetic::intShr(posZ, 4) - viewerChunkZ;
 	const int adx = dx < 0 ? -dx : dx, adz = dz < 0 ? -dz : dz;
 	const int d = adx > adz ? adx : adz;
-	// Cell size: 1 column at 2 chunks (the ring is loaded, full detail of
-	// its surface), 2 x 2 in the first ring at 3, 4 x 4 beyond.
-	return d < ring ? 0 : (d == ring ? (ring == 2 ? 1 : 2) : 4);
+	// Cell size: 2 x 2 in the first ring, 4 x 4 beyond. One column a cell at
+	// 2 chunks was 4x the cells and quads: 5-12 ms of block time a section
+	// against ~1 ms (logs 50301cbc / 71db87fb), the LOD hitches.
+	return d < ring ? 0 : (d == ring ? 2 : 4);
 }
 
 

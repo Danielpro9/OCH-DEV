@@ -238,7 +238,7 @@ void dsiRunVBlankSlackWork()
 	// more time).
 	// With 60 FPS unlocked a slack that runs past the vblank costs a whole
 	// frame (log a2445e3b: 36 frames in 300): it ends 2 ms earlier there.
-	const long slackUsable = dsiGetFrameUnlock60() ? slackAtStart - 2000L : slackAtStart;
+	const long slackUsable = slackAtStart; // the 60 FPS 2 ms margin slowed chunk loading (user report)
 	const uint64_t slackEndUs = startUs + (uint64_t)(slackUsable > 0 ? slackUsable : 0);
 
 	// The lighting queue, before generation and meshes: its result is what

@@ -1389,7 +1389,8 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 		renderEnable(RenderCapability::DepthTest);
 	}
 
-	if (mc->playerController->func_35642_f() && mc->thePlayer->experienceLevel > 0)
+	// Not under an open screen: it drew over the menus (user report).
+	if (mc->playerController->func_35642_f() && mc->thePlayer->experienceLevel > 0 && mc->currentScreen == nullptr)
 	{
 		// experienceLevel only changes on level-up (rare); this HUD number is
 		// otherwise drawn every frame XP is held, so the text + its measured
