@@ -4,9 +4,26 @@
 #include "Material.h"
 #include "World.h"
 #include "java/Arithmetic.h"
+#include "platform/PlatformTuning.h"
 
 bool WorldGenReed::generate(World *world, Random &random, int_t i, int_t j, int_t k)
 {
+#if PLATFORM_DSI
+	// Above all the terrain of the decoration's chunks (populationFootprintTopY():
+	// every try lands within 3 blocks of the chunk's centre, inside them), the
+	// block under each try is air, never water: no try places anything. Only
+	// its draws are taken, two each, as the loop below would (half the
+	// decoration's tries pick such a height; each paid five block lookups).
+	if (JavaArithmetic::intSub(j, 1) > world->populationFootprintTopY())
+	{
+		for (int_t l = 0; l < 20; l++)
+		{
+			random.nextIntOffset(i, 4);
+			random.nextIntOffset(k, 4);
+		}
+		return true;
+	}
+#endif
 	for (int_t l = 0; l < 20; l++)
 	{
 		int_t i1 = random.nextIntOffset(i, 4);
