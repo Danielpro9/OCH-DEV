@@ -1423,7 +1423,13 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 		fr->drawString(level, x - 1, y, 0);
 		fr->drawString(level, x, y + 1, 0);
 		fr->drawString(level, x, y - 1, 0);
+		// The green a step in front of its outline: the DS depth test
+		// cannot be switched off and is strictly less, so at the same
+		// depth the outline kept the green out (user photos).
+		renderPushMatrix();
+		renderTranslate(0.0f, 0.0f, 1.0f);
 		fr->drawString(level, x, y, color);
+		renderPopMatrix();
 		}
 #if !PLATFORM_GUI_FORCE_DEPTH_DISABLED
 		renderEnable(RenderCapability::DepthTest);

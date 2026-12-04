@@ -2537,6 +2537,58 @@ void lodColumnsOf(Chunk *chunk, World *world, LodCell (&cells)[kLodMaxCells][kLo
 			lodColumnOf(chunk, world, x, z, cells[x][z]);
 }
 
+// lodColumnsOf() for a chunk, kept a short while: every LOD section read its
+// own chunk and its four neighbours whole (256 columns with a 3 x 3 biome
+// tint each), twice a column for its two sections -- 10-19 ms steps that no
+// deadline could cut, the LOD hitches while chunks loaded (log 92a43f51).
+// A far chunk's surface hardly changes within two seconds.
+void lodColumnsCached(Chunk *chunk, World *world, LodCell (&cells)[kLodMaxCells][kLodMaxCells])
+{
+	struct Entry
+	{
+		Chunk *chunk = nullptr;
+		World *world = nullptr;
+		int x = 0, z = 0;
+		std::uint64_t whenUs = 0;
+		LodCell cells[16][16];
+	};
+	constexpr int kEntries = 12;
+	constexpr std::uint64_t kKeepUs = 2000000u;
+	static Entry *s_cache = nullptr;
+	if (s_cache == nullptr)
+		s_cache = new (std::nothrow) Entry[kEntries];
+	const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+	if (s_cache == nullptr)
+	{
+		lodColumnsOf(chunk, world, cells);
+		return;
+	}
+	Entry *slot = &s_cache[0];
+	for (int i = 0; i < kEntries; ++i)
+	{
+		Entry &e = s_cache[i];
+		if (e.chunk == chunk && e.world == world && e.x == chunk->xPosition && e.z == chunk->zPosition &&
+			nowUs - e.whenUs < kKeepUs)
+		{
+			for (int x = 0; x < 16; ++x)
+				for (int z = 0; z < 16; ++z)
+					cells[x][z] = e.cells[x][z];
+			return;
+		}
+		if (e.whenUs < slot->whenUs)
+			slot = &e;
+	}
+	lodColumnsOf(chunk, world, cells);
+	slot->chunk = chunk;
+	slot->world = world;
+	slot->x = chunk->xPosition;
+	slot->z = chunk->zPosition;
+	slot->whenUs = nowUs;
+	for (int x = 0; x < 16; ++x)
+		for (int z = 0; z < 16; ++z)
+			slot->cells[x][z] = cells[x][z];
+}
+
 // The chunk's cells of `cell` x `cell` columns from its 2 x 2 summary.
 void lodCellsOf(const DsiLodGrid &grid, int cell, LodCell (&cells)[kLodMaxCells][kLodMaxCells])
 {
@@ -2616,7 +2668,7 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 		Chunk *own = worldObj->getChunkIfExists(chunkX, chunkZ);
 		if (own == nullptr || own->isEmptyChunk())
 			return;
-		lodColumnsOf(own, worldObj, cells);
+		lodColumnsCached(own, worldObj, cells);
 	}
 	else
 	{
@@ -2638,7 +2690,7 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 				Chunk *n = worldObj->getChunkIfExists(chunkX + kNdx[d], chunkZ + kNdz[d]);
 				if (n == nullptr || n->isEmptyChunk())
 					continue;
-				lodColumnsOf(n, worldObj, nc);
+				lodColumnsCached(n, worldObj, nc);
 			}
 			else
 			{
