@@ -2662,6 +2662,12 @@ int WorldRenderer::dsiWantsLod() const
 // values are small integers and 1/256 steps, exact in float either way).
 void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access)
 {
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: no far terrain (dsiFarLodRing() is 0). Its cell buffers were
+	// 14 KB of .bss on the DS for nothing.
+	(void)tessellator;
+	(void)access;
+#else
 	(void)access;
 	if (worldObj == nullptr)
 		return;
@@ -2881,4 +2887,5 @@ void WorldRenderer::dsiEmitFarLod(Tessellator *tessellator, IBlockAccess *access
 			}
 		}
 	}
+#endif
 }

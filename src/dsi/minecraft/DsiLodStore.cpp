@@ -163,6 +163,14 @@ void dsiLodSummarize(Chunk *chunk, World *world, DsiLodGrid &out)
 
 const DsiLodGrid *dsiLodGridFor(World *world, int chunkX, int chunkZ, DsiLodGrid &scratch)
 {
+#if defined(DSI_NTR_BUILD)
+	// Plain DS draws no far terrain: the cache below (6 KB of .bss) stays out.
+	(void)world;
+	(void)chunkX;
+	(void)chunkZ;
+	(void)scratch;
+	return nullptr;
+#else
 	if (world == nullptr)
 		return nullptr;
 	Chunk *chunk = world->getChunkIfExists(chunkX, chunkZ);
@@ -205,6 +213,7 @@ const DsiLodGrid *dsiLodGridFor(World *world, int chunkX, int chunkZ, DsiLodGrid
 	}
 	Entry *e = find(world, chunkX, chunkZ);
 	return e != nullptr ? &e->grid : nullptr;
+#endif
 }
 
 void dsiLodCapture(Chunk *chunk)
