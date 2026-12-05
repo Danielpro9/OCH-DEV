@@ -2222,6 +2222,14 @@ int dsiJavaTerrain(void);
 #define DSI_NTR_STRONGHOLD 0 // plain DS sets 1 above (its own block)
 #endif
 
+// Plain DS: chunks leave memory as soon as they leave the drawn window (no
+// extra ring kept). The log showed 12-15 chunks resident for a 9-chunk window;
+// each is ~10 KB. Crossing a border may now reload a chunk: check for stutter.
+#if defined(DSI_NTR_BUILD)
+#undef  PLATFORM_CHUNK_UNLOAD_RADIUS
+#define PLATFORM_CHUNK_UNLOAD_RADIUS             (dsiViewRadius())
+#endif
+
 // Ravines: off on the DSi too, for now (user request), so both consoles
 // generate the same terrain: mineshafts, villages and strongholds only.
 #if !defined(DSI_NTR_BUILD)
