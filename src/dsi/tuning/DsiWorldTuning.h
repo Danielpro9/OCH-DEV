@@ -2203,6 +2203,11 @@ int dsiJavaTerrain(void);
 // Plain DS: strongholds only (user request, Eye of Ender). Mineshafts and
 // villages stay out. ~25-45 KB of code and ~9 KB + a few KB per stronghold in heap.
 #define DSI_NTR_STRONGHOLD                        1
+// Structure starts further than this from the player are dropped and found
+// again from the seed when needed (the Wii keeps 320 too). Without it the
+// starts of every village, mine and stronghold seen stayed in the heap.
+#undef  PLATFORM_STRUCTURE_START_RETENTION_BLOCKS
+#define PLATFORM_STRUCTURE_START_RETENTION_BLOCKS 320
 #undef  PLATFORM_POPULATE_DUNGEONS
 #define PLATFORM_POPULATE_DUNGEONS                0
 #undef  PLATFORM_POPULATE_LAKES

@@ -106,6 +106,12 @@ CachedSfx *sfxFor(const std::string &url)
 	if (path.empty())
 		return nullptr;
 	CachedSfx entry;
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: the cache is dropped before a new effect is read, so the
+	// effect's buffer has the whole free heap to fit in (log 03ce3e95: a
+	// 34 KB effect failed with 91 KB free in pieces). Repeats are read again.
+	evictSfxFor(kSfxCacheBudget);
+#endif
 	if (!dsiLoadSoundFile(path, entry.sound))
 		return nullptr;
 	evictSfxFor(entry.sound.data.size());

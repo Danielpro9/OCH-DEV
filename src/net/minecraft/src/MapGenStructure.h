@@ -74,7 +74,13 @@ protected:
 	JavaHashSet<ulong_t, StructureKeyHash, StructureKeyEqual> coordOrder;
 
 private:
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: 256 entries (2 KB) per generator instead of 1024 (8 KB); a miss
+	// only costs the search again, the results are the same.
+	static constexpr std::size_t NEGATIVE_SOURCE_CACHE_SIZE = 256;
+#else
 	static constexpr std::size_t NEGATIVE_SOURCE_CACHE_SIZE = 1024;
+#endif
 	static constexpr std::size_t NEGATIVE_SOURCE_CACHE_WAYS = 4;
 	static constexpr std::size_t NEGATIVE_SOURCE_CACHE_SET_COUNT =
 		NEGATIVE_SOURCE_CACHE_SIZE / NEGATIVE_SOURCE_CACHE_WAYS;
