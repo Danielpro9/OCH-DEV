@@ -355,6 +355,9 @@ int_t Config::getSideSnowGrassTexture(IBlockAccess *blockAccess, int_t x, int_t 
 
 bool Config::isAnimatedWater()
 {
+#if defined(DSI_NTR_BUILD)
+	return false; // plain DS: always off (user request)
+#endif
 	if (gameSettings != nullptr)
 		return gameSettings->ofAnimatedWater != 2;
 	return true;
@@ -369,6 +372,9 @@ bool Config::isGeneratedWater()
 
 bool Config::isAnimatedLava()
 {
+#if defined(DSI_NTR_BUILD)
+	return false; // plain DS: always off (user request)
+#endif
 	if (gameSettings != nullptr)
 		return gameSettings->ofAnimatedLava != 2;
 	return true;
@@ -383,6 +389,9 @@ bool Config::isGeneratedLava()
 
 bool Config::isAnimatedPortal()
 {
+#if defined(DSI_NTR_BUILD)
+	return false; // plain DS: always off (user request)
+#endif
 	if (gameSettings != nullptr)
 		return gameSettings->ofAnimatedPortal;
 	return true;
@@ -390,6 +399,9 @@ bool Config::isAnimatedPortal()
 
 bool Config::isAnimatedFire()
 {
+#if defined(DSI_NTR_BUILD)
+	return false; // plain DS: always off (user request)
+#endif
 	if (gameSettings != nullptr)
 		return gameSettings->ofAnimatedFire;
 	return true;
