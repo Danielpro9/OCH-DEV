@@ -1,3 +1,4 @@
+#include "Achievement.h"
 #include <cstring>
 #include "StringTranslate.h"
 
@@ -296,6 +297,7 @@ void StringTranslate::setLanguage(const std::string &language)
 
     currentLanguage = language;
     updateUnicodeFlag();
+    Achievement::retranslateAll();
 }
 
 const std::string &StringTranslate::getCurrentLanguage() const
@@ -403,9 +405,9 @@ bool StringTranslate::loadLanguageFile(const std::string &path)
         // each costs ~100 bytes of the 4 MB.
 #if defined(DSI_NTR_NET)
         // The "net" ROM keeps the multiplayer screens' text.
-        static const char *const kSkipped[] = {"achievement.", "stat.", "enchantment.", "demo.", "potion."};
+        static const char *const kSkipped[] = {"stat.", "enchantment.", "demo.", "potion."};
 #else
-        static const char *const kSkipped[] = {"achievement.", "stat.", "enchantment.", "demo.", "multiplayer.",
+        static const char *const kSkipped[] = {"stat.", "enchantment.", "demo.", "multiplayer.",
             "selectServer.", "addServer.", "disconnect.", "potion."};
 #endif
         bool skipped = false;

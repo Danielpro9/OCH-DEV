@@ -27,6 +27,12 @@ public:
     StatBase* registerStat() override;
     StatBase* setIndependentStat();
 
+    // "achievement.<name>": translated again once the language is loaded
+    // (the constructor runs at static init, before the assets are there).
+    std::string nameKey;
+    void retranslate();
+    static void retranslateAll();
+
     const int_t displayColumn;
     const int_t displayRow;
     Achievement *parentAchievement;

@@ -27,6 +27,7 @@ Achievement::Achievement(int_t i, const std::string &s, int_t j, int_t k, ItemSt
     isSpecialAchievement(false)
 {
     achievementDescription = StatCollector::translateToLocal("achievement." + s + ".desc");
+    nameKey = "achievement." + s;
 
     if (j < AchievementList::minDisplayColumn)
         AchievementList::minDisplayColumn = j;
@@ -92,4 +93,21 @@ StatBase* Achievement::registerStat()
 StatBase* Achievement::setIndependentStat()
 {
     return setIndependent();
+}
+
+// The names were translated at static init, before the language file could
+// be read: the toasts and the list showed raw keys (achievement.get, ...).
+void Achievement::retranslate()
+{
+    if (nameKey.empty())
+        return;
+    statName = StatCollector::translateToLocal(nameKey);
+    achievementDescription = StatCollector::translateToLocal(nameKey + ".desc");
+}
+
+void Achievement::retranslateAll()
+{
+    for (Achievement *a : AchievementList::achievementList)
+        if (a != nullptr)
+            a->retranslate();
 }

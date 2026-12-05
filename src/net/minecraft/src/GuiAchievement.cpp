@@ -32,6 +32,7 @@ GuiAchievement::~GuiAchievement()
 
 void GuiAchievement::queueTakenAchievement(Achievement *achievement)
 {
+	achievement->retranslate();
 	field_25085_d = StatCollector::translateToLocal("achievement.get");
 	field_25084_e = achievement->statName;
 	field_25083_f = System::currentTimeMillis();
@@ -54,6 +55,7 @@ void GuiAchievement::queueAchievementInformation(Achievement *achievement)
 	// already the one queued -- skipped in that case.
 	if (theAchievement != achievement || !field_27103_i)
 	{
+		achievement->retranslate();
 		field_25085_d = achievement->statName;
 		field_25084_e = achievement->getDescription();
 		theAchievement = achievement;

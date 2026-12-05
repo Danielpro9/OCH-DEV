@@ -51,6 +51,7 @@
 #include <windows.h>
 #endif
 #include "platform/RenderAPI.h"
+#include "net/minecraft/src/Achievement.h"
 #include "net/minecraft/src/WorldGenProfile.h"
 #if PLATFORM_CLIENT_PAID_CHECK
 #include <thread>
@@ -655,6 +656,7 @@ DSI_BOOT_CODE void Minecraft::startGame()
     PLATFORM_BOOT_LOG(PLATFORM_BOOT_PREFIX " FontRenderer begin\n");
     fontRenderer = new FontRenderer(gameSettings, "/font/default.png", renderEngine);
     fontRenderer->setUnicodeFlag(StringTranslate::getInstance()->isUnicode());
+    Achievement::retranslateAll(); // names were taken at static init, before the assets
     fontRenderer->setBidiFlag(StringTranslate::isBidirectional(gameSettings->language));
 #if !PLATFORM_PS2
     standardGalacticFontRenderer = new FontRenderer(gameSettings, "/font/alternate.png", renderEngine);

@@ -1,5 +1,5 @@
 #ifndef DSI_STATUS_ROW_Y
-#define DSI_STATUS_ROW_Y 34
+#define DSI_STATUS_ROW_Y 44 // user's pick of the test builds (V60 _44)
 #endif
 #include "GuiIngame.h"
 #ifdef DSI_PLATFORM
