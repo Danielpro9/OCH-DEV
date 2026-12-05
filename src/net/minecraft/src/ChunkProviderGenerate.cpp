@@ -50,7 +50,7 @@ namespace
 	// See PLATFORM_GENERATE_MAP_FEATURES.
 	bool platformMapFeaturesEnabled(bool worldSetting)
 	{
-		return worldSetting && PLATFORM_GENERATE_MAP_FEATURES != 0;
+		return worldSetting && (PLATFORM_GENERATE_MAP_FEATURES != 0 || DSI_NTR_STRONGHOLD);
 	}
 }
 
@@ -58,7 +58,9 @@ namespace
 // structures (plain DS): every structure call site goes through it, so the
 // village, mineshaft and stronghold code drops out of the link (~45 KB of the
 // DS's 4 MB) instead of sitting behind a runtime test that is always false.
-#define DSI_STRUCTURES_ON (PLATFORM_GENERATE_MAP_FEATURES != 0 && mapFeaturesEnabled)
+#define DSI_STRUCTURES_ON (mapFeaturesEnabled && (PLATFORM_GENERATE_MAP_FEATURES != 0 || DSI_NTR_STRONGHOLD))
+// Mineshafts and villages: on the DSi, and on the plain DS too (user request).
+#define DSI_MINE_VILLAGE_ON DSI_STRUCTURES_ON
 
 ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool mapFeaturesEnabledValue,
 	bool isolatedBiomeSource)
@@ -78,9 +80,7 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 #endif
 	, isolatedWorldChunkManager(isolatedBiomeSource && world != nullptr
 		? std::make_unique<WorldChunkManager>(world) : nullptr)
-#if !defined(DSI_NTR_BUILD)
 	, mapFeaturesEnabled(platformMapFeaturesEnabled(mapFeaturesEnabledValue))
-#endif
 #if defined(DSI_NTR_BUILD) && PLATFORM_INCREMENTAL_CHUNK_GENERATION
 	// Plain DS: no resident 64 KB of synchronous-path scratch; see ntrSyncScratch().
 	, blocksScratch()
@@ -126,8 +126,8 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 	// features also keeps their persistent structure maps out of the heap.
 	if (DSI_STRUCTURES_ON)
 	{
-		mineshaftGenerator = new MapGenMineshaft();
-		villageGenerator = new MapGenVillage(0);
+		mineshaftGenerator = DSI_MINE_VILLAGE_ON ? new MapGenMineshaft() : nullptr;
+		villageGenerator = DSI_MINE_VILLAGE_ON ? new MapGenVillage(0) : nullptr;
 		strongholdGenerator = new MapGenStronghold();
 	}
 	else
@@ -524,7 +524,7 @@ void ChunkProviderGenerate::generateRavines(int_t chunkX, int_t chunkZ, byte_t *
 {
 #if !PLATFORM_SKIP_RAVINE_GENERATION || defined(DSI_JAVA_RAVINES)
 	// Simplified worlds on a build that skips ravines; Java worlds have them.
-	if (PLATFORM_SKIP_RAVINE_GENERATION && !useJavaTerrain)
+	if ((PLATFORM_SKIP_RAVINE_GENERATION || PLATFORM_DSI) && !useJavaTerrain) // ravines off on DS and DSi (user request)
 		return;
 	WorldLoadTrace::step("ravines");
 	ravineGenerator->generate(this, worldObj, chunkX, chunkZ, blocks);
@@ -564,7 +564,7 @@ bool ChunkProviderGenerate::generateCavesStep(int_t chunkX, int_t chunkZ, byte_t
 bool ChunkProviderGenerate::generateRavinesStep(int_t chunkX, int_t chunkZ, byte_t *blocks, int_t &cursor)
 {
 #if !PLATFORM_SKIP_RAVINE_GENERATION || defined(DSI_JAVA_RAVINES)
-	if (PLATFORM_SKIP_RAVINE_GENERATION && !useJavaTerrain)
+	if ((PLATFORM_SKIP_RAVINE_GENERATION || PLATFORM_DSI) && !useJavaTerrain) // ravines off on DS and DSi (user request)
 		return true;
 	WorldLoadTrace::step("ravines");
 #if PLATFORM_DSI
@@ -606,10 +606,12 @@ int_t ChunkProviderGenerate::structureGenerators(MapGenStructure *out[3]) const
 	if (!DSI_STRUCTURES_ON)
 		return 0;
 	// Same order the three separate sweeps ran in.
-	out[0] = mineshaftGenerator;
-	out[1] = villageGenerator;
-	out[2] = strongholdGenerator;
-	return 3;
+	int_t n = 0;
+	MapGenStructure *const all[3] = {mineshaftGenerator, villageGenerator, strongholdGenerator};
+	for (MapGenStructure *g : all)
+		if (g != nullptr)
+			out[n++] = g;
+	return n;
 }
 
 void ChunkProviderGenerate::generateStructures(int_t chunkX, int_t chunkZ, byte_t *blocks)
@@ -637,9 +639,12 @@ void ChunkProviderGenerate::trimStructureStarts(int_t chunkX, int_t chunkZ)
 	const int_t minZ = JavaArithmetic::intSub(centerZ, PLATFORM_STRUCTURE_START_RETENTION_BLOCKS);
 	const int_t maxX = JavaArithmetic::intAdd(centerX, PLATFORM_STRUCTURE_START_RETENTION_BLOCKS);
 	const int_t maxZ = JavaArithmetic::intAdd(centerZ, PLATFORM_STRUCTURE_START_RETENTION_BLOCKS);
-	mineshaftGenerator->trimStructureStarts(minX, minZ, maxX, maxZ);
-	villageGenerator->trimStructureStarts(minX, minZ, maxX, maxZ);
-	strongholdGenerator->trimStructureStarts(minX, minZ, maxX, maxZ);
+	if (mineshaftGenerator != nullptr)
+		mineshaftGenerator->trimStructureStarts(minX, minZ, maxX, maxZ);
+	if (villageGenerator != nullptr)
+		villageGenerator->trimStructureStarts(minX, minZ, maxX, maxZ);
+	if (strongholdGenerator != nullptr)
+		strongholdGenerator->trimStructureStarts(minX, minZ, maxX, maxZ);
 #else
 	(void)chunkX;
 	(void)chunkZ;
@@ -1400,8 +1405,10 @@ void ChunkProviderGenerate::populate(IChunkProvider *ichunkprovider, int_t i, in
 	bool villageGenerated = false;
 	if (DSI_STRUCTURES_ON)
 	{
-		mineshaftGenerator->generateStructuresInChunk(worldObj, rand, i, j);
-		villageGenerated = villageGenerator->generateStructuresInChunk(worldObj, rand, i, j);
+		if (mineshaftGenerator != nullptr)
+			mineshaftGenerator->generateStructuresInChunk(worldObj, rand, i, j);
+		if (villageGenerator != nullptr)
+			villageGenerated = villageGenerator->generateStructuresInChunk(worldObj, rand, i, j);
 		strongholdGenerator->generateStructuresInChunk(worldObj, rand, i, j);
 	}
 
@@ -1514,7 +1521,7 @@ std::vector<SpawnListEntry> *ChunkProviderGenerate::getPossibleCreatures(const E
 
 ChunkPosition *ChunkProviderGenerate::findClosestStructure(World *world, const jstring &name, int_t x, int_t y, int_t z)
 {
-    if (PLATFORM_GENERATE_MAP_FEATURES != 0 && name == "Stronghold" && strongholdGenerator != nullptr)
+    if (name == "Stronghold" && strongholdGenerator != nullptr)
         return strongholdGenerator->getNearestInstance(world, x, y, z);
     return nullptr;
 }

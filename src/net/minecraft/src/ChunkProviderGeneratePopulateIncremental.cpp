@@ -104,7 +104,7 @@ bool ChunkProviderGenerate::advancePopulateTask()
             // actually be diagnosed instead of guessed at.
             profilePhase = PlatformPopulatePhase::Structures;
 #if PLATFORM_DSI
-            if (PLATFORM_GENERATE_MAP_FEATURES != 0 && mapFeaturesEnabled) // constant false on the plain DS: see DSI_STRUCTURES_ON
+            if ((PLATFORM_GENERATE_MAP_FEATURES != 0 || DSI_NTR_STRONGHOLD) && mapFeaturesEnabled) // constant false on the plain DS: see DSI_STRUCTURES_ON
             {
                 // A structure piece a step (MapGenStructure::
                 // dsiPlaceStructuresStep()), the three generators in vanilla's
@@ -114,6 +114,11 @@ bool ChunkProviderGenerate::advancePopulateTask()
                 while (task.index < 3)
                 {
                     bool generated = false;
+                    if (generators[task.index] == nullptr)
+                    {
+                        ++task.index;
+                        continue;
+                    }
                     if (!generators[task.index]->dsiPlaceStructuresStep(
                             worldObj, random, task.chunkX, task.chunkZ, generated))
                     {
@@ -135,10 +140,11 @@ bool ChunkProviderGenerate::advancePopulateTask()
             task.stage = PopulateStage::WaterLake;
             break;
 #endif
-            if (PLATFORM_GENERATE_MAP_FEATURES != 0 && mapFeaturesEnabled) // constant false on the plain DS: see DSI_STRUCTURES_ON
+            if ((PLATFORM_GENERATE_MAP_FEATURES != 0 || DSI_NTR_STRONGHOLD) && mapFeaturesEnabled) // constant false on the plain DS: see DSI_STRUCTURES_ON
             {
-                mineshaftGenerator->generateStructuresInChunk(worldObj, random, task.chunkX, task.chunkZ);
-                task.villageGenerated = villageGenerator->generateStructuresInChunk(
+                if (mineshaftGenerator != nullptr)
+                    mineshaftGenerator->generateStructuresInChunk(worldObj, random, task.chunkX, task.chunkZ);
+                task.villageGenerated = villageGenerator != nullptr && villageGenerator->generateStructuresInChunk(
                     worldObj, random, task.chunkX, task.chunkZ);
                 strongholdGenerator->generateStructuresInChunk(worldObj, random, task.chunkX, task.chunkZ);
             }

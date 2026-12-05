@@ -2200,6 +2200,9 @@ int dsiJavaTerrain(void);
 #define PLATFORM_SKIP_RAVINE_GENERATION           1
 #undef  PLATFORM_GENERATE_MAP_FEATURES
 #define PLATFORM_GENERATE_MAP_FEATURES            0
+// Plain DS: strongholds only (user request, Eye of Ender). Mineshafts and
+// villages stay out. ~25-45 KB of code and ~9 KB + a few KB per stronghold in heap.
+#define DSI_NTR_STRONGHOLD                        1
 #undef  PLATFORM_POPULATE_DUNGEONS
 #define PLATFORM_POPULATE_DUNGEONS                0
 #undef  PLATFORM_POPULATE_LAKES
@@ -2209,3 +2212,14 @@ int dsiJavaTerrain(void);
 #endif // DSI_NTR_BUILD
 
 #endif // PLATFORM_DSI
+
+#ifndef DSI_NTR_STRONGHOLD
+#define DSI_NTR_STRONGHOLD 0 // plain DS sets 1 above (its own block)
+#endif
+
+// Ravines: off on the DSi too, for now (user request), so both consoles
+// generate the same terrain: mineshafts, villages and strongholds only.
+#if !defined(DSI_NTR_BUILD)
+#undef  PLATFORM_SKIP_RAVINE_GENERATION
+#define PLATFORM_SKIP_RAVINE_GENERATION           1
+#endif

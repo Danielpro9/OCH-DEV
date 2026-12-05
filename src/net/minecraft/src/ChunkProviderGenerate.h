@@ -219,13 +219,9 @@ private:
 	std::vector<float> javaBiomeWeights;
 #endif
 	std::unique_ptr<WorldChunkManager> isolatedWorldChunkManager;
-#if defined(DSI_NTR_BUILD)
-	// Plain DS: never structures (PLATFORM_GENERATE_MAP_FEATURES is 0 there) and
-	// never Java terrain, so the compiler drops every branch that needs them.
-	static constexpr bool mapFeaturesEnabled = false;
-#else
+	// Structures: from the world setting on every build (the plain DS only
+	// makes mineshafts, villages, strongholds: see DSI_NTR_STRONGHOLD).
 	bool mapFeaturesEnabled;
-#endif
 	std::vector<byte_t> blocksScratch;
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	std::vector<byte_t> metadataScratch;
