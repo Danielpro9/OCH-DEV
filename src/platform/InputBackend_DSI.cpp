@@ -387,7 +387,10 @@ void dsiUpdateTouchCameraDelta(bool inMenu)
 			dsiBottomHotbarTouch(touch.px, touch.py);
 	}
 	if (!touching || inMenu)
+	{
 		g_touchOnHotbar = false;
+		dsiBottomTouchRelease();
+	}
 #endif
 
 	if (touching && g_touchWasDown && !inMenu && !g_touchOnHotbar)

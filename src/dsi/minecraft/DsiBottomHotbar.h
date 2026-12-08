@@ -55,5 +55,7 @@ bool dsiBottomHotbarTouch(int px, int py);
 bool dsiBottomTouchPress(int px, int py);
 // Once per frame before input: releases a key a button held for one frame.
 void dsiBottomTouchFrame();
+// The stylus lifted (or a menu took the touch screen): ends a held jump.
+void dsiBottomTouchRelease();
 
 #endif // DSI_PLATFORM

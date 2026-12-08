@@ -1330,6 +1330,9 @@ namespace
 int g_touchKeyToRelease = -1;
 bool g_touchCrouch = false;
 std::uint64_t g_touchJumpUntilUs = 0;
+// The stylus is still down on the jump button: SPACE stays held (continuous
+// jumping, as holding A) until it lifts -- dsiBottomTouchRelease().
+bool g_touchJumpHeld = false;
 
 void tapKey(int key)
 {
@@ -1345,7 +1348,7 @@ void dsiBottomTouchFrame()
 		lwjgl::Keyboard::detail::pushKey(g_touchKeyToRelease, false);
 		g_touchKeyToRelease = -1;
 	}
-	if (g_touchJumpUntilUs != 0 && PlatformCompat::getMonotonicMicros() >= g_touchJumpUntilUs)
+	if (g_touchJumpUntilUs != 0 && !g_touchJumpHeld && PlatformCompat::getMonotonicMicros() >= g_touchJumpUntilUs)
 	{
 		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_SPACE, false);
 		g_touchJumpUntilUs = 0;
@@ -1357,6 +1360,12 @@ void dsiBottomTouchFrame()
 		g_touchCrouch = false;
 		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_LSHIFT, false);
 	}
+}
+
+void dsiBottomTouchRelease()
+{
+	// The minimum 150 ms still applies after a quick tap (dsiBottomTouchFrame()).
+	g_touchJumpHeld = false;
 }
 
 // Zones measured on ingamesubscreen.png (EaglercraftDS's GameplayHotbar.cpp).
@@ -1406,8 +1415,10 @@ bool dsiBottomTouchPress(int px, int py)
 	case 8:
 		// Jump, as the A button: held for ~150 ms so a game tick (every 50 ms)
 		// sees it whatever the frame rate.
+		// Kept down while the stylus stays on the screen (g_touchJumpHeld).
 		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_SPACE, true);
 		g_touchJumpUntilUs = PlatformCompat::getMonotonicMicros() + 150000ULL;
+		g_touchJumpHeld = true;
 		return true;
 	default: return false;
 	}
