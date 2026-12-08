@@ -118,6 +118,36 @@ IntCache::Array &IntCache::getIntCache(int_t requestedSize)
     if (requestedSize <= 256)
         return acquire(store.freeSmallArrays, store.inUseSmallArrays, 256);
 
+#if PLATFORM_DSI
+    // Arrays sized to what is asked, not all grown to the largest request
+    // ever seen: one 112x112 area (a biome search for a stronghold or the
+    // spawn) left every later layer array 50 KB where a chunk needs ~3 KB,
+    // four of them kept for good -- 200 KB of the plain DS's heap (log
+    // a1e82771). The callers only touch the area they asked for, so what
+    // they compute is the same.
+    {
+        std::size_t best = store.freeLargeArrays.size();
+        for (std::size_t i = 0; i < store.freeLargeArrays.size(); ++i)
+        {
+            const std::size_t have = store.freeLargeArrays[i]->size();
+            if (have >= static_cast<std::size_t>(requestedSize) &&
+                (best == store.freeLargeArrays.size() || have < store.freeLargeArrays[best]->size()))
+                best = i;
+        }
+        OwnedArray array;
+        if (best != store.freeLargeArrays.size())
+        {
+            array = std::move(store.freeLargeArrays[best]);
+            store.freeLargeArrays.erase(store.freeLargeArrays.begin() + static_cast<std::ptrdiff_t>(best));
+        }
+        else
+        {
+            array = std::make_unique<Array>(static_cast<std::size_t>(requestedSize), 0);
+        }
+        store.inUseLargeArrays.push_back(std::move(array));
+        return *store.inUseLargeArrays.back();
+    }
+#endif
     if (requestedSize > store.intCacheSize)
     {
         store.intCacheSize = requestedSize;
@@ -143,7 +173,15 @@ void IntCache::resetIntCache()
         store.freeSmallArrays.pop_back();
 
     for (OwnedArray &array : store.inUseLargeArrays)
+    {
+#if PLATFORM_DSI
+        // An outsized one (over 16 KB) goes back to the heap: kept, it held
+        // its 50 KB until the next such search.
+        if (array->size() > 4096u)
+            continue;
+#endif
         store.freeLargeArrays.push_back(std::move(array));
+    }
     for (OwnedArray &array : store.inUseSmallArrays)
         store.freeSmallArrays.push_back(std::move(array));
 

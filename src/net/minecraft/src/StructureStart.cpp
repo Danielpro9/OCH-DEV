@@ -8,10 +8,16 @@
 #include "java/Random.h"
 #include "java/Arithmetic.h"
 
-StructureStart::StructureStart() = default;
+unsigned g_dsiLiveStructureStarts = 0;
+
+StructureStart::StructureStart()
+{
+	++g_dsiLiveStructureStarts;
+}
 
 StructureStart::~StructureStart()
 {
+	--g_dsiLiveStructureStarts;
 	for (StructureComponent *component : components)
 		delete component;
 }

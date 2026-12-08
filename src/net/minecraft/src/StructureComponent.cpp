@@ -19,12 +19,20 @@
 #include "java/Random.h"
 #include "java/Arithmetic.h"
 
+// Live structure pieces and starts, for the memory diagnostics line
+// (World::formatMemDiag()).
+unsigned g_dsiLiveStructurePieces = 0;
+
 StructureComponent::StructureComponent(int_t type)
 	: coordBaseMode(-1), componentType(type)
 {
+	++g_dsiLiveStructurePieces;
 }
 
-StructureComponent::~StructureComponent() = default;
+StructureComponent::~StructureComponent()
+{
+	--g_dsiLiveStructurePieces;
+}
 
 void StructureComponent::buildComponent(StructureComponent *,
                                         std::vector<StructureComponent *> &,

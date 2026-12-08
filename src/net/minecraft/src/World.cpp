@@ -4921,9 +4921,12 @@ void World::formatMemDiag(char *out, std::size_t size) const
     if (const ChunkProvider *provider = dynamic_cast<const ChunkProvider *>(chunkProvider))
         provider->formatMemDiag(providerDiag, sizeof(providerDiag));
     const WorldChunkManager *biomes = worldProvider != nullptr ? worldProvider->worldChunkMgr : nullptr;
-    std::snprintf(out, size, "%s lighting=%u scheduledTicks=%u loadedEntities=%u biomeBlocks=%u regions=%u", providerDiag,
+    extern unsigned g_dsiLiveStructureStarts, g_dsiLiveStructurePieces;
+    std::snprintf(out, size, "%s lighting=%u scheduledTicks=%u loadedEntities=%u unloadEntities=%u tileEntities=%u biomeBlocks=%u regions=%u starts=%u pieces=%u", providerDiag,
         (unsigned)lightingToUpdate.size(), (unsigned)scheduledTickSet.size(), (unsigned)loadedEntityList.size(),
-        biomes != nullptr ? (unsigned)biomes->biomeCacheBlockCount() : 0u, (unsigned)RegionFileCache::openCount());
+        (unsigned)unloadedEntityList.size(), (unsigned)loadedTileEntityList.size(),
+        biomes != nullptr ? (unsigned)biomes->biomeCacheBlockCount() : 0u, (unsigned)RegionFileCache::openCount(),
+        g_dsiLiveStructureStarts, g_dsiLiveStructurePieces);
 }
 #endif
 

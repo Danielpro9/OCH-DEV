@@ -37,7 +37,7 @@ constexpr std::uint32_t kSampleWeight = DSI_NTR_HEAPDIAG ? 8 : 1;
 // they stay small and a full table just counts what it dropped (dropped=...).
 constexpr std::uint32_t kTableSize = DSI_NTR_HEAPDIAG ? 2048u : 128u;
 constexpr std::uint32_t kSiteCount = DSI_NTR_HEAPDIAG ? 1024u : 32u;
-constexpr int kReportRanks = DSI_NTR_HEAPDIAG ? 48 : 8;
+constexpr int kReportRanks = DSI_NTR_HEAPDIAG ? 48 : 12;
 #else
 constexpr std::size_t kMinBytes = 512; // the blocks that hold the megabytes; small ones pay nothing
 // Smaller than before (8192 / 2048: ~150 KB of tables): RAM for the game
@@ -249,6 +249,7 @@ std::uint16_t siteFor(std::uint32_t first, const std::uint32_t *frame)
 			chain[found++] = w;
 	}
 	std::uint32_t h = (chain[0] * 2654435761u) ^ (chain[1] * 40503u) ^ (chain[2] * 2246822519u);
+	std::uint32_t reuse = 0xffffu;
 	for (std::uint32_t probe = 0; probe < kSiteCount; ++probe)
 	{
 		const std::uint32_t slot = (h + probe) & (kSiteCount - 1u);
@@ -262,8 +263,22 @@ std::uint16_t siteFor(std::uint32_t first, const std::uint32_t *frame)
 		}
 		if (s.chain[0] == chain[0] && s.chain[1] == chain[1] && s.chain[2] == chain[2])
 			return static_cast<std::uint16_t>(slot);
+		if (s.count == 0u && reuse == 0xffffu)
+			reuse = slot;
 	}
-	return 0xffffu;
+	// Table full: a site with nothing live any more (a transient allocation
+	// site) takes the new chain, so the live consumers of a long session still
+	// get a slot (log a1e82771: 26094 blocks dropped for want of one, the
+	// growth they held unattributed).
+	if (reuse != 0xffffu)
+	{
+		Site &s = g_sites[reuse];
+		s.chain[0] = chain[0];
+		s.chain[1] = chain[1];
+		s.chain[2] = chain[2];
+		s.bytes = 0;
+	}
+	return static_cast<std::uint16_t>(reuse);
 }
 
 void record(void *p, std::size_t n, std::uint32_t lr, const std::uint32_t *frame, std::uint32_t weight)

@@ -2586,7 +2586,7 @@ void Minecraft::runTick()
                 {
                     // Container sizes that could grow without bound, so a log
                     // that shows inUse climbing says which of them climbs too.
-                    char diag[400];
+                    char diag[512];
                     theWorld->formatMemDiag(diag, sizeof(diag));
                     MC_LOG_INFO("dsi.perf", "memdiag %s\n", diag);
 #if DSI_HEAP_PROFILE
