@@ -944,6 +944,7 @@ void fillSlab(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t oz)
 	fillSlabBegin(slab, ox, oy, oz);
 	fillSlabRows(slab, cc, 0, kSlabSide);
 	fillSlabFinish(slab, cc);
+	slab.prepared = true;
 }
 
 // A fill in two calls, for a build step with a deadline: half the rows each,
@@ -956,6 +957,9 @@ bool fillSlabPart(SectionSlab &slab, ChunkCache &cc, int_t ox, int_t oy, int_t o
 	if (restart || g_fillOwner != &slab || slab.ox != ox || slab.oy != oy || slab.oz != oz)
 	{
 		g_fillVerifying = slabReusable(slab, ox, oy, oz);
+		// Not ready for the build this fill is for until it has been read
+		// again or verified (see acquireSlab()).
+		slab.prepared = false;
 		if (!g_fillVerifying)
 			fillSlabBegin(slab, ox, oy, oz);
 		g_fillOwner = &slab;
@@ -1000,9 +1004,15 @@ SectionSlab &acquireSlab(ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool star
 		if (slab.valid && slab.ox == ox && slab.oy == oy && slab.oz == oz)
 		{
 			slab.lastUse = ++g_slabClock;
+			// prepared stays set for the whole build (a new build's
+			// dsi_greedy_prepare_section() clears it before reading again):
+			// cleared here on first use, a first face slice cut by the step
+			// deadline came back with startsBuild still true and verified the
+			// whole slab once more -- every resumed step at 60 FPS (emulated
+			// ARM9, 1 ms slices: +58% instructions per section, nearly all of it
+			// verifySlabRows / unpackRow / idColumnZ).
 			if (startsBuild && !slab.prepared)
 				fillSlab(slab, cc, ox, oy, oz);
-			slab.prepared = false;
 			return slab;
 		}
 		if (!slab.valid || slab.lastUse < victim->lastUse)

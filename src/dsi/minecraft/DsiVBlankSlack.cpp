@@ -301,7 +301,10 @@ void dsiRunVBlankSlackWork()
 	constexpr long kGenSharePct = 30;
 #else
 	constexpr int kGenEveryPasses = 1;
-	constexpr long kGenSharePct = DSI_SLACK_GENERATION_SHARE_PCT;
+	// 60 FPS: 30% instead of 40% while sections wait (user request: ~0.5 ms
+	// of the ~4.5 ms slack from generation to the meshes; generation got
+	// ~17% cheaper with the structure source window, so it keeps its pace).
+	const long kGenSharePct = dsiGetFrameUnlock60() ? 30L : (long)DSI_SLACK_GENERATION_SHARE_PCT;
 #endif
 	if (provider != nullptr && !urgentWaiting && (!meshWaiting || s_passesSinceGeneration >= kGenEveryPasses))
 	{
