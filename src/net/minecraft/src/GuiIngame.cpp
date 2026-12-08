@@ -1495,6 +1495,54 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	// status bars by legacyHudBottomInset(), and the chat has to keep sitting
 	// above them rather than on top of the hearts.
 	renderTranslate(0.0f, (float_t)(hudHeight - 48), 0.0f);
+#ifdef DSI_PLATFORM
+	// The chat's text on the 2D layer over the 3D picture (DsiTopText.h) when
+	// the debug screen is not using it: no polygon per glyph, and written
+	// again only when the lines shown change (a busy server's chat was
+	// ~2.5 ms of every frame, log a7833420). Its backgrounds stay 3D quads.
+	bool dsiChatOnLayer = false;
+	static std::uint32_t s_chatSig = 0;
+	static bool s_chatShown = false;
+	if (mc->gameSettings->showDebugInfo)
+		s_chatShown = false; // the debug screen owns the layer and writes over it
+	if (dsiTopTextAvailable() && !mc->gameSettings->showDebugInfo)
+	{
+		std::uint32_t sig = 2166136261u;
+		auto mix = [&sig](std::uint32_t v) { sig = (sig ^ v) * 16777619u; };
+		mix(static_cast<std::uint32_t>(chatScroll)); mix(chatOpen ? 1u : 0u); mix(static_cast<std::uint32_t>(hudHeight));
+		int_t shownLines = 0;
+		for (int_t i5 = 0; i5 + chatScroll < (int_t)chatMessageList.size() && i5 < chatLines; i5++)
+		{
+			ChatLine *line = chatMessageList[i5 + chatScroll];
+			if (line->updateCounter >= chatLifeTicks && !chatOpen) continue;
+			mix(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(line)));
+			mix(static_cast<std::uint32_t>(i5));
+			++shownLines;
+		}
+		if (shownLines > 0)
+		{
+			dsiChatOnLayer = true;
+			if (s_chatShown && sig == s_chatSig)
+				dsiTopTextKeep();
+			else
+			{
+				const int_t pixelScale = sw > 0 ? mc->displayWidth / sw : 1;
+				dsiTopTextBegin(pixelScale);
+				for (int_t i5 = 0; i5 + chatScroll < (int_t)chatMessageList.size() && i5 < chatLines; i5++)
+				{
+					ChatLine *line = chatMessageList[i5 + chatScroll];
+					if (line->updateCounter >= chatLifeTicks && !chatOpen) continue;
+					fr->drawString(line->message, 2, (hudHeight - 48) - i5 * 9, 0xffffffff);
+				}
+				dsiTopTextEnd();
+				s_chatSig = sig;
+				s_chatShown = true;
+			}
+		}
+		else
+			s_chatShown = false;
+	}
+#endif
 	for (int_t i5 = 0; i5 + chatScroll < (int_t)chatMessageList.size() && i5 < chatLines; i5++)
 	{
 		ChatLine *line = chatMessageList[i5 + chatScroll];
@@ -1514,7 +1562,8 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 			drawRect(cx, cy - 1, cx + 320, cy + 8, JavaArithmetic::intShl(msgAlpha / 2, 24));
 			renderEnable(RenderCapability::Blend);
 #ifdef DSI_PLATFORM
-			fr->drawString(line->message, cx, cy, JavaArithmetic::intAdd(0xffffff, JavaArithmetic::intShl(msgAlpha, 24)));
+			if (!dsiChatOnLayer)
+				fr->drawString(line->message, cx, cy, JavaArithmetic::intAdd(0xffffff, JavaArithmetic::intShl(msgAlpha, 24)));
 #else
 			fr->drawStringWithShadow(line->message, cx, cy, JavaArithmetic::intAdd(0xffffff, JavaArithmetic::intShl(msgAlpha, 24)));
 #endif
