@@ -582,6 +582,11 @@ RenderGlobal::~RenderGlobal()
 #if PLATFORM_DSI
 // Entities drawn the previous frame; EntityRenderer sizes the geometry reserve from it.
 int g_dsiEntitiesDrawnLastFrame = 0;
+// Geometry the entities drawn last frame took, estimated per kind (a player
+// with armour ~290 vertices, a mob ~200, an item or arrow a few dozen): the
+// reserve the terrain leaves them (EntityRenderer, dsiSetGeometryReserve()).
+int g_dsiEntityPolysLastFrame = 0;
+int g_dsiEntityVertsLastFrame = 0;
 #endif
 
 void RenderGlobal::renderStars()
@@ -1117,6 +1122,20 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 	// order they are drawn in changes (insertion sort, stable, a few dozen
 	// at most).
 	g_dsiEntitiesDrawnLastFrame = static_cast<int>(dsiDrawList.size());
+	{
+		int polys = 0, verts = 0;
+		for (Entity *e : dsiDrawList)
+		{
+			if (e->isPlayer())
+				polys += 76, verts += 300;
+			else if (e->isLiving())
+				polys += 50, verts += 200;
+			else
+				polys += 12, verts += 48;
+		}
+		g_dsiEntityPolysLastFrame = polys;
+		g_dsiEntityVertsLastFrame = verts;
+	}
 	for (std::size_t a = 1; a < dsiDrawList.size(); ++a)
 	{
 		Entity *e = dsiDrawList[a];

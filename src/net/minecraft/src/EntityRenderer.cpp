@@ -1605,13 +1605,22 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         // when one is open on the top screen.
         // Entities actually drawn last frame, not the loaded ones: a world
         // full of cows far away must not take quads from the terrain.
-        extern int g_dsiEntitiesDrawnLastFrame;
-        const int entities = std::min(16, g_dsiEntitiesDrawnLastFrame);
+        // Estimated per kind (RenderGlobal::renderEntities()): 36 quads and
+        // 110 vertices an entity was a third of a player with armour.
+        extern int g_dsiEntityPolysLastFrame, g_dsiEntityVertsLastFrame;
+        const int entityPolys = std::min(520, g_dsiEntityPolysLastFrame);
+        const int entityVerts = std::min(2000, g_dsiEntityVertsLastFrame);
         // A container drawn on the bottom screen (DsiBottomCanvas) puts no
         // geometry on the top one.
         const bool screen = mc->currentScreen != nullptr && !dsiBottomCanvasOwnsDisplay();
-        dsiSetGeometryReserve(260 + entities * 36 + (screen ? 700 : 0), 1000 + entities * 110 + (screen ? 2400 : 0),
-                              260 + (screen ? 700 : 0), 1000 + (screen ? 2400 : 0));
+        // The sections around the viewer leave the entities' share too: they
+        // used to take it, and in a dense base (fences, stairs, torches) the
+        // vertex RAM filled before the entities drawn after the terrain --
+        // other players and mobs vanished (log 5583871c: 6042-6381 of 6144
+        // vertices). Far sections still give way first (their reserve adds
+        // a margin); a near hole is preferred to a missing player.
+        dsiSetGeometryReserve(260 + entityPolys + 60 + (screen ? 700 : 0), 1000 + entityVerts + 240 + (screen ? 2400 : 0),
+                              260 + entityPolys + (screen ? 700 : 0), 1000 + entityVerts + (screen ? 2400 : 0));
     }
 #endif
     if (mc->theWorld != nullptr)
