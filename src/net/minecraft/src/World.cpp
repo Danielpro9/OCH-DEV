@@ -1732,12 +1732,45 @@ void World::noteBlockEdit(int_t x, int_t y, int_t z)
         chunk->markEdited(x & 15, y, z & 15);
 }
 
+#if PLATFORM_DSI
+namespace
+{
+// The part of a block's metadata its look depends on (renderer, texture,
+// bounds): farmland is wet (any moisture) or dry, a sapling shows its type
+// (the 8 bit is its growth stage). Everything else: all of it.
+inline int dsiVisibleMetadata(int blockId, int metadata)
+{
+    if (blockId == 60) // farmland
+        return metadata > 0 ? 1 : 0;
+    if (blockId == 6) // sapling
+        return metadata & 3;
+    return metadata;
+}
+}
+#endif
+
 void World::setBlockMetadataWithNotify(int x, int y, int z, int metadata)
 {
+#if PLATFORM_DSI
+    // A change nothing shows (farmland with water near re-set to 7 on every
+    // random tick, drying 7..1, a sapling's growth bit) re-meshed its whole
+    // section (10-18 ms on the DSi; half the mesh time in log 0025277d went
+    // to rebuilds marked by world ticks). The block updates go out as before.
+    const int dsiOldMeta = chunkLocalDecoration.isActive() ? -1 : getBlockMetadata(x, y, z);
+#endif
     if (setBlockMetadata(x, y, z, metadata))
     {
         noteBlockEdit(x, y, z);
         int blockId = getBlockId(x, y, z);
+#if PLATFORM_DSI
+        if (dsiOldMeta >= 0 && blockId >= 0 && blockId < Block::BLOCK_REGISTRY_SIZE &&
+            Block::requiresSelfNotify[blockId] &&
+            dsiVisibleMetadata(blockId, dsiOldMeta) == dsiVisibleMetadata(blockId, metadata & 15))
+        {
+            notifyBlocksOfNeighborChange(x, y, z, blockId);
+            return;
+        }
+#endif
         if (blockId >= 0 && blockId < Block::BLOCK_REGISTRY_SIZE &&
             Block::requiresSelfNotify[blockId])
         {
