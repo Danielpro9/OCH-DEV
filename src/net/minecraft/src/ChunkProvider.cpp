@@ -13,7 +13,6 @@
 #include <sstream>
 
 #include "World.h"
-#include "EntityPlayer.h"
 #include "WorldProvider.h"
 #include "Chunk.h"
 #include "EmptyChunk.h"
@@ -1863,20 +1862,6 @@ void ChunkProvider::drainPendingSaves(int_t budget)
 		if (pendingSaveQueue.size() <= 4 &&
 			JavaArithmetic::longSub(currentWorldTime(), chunk->pendingSaveQueuedTick) < kSaveStartDelayTicks)
 			return;
-#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
-		// DSi: a save ends in a write to the SD card, and a write that grows the
-		// region file or flushes its header blocks for 40-400 ms (log
-		// 0025277d: "chunk drain took 200-218 ms" in save, 12-23 frames at 60).
-		// While the player moves, the chunks left behind wait in RAM (the DSi
-		// has the room) and go to the card once the player stands still, opens
-		// a menu (flushPendingSaves()) or 24 of them are waiting.
-		if (pendingSaveQueue.size() < 24 && worldObj != nullptr && !worldObj->playerEntities.empty())
-		{
-			const Entity *player = worldObj->playerEntities[0];
-			if (player != nullptr && player->motionX * player->motionX + player->motionZ * player->motionZ > 0.0004)
-				return;
-		}
-#endif
 		pendingSaveQueue.pop_front();
 #if defined(DSI_NTR_BUILD)
 		{

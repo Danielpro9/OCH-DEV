@@ -13,7 +13,7 @@ Packet3Chat::Packet3Chat(const jstring &s)
 
 void Packet3Chat::readPacketData(std::istream &is)
 {
-	message = Packet::readString(is, 119);
+	message = Packet::readString(is, 32767); // servers with plugins send longer chat than 1.2.5's 119 (log a7833420: 189)
 }
 
 void Packet3Chat::writePacketData(std::ostream &os)

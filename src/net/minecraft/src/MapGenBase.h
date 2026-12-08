@@ -60,6 +60,9 @@ protected:
     // False when generateChunk() would return without drawing from rand for this
     // source column, so a shared sweep can skip seeding it. Default: always true.
     virtual bool sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChunkZ);
+    // The chunk a source sweep is for (generateRangeShared()), so a generator
+    // can keep per-source memos around it.
+    virtual void focusSourceWindow(int_t, int_t) {}
     WorldChunkManager *getWorldChunkManager() const;
 
     // Refreshes the cached seed multipliers for world's seed and returns that seed.

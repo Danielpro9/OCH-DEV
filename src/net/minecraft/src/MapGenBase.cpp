@@ -132,6 +132,8 @@ bool MapGenBase::generateRangeShared(World *world, int_t chunkX, int_t chunkZ, b
 
     if (cursor < 0)
         cursor = 0;
+    for (int_t index = 0; index < generatorCount; ++index)
+        generators[index]->focusSourceWindow(chunkX, chunkZ);
 
     int_t generated = 0;
     while (cursor < columnCount && (sourceBudget <= 0 || generated < sourceBudget))

@@ -86,8 +86,21 @@ private:
 		NEGATIVE_SOURCE_CACHE_SIZE / NEGATIVE_SOURCE_CACHE_WAYS;
 	static constexpr std::size_t NEGATIVE_SOURCE_CACHE_VALID_WORDS = NEGATIVE_SOURCE_CACHE_SIZE / 32;
 
+	// Known negatives of a 64x64-chunk window around the chunks being
+	// generated, one bit each: a sweep asks about 17x17 sources for each of
+	// three generators per chunk, and the set-associative lookup below was
+	// ~180 cycles a question (an emulated-ARM9 profile: 12% of a chunk's
+	// generation). Misses fall back to it; it keeps what the window drops.
+	static constexpr int_t SOURCE_WINDOW = 64;
+	std::array<std::uint32_t, SOURCE_WINDOW * SOURCE_WINDOW / 32> sourceWindowBits{};
+	int_t sourceWindowX = 0, sourceWindowZ = 0;
+	bool sourceWindowValid = false;
+public:
+	void focusSourceWindow(int_t chunkX, int_t chunkZ) override;
+private:
 	std::size_t negativeSourceCacheSet(ulong_t key) const;
 	bool isNegativeSourceCached(ulong_t key) const;
+	bool isNegativeSourceCachedSlow(ulong_t key) const;
 	void cacheNegativeSource(ulong_t key);
 
 	std::array<ulong_t, NEGATIVE_SOURCE_CACHE_SIZE> negativeSourceCache{};

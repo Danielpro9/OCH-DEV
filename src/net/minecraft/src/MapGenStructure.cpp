@@ -60,7 +60,35 @@ std::size_t MapGenStructure::negativeSourceCacheSet(ulong_t key) const
 	return static_cast<std::size_t>(hash) & (NEGATIVE_SOURCE_CACHE_SET_COUNT - 1);
 }
 
+void MapGenStructure::focusSourceWindow(int_t chunkX, int_t chunkZ)
+{
+	const int_t reach = sourceRange + 1;
+	if (sourceWindowValid && chunkX - reach >= sourceWindowX && chunkX + reach < sourceWindowX + SOURCE_WINDOW &&
+		chunkZ - reach >= sourceWindowZ && chunkZ + reach < sourceWindowZ + SOURCE_WINDOW)
+		return;
+	sourceWindowX = chunkX - SOURCE_WINDOW / 2;
+	sourceWindowZ = chunkZ - SOURCE_WINDOW / 2;
+	sourceWindowBits.fill(0u);
+	sourceWindowValid = true;
+}
+
 bool MapGenStructure::isNegativeSourceCached(ulong_t key) const
+{
+	const int_t wx = static_cast<int_t>(static_cast<std::uint32_t>(key)) - sourceWindowX;
+	const int_t wz = static_cast<int_t>(static_cast<std::uint32_t>(key >> 32)) - sourceWindowZ;
+	const bool inWindow = sourceWindowValid && static_cast<std::uint32_t>(wx) < static_cast<std::uint32_t>(SOURCE_WINDOW) &&
+		static_cast<std::uint32_t>(wz) < static_cast<std::uint32_t>(SOURCE_WINDOW);
+	const std::uint32_t bit = inWindow ? static_cast<std::uint32_t>(wz * SOURCE_WINDOW + wx) : 0u;
+	if (inWindow && ((sourceWindowBits[bit >> 5] >> (bit & 31)) & 1u))
+		return true;
+	if (!isNegativeSourceCachedSlow(key))
+		return false;
+	if (inWindow)
+		const_cast<MapGenStructure *>(this)->sourceWindowBits[bit >> 5] |= 1u << (bit & 31);
+	return true;
+}
+
+bool MapGenStructure::isNegativeSourceCachedSlow(ulong_t key) const
 {
 	const std::size_t set = negativeSourceCacheSet(key);
 	const std::size_t firstSlot = set * NEGATIVE_SOURCE_CACHE_WAYS;
@@ -79,6 +107,16 @@ bool MapGenStructure::isNegativeSourceCached(ulong_t key) const
 
 void MapGenStructure::cacheNegativeSource(ulong_t key)
 {
+	{
+		const int_t wx = static_cast<int_t>(static_cast<std::uint32_t>(key)) - sourceWindowX;
+		const int_t wz = static_cast<int_t>(static_cast<std::uint32_t>(key >> 32)) - sourceWindowZ;
+		if (sourceWindowValid && static_cast<std::uint32_t>(wx) < static_cast<std::uint32_t>(SOURCE_WINDOW) &&
+			static_cast<std::uint32_t>(wz) < static_cast<std::uint32_t>(SOURCE_WINDOW))
+		{
+			const std::uint32_t bit = static_cast<std::uint32_t>(wz * SOURCE_WINDOW + wx);
+			sourceWindowBits[bit >> 5] |= 1u << (bit & 31);
+		}
+	}
 	const std::size_t set = negativeSourceCacheSet(key);
 	const std::size_t firstSlot = set * NEGATIVE_SOURCE_CACHE_WAYS;
 	std::size_t slot = firstSlot;

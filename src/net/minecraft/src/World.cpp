@@ -3808,6 +3808,14 @@ void World::updateEntities()
         if (entity->isDead)
         {
             weatherEffects.erase(weatherEffects.begin() + i);
+#if PLATFORM_DSI
+            // A bolt the server spawned can sit in the loaded list too: freed
+            // here, it stayed there for a later chunk unload to queue.
+            loadedEntityList.erase(std::remove(loadedEntityList.begin(), loadedEntityList.end(), entity), loadedEntityList.end());
+            unloadedEntityList.erase(std::remove(unloadedEntityList.begin(), unloadedEntityList.end(), entity), unloadedEntityList.end());
+            untrackLoadedEntityPointer(entity);
+            entityCountsDirty = true;
+#endif
             onEntityRemoved(entity);
             destroyEntity(entity);
             i--;
@@ -3823,6 +3831,20 @@ void World::updateEntities()
     // chunk removal, skin release and entity-removal callbacks.
     if (!unloadedEntityList.empty())
     {
+#if PLATFORM_DSI
+        // Only entities still in the loaded list: one queued by a chunk unload
+        // and destroyed before this pass (online: a client column trimmed
+        // while the server's packets were removing the same mob) was freed
+        // memory here, and its skin release read a dead string (crash in
+        // releaseEntitySkin -> RenderEngine::releaseImageData, DSi online).
+        {
+            const std::unordered_set<Entity*> loadedSet(loadedEntityList.begin(), loadedEntityList.end());
+            unloadedEntityList.erase(
+                std::remove_if(unloadedEntityList.begin(), unloadedEntityList.end(),
+                    [&loadedSet](Entity* entity) { return loadedSet.find(entity) == loadedSet.end(); }),
+                unloadedEntityList.end());
+        }
+#endif
         for (Entity *entity : unloadedEntityList)
             untrackLoadedEntityPointer(entity);
 #if PLATFORM_PC_LEGACY

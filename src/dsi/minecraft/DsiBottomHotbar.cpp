@@ -1329,6 +1329,7 @@ namespace
 // dsiBottomTouchFrame()), and the crouch toggle's state.
 int g_touchKeyToRelease = -1;
 bool g_touchCrouch = false;
+std::uint64_t g_touchJumpUntilUs = 0;
 
 void tapKey(int key)
 {
@@ -1344,6 +1345,11 @@ void dsiBottomTouchFrame()
 		lwjgl::Keyboard::detail::pushKey(g_touchKeyToRelease, false);
 		g_touchKeyToRelease = -1;
 	}
+	if (g_touchJumpUntilUs != 0 && PlatformCompat::getMonotonicMicros() >= g_touchJumpUntilUs)
+	{
+		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_SPACE, false);
+		g_touchJumpUntilUs = 0;
+	}
 	Minecraft *mc = Minecraft::getMinecraft();
 	if (g_touchCrouch && (mc == nullptr || mc->currentScreen != nullptr || !g_visible))
 	{
@@ -1358,12 +1364,21 @@ int dsiBottomTouchButton(int px, int py)
 {
 	if (!g_visible)
 		return 0;
-	if (px >= 210 && px <= 233 && py >= 46 && py <= 67)
-		return 1; // pause
-	if (px >= 210 && px <= 233 && py >= 84 && py <= 105)
-		return 2; // third person
-	if (px >= 210 && px <= 233 && py >= 122 && py <= 143)
-		return 3; // debug screen
+	// The right column: a 2x2 grid of 30x30 buttons (layout y + 32 on screen).
+	if (py >= 32 + 24 && py <= 32 + 53)
+	{
+		if (px >= 192 && px <= 221)
+			return 1; // pause
+		if (px >= 224 && px <= 253)
+			return 2; // third person
+	}
+	if (py >= 32 + 72 && py <= 32 + 101)
+	{
+		if (px >= 192 && px <= 221)
+			return 3; // debug screen
+		if (px >= 224 && px <= 253)
+			return 8; // jump
+	}
 	if (py >= 162 && py <= 191)
 		return 4 + px / 64; // 4 crafting, 5 inventory, 6 crouch, 7 throw
 	return 0;
@@ -1388,6 +1403,12 @@ bool dsiBottomTouchPress(int px, int py)
 		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_LSHIFT, g_touchCrouch);
 		return true;
 	case 7: tapKey(lwjgl::Keyboard::KEY_Q); return true;
+	case 8:
+		// Jump, as the A button: held for ~150 ms so a game tick (every 50 ms)
+		// sees it whatever the frame rate.
+		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_SPACE, true);
+		g_touchJumpUntilUs = PlatformCompat::getMonotonicMicros() + 150000ULL;
+		return true;
 	default: return false;
 	}
 }
