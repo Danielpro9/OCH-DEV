@@ -75,6 +75,9 @@ protected:
 
 private:
 	void trimClientChunkCache();
+	// A column leaving the client's window is kept as a compressed map-chunk
+	// payload (the server will not send it again): see trimClientChunkCache().
+	bool stashChunkCompressed(Chunk *chunk);
 	void promoteDeferredChunks();
 	bool promoteDeferredChunk(int_t chunkX, int_t chunkZ);
 	void enforceDeferredChunkBudget();

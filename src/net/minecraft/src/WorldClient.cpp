@@ -28,7 +28,16 @@
 #include <limits>
 #include <utility>
 #include <zlib.h>
+#include <cstring>
+#include <new>
+#include "ExtendedBlockStorage.h"
+#include "NibbleArray.h"
 #include "platform/PlatformTuning.h"
+
+#ifndef PLATFORM_MP_TRIM_RADIUS
+#define PLATFORM_MP_TRIM_RADIUS PLATFORM_CHUNK_UNLOAD_RADIUS
+#endif
+
 
 namespace
 {
@@ -394,7 +403,39 @@ void WorldClient::forgetDeferredChunk(int_t chunkX, int_t chunkZ)
 void WorldClient::enforceDeferredChunkBudget()
 {
 #if PLATFORM_MP_DEFERRED_CHUNKS
-    const bool overBudget = deferredChunkBytes > PLATFORM_MP_COMPRESSED_CHUNK_CACHE_BYTES;
+    bool overBudget = deferredChunkBytes > PLATFORM_MP_COMPRESSED_CHUNK_CACHE_BYTES;
+#if defined(PLATFORM_MP_EVICT_OVER_BUDGET)
+    // Drop the farthest columns until the payloads fit (never one the player
+    // is about to stand in: those are materialised, not here).
+    if (overBudget && !playerEntities.empty() && playerEntities[0] != nullptr)
+    {
+        const EntityPlayer *player = playerEntities[0];
+        const int_t cx = JavaArithmetic::intShr(JavaArithmetic::doubleToInt(std::floor(player->posX)), 4);
+        const int_t cz = JavaArithmetic::intShr(JavaArithmetic::doubleToInt(std::floor(player->posZ)), 4);
+        while (deferredChunkBytes > PLATFORM_MP_COMPRESSED_CHUNK_CACHE_BYTES && !deferredChunks.empty())
+        {
+            auto far = deferredChunks.end();
+            long_t farDist = -1;
+            for (auto it = deferredChunks.begin(); it != deferredChunks.end(); ++it)
+            {
+                const long_t d = getChunkDistance(it->second.chunkX, it->second.chunkZ, cx, cz);
+                if (d > farDist)
+                {
+                    farDist = d;
+                    far = it;
+                }
+            }
+            if (far == deferredChunks.end() || farDist <= PLATFORM_MP_TRIM_RADIUS)
+                break;
+            deferredChunkBytes -= far->second.compressed.size();
+            for (const DeferredMapUpdate &update : far->second.sectionUpdates)
+                deferredChunkBytes -= update.compressed.size();
+            deferredBlockChangeCount -= far->second.changes.size();
+            deferredChunks.erase(far);
+        }
+        overBudget = deferredChunkBytes > PLATFORM_MP_COMPRESSED_CHUNK_CACHE_BYTES;
+    }
+#endif
     if (overBudget && !deferredChunkBudgetExceeded)
         ++deferredChunkBudgetOverflows;
     deferredChunkBudgetExceeded = overBudget;
@@ -550,13 +591,155 @@ bool WorldClient::shouldKeepChunk(int_t chunkX, int_t chunkZ) const
 	const EntityPlayer *player = playerEntities[0];
 	const int_t centerX = JavaArithmetic::intShr(JavaArithmetic::doubleToInt(std::floor(player->posX)), 4);
 	const int_t centerZ = JavaArithmetic::intShr(JavaArithmetic::doubleToInt(std::floor(player->posZ)), 4);
-	return getChunkDistance(chunkX, chunkZ, centerX, centerZ) <= PLATFORM_CHUNK_UNLOAD_RADIUS;
+	return getChunkDistance(chunkX, chunkZ, centerX, centerZ) <= PLATFORM_MP_TRIM_RADIUS;
 #else
 	(void)chunkX;
 	(void)chunkZ;
 	return true;
 #endif
 }
+
+
+#if PLATFORM_MP_DEFERRED_CHUNKS
+namespace
+{
+// Deflates a column in the map-chunk payload layout Chunk::func_48494_a()
+// reads (ids, metadata, block light, sky light, the high id nibbles, biomes),
+// fed a section plane at a time from the per-block readers: packed DS
+// sections are not unpacked and no 80 KB raw copy is made.
+struct StashDeflater
+{
+    z_stream zs;
+    std::vector<byte_t> &out;
+    bool ok;
+    explicit StashDeflater(std::vector<byte_t> &o) : out(o)
+    {
+        std::memset(&zs, 0, sizeof(zs));
+        // Small window and memLevel (the DS chunk saves use the same): a few KB of state.
+        ok = deflateInit2(&zs, 1, Z_DEFLATED, 9, 1, Z_RLE) == Z_OK;
+        out.clear();
+    }
+    ~StashDeflater() { if (ok) deflateEnd(&zs); }
+    void feed(const byte_t *data, std::size_t n, bool finish)
+    {
+        if (!ok)
+            return;
+        zs.next_in = const_cast<Bytef *>(reinterpret_cast<const Bytef *>(data));
+        zs.avail_in = static_cast<uInt>(n);
+        for (;;)
+        {
+            if (out.size() - zs.total_out < 1024)
+                out.resize(out.size() + 4096);
+            zs.next_out = reinterpret_cast<Bytef *>(out.data() + zs.total_out);
+            zs.avail_out = static_cast<uInt>(out.size() - zs.total_out);
+            const int rc = deflate(&zs, finish ? Z_FINISH : Z_NO_FLUSH);
+            if (rc == Z_STREAM_END)
+                break;
+            if (rc != Z_OK && rc != Z_BUF_ERROR)
+            {
+                ok = false;
+                return;
+            }
+            if (!finish && zs.avail_in == 0)
+                break;
+        }
+        if (finish)
+            out.resize(zs.total_out);
+    }
+};
+}
+
+bool WorldClient::stashChunkCompressed(Chunk *chunk)
+{
+    if (chunk == nullptr)
+        return false;
+    ExtendedBlockStorage *const *storage = static_cast<const Chunk *>(chunk)->getBlockStorageArray();
+    int_t primaryMask = 0, addMask = 0;
+    for (int_t s = 0; s < Chunk::SECTION_COUNT; ++s)
+        if (storage[s] != nullptr)
+        {
+            primaryMask |= 1 << s;
+            if (static_cast<const ExtendedBlockStorage *>(storage[s])->getBlockMSBArray() != nullptr)
+                addMask |= 1 << s;
+        }
+    std::vector<byte_t> compressed;
+    try
+    {
+        StashDeflater def(compressed);
+        static byte_t buf[4096];
+        for (int_t s = 0; s < Chunk::SECTION_COUNT && def.ok; ++s)
+        {
+            if ((primaryMask & (1 << s)) == 0)
+                continue;
+            const ExtendedBlockStorage *st = storage[s];
+            for (int i = 0; i < 4096; ++i)
+                buf[i] = static_cast<byte_t>(st->getExtBlockID(i & 15, i >> 8, (i >> 4) & 15) & 255);
+            def.feed(buf, 4096, false);
+        }
+        for (int plane = 0; plane < 3 && def.ok; ++plane)
+            for (int_t s = 0; s < Chunk::SECTION_COUNT && def.ok; ++s)
+            {
+                if ((primaryMask & (1 << s)) == 0)
+                    continue;
+                const ExtendedBlockStorage *st = storage[s];
+                for (int i = 0; i < 4096; i += 2)
+                {
+                    const int x0 = i & 15, y = i >> 8, z = (i >> 4) & 15;
+                    int lo, hi;
+                    if (plane == 0)
+                    {
+                        lo = st->getExtBlockMetadata(x0, y, z);
+                        hi = st->getExtBlockMetadata(x0 + 1, y, z);
+                    }
+                    else if (plane == 1)
+                    {
+                        lo = st->getExtBlocklightValue(x0, y, z);
+                        hi = st->getExtBlocklightValue(x0 + 1, y, z);
+                    }
+                    else
+                    {
+                        lo = st->getExtSkylightValue(x0, y, z);
+                        hi = st->getExtSkylightValue(x0 + 1, y, z);
+                    }
+                    buf[i >> 1] = static_cast<byte_t>((lo & 15) | ((hi & 15) << 4));
+                }
+                def.feed(buf, 2048, false);
+            }
+        for (int_t s = 0; s < Chunk::SECTION_COUNT && def.ok; ++s)
+        {
+            if ((addMask & (1 << s)) == 0)
+                continue;
+            const NibbleArray *msb = static_cast<const ExtendedBlockStorage *>(storage[s])->getBlockMSBArray();
+            for (int i = 0; i < 4096; i += 2)
+            {
+                const int x0 = i & 15, y = i >> 8, z = (i >> 4) & 15;
+                buf[i >> 1] = static_cast<byte_t>((msb->get(x0, y, z) & 15) | ((msb->get(x0 + 1, y, z) & 15) << 4));
+            }
+            def.feed(buf, 2048, false);
+        }
+        const std::vector<byte_t> &biomes = static_cast<const Chunk *>(chunk)->getBiomeArray();
+        def.feed(biomes.data(), biomes.size(), true);
+        if (!def.ok)
+            return false;
+    }
+    catch (const std::bad_alloc &)
+    {
+        return false;
+    }
+    std::vector<byte_t>(compressed).swap(compressed); // exact size
+    cacheCompressedChunk(chunk->xPosition, chunk->zPosition, true, primaryMask, addMask, std::move(compressed));
+    // Its signs' text (the server sends it with the column only).
+    for (const auto &entry : chunk->chunkTileEntityMap)
+    {
+        TileEntitySign *sign = dynamic_cast<TileEntitySign *>(entry.second);
+        if (sign != nullptr)
+            rememberSignText(sign->xCoord, sign->yCoord, sign->zCoord, sign->signText);
+    }
+    return true;
+}
+#else
+bool WorldClient::stashChunkCompressed(Chunk *) { return false; }
+#endif
 
 void WorldClient::trimClientChunkCache()
 {
@@ -566,7 +749,31 @@ void WorldClient::trimClientChunkCache()
 	const EntityPlayer *player = playerEntities[0];
 	const int_t centerX = JavaArithmetic::intShr(JavaArithmetic::doubleToInt(std::floor(player->posX)), 4);
 	const int_t centerZ = JavaArithmetic::intShr(JavaArithmetic::doubleToInt(std::floor(player->posZ)), 4);
-	clientChunkProvider->unloadOutsideRadius(centerX, centerZ, PLATFORM_CHUNK_UNLOAD_RADIUS);
+	// Columns leaving the window are kept compressed (the server never sends
+	// a column twice): walking back promotes them again instead of a hole.
+	// One column is deflated a tick (a few ms each on the DS): the rest wait
+	// resident for their turn and the unload runs once all are stashed.
+	const int_t radius = PLATFORM_MP_TRIM_RADIUS;
+	bool stashedOne = false;
+	bool waiting = false;
+	for (Chunk *chunk : clientChunkProvider->getLoadedChunksSnapshot())
+	{
+		if (chunk == nullptr || chunk->isEmptyChunk() ||
+			getChunkDistance(chunk->xPosition, chunk->zPosition, centerX, centerZ) <= radius)
+			continue;
+		const auto it = deferredChunks.find(ChunkCoordIntPair::chunkXZ2Long(chunk->xPosition, chunk->zPosition));
+		if (it != deferredChunks.end() && !it->second.compressed.empty())
+			continue; // already stashed
+		if (stashedOne)
+		{
+			waiting = true;
+			break;
+		}
+		stashedOne = true;
+		stashChunkCompressed(chunk);
+	}
+	if (!waiting)
+		clientChunkProvider->unloadOutsideRadius(centerX, centerZ, radius);
 #endif
 }
 

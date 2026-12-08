@@ -96,22 +96,6 @@ int dsiViewEdgeBlocks(void);
 #else
 #define DSI_MAX_VIEW_RADIUS                      3 // DSi: 3 at most (user request: at 4 the GPU ran out of polygons)
 #endif
-// Far terrain (LOD): the outer ring of chunks of the window drawn as column
-// tops with short walls instead of full blocks. Plain DS: always at 2 chunks.
-// DSi: at 2 and 3 chunks when the Video option is on. The ring it applies to
-// (0: none). GameSettingsBackend_DSI.cpp.
-#ifdef __cplusplus
-extern "C"
-#endif
-int dsiFarLodRing(void);
-#ifdef __cplusplus
-extern "C"
-#endif
-int dsiLodLoadRadius(void);
-#ifdef __cplusplus
-bool dsiGetFarLodOption();
-void dsiSetFarLodOption(bool on);
-#endif
 #if defined(DSI_NTR_BUILD)
 #define DSI_DEFAULT_VIEW_RADIUS                  1 // first boot; 2-3 by hand (log 55ef4fc6)
 #else
@@ -232,9 +216,9 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 32, 48};
 // Unload radius keeps PS2's one-larger hysteresis margin so crossing a chunk
 // border does not immediately delete/reload the column just left.
 #undef  PLATFORM_CHUNK_CACHE_RADIUS
-#define PLATFORM_CHUNK_CACHE_RADIUS              (dsiLodLoadRadius())
+#define PLATFORM_CHUNK_CACHE_RADIUS              (dsiViewRadius())
 #undef  PLATFORM_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_CHUNK_UNLOAD_RADIUS             (dsiLodLoadRadius() + 1)
+#define PLATFORM_CHUNK_UNLOAD_RADIUS             (dsiViewRadius() + 1)
 #undef  PLATFORM_CHUNK_MAP_RESERVE
 #define PLATFORM_CHUNK_MAP_RESERVE               16
 
@@ -256,6 +240,26 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 32, 48};
 #define PLATFORM_MP_MAX_CHANGES_PER_CHUNK        64u
 #undef  PLATFORM_MP_MAX_DEFERRED_CHANGES
 #define PLATFORM_MP_MAX_DEFERRED_CHANGES         1024u
+#if defined(DSI_NTR_BUILD)
+// Plain DS: the server's 17x17 window as compressed payloads is 1-2 MB, the
+// whole heap (logs d7089956/84980a34: bad_alloc a few seconds after joining).
+// Materialise only the view square, keep at most ~384 KB compressed and drop
+// the farthest columns past that (the server sends them again when the
+// player leaves and re-enters its window); one promotion a tick keeps the
+// inflate+light work of a new column off consecutive frames.
+#undef  PLATFORM_MP_COMPRESSED_CHUNK_CACHE_BYTES
+#define PLATFORM_MP_COMPRESSED_CHUNK_CACHE_BYTES (384u * 1024u)
+#undef  PLATFORM_MP_MAX_DEFERRED_CHUNKS
+#define PLATFORM_MP_MAX_DEFERRED_CHUNKS          96u
+#undef  PLATFORM_MP_MAX_DEFERRED_CHANGES
+#define PLATFORM_MP_MAX_DEFERRED_CHANGES         256u
+#undef  PLATFORM_MP_CHUNK_PROMOTIONS_PER_TICK
+#define PLATFORM_MP_CHUNK_PROMOTIONS_PER_TICK    1
+#define PLATFORM_MP_EVICT_OVER_BUDGET            1
+#define PLATFORM_MP_TRIM_RADIUS                  (dsiViewRadius())
+#else
+#define PLATFORM_MP_TRIM_RADIUS                  PLATFORM_CHUNK_UNLOAD_RADIUS
+#endif
 
 // Initial vertex buffer of the global Tessellator (and of every per-texture
 // sub-tessellator, which copies its parent's size), in ints. The PS2 value was
@@ -990,7 +994,7 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 32, 48};
 // when the 60 FPS option is off) so sections reach the screen sooner while moving; the
 // unlocked-60 simplified mode keeps its 3 ms (and RenderGlobal halves it again there).
 #undef  PLATFORM_CHUNK_BUILD_BUDGET_MS
-#define PLATFORM_CHUNK_BUILD_BUDGET_MS              DSI_BUDGET(5, 5, 3)
+#define PLATFORM_CHUNK_BUILD_BUDGET_MS              DSI_BUDGET(5, 5, 5) // 60 FPS as 30 (user: loading at 60 was far slower)
 
 // The other knob this same scheduler leans on, also still PS2's unmodified
 // default (32): how many dirty/building WorldRenderers RenderGlobal.cpp's
@@ -2222,13 +2226,6 @@ int dsiJavaTerrain(void);
 #define DSI_NTR_STRONGHOLD 0 // plain DS sets 1 above (its own block)
 #endif
 
-// Plain DS: chunks leave memory as soon as they leave the drawn window (no
-// extra ring kept). The log showed 12-15 chunks resident for a 9-chunk window;
-// each is ~10 KB. Crossing a border may now reload a chunk: check for stutter.
-#if defined(DSI_NTR_BUILD)
-#undef  PLATFORM_CHUNK_UNLOAD_RADIUS
-#define PLATFORM_CHUNK_UNLOAD_RADIUS             (dsiViewRadius())
-#endif
 
 // Ravines: off on the DSi too, for now (user request), so both consoles
 // generate the same terrain: mineshafts, villages and strongholds only.

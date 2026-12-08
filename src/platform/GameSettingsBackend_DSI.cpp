@@ -9,7 +9,6 @@
 #include "net/minecraft/src/GameSettings.h"
 #include "platform/PlatformTuning.h"
 #include "dsi/DsiButtonMap.h"
-#include "dsi/minecraft/DsiLodStore.h"
 #include "dsi/system/DsiMeshArena.h"
 #include "dsi/DsiEarlyInit.h"
 #include "platform/Storage.h"
@@ -94,8 +93,6 @@ bool dsiNtrRadiusTwoFits();
 namespace
 {
 #endif
-// The far LOD option (DSi; the plain DS always has it at 2 chunks).
-bool g_dsiFarLod = true;
 // options.txt still carried the button map (builds before controls.txt).
 bool g_dsiLegacyButtonLine = false;
 int clampViewRadius(int radius)
@@ -128,47 +125,6 @@ extern "C" int dsiViewRadius(void)
 #endif
 }
 
-bool dsiGetFarLodOption() { return g_dsiFarLod; }
-void dsiSetFarLodOption(bool on) { g_dsiFarLod = on; }
-
-extern "C" int dsiFarLodRing(void)
-{
-	if (g_dsiNetherView)
-		return 0; // column tops of the Nether are its bedrock roof
-	const int radius = dsiViewRadius();
-#if defined(DSI_NTR_BUILD)
-	(void)radius;
-	return 0; // the plain DS has no far terrain (it cost more than it gave)
-#else
-	// Only at 3 chunks, its outer ring (user request); the Video option
-	// turns it off.
-	// At 2 chunks too (user request), with one cell a column there.
-	if (!g_dsiFarLod || (radius != 2 && radius != 3))
-		return 0;
-	return radius;
-#endif
-}
-
-// The chunk window: the view radius, but at 4 the outer ring is never loaded
-// (drawn from summaries, DsiLodStore.h); ring 3 stays, as the decoration of
-// ring 2 reaches into it.
-extern "C" int dsiLodLoadRadius(void)
-{
-	const int radius = dsiViewRadius();
-#if !defined(DSI_NTR_BUILD)
-	const int ring = dsiFarLodRing();
-	if (ring > 0 && radius > ring)
-		return ring;
-#endif
-	return radius;
-}
-
-int dsiLodSummaryFrom()
-{
-	const int load = dsiLodLoadRadius();
-	return load < dsiViewRadius() ? load + 1 : 0;
-}
-
 // The Nether keeps a 4x4-chunk window at radius 2 and up (ChunkProvider::
 // dsiUpdateNetherWindow()); at radius 1 it is the usual 3x3.
 extern "C" int dsiNetherFourByFour(void)
@@ -193,10 +149,6 @@ extern "C" int dsiViewEdgeBlocks(void)
 		return radius <= 1 ? 16 : 24;
 	if (g_dsiViewHalf && radius == 2)
 		return 24;
-	// Far terrain: the whole outer ring is drawn (it is cheap), to the edge of
-	// the loaded window.
-	if (dsiFarLodRing() > 0)
-		return radius * 16 + 16;
 	return radius * 16;
 }
 
@@ -333,10 +285,7 @@ bool platformGameSettingsLoadOption(GameSettings&, const std::string& key, const
 		return true;
 	}
 	if (key == "dsiFarLod")
-	{
-		g_dsiFarLod = value != "false";
-		return true;
-	}
+		return true; // the far terrain option is gone: line read and dropped
 	if (key == "dsiMinimap")
 	{
 		dsiSetMinimap(value != "false");
@@ -481,7 +430,6 @@ void platformGameSettingsWriteOptions(const GameSettings&, std::ostream& out)
 	out << "dsiLighting:" << (dsiGetLighting() ? "true" : "false") << "\n";
 	out << "dsiShadows:" << (dsiGetShadows() ? "true" : "false") << "\n";
 	out << "dsiMinimap:" << (dsiGetMinimap() ? "true" : "false") << "\n";
-	out << "dsiFarLod:" << (g_dsiFarLod ? "true" : "false") << "\n";
 }
 
 #endif // DSI_PLATFORM

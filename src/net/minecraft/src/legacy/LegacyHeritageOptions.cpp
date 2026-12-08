@@ -57,7 +57,7 @@ LegacyHeritageOptions::~LegacyHeritageOptions()
 
 void LegacyHeritageOptions::initGui()
 {
-    int_t rowCount = 7; // player name label, player name field, Legacy UI, Legacy Look, Legacy Crafting, Auto-Jump, Done
+    int_t rowCount = 6; // player name label, player name field, Legacy UI, Legacy Look, Auto-Jump, Done
 #if PLATFORM_HAS_ASPECT_RATIO_OPTION
     ++rowCount;
 #endif
@@ -100,9 +100,9 @@ void LegacyHeritageOptions::initGui()
         "Legacy Look", settings->legacyLook);
     controlList.push_back(legacyLookCheckbox);
 
-    legacyCraftingCheckbox = new LegacyOptionCheckbox(BUTTON_LEGACY_CRAFTING, x, legacyLayout.rowY(row++), w, h,
-        "Legacy Crafting", settings->legacyCrafting);
-    controlList.push_back(legacyCraftingCheckbox);
+    // Legacy Crafting is no longer an option here (user request): the bottom
+    // screen's crafting table opens it, the chest and X the Java inventory.
+    // The setting and its code stay (legacyCraftingCheckbox stays null).
 
     autoJumpCheckbox = new LegacyOptionCheckbox(BUTTON_AUTO_JUMP, x, legacyLayout.rowY(row++), w, h,
         "Auto-Jump", settings->autoJump);

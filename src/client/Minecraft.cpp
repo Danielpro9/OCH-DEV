@@ -2406,14 +2406,32 @@ void Minecraft::runTick()
             }
         }
 
+#ifdef DSI_PLATFORM
+        {
+            // The bottom screen's crafting table: the console crafting screen
+            // (2x2 recipes and the inventory strip). The chest button and X
+            // open the Java inventory below.
+            extern bool g_dsiOpenLegacyCrafting;
+            if (g_dsiOpenLegacyCrafting)
+            {
+                g_dsiOpenLegacyCrafting = false;
+                if (currentScreen == nullptr && thePlayer != nullptr && !playerController->isInCreativeMode())
+                    displayGuiScreen(new LegacyCraftingScreen(thePlayer->inventory, theWorld, 0, 0, 0, true, thePlayer));
+                else if (currentScreen == nullptr && thePlayer != nullptr)
+                    displayGuiScreen(new GuiContainerCreative(thePlayer));
+            }
+        }
+#endif
         while (gameSettings->keyBindInventory->isPressed())
         {
             if (playerController->isInCreativeMode())
                 displayGuiScreen(new GuiContainerCreative(thePlayer));
+#ifndef DSI_PLATFORM
             else if (gameSettings->legacyCrafting)
                 // OptiCraft Options > Legacy Crafting: the console recipe browser
                 // (2x2 recipes plus the inventory strip; X opens the classic one).
                 displayGuiScreen(new LegacyCraftingScreen(thePlayer->inventory, theWorld, 0, 0, 0, true, thePlayer));
+#endif
             else
                 displayGuiScreen(new GuiInventory(thePlayer));
         }

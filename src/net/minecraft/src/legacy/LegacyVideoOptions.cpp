@@ -34,7 +34,6 @@ enum LegacyVideoButtonId
     BUTTON_SHADOWS = 309,
     BUTTON_MINIMAP = 310,
     BUTTON_UNLOCK_60 = 311,
-    BUTTON_FAR_LOD = 312,
     BUTTON_DONE = 399
 };
 
@@ -44,8 +43,7 @@ LegacyVideoOptions::LegacyVideoOptions(GuiScreen *parent, GameSettings *settings
     LegacyOptionsBackgroundMode backgroundModeValue)
     : LegacyOptionsScreen(parent, settingsValue, backgroundModeValue), graphicsCheckbox(nullptr), smoothLightingCheckbox(nullptr),
       viewBobbingCheckbox(nullptr), cloudsCheckbox(nullptr), fogCheckbox(nullptr), deflickerCheckbox(nullptr),
-      lightingCheckbox(nullptr), shadowsCheckbox(nullptr), minimapCheckbox(nullptr), unlock60Checkbox(nullptr),
-      farLodCheckbox(nullptr)
+      lightingCheckbox(nullptr), shadowsCheckbox(nullptr), minimapCheckbox(nullptr), unlock60Checkbox(nullptr)
 {
 }
 
@@ -70,18 +68,8 @@ void LegacyVideoOptions::initGui()
         "Fancy Graphics", settings->fancyGraphics);
     smoothLightingCheckbox = new LegacyOptionCheckbox(BUTTON_SMOOTH_LIGHTING, x, legacyLayout.rowY(row++), w, h,
         "Smooth Lighting", legacySmoothLightingChecked(settings->ofAoLevel));
-#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
-    // DSi: View Bobbing and Far LOD (the outer ring at 3 chunks drawn as far
-    // terrain) share a row. The plain DS has no far terrain.
-    viewBobbingCheckbox = new LegacyOptionCheckbox(BUTTON_VIEW_BOBBING, x, legacyLayout.rowY(row), w / 2 - 2, h,
-        "View Bobbing", settings->viewBobbing);
-    farLodCheckbox = new LegacyOptionCheckbox(BUTTON_FAR_LOD, x + w / 2 + 2, legacyLayout.rowY(row++), w - (w / 2 + 2), h,
-        "Far LOD", dsiGetFarLodOption());
-    controlList.push_back(farLodCheckbox);
-#else
     viewBobbingCheckbox = new LegacyOptionCheckbox(BUTTON_VIEW_BOBBING, x, legacyLayout.rowY(row++), w, h,
         "View Bobbing", settings->viewBobbing);
-#endif
 
     controlList.push_back(graphicsCheckbox);
     if (smoothLightingCheckbox != nullptr)
@@ -160,8 +148,6 @@ void LegacyVideoOptions::syncCheckboxes()
         shadowsCheckbox->setChecked(dsiGetShadows());
     if (minimapCheckbox != nullptr)
         minimapCheckbox->setChecked(dsiGetMinimap());
-    if (farLodCheckbox != nullptr)
-        farLodCheckbox->setChecked(dsiGetFarLodOption());
     if (unlock60Checkbox != nullptr)
     {
         unlock60Checkbox->setChecked(dsiFrameUnlock60Preference() && !dsiJavaTerrain());
@@ -220,11 +206,6 @@ void LegacyVideoOptions::actionPerformed(GuiButton *button)
         settings->saveOptions();
         syncCheckboxes();
         return;
-    case BUTTON_FAR_LOD:
-        dsiSetFarLodOption(!dsiGetFarLodOption());
-        settings->saveOptions();
-        syncCheckboxes();
-        return; // the ring's sections change form on their own (RenderGlobal's frustum pass)
     case BUTTON_MINIMAP:
         dsiSetMinimap(!dsiGetMinimap());
         settings->saveOptions();

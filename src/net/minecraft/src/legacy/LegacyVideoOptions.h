@@ -32,5 +32,4 @@ private:
     LegacyOptionCheckbox *shadowsCheckbox;
     LegacyOptionCheckbox *minimapCheckbox;
     LegacyOptionCheckbox *unlock60Checkbox;
-    LegacyOptionCheckbox *farLodCheckbox; // DSi only
 };

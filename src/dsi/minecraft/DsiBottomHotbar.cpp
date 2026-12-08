@@ -34,9 +34,7 @@
 #include "net/minecraft/src/RenderBlocks.h"
 #include "net/minecraft/src/RenderEngine.h"
 #include "platform/Log.h"
-#include "dsi/minecraft/DsiTopText.h"
-#include "dsi/minecraft/DsiPanelIcons.h"
-#include "net/minecraft/src/FontRenderer.h"
+#include "dsi/minecraft/DsiTouchLayoutData.h"
 #include "lwjgl/Keyboard.h"
 
 namespace
@@ -46,15 +44,8 @@ constexpr int kHeight = DSI_BOTTOM_HOTBAR_HEIGHT;
 constexpr int kSlots = 9;
 constexpr int kSlotSize = 28;
 constexpr int kIconSize = 24;
-// The 3DS port's gameplay bottom panel (TouchHudLayout.h, a 320x240 canvas)
-// at 0.8 scale: the hotbar frame (gui.png's strip) across the width, the
-// coordinates strip under it, the minimap on the left, a column of four
-// buttons (inventory, crafting, pause, jump) on the right.
 constexpr int kStripX = (kWidth - kSlots * kSlotSize) / 2;
 constexpr int kStripY = (kHeight - kSlotSize) / 2;
-constexpr int kCoordBarTop = 35, kCoordBarBottom = 53, kCoordTextY = 37;
-constexpr int kButtonX = 189, kButtonW = 64, kButtonH = 29;
-constexpr int kButtonY[4] = {57, 91, 125, 159}; // inventory, crafting, pause, jump
 constexpr int kTileCols = kWidth / 8;
 constexpr int kTileRows = kHeight / 8;
 
@@ -78,42 +69,29 @@ enum : std::uint8_t
 // The touch layout below the hotbar (EaglercraftDS's in-game bottom screen,
 // DsiTouchLayoutData.h) keeps the top of the palette and the tiles after the
 // hotbar's: its colours never move, so the hotbar redraws leave it alone.
-constexpr int kLayoutColours = 100;
-constexpr int kLayoutPaletteBase = 256 - kLayoutColours;
-// Tiles: 0 blank, the hotbar strip's 128, the coordinates strip's 96 (tile
-// rows 4-6, redrawn when the numbers change), then the panel's own (one per
-// distinct 8x8 cell: the dirt repeats every 32 pixels), then the minimap's.
-constexpr int kCoordFirstTile = 1 + (DSI_BOTTOM_HOTBAR_HEIGHT / 8) * (256 / 8);
-constexpr int kCoordTileRow0 = 4, kCoordTileRowCount = 3;
-// drawCoordBar()'s cache: the bar's background tiles, and the text bits the
-// tiles hold now. Dropped whenever the panel is laid out or its VRAM reused.
-bool g_coordCacheValid = false;
-alignas(4) std::uint8_t g_coordBg[kCoordTileRowCount * 32][64];
-std::uint32_t g_coordPrevBits[24][8];
-
-constexpr int kLayoutFirstTile = kCoordFirstTile + kCoordTileRowCount * 32;
-constexpr int kLayoutMaxTiles = 200;
+constexpr int kLayoutPaletteBase = 256 - kDsiTouchLayoutColours;
+constexpr int kLayoutFirstTile = 1 + (DSI_BOTTOM_HOTBAR_HEIGHT / 8) * (256 / 8);
 
 // The minimap fills the layout's "Touch Zone" panel: its plain inner tiles,
 // columns 1-22 and screen tile rows 5-18 (176x112 pixels), become tiles of
 // their own after the layout's. One block is 2x2 pixels: 88x56 blocks around
 // the player, north up. 16 surface classes x 3 slope shades sit in fixed
 // palette entries just below the layout's, so hotbar redraws never move them.
-constexpr int kMapTileCols = 17;
-constexpr int kMapTileRows = 17;
-constexpr int kMapScreenTileX = 3;
-constexpr int kMapScreenTileY = 7;
+constexpr int kMapTileCols = 22;
+constexpr int kMapTileRows = 14;
+constexpr int kMapScreenTileX = 1;
+constexpr int kMapScreenTileY = 5;
 constexpr int kMapW = kMapTileCols * 8;
 constexpr int kMapH = kMapTileRows * 8;
 constexpr int kMapBlocksW = kMapW / 2;
 constexpr int kMapBlocksH = kMapH / 2;
 // The bottom two tile rows of the panel show the player's X / Y / Z; the map
 // above them is 96 pixels tall, centred on the player.
-constexpr int kCoordTileRows = 0; // the coordinates have their own strip
+constexpr int kCoordTileRows = 2;
 constexpr int kMapVisibleH = kMapH - kCoordTileRows * 8;
 constexpr int kMapClasses = 16;
 constexpr int kMapPaletteBase = kLayoutPaletteBase - kMapClasses * 3;
-constexpr int kMapFirstTile = kLayoutFirstTile + kLayoutMaxTiles;
+constexpr int kMapFirstTile = kLayoutFirstTile + kDsiTouchLayoutTiles;
 static_assert(kMapFirstTile + kMapTileCols * kMapTileRows <= (23 * 2048) / 64,
 	"minimap tiles must end below the map block at 46KB");
 
@@ -128,7 +106,7 @@ bool g_visible = false;
 int g_bg = -1;
 int g_framesSinceHud = 0;
 
-alignas(4) std::uint8_t g_pixels[kHeight][kWidth];
+std::uint8_t g_pixels[kHeight][kWidth];
 
 std::uint16_t g_palette[256];
 int g_paletteCount = kFirstDynamic;
@@ -181,10 +159,6 @@ void fillMapPalette()
 	}
 }
 
-// The panel's fixed colours (palette entries kLayoutPaletteBase up).
-std::uint16_t g_layoutPal[kLayoutColours];
-int g_layoutPalCount = 0;
-
 void resetPalette()
 {
 	g_palette[kTransparent] = RGB15(0, 0, 0);
@@ -200,8 +174,8 @@ void resetPalette()
 		g_palette[i] = RGB15(0, 0, 0);
 	g_palette[kMapMarker] = RGB15(31, 4, 4);
 	g_palette[kMapMarkerEdge] = RGB15(31, 31, 31);
-	for (int i = 0; i < kLayoutColours; ++i)
-		g_palette[kLayoutPaletteBase + i] = g_layoutPal[i];
+	for (int i = 0; i < kDsiTouchLayoutColours; ++i)
+		g_palette[kLayoutPaletteBase + i] = kDsiTouchLayoutPalette[i];
 	fillMapPalette();
 	g_paletteCount = kFirstDynamic;
 	std::memset(g_colourKey, 0, sizeof(g_colourKey));
@@ -263,7 +237,6 @@ void fillRect(int x, int y, int w, int h, std::uint8_t c)
 				g_pixels[yy][xx] = c;
 	}
 }
-
 
 void frameRect(int x, int y, int w, int h, int thickness, std::uint8_t c)
 {
@@ -358,31 +331,6 @@ void upload()
 		BG_PALETTE_SUB[i] = g_palette[i];
 }
 
-bool g_layoutBuilt = false;
-int g_layoutRetry = 0; // frames before buildLayout() is tried again
-// The panel's tile under each screen cell (tile rows 4-23), for the minimap's
-// cells when it is off.
-std::uint16_t g_layoutMap[24][32];
-
-// Tile columns [tx0, tx1] of the strip and the dynamic palette entries only.
-void uploadColumns(int tx0, int tx1)
-{
-	volatile std::uint32_t *vram = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + 16;
-	for (int ty = 0; ty < kTileRows; ++ty)
-		for (int tx = tx0; tx <= tx1 && tx < kTileCols; ++tx)
-		{
-			volatile std::uint32_t *dst = vram + (ty * kTileCols + tx) * 16;
-			for (int y = 0; y < 8; ++y)
-			{
-				const std::uint32_t *src = reinterpret_cast<const std::uint32_t *>(&g_pixels[ty * 8 + y][tx * 8]);
-				dst[y * 2] = src[0];
-				dst[y * 2 + 1] = src[1];
-			}
-		}
-	for (int i = kFirstDynamic; i < g_paletteCount; ++i)
-		BG_PALETTE_SUB[i] = g_palette[i];
-}
-
 bool ensureReady()
 {
 	if (g_ready)
@@ -417,9 +365,58 @@ bool ensureReady()
 	volatile std::uint32_t *blank = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg));
 	for (int i = 0; i < 16; ++i)
 		blank[i] = 0;
-	// The panel itself is drawn by buildLayout() (it needs the game's
-	// textures), at the first frame.
-	g_layoutBuilt = false;
+	// The touch layout: its tiles once (palette indices offset to its range),
+	// and the map rows under the hotbar strip.
+	{
+		volatile std::uint32_t *tiles = blank + kLayoutFirstTile * 16;
+#if defined(DSI_NTR_BUILD)
+		// Unpacked one 64-byte tile at a time (see kDsiTouchLayoutTileZ).
+		z_stream zs;
+		std::memset(&zs, 0, sizeof(zs));
+		zs.next_in = const_cast<Bytef *>(kDsiTouchLayoutTileZ);
+		zs.avail_in = sizeof(kDsiTouchLayoutTileZ);
+		const bool zok = inflateInit2(&zs, 10) == Z_OK;
+		for (int t = 0; t < kDsiTouchLayoutTiles; ++t)
+		{
+			std::uint8_t tile[64];
+			std::memset(tile, 0, sizeof(tile));
+			if (zok)
+			{
+				zs.next_out = tile;
+				zs.avail_out = sizeof(tile);
+				inflate(&zs, Z_SYNC_FLUSH);
+			}
+			for (int w = 0; w < 16; ++w)
+			{
+				const std::uint8_t *px = &tile[w * 4];
+				tiles[t * 16 + w] = static_cast<std::uint32_t>(kLayoutPaletteBase + px[0]) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[1]) << 8) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[2]) << 16) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[3]) << 24);
+			}
+		}
+		if (zok)
+			inflateEnd(&zs);
+		else
+			MC_LOG_WARN("dsi", "bottom hotbar: layout tiles could not be unpacked\n");
+#else
+		for (int t = 0; t < kDsiTouchLayoutTiles; ++t)
+			for (int w = 0; w < 16; ++w)
+			{
+				const std::uint8_t *px = &kDsiTouchLayoutTileData[t][w * 4];
+				tiles[t * 16 + w] = static_cast<std::uint32_t>(kLayoutPaletteBase + px[0]) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[1]) << 8) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[2]) << 16) |
+					(static_cast<std::uint32_t>(kLayoutPaletteBase + px[3]) << 24);
+			}
+#endif
+		for (int ty = 0; ty < kDsiTouchLayoutRows; ++ty)
+			for (int tx = 0; tx < 32; ++tx)
+				map[(kDsiTouchLayoutFirstRow + ty) * 32 + tx] =
+					static_cast<std::uint16_t>(kLayoutFirstTile + kDsiTouchLayoutMap[ty][tx]);
+		for (int i = 0; i < kDsiTouchLayoutColours; ++i)
+			BG_PALETTE_SUB[kLayoutPaletteBase + i] = kDsiTouchLayoutPalette[i];
+	}
 	// The minimap's tiles over the Touch Zone's inner panel, blank (class 0)
 	// until its first rows are drawn.
 	{
@@ -579,8 +576,6 @@ int columnSurface(Chunk *chunk, int lx, int lz, bool hell, int fromY, std::uint8
 // The player: a red dot with a white rim at the map centre and a white tick
 // toward where they face (8 directions). Laid over the tile rows under it as
 // they are uploaded, so a turn re-uploads two rows and nothing is recomposed.
-constexpr int kMarkerTileRow0 = (kMapVisibleH / 2 - 6) / 8;
-constexpr int kMarkerTileRows = (kMapVisibleH / 2 + 5) / 8 - kMarkerTileRow0 + 1;
 std::uint8_t markerPixel(int x, int y)
 {
 	const int dx = x - kMapW / 2, dy = y - kMapVisibleH / 2;
@@ -647,7 +642,7 @@ void setMapTilesShown(bool map)
 			const int row = kMapScreenTileY + ty, col = kMapScreenTileX + tx;
 			tileMap[row * 32 + col] = static_cast<std::uint16_t>(
 				map ? kMapFirstTile + ty * kMapTileCols + tx
-				    : g_layoutMap[row][col]);
+				    : kLayoutFirstTile + kDsiTouchLayoutMap[row - kDsiTouchLayoutFirstRow][col]);
 		}
 }
 
@@ -861,8 +856,101 @@ void pickScan(int playerChunkX, int playerChunkZ, int playerY)
 	g_mapScanSlot = static_cast<int>(&m - g_mapChunks);
 }
 
-// The coordinates last drawn on their strip.
+// The coordinate bar: "X -123 Y 64 Z 4567" in the 3x5 font at twice its
+// size, light on the panel colour, over the panel's bottom two tile rows.
 int g_coordX = 0x7fffffff, g_coordY = 0, g_coordZ = 0;
+
+const std::uint8_t *coordGlyph(char c)
+{
+	static const std::uint8_t kMinus[5] = {0, 0, 7, 0, 0};
+	static const std::uint8_t kX[5] = {5, 5, 2, 5, 5};
+	static const std::uint8_t kY[5] = {5, 5, 2, 2, 2};
+	static const std::uint8_t kZ[5] = {7, 1, 2, 4, 7};
+	static const std::uint8_t kColon[5] = {0, 2, 0, 2, 0};
+	if (c >= '0' && c <= '9')
+		return kDigits[c - '0'];
+	switch (c)
+	{
+	case '-': return kMinus;
+	case 'X': return kX;
+	case 'Y': return kY;
+	case 'Z': return kZ;
+	case ':': return kColon;
+	default: return nullptr;
+	}
+}
+
+void drawCoordBar(int x, int y, int z)
+{
+	g_coordX = x;
+	g_coordY = y;
+	g_coordZ = z;
+	std::memset(&g_mapPixels[kMapVisibleH][0], kPanel, sizeof(g_mapPixels[0]) * (kMapH - kMapVisibleH));
+	char text[48];
+	// "X: 12 Y: 64 Z: -3": the colon keeps the letter apart from the number.
+	// "X:%d Y:%d Z:%d" without snprintf (newlib's formatter, on every block
+	// the player crosses).
+	{
+		char *p = text;
+		const int values[3] = {x, y, z};
+		const char names[3] = {'X', 'Y', 'Z'};
+		for (int i = 0; i < 3; ++i)
+		{
+			if (i != 0)
+				*p++ = ' ';
+			*p++ = names[i];
+			*p++ = ':';
+			long v = values[i];
+			if (v < 0)
+			{
+				*p++ = '-';
+				v = -v;
+			}
+			char digits[12];
+			int n = 0;
+			do
+			{
+				digits[n++] = static_cast<char>('0' + v % 10);
+				v /= 10;
+			} while (v != 0);
+			while (n > 0)
+				*p++ = digits[--n];
+		}
+		*p = '\0';
+	}
+	// Each glyph 6x10 pixels with 2 between; a space is 6, a colon 4 wide
+	// plus a 2-pixel gap after it.
+	const auto advance = [](char c) { return c == ' ' ? 6 : (c == ':' ? 6 : 8); };
+	int width = 0;
+	for (const char *c = text; *c; ++c)
+		width += advance(*c);
+	int penX = (kMapW - width) / 2;
+	if (penX < 1)
+		penX = 1;
+	const int penY = kMapVisibleH + 3;
+	for (const char *c = text; *c && penX < kMapW - 6; ++c)
+	{
+		if (*c == ' ')
+		{
+			penX += advance(' ');
+			continue;
+		}
+		const std::uint8_t *glyph = coordGlyph(*c);
+		// The colon's dots sit in the glyph's middle column: drawn one
+		// column left so the narrow advance still centres it.
+		const int glyphX = *c == ':' ? penX - 2 : penX;
+		if (glyph != nullptr)
+			for (int row = 0; row < 5; ++row)
+				for (int col = 0; col < 3; ++col)
+					if (glyph[row] & (4 >> col))
+						for (int sy = 0; sy < 2; ++sy)
+						{
+							g_mapPixels[penY + row * 2 + sy][glyphX + col * 2] = kText;
+							g_mapPixels[penY + row * 2 + sy][glyphX + col * 2 + 1] = kText;
+						}
+		penX += advance(*c);
+	}
+}
 
 int yawOctantOf(float yaw)
 {
@@ -1041,7 +1129,7 @@ void minimapFrameImpl(Minecraft *mc)
 		if (g_markerYaw != g_mapDrawnYaw)
 		{
 			g_mapDrawnYaw = g_markerYaw;
-			uploadMapTileRows(kMarkerTileRow0, kMarkerTileRows);
+			uploadMapTileRows((kMapVisibleH / 2 - 8) / 8, 2);
 		}
 	}
 	else if (g_mapDirty && g_mapSinceCompose >= kMapComposeGap)
@@ -1068,6 +1156,7 @@ void minimapFrameImpl(Minecraft *mc)
 				if (first <= last)
 					composeMapRows(first, last);
 			}
+			drawCoordBar(px, py, pz);
 		}
 		{
 			MapTimer t(g_mapProf.uploadUs);
@@ -1083,343 +1172,16 @@ void minimapFrameImpl(Minecraft *mc)
 	else if (g_markerYaw != g_mapDrawnYaw)
 	{
 		g_mapDrawnYaw = g_markerYaw;
-		uploadMapTileRows(kMarkerTileRow0, kMarkerTileRows);
+		uploadMapTileRows((kMapVisibleH / 2 - 8) / 8, 2);
 	}
 
-}
-} // namespace
-
-// ------------------------------------------------------------ panel layout
-namespace
-{
-
-// Colour -> entry memo (key = colour + 1, 0 = empty), cleared with the palette.
-std::uint16_t g_layoutKey[256];
-std::uint8_t g_layoutVal[256];
-std::uint8_t layoutColourSlow(std::uint16_t c15);
-std::uint8_t layoutColour(std::uint16_t c15)
-{
-	c15 &= 0x7fff;
-	const unsigned h = (c15 * 2654435761u) >> 24;
-	if (g_layoutKey[h] == c15 + 1)
-		return g_layoutVal[h];
-	const std::uint8_t v = layoutColourSlow(c15);
-	g_layoutKey[h] = static_cast<std::uint16_t>(c15 + 1);
-	g_layoutVal[h] = v;
-	return v;
-}
-std::uint8_t layoutColourSlow(std::uint16_t c15)
-{
-	for (int i = 0; i < g_layoutPalCount; ++i)
-		if (g_layoutPal[i] == c15)
-			return static_cast<std::uint8_t>(kLayoutPaletteBase + i);
-	if (g_layoutPalCount < kLayoutColours)
+	if (px != g_coordX || py != g_coordY || pz != g_coordZ || g_mapSinceCompose == 0)
 	{
-		g_layoutPal[g_layoutPalCount] = c15;
-		return static_cast<std::uint8_t>(kLayoutPaletteBase + g_layoutPalCount++);
+		++g_mapProf.coords;
+		MapTimer t(g_mapProf.coordUs);
+		drawCoordBar(px, py, pz);
+		uploadMapTileRows(kMapTileRows - kCoordTileRows, kCoordTileRows);
 	}
-	int best = 0, bestD = 0x7fffffff;
-	for (int i = 0; i < g_layoutPalCount; ++i)
-	{
-		const int dr = (g_layoutPal[i] & 31) - (c15 & 31), dg = ((g_layoutPal[i] >> 5) & 31) - ((c15 >> 5) & 31),
-			db = ((g_layoutPal[i] >> 10) & 31) - ((c15 >> 10) & 31);
-		const int d = dr * dr + dg * dg + db * db;
-		if (d < bestD)
-		{
-			bestD = d;
-			best = i;
-		}
-	}
-	return static_cast<std::uint8_t>(kLayoutPaletteBase + best);
-}
-
-// a/255 of black over c, and a/255 of white over c.
-std::uint16_t darken(std::uint16_t c, int a)
-{
-	const int k = 255 - a;
-	return static_cast<std::uint16_t>(RGB15((c & 31) * k / 255, ((c >> 5) & 31) * k / 255, ((c >> 10) & 31) * k / 255));
-}
-std::uint16_t whiten(std::uint16_t c, int a)
-{
-	const int k = 255 - a;
-	return static_cast<std::uint16_t>(RGB15(((c & 31) * k + 31 * a) / 255, (((c >> 5) & 31) * k + 31 * a) / 255,
-		(((c >> 10) & 31) * k + 31 * a) / 255));
-}
-
-// The panel's pictures are baked in (DsiPanelIcons.h, from the game's PNGs by
-// scripts/gen_panel_icons.py): no texture is read, so nothing waits for one to
-// be resident in a world.
-const std::uint16_t (*g_panelIcon[2])[24] = {kPanelChest, kPanelTable}; // 15-bit, bit 15 = opaque
-// The dirt behind everything (menu background, 2x, tinted 0x404040) and the
-// same under the coordinates strip, as palette entries: 16x16 texels.
-std::uint8_t g_dirtIdx[16][16], g_stripIdx[16][16];
-
-std::uint16_t dirtColour(int x, int y)
-{
-	return kPanelDirt[(y >> 1) & 15][(x >> 1) & 15];
-}
-
-// The panel's colour at screen pixel (x, y) below the hotbar strip (the
-// coordinates text and the minimap are drawn over it elsewhere).
-std::uint16_t panelColour(int x, int y)
-{
-	std::uint16_t c = dirtColour(x, y);
-	if (y >= kCoordBarTop && y < kCoordBarBottom)
-		c = darken(c, 0x88);
-	if (x < kButtonX || x >= kButtonX + kButtonW)
-		return c;
-	for (int b = 0; b < 4; ++b)
-	{
-		const int y0 = kButtonY[b];
-		if (y < y0 || y >= y0 + kButtonH)
-			continue;
-		c = darken(c, 0xB0);
-		if (y == y0)
-			c = whiten(c, 0x80);
-		else if (y == y0 + kButtonH - 1)
-			c = darken(c, 0x80);
-		// The 24x24 icon: chest front, workbench top, pause bars, jump arrow.
-		const int ix = x - (kButtonX + (kButtonW - 24) / 2), iy = y - (y0 + (kButtonH - 24) / 2);
-		if (ix < 0 || ix >= 24 || iy < 0 || iy >= 24)
-			return c;
-		auto inRect = [&](int x0, int y0r, int x1, int y1) { return ix >= x0 && ix < x1 && iy >= y0r && iy < y1; };
-		if (b == 0 || b == 1)
-		{
-			const std::uint16_t t = g_panelIcon[b][iy][ix];
-			if (t & 0x8000)
-				c = t;
-		}
-		else if (b == 2)
-		{
-			if (inRect(6, 2, 10, 22) || inRect(14, 2, 18, 22))
-				c = RGB15(31, 31, 31);
-		}
-		else if (b == 3)
-		{
-			if (inRect(10, 2, 14, 6) || inRect(8, 6, 16, 10) || inRect(6, 10, 18, 14) || inRect(10, 14, 14, 22))
-				c = RGB15(31, 31, 31);
-		}
-		return c;
-	}
-	return c;
-}
-
-// Draws the whole panel: the hotbar strip's background, the coordinates
-// strip's dirt, every other cell as a tile (one per distinct cell). Needs the
-// textures; false (try again later) when one is not there yet.
-bool buildLayout(Minecraft *mc)
-{
-	const bool complete = true; // nothing to wait for: the pictures are baked in
-	g_layoutPalCount = 0;
-	std::memset(g_layoutKey, 0, sizeof(g_layoutKey));
-	layoutColour(RGB15(31, 31, 31)); // the coordinates text first: exact
-	for (int y = 0; y < 16; ++y)
-		for (int x = 0; x < 16; ++x)
-		{
-			const std::uint16_t d = dirtColour(x * 2, y * 2);
-			g_dirtIdx[y][x] = layoutColour(d);
-			g_stripIdx[y][x] = layoutColour(darken(d, 0x88));
-		}
-	// The cells below the strip.
-	volatile std::uint16_t *map = bgGetMapPtr(g_bg);
-	volatile std::uint32_t *tiles = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg));
-	std::uint32_t hashes[kLayoutMaxTiles];
-	int count = 0;
-	for (int ty = kCoordTileRow0; ty < 24; ++ty)
-		for (int tx = 0; tx < 32; ++tx)
-		{
-			if (ty < kCoordTileRow0 + kCoordTileRowCount)
-			{
-				const std::uint16_t t = static_cast<std::uint16_t>(kCoordFirstTile + (ty - kCoordTileRow0) * 32 + tx);
-				g_layoutMap[ty][tx] = t;
-				map[ty * 32 + tx] = t;
-				continue;
-			}
-			alignas(4) std::uint8_t px[64];
-			std::uint32_t h = 2166136261u;
-			for (int y = 0; y < 8; ++y)
-				for (int x = 0; x < 8; ++x)
-				{
-					const std::uint8_t i = layoutColour(panelColour(tx * 8 + x, ty * 8 + y));
-					px[y * 8 + x] = i;
-					h = (h ^ i) * 16777619u;
-				}
-			int found = -1;
-			for (int k = 0; k < count && found < 0; ++k)
-				if (hashes[k] == h)
-					found = k;
-			if (found < 0)
-			{
-				if (count >= kLayoutMaxTiles)
-					found = 0; // out of tiles: the first one (never happens with this layout)
-				else
-				{
-					found = count;
-					hashes[count++] = h;
-					volatile std::uint32_t *dst = tiles + (kLayoutFirstTile + found) * 16;
-					const std::uint32_t *src = reinterpret_cast<const std::uint32_t *>(px);
-					for (int w = 0; w < 16; ++w)
-						dst[w] = src[w];
-				}
-			}
-			const std::uint16_t t = static_cast<std::uint16_t>(kLayoutFirstTile + found);
-			g_layoutMap[ty][tx] = t;
-			map[ty * 32 + tx] = t;
-		}
-	for (int i = 0; i < kLayoutColours; ++i)
-	{
-		g_palette[kLayoutPaletteBase + i] = i < g_layoutPalCount ? g_layoutPal[i] : 0;
-		BG_PALETTE_SUB[kLayoutPaletteBase + i] = g_palette[kLayoutPaletteBase + i];
-	}
-	g_mapShown = false;   // the minimap's cells were just set to the panel's
-	g_drawnValid = false; // the strip is drawn again on its new background
-	g_coordX = 0x7fffffff;
-	g_coordCacheValid = false;
-	MC_LOG_INFO("dsi", "bottom panel: %d tiles, %d colours%s\n", count, g_layoutPalCount, complete ? "" : " (textures missing, again later)");
-	return complete;
-}
-
-// The coordinates, centred on their strip in the font at twice its size with
-// (no shadow: it cost more than it added), redrawn only when they change.
-void drawCoordBar(Minecraft *mc, int x, int y, int z)
-{
-	g_coordX = x;
-	g_coordY = y;
-	g_coordZ = z;
-	char text[48];
-	{
-		char *p = text;
-		const int values[3] = {x, y, z};
-		const char names[3] = {'X', 'Y', 'Z'};
-		for (int i = 0; i < 3; ++i)
-		{
-			if (i != 0)
-				*p++ = ' ';
-			*p++ = names[i];
-			*p++ = ':';
-			long v = values[i];
-			if (v < 0)
-			{
-				*p++ = '-';
-				v = -v;
-			}
-			char digits[12];
-			int n = 0;
-			do
-			{
-				digits[n++] = static_cast<char>('0' + v % 10);
-				v /= 10;
-			} while (v != 0);
-			while (n > 0)
-				*p++ = digits[--n];
-		}
-		*p = '\0';
-	}
-	// Text as bits, 256 x 24 pixels (tile rows 4-6).
-	std::uint32_t textBits[24][8];
-	std::memset(textBits, 0, sizeof(textBits));
-	FontRenderer *fr = mc->fontRenderer;
-	if (fr != nullptr)
-	{
-		// The 15 characters it can show, read from the font once (the glyph
-		// reads re-decoded the font whenever the texture epoch moved: ~16 ms
-		// a redraw on the plain DS, log 6d271e4f).
-		static const char kChars[] = "0123456789XYZ:- ";
-		static std::uint8_t s_mask[sizeof(kChars)][8];
-		static std::uint8_t s_adv[sizeof(kChars)];
-		static int s_tex = -1;
-		const int tex = fr->currentFontTexture();
-		if (tex != s_tex)
-		{
-			s_tex = tex;
-			for (unsigned k = 0; k + 1 < sizeof(kChars); ++k)
-			{
-				std::memcpy(s_mask[k], dsiFontGlyphMask(tex, static_cast<unsigned char>(kChars[k])), 8);
-				const char one[2] = {kChars[k], 0};
-				s_adv[k] = static_cast<std::uint8_t>(fr->getStringWidth(one));
-			}
-			dsiFontGlyphMasksDone();
-		}
-		auto slot = [](char ch) -> int
-		{
-			for (unsigned k = 0; k + 1 < sizeof(kChars); ++k)
-				if (kChars[k] == ch)
-					return static_cast<int>(k);
-			return static_cast<int>(sizeof(kChars)) - 2; // space
-		};
-		int width = 0;
-		for (const char *c = text; *c; ++c)
-			width += s_adv[slot(*c)] * 2;
-		int pen = (kWidth - width) / 2;
-		const int top = kCoordTextY - kCoordTileRow0 * 8;
-		for (const char *c = text; *c; ++c)
-		{
-			const int k = slot(*c);
-			const unsigned char *mask = s_mask[k];
-			for (int row = 0; row < 8; ++row)
-				for (int col = 0; col < 8; ++col)
-					if (mask[row] & (0x80u >> col))
-						for (int d = 0; d < 4; ++d)
-						{
-							const int px = pen + col * 2 + (d & 1), py = top + row * 2 + (d >> 1);
-							if (px >= 0 && px < kWidth && py >= 0 && py < 24)
-								textBits[py][px >> 5] |= 1u << (px & 31);
-						}
-			pen += s_adv[k] * 2;
-		}
-	}
-	const std::uint8_t white = layoutColour(RGB15(31, 31, 31));
-	volatile std::uint32_t *tiles = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + kCoordFirstTile * 16;
-	// The bar's background, worked out once per layout (it was every pixel
-	// of every redraw), and only the tiles whose text changed written again:
-	// a step of the player changes a digit or two (log c14522e4: ~3.4 ms a
-	// redraw on the plain DS for all 96 tiles).
-	if (!g_coordCacheValid)
-	{
-		for (int ty = 0; ty < kCoordTileRowCount; ++ty)
-			for (int tx = 0; tx < 32; ++tx)
-				for (int yy = 0; yy < 8; ++yy)
-				{
-					const int y0 = kCoordTileRow0 * 8 + ty * 8 + yy;
-					const bool bar = y0 >= kCoordBarTop && y0 < kCoordBarBottom;
-					for (int xx = 0; xx < 8; ++xx)
-					{
-						const int sx = tx * 8 + xx;
-						g_coordBg[ty * 32 + tx][yy * 8 + xx] =
-							bar ? g_stripIdx[(y0 >> 1) & 15][(sx >> 1) & 15] : g_dirtIdx[(y0 >> 1) & 15][(sx >> 1) & 15];
-					}
-				}
-	}
-	for (int ty = 0; ty < kCoordTileRowCount; ++ty)
-		for (int tx = 0; tx < 32; ++tx)
-		{
-			// The tile's text bits, old and new: one byte a pixel row.
-			bool same = g_coordCacheValid;
-			for (int yy = 0; yy < 8 && same; ++yy)
-			{
-				const int sy = ty * 8 + yy;
-				same = ((textBits[sy][tx >> 2] ^ g_coordPrevBits[sy][tx >> 2]) >> ((tx & 3) * 8) & 0xFFu) == 0u;
-			}
-			if (same)
-				continue;
-			alignas(4) std::uint8_t px[64];
-			std::memcpy(px, g_coordBg[ty * 32 + tx], 64);
-			for (int yy = 0; yy < 8; ++yy)
-			{
-				const std::uint32_t row = textBits[ty * 8 + yy][tx >> 2] >> ((tx & 3) * 8) & 0xFFu;
-				if (row == 0u)
-					continue;
-				for (int xx = 0; xx < 8; ++xx)
-					if (row & (1u << xx))
-						px[yy * 8 + xx] = white;
-			}
-			volatile std::uint32_t *dst = tiles + (ty * 32 + tx) * 16;
-			const std::uint32_t *src = reinterpret_cast<const std::uint32_t *>(px);
-			for (int w = 0; w < 16; ++w)
-				dst[w] = src[w];
-		}
-	std::memcpy(g_coordPrevBits, textBits, sizeof(g_coordPrevBits));
-	g_coordCacheValid = true;
 }
 } // namespace
 
@@ -1429,8 +1191,6 @@ void dsiBottomHotbarReset()
 	g_visible = false;
 	g_bg = -1;
 	g_drawnValid = false;
-	g_layoutBuilt = false;
-	g_layoutRetry = 0; // the canvas used the screen: the panel is drawn again at once
 	for (int i = 0; i < kSlots; ++i)
 		g_iconSig[i].itemID = -2;
 	// The tiles were overwritten: the minimap is composed again.
@@ -1440,7 +1200,6 @@ void dsiBottomHotbarReset()
 	g_mapShown = false;
 	g_mapSinceCompose = 99;
 	g_coordX = 0x7fffffff;
-	g_coordCacheValid = false;
 }
 
 void dsiBottomHotbarFrame(Minecraft *mc)
@@ -1454,23 +1213,6 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 
 	InventoryPlayer *inv = mc->thePlayer->inventory;
 	const unsigned int epoch = RenderEngine::textureEpoch();
-	{
-		// The panel (again a second later while a texture is missing, and
-		// after a texture reload).
-		static unsigned s_layoutEpoch = ~0u;
-		if (!g_layoutBuilt || s_layoutEpoch != epoch)
-		{
-			if (g_layoutRetry > 0)
-				--g_layoutRetry;
-			else
-			{
-				g_layoutBuilt = buildLayout(mc) || (g_layoutRetry = 60, false);
-				s_layoutEpoch = epoch;
-				if (!g_layoutBuilt)
-					s_layoutEpoch = ~0u;
-			}
-		}
-	}
 	if (g_iconRetryFrames > 0 && --g_iconRetryFrames == 0)
 		for (int i = 0; i < kSlots; ++i)
 			g_iconSig[i].itemID = -2;
@@ -1478,10 +1220,6 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 	// Icons whose item changed (or whose atlas was reloaded) are rebuilt; the
 	// strip is recomposed if anything visible changed.
 	bool changed = !g_drawnValid || g_drawnSelected != inv->currentItem;
-	// Slots whose only change is the clock / compass animation: redrawn and
-	// uploaded on their own (a full recompose every few ticks was a visible
-	// hitch and a palette swap under the minimap -- tester).
-	unsigned fxSlots = 0;
 	DsiIconAtlas terrain, items;
 	bool atlasesLoaded = false, haveTerrain = false, haveItems = false;
 	for (int i = 0; i < kSlots; ++i)
@@ -1519,14 +1257,10 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 						b = static_cast<std::uint8_t>(p[2]), a = static_cast<std::uint8_t>(p[3]);
 					icon[y * kIconSize + x] = a < 128 ? 0 : static_cast<std::uint16_t>(0x8000 | RGB15(r >> 3, g >> 3, b >> 3));
 				}
-			const bool sameItem = sig.itemID == itemID && sig.epoch == epoch;
 			sig.itemID = itemID;
 			sig.damage = tick;
 			sig.epoch = epoch;
-			if (sameItem)
-				fxSlots |= 1u << i;
-			else
-				changed = true;
+			changed = true;
 			continue;
 		}
 		if (sig.itemID == itemID && sig.damage == damage && sig.epoch == epoch)
@@ -1550,27 +1284,7 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 	if (atlasesLoaded && (!haveTerrain || !haveItems) && g_iconRetryFrames == 0)
 		g_iconRetryFrames = 30;
 
-	if (!changed && fxSlots != 0 && g_paletteCount < kMapPaletteBase - 64)
-	{
-		for (int i = 0; i < kSlots; ++i)
-		{
-			if (!(fxSlots & (1u << i)))
-				continue;
-			const int x = kStripX + i * kSlotSize;
-			const int y = kStripY;
-			fillRect(x, y, kSlotSize, kSlotSize, kSlotInner);
-			if (i == inv->currentItem)
-			{
-				frameRect(x, y, kSlotSize, kSlotSize, 2, kSelectOuter);
-				frameRect(x + 2, y + 2, kSlotSize - 4, kSlotSize - 4, 1, kSelectInner);
-			}
-			else
-				frameRect(x, y, kSlotSize, kSlotSize, 1, kSlotBorder);
-			drawSlot(i, inv->mainInventory[i], x + (kSlotSize - kIconSize) / 2, y + (kSlotSize - kIconSize) / 2);
-			uploadColumns(x / 8, (x + kSlotSize - 1) / 8);
-		}
-	}
-	else if (changed || fxSlots != 0)
+	if (changed)
 	{
 		resetPalette();
 		std::memset(g_pixels, kPanel, sizeof(g_pixels));
@@ -1596,18 +1310,6 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 	}
 	setVisible(true);
 	minimapFrame(mc);
-	{
-		EntityPlayer *player = mc->thePlayer;
-		const int px = static_cast<int>(player->posX) - (player->posX < 0 ? 1 : 0);
-		const int pz = static_cast<int>(player->posZ) - (player->posZ < 0 ? 1 : 0);
-		const int py = static_cast<int>(player->posY);
-		if (px != g_coordX || py != g_coordY || pz != g_coordZ)
-		{
-			++g_mapProf.coords;
-			MapTimer t(g_mapProf.coordUs);
-			drawCoordBar(mc, px, py, pz);
-		}
-	}
 }
 
 void dsiBottomHotbarAfterSwap()
@@ -1618,12 +1320,15 @@ void dsiBottomHotbarAfterSwap()
 		setVisible(false);
 }
 
+// The bottom screen's crafting table was touched (Minecraft::runTick()).
+bool g_dsiOpenLegacyCrafting = false;
+
 namespace
 {
 // A key held down for one frame by a touch button (released at the next
 // dsiBottomTouchFrame()), and the crouch toggle's state.
 int g_touchKeyToRelease = -1;
-bool g_touchJump = false; // the jump button is held
+bool g_touchCrouch = false;
 
 void tapKey(int key)
 {
@@ -1640,36 +1345,49 @@ void dsiBottomTouchFrame()
 		g_touchKeyToRelease = -1;
 	}
 	Minecraft *mc = Minecraft::getMinecraft();
-	if (g_touchJump && ((keysHeld() & KEY_TOUCH) == 0 || mc == nullptr || mc->currentScreen != nullptr || !g_visible))
+	if (g_touchCrouch && (mc == nullptr || mc->currentScreen != nullptr || !g_visible))
 	{
-		g_touchJump = false;
-		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_SPACE, false);
+		// Leaving the world or opening a screen ends the toggled crouch.
+		g_touchCrouch = false;
+		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_LSHIFT, false);
 	}
 }
 
-// The 3DS port's button column (TouchHudLayout.h) at 0.8 scale.
+// Zones measured on ingamesubscreen.png (EaglercraftDS's GameplayHotbar.cpp).
 int dsiBottomTouchButton(int px, int py)
 {
-	if (!g_visible || px < kButtonX || px >= kButtonX + kButtonW)
+	if (!g_visible)
 		return 0;
-	for (int b = 0; b < 4; ++b)
-		if (py >= kButtonY[b] && py < kButtonY[b] + kButtonH)
-			return b + 1; // 1 inventory, 2 crafting, 3 pause, 4 jump
+	if (px >= 210 && px <= 233 && py >= 46 && py <= 67)
+		return 1; // pause
+	if (px >= 210 && px <= 233 && py >= 84 && py <= 105)
+		return 2; // third person
+	if (px >= 210 && px <= 233 && py >= 122 && py <= 143)
+		return 3; // debug screen
+	if (py >= 162 && py <= 191)
+		return 4 + px / 64; // 4 crafting, 5 inventory, 6 crouch, 7 throw
 	return 0;
 }
 
 bool dsiBottomTouchPress(int px, int py)
 {
-	switch (dsiBottomTouchButton(px, py))
+	const int button = dsiBottomTouchButton(px, py);
+	switch (button)
 	{
-	case 1:
-	case 2: tapKey(lwjgl::Keyboard::KEY_E); return true;
-	case 3: tapKey(lwjgl::Keyboard::KEY_ESCAPE); return true;
+	case 1: tapKey(lwjgl::Keyboard::KEY_ESCAPE); return true;
+	case 2: tapKey(lwjgl::Keyboard::KEY_F5); return true;
+	case 3: tapKey(lwjgl::Keyboard::KEY_F3); return true;
 	case 4:
-		// Held while the stylus stays down (dsiBottomTouchFrame() lets go).
-		g_touchJump = true;
-		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_SPACE, true);
+		// The crafting table: the console crafting screen (user request);
+		// opened by Minecraft::runTick() on its next tick.
+		g_dsiOpenLegacyCrafting = true;
 		return true;
+	case 5: tapKey(lwjgl::Keyboard::KEY_E); return true; // the chest: the Java inventory
+	case 6:
+		g_touchCrouch = !g_touchCrouch;
+		lwjgl::Keyboard::detail::pushKey(lwjgl::Keyboard::KEY_LSHIFT, g_touchCrouch);
+		return true;
+	case 7: tapKey(lwjgl::Keyboard::KEY_Q); return true;
 	default: return false;
 	}
 }

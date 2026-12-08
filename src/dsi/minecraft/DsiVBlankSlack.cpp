@@ -279,6 +279,7 @@ void dsiRunVBlankSlackWork()
 		return nowUs >= deadlineUs ? 0L : (long)(deadlineUs - nowUs);
 	};
 	bool genRan = false, genPending = false, meshRan = false, meshIdle = false;
+	long meshUs = 0; // time the mesh calls of this pass took
 	// Generation steps are few and large (a terrain or cave step is 6-8 ms),
 	// mesh steps many and small. Generation goes first on every other pass at
 	// least -- with the whole slack to fit a step into, but starting no
@@ -340,10 +341,12 @@ void dsiRunVBlankSlackWork()
 		std::uint32_t unitsBefore[DSI_MESH_PROFILE_UNITS];
 		dsiMeshProfileUnits(unitsBefore);
 		g_dsiMeshStepDeadlineUs = deadlineUs;
+		const uint64_t meshCallStartUs = PlatformCompat::getMonotonicMicros();
 		meshIdle = mc->renderGlobal->dsiUpdateRenderersWithin(mc->renderViewEntity, left);
 		g_dsiMeshStepDeadlineUs = 0;
 		meshRan = true;
 		const uint64_t endUs = PlatformCompat::getMonotonicMicros();
+		meshUs += (long)(endUs - meshCallStartUs);
 		const unsigned overUs = endUs > deadlineUs ? (unsigned)(endUs - deadlineUs) : 0u;
 		noteTail(g_dsiMeshTailUs, overUs);
 		// Which part of a build step cannot be cut short (the first 40 of a
@@ -375,7 +378,12 @@ void dsiRunVBlankSlackWork()
 	}
 	s_passesSinceGeneration = genRan ? 0 : s_passesSinceGeneration + 1;
 	dsiSlackNoteGeneration(genRan, genPending);
-	dsiSlackNoteMesh(meshRan, !meshIdle && mc->renderGlobal->dsiHasRendererUpdatesQueued());
+	// With 60 FPS unlocked the slack is ~1 ms a frame (log 298b5060: 760 us of
+	// meshing a frame, ~2 sections a second): a sliver like that does not
+	// count as served, so the frame's own budget builds alongside it while
+	// sections wait -- the frame rate gives way while terrain loads, as at 30.
+	const bool meshServed = meshRan && (!dsiGetFrameUnlock60() || meshUs >= 2500L);
+	dsiSlackNoteMesh(meshServed, !meshIdle && mc->renderGlobal->dsiHasRendererUpdatesQueued());
 
 	const uint64_t usedUs = PlatformCompat::getMonotonicMicros() - startUs;
 	g_dsiSlackUsedUs += (long long)usedUs;

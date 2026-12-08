@@ -9,7 +9,8 @@ enum class ChunkLoadStatus
 {
 	Missing,
 	Loaded,
-	ReadError
+	ReadError,
+	OutOfMemory // not read for want of memory: ask again later
 };
 
 // net.minecraft.src.IChunkLoader

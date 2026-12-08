@@ -43,14 +43,6 @@
 #include "platform/Storage.h"
 #endif
 
-#if PLATFORM_DSI
-#include "dsi/minecraft/DsiLodStore.h"
-// A chunk read only for its far-terrain summary: no entities, tile entities or
-// scheduled ticks (they would join the world).
-static inline bool kLodPeek() { return g_dsiLodPeek; }
-#else
-static inline bool kLodPeek() { return false; }
-#endif
 
 // Plain DS (4 MB): zlib's default deflate state (32 KB window, memLevel 8) is
 // ~270 KB; 4 KB window / memLevel 6 is ~50 KB and still a standard zlib stream.
@@ -168,6 +160,204 @@ void ntrWriteChunk(const std::string &worldDir, int_t x, int_t z, const byte_t *
         ntrCommitChunk(worldDir, x, z);
     else
         MC_LOG_WARN("chunk", "ntr save: write failed for %d,%d\n", (int)x, (int)z);
+}
+#endif
+
+#if defined(DSI_NTR_BUILD)
+// A DS chunk save read straight into the NBT parser: the inflate output goes
+// through a 2 KB window instead of the whole raw NBT (50-90 KB) in one block.
+// On a fragmented 4 MB heap that one block was what failed: "operator
+// new(57058) failed" with 193 KB free in pieces, and the chunk was then
+// taken for unreadable and left as a hole (logs b5c15353, b46be6b9).
+class NtrChunkReadBuffer : public std::streambuf
+{
+public:
+    NtrChunkReadBuffer(std::FILE *file, long bytes, bool compressed)
+        : file(file), left(bytes), compressed(compressed)
+    {
+        std::memset(&zs, 0, sizeof(zs));
+        if (compressed)
+            ready = inflateInit2(&zs, 9) == Z_OK;
+        else
+            ready = true;
+    }
+    ~NtrChunkReadBuffer() override
+    {
+        if (compressed && ready)
+            inflateEnd(&zs);
+    }
+    bool ok() const { return ready && !failed; }
+    unsigned long producedBytes() const { return produced; }
+    bool finished() const { return compressed ? streamEnd : left <= 0; }
+
+protected:
+    int_type underflow() override
+    {
+        if (gptr() < egptr())
+            return traits_type::to_int_type(*gptr());
+        if (!ready || failed)
+            return traits_type::eof();
+        std::size_t got = 0;
+        if (!compressed)
+        {
+            const long n = left < static_cast<long>(kOut) ? left : static_cast<long>(kOut);
+            if (n <= 0)
+                return traits_type::eof();
+            got = std::fread(s_out, 1, static_cast<std::size_t>(n), file);
+            if (got != static_cast<std::size_t>(n))
+                failed = true;
+            left -= static_cast<long>(got);
+        }
+        else
+        {
+            if (streamEnd)
+                return traits_type::eof();
+            zs.next_out = reinterpret_cast<Bytef *>(s_out);
+            zs.avail_out = static_cast<uInt>(kOut);
+            while (zs.avail_out == kOut && !streamEnd && !failed)
+            {
+                if (zs.avail_in == 0)
+                {
+                    const long n = left < static_cast<long>(kIn) ? left : static_cast<long>(kIn);
+                    if (n <= 0 || std::fread(s_in, 1, static_cast<std::size_t>(n), file) != static_cast<std::size_t>(n))
+                    {
+                        failed = true;
+                        break;
+                    }
+                    left -= n;
+                    zs.next_in = reinterpret_cast<Bytef *>(s_in);
+                    zs.avail_in = static_cast<uInt>(n);
+                }
+                const int rc = inflate(&zs, Z_NO_FLUSH);
+                if (rc == Z_STREAM_END)
+                    streamEnd = true;
+                else if (rc != Z_OK)
+                    failed = true;
+            }
+            got = kOut - zs.avail_out;
+        }
+        produced += static_cast<unsigned long>(got);
+        if (got == 0)
+            return traits_type::eof();
+        setg(s_out, s_out, s_out + got);
+        return traits_type::to_int_type(*gptr());
+    }
+
+private:
+    static constexpr std::size_t kIn = 1024;
+    static constexpr std::size_t kOut = 2048;
+    // One chunk is read at a time (the game thread): shared, not on the
+    // DTCM stack.
+    static char s_in[kIn];
+    static char s_out[kOut];
+    std::FILE *file;
+    long left;
+    bool compressed;
+    bool ready = false;
+    bool failed = false;
+    bool streamEnd = false;
+    unsigned long produced = 0;
+    z_stream zs;
+};
+char NtrChunkReadBuffer::s_in[NtrChunkReadBuffer::kIn];
+char NtrChunkReadBuffer::s_out[NtrChunkReadBuffer::kOut];
+
+// The same for a chunk of a region file (.mca): its compressed sector in
+// memory, inflated 2 KB at a time into the parser. The old path inflated into
+// a vector that doubled 64 -> 128 -> 256 KB ("operator new(262144) failed",
+// logs b46be6b9 / 75bc2aa0, and the chunk was then left as a hole).
+class NtrMemInflateBuffer : public std::streambuf
+{
+public:
+    NtrMemInflateBuffer(const byte_t *src, std::size_t len, int windowBits)
+    {
+        std::memset(&zs, 0, sizeof(zs));
+        zs.next_in = const_cast<Bytef *>(reinterpret_cast<const Bytef *>(src));
+        zs.avail_in = static_cast<uInt>(len);
+        ready = inflateInit2(&zs, windowBits) == Z_OK;
+    }
+    ~NtrMemInflateBuffer() override
+    {
+        if (ready)
+            inflateEnd(&zs);
+    }
+    bool ok() const { return ready && !failed; }
+
+protected:
+    int_type underflow() override
+    {
+        if (gptr() < egptr())
+            return traits_type::to_int_type(*gptr());
+        if (!ready || failed || streamEnd)
+            return traits_type::eof();
+        zs.next_out = reinterpret_cast<Bytef *>(s_out);
+        zs.avail_out = static_cast<uInt>(kOut);
+        const int rc = inflate(&zs, Z_NO_FLUSH);
+        if (rc == Z_STREAM_END)
+            streamEnd = true;
+        else if (rc != Z_OK)
+            failed = true;
+        const std::size_t got = kOut - zs.avail_out;
+        if (got == 0)
+            return traits_type::eof();
+        setg(s_out, s_out, s_out + got);
+        return traits_type::to_int_type(*gptr());
+    }
+
+private:
+    static constexpr std::size_t kOut = 2048;
+    static char s_out[kOut];
+    bool ready = false;
+    bool failed = false;
+    bool streamEnd = false;
+    z_stream zs;
+};
+char NtrMemInflateBuffer::s_out[NtrMemInflateBuffer::kOut];
+
+// 1: read into root; 0: no such file; -1: the file is there but unreadable.
+static int ntrReadChunkCompound(const std::string &worldDir, int_t x, int_t z, std::unique_ptr<NBTTagCompound> &root)
+{
+    const std::string path = ntrChunkPath(worldDir, x, z);
+    std::FILE *file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr)
+        file = std::fopen((path + ".tmp").c_str(), "rb");
+    if (file == nullptr)
+        return 0;
+    struct Closer { std::FILE *f; ~Closer() { std::fclose(f); } } closer{file};
+    if (std::fseek(file, 0, SEEK_END) != 0)
+        return -1;
+    const long size = std::ftell(file);
+    if (size <= 8 || std::fseek(file, 0, SEEK_SET) != 0)
+        return -1;
+    unsigned char first = 0;
+    if (std::fread(&first, 1, 1, file) != 1 || std::fseek(file, 0, SEEK_SET) != 0)
+        return -1;
+    const bool compressed = first == 0x18;
+    unsigned long rawLen = 0;
+    long body = size;
+    if (compressed)
+    {
+        unsigned char tail[4] = {0, 0, 0, 0};
+        if (std::fseek(file, size - 4, SEEK_SET) != 0 || std::fread(tail, 1, 4, file) != 4 ||
+            std::fseek(file, 0, SEEK_SET) != 0)
+            return -1;
+        rawLen = tail[0] | (static_cast<unsigned long>(tail[1]) << 8) |
+            (static_cast<unsigned long>(tail[2]) << 16) | (static_cast<unsigned long>(tail[3]) << 24);
+        if (rawLen == 0 || rawLen > 512ul * 1024ul)
+            return -1;
+        body = size - 4;
+    }
+    NtrChunkReadBuffer buffer(file, body, compressed);
+    if (!buffer.ok())
+        return -1;
+    std::istream in(&buffer);
+    root.reset(CompressedStreamTools::readCompound(in));
+    if (root == nullptr || !buffer.ok() || (compressed && buffer.producedBytes() > rawLen))
+    {
+        root.reset();
+        return -1;
+    }
+    return 1;
 }
 #endif
 
@@ -524,12 +714,18 @@ Chunk *AnvilChunkLoader::loadChunk(World *world, int_t x, int_t z, ChunkLoadStat
             return nullptr;
 
 #if defined(DSI_NTR_BUILD)
-        if (ntrReadChunk(worldDir, x, z, readScratch))
         {
-            VectorInputStream stream(readScratch);
-            std::unique_ptr<NBTTagCompound> root(CompressedStreamTools::readCompound(stream));
-            std::vector<byte_t>().swap(readScratch);
-            return loadChunkFromCompound(world, x, z, root.get(), status);
+            std::unique_ptr<NBTTagCompound> root;
+            const int read = ntrReadChunkCompound(worldDir, x, z, root);
+            if (read > 0)
+                return loadChunkFromCompound(world, x, z, root.get(), status);
+            if (read < 0)
+            {
+                MC_LOG_ERROR("chunk", "Invalid DS chunk save %d,%d\n", (int)x, (int)z);
+                if (status != nullptr)
+                    *status = ChunkLoadStatus::ReadError;
+                return nullptr;
+            }
         }
         if (!ntrRegionExists(worldDir, x, z))
             return nullptr;
@@ -537,6 +733,37 @@ Chunk *AnvilChunkLoader::loadChunk(World *world, int_t x, int_t z, ChunkLoadStat
         std::shared_ptr<RegionFile> region = RegionFileCache::acquireRegionFile(
             worldDir, x, z, RegionFileCache::Format::Anvil, readOnly);
         RegionFile::ReadStatus readStatus = RegionFile::ReadStatus::Missing;
+#if defined(DSI_NTR_BUILD)
+        {
+            // Plain DS: only the compressed sector is held; the parser reads
+            // it through a 2 KB inflate window.
+            byte_t version = 0;
+            if (!region->readCompressedChunkSector(x & 31, z & 31, readScratch, version, &readStatus))
+            {
+                if (status != nullptr && readStatus != RegionFile::ReadStatus::Missing)
+                    *status = ChunkLoadStatus::ReadError;
+                return nullptr;
+            }
+            std::unique_ptr<NBTTagCompound> root;
+            {
+                NtrMemInflateBuffer inflater(readScratch.data(), readScratch.size(),
+                    version == 1 ? 16 + MAX_WBITS : MAX_WBITS);
+                std::istream in(&inflater);
+                PlatformLoadWorkScope nbtWork(PlatformLoadWork::Nbt);
+                root.reset(CompressedStreamTools::readCompound(in));
+                if (!inflater.ok())
+                    root.reset();
+            }
+            std::vector<byte_t>().swap(readScratch);
+            if (root == nullptr)
+            {
+                if (status != nullptr)
+                    *status = ChunkLoadStatus::ReadError;
+                return nullptr;
+            }
+            return loadChunkFromCompound(world, x, z, root.get(), status);
+        }
+#endif
         if (!region->getChunkData(x & 31, z & 31, readScratch, &readStatus))
         {
             if (status != nullptr && readStatus != RegionFile::ReadStatus::Missing)
@@ -557,6 +784,15 @@ Chunk *AnvilChunkLoader::loadChunk(World *world, int_t x, int_t z, ChunkLoadStat
             std::vector<byte_t>().swap(readScratch);
 #endif
         return loadChunkFromCompound(world, x, z, root.get(), status);
+    }
+    catch (const std::bad_alloc &)
+    {
+        // Out of memory is not a bad save: the chunk is asked for again
+        // later instead of being left as a hole for the session.
+        MC_LOG_WARN("chunk", "Anvil chunk %d,%d: out of memory, retried later\n", x, z);
+        if (status != nullptr)
+            *status = ChunkLoadStatus::OutOfMemory;
+        return nullptr;
     }
     catch (const std::exception &e)
     {
@@ -1480,7 +1716,7 @@ Chunk *AnvilChunkLoader::readChunkFromLevel(World *world, NBTTagCompound *level)
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
     const std::uint32_t entityDecodeStart = platformProfileRenderPhaseBegin();
 #endif
-    if (level->hasKey("Entities") && !kLodPeek())
+    if (level->hasKey("Entities"))
     {
         NBTTagList *entities = level->getTagList("Entities");
         for (int_t index = 0; index < entities->tagCount(); ++index)
@@ -1501,7 +1737,7 @@ Chunk *AnvilChunkLoader::readChunkFromLevel(World *world, NBTTagCompound *level)
     const std::uint32_t tileEntityDecodeStart = platformProfileRenderPhaseBegin();
 #endif
 
-    if (level->hasKey("TileEntities") && !kLodPeek())
+    if (level->hasKey("TileEntities"))
     {
         NBTTagList *tileEntities = level->getTagList("TileEntities");
         for (int_t index = 0; index < tileEntities->tagCount(); ++index)
@@ -1519,7 +1755,7 @@ Chunk *AnvilChunkLoader::readChunkFromLevel(World *world, NBTTagCompound *level)
     const std::uint32_t tileTickDecodeStart = platformProfileRenderPhaseBegin();
 #endif
 
-    if (level->hasKey("TileTicks") && !kLodPeek())
+    if (level->hasKey("TileTicks"))
     {
         NBTTagList *ticks = level->getTagList("TileTicks");
         for (int_t index = 0; index < ticks->tagCount(); ++index)

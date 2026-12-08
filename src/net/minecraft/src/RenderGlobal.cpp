@@ -1945,9 +1945,6 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 		// drops a loaded section horizontally.
 		dsiTerrainCullDistance = static_cast<float>(
 			(Config::isFogOff() ? PLATFORM_VISIBLE_CHUNK_RADIUS + 1 : PLATFORM_VISIBLE_CHUNK_RADIUS) * 16);
-		// Far terrain: the outer ring is drawn whole (dsiViewEdgeBlocks()).
-		if (dsiFarLodRing() > 0 && dsiTerrainCullDistance < static_cast<float>(dsiViewEdgeBlocks()))
-			dsiTerrainCullDistance = static_cast<float>(dsiViewEdgeBlocks());
 		// The Nether used to be left out of this cull altogether: everything
 		// loaded was submitted, though its fog (EntityRenderer: half the far
 		// plane) hides all of it past ~radius*8 blocks -- the DS ran out of
@@ -4549,37 +4546,10 @@ void RenderGlobal::clipRenderersByFrustrum(ICamera *icamera, float f)
 {
 #if PLATFORM_DSI
 	g_dsiFrustumRevealsThisFrame = 0;
-	// Far terrain (dsiFarLodRing()): a section whose form (far terrain or full
-	// blocks) no longer matches where the viewer is -- it crossed a chunk, or
-	// the option or the distance changed -- is built again in the right form.
-	const int dsiLodRing = dsiFarLodRing();
-	int dsiViewerCx = 0, dsiViewerCz = 0;
-	{
-		Minecraft *mcLod = Minecraft::getMinecraft();
-		if (mcLod != nullptr && mcLod->renderViewEntity != nullptr)
-		{
-			dsiViewerCx = MathHelper::floor_double(mcLod->renderViewEntity->posX) >> 4;
-			dsiViewerCz = MathHelper::floor_double(mcLod->renderViewEntity->posZ) >> 4;
-		}
-	}
 #endif
 	int_t total = renderChunksWide * renderChunksTall * renderChunksDeep;
 	for (int_t i = 0; i < total; i++)
 	{
-#if PLATFORM_DSI
-		{
-			WorldRenderer *r = worldRenderers[i];
-			if (r != nullptr && r->dsiIsInitialized() && !r->isTerrainBuildInProgress() &&
-				r->dsiBuiltLod != r->dsiWantsLodAt(dsiViewerCx, dsiViewerCz, dsiLodRing))
-			{
-				if (!r->needsUpdate)
-				{
-					r->markDirty();
-					enqueueRendererUpdate(r);
-				}
-			}
-		}
-#endif
 #if PLATFORM_PS2
 		// Re-test every section every frame, dropping vanilla's `& 0xf`.
 		//
