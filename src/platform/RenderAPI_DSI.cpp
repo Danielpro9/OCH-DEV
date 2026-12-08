@@ -6925,6 +6925,13 @@ void renderFinishGpu()
 	// vblank); nothing extra to force here.
 }
 
+// Per-frame hook for DsiFramePhases.cpp (renderSubmitFrame() is not called on
+// this platform's frame path).
+void dsiGxDmaReportFrame()
+{
+	dsiReportDmaWaitIfDue();
+}
+
 void renderSubmitFrame()
 {
 	// See RenderAPI.h's own doc comment on this function: DS has no

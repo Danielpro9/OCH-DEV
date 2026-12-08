@@ -107,8 +107,11 @@ void dsiPhaseLeave(int saved)
 	g_current = saved;
 }
 
+void dsiGxDmaReportFrame(); // RenderAPI_DSI.cpp
+
 void dsiPhaseFrameEnd()
 {
+	dsiGxDmaReportFrame();
 	DSI_SLOW_CPU_START();
 	const std::uint64_t t = now();
 	charge(t);
