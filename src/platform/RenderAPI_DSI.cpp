@@ -153,6 +153,10 @@ void dsiReportDmaWaitIfDue()
 {
 	if (++g_dsiDmaWaitFrames < 300) // window: see ClientProfilerBackend_DSI.cpp
 		return;
+	// How long the CPU spins on the GX DMA a frame (terrain and mobs): the
+	// time a reordered frame could hand to other work while the FIFO fills.
+	MC_LOG_INFO("dsi.perf", "gxdma wait=%lldus/frame max=%lldus mobs=%lldus/frame\n",
+		g_dsiDmaWaitSumUs / g_dsiDmaWaitFrames, g_dsiDmaWaitMaxUs, g_dsiMobDmaWaitSumUs / g_dsiDmaWaitFrames);
 	g_dsiMobDmaWaitSumUs = 0;
 	g_dsiMobDmaBursts = 0;
 	g_dsiDmaWaitSumUs = 0;

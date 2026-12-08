@@ -382,7 +382,7 @@ void dsiRunVBlankSlackWork()
 	// meshing a frame, ~2 sections a second): a sliver like that does not
 	// count as served, so the frame's own budget builds alongside it while
 	// sections wait -- the frame rate gives way while terrain loads, as at 30.
-	const bool meshServed = meshRan && (!dsiGetFrameUnlock60() || meshUs >= 2500L);
+	const bool meshServed = meshRan && (!dsiGetFrameUnlock60() || meshUs >= 1500L);
 	dsiSlackNoteMesh(meshServed, !meshIdle && mc->renderGlobal->dsiHasRendererUpdatesQueued());
 
 	const uint64_t usedUs = PlatformCompat::getMonotonicMicros() - startUs;

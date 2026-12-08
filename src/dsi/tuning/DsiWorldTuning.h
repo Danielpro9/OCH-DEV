@@ -994,7 +994,7 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 32, 48};
 // when the 60 FPS option is off) so sections reach the screen sooner while moving; the
 // unlocked-60 simplified mode keeps its 3 ms (and RenderGlobal halves it again there).
 #undef  PLATFORM_CHUNK_BUILD_BUDGET_MS
-#define PLATFORM_CHUNK_BUILD_BUDGET_MS              DSI_BUDGET(5, 5, 5) // 60 FPS as 30 (user: loading at 60 was far slower)
+#define PLATFORM_CHUNK_BUILD_BUDGET_MS              DSI_BUDGET(5, 5, 4) // 60 FPS: between the old 3 and 5 (user request; halved per frame at 60)
 
 // The other knob this same scheduler leans on, also still PS2's unmodified
 // default (32): how many dirty/building WorldRenderers RenderGlobal.cpp's
