@@ -56,26 +56,6 @@ long_t getChunkDistance(int_t chunkX, int_t chunkZ, int_t centerX, int_t centerZ
     return std::max(dx, dz);
 }
 
-#if PLATFORM_MP_DEFERRED_CHUNKS
-bool inflateDeferredChunkPacket(const std::vector<byte_t> &compressed, int_t primaryMask,
-                                bool includeInitialize, std::vector<byte_t> &out)
-{
-    int_t sectionCount = 0;
-    for (int_t section = 0; section < 16; ++section)
-        sectionCount += (primaryMask >> section) & 1;
-
-    const std::size_t outputSize = 12288u * static_cast<std::size_t>(sectionCount)
-        + (includeInitialize ? 256u : 0u);
-    if (compressed.empty() || outputSize == 0)
-        return false;
-
-    out.assign(outputSize, 0);
-    uLongf actual = static_cast<uLongf>(out.size());
-    return uncompress(reinterpret_cast<Bytef *>(out.data()), &actual,
-                      reinterpret_cast<const Bytef *>(compressed.data()),
-                      static_cast<uLong>(compressed.size())) == Z_OK;
-}
-#endif
 }
 
 int_t WorldClientEntityHash::operator()(Entity *entity) const
@@ -485,17 +465,8 @@ bool WorldClient::promoteDeferredChunk(int_t chunkX, int_t chunkZ)
         return false;
 
     DeferredChunk &entry = it->second;
-    std::vector<byte_t> data;
-    if (!inflateDeferredChunkPacket(entry.compressed, entry.primaryMask, true, data))
-    {
-        forgetDeferredChunk(entry.chunkX, entry.chunkZ);
-        ++deferredChunkCorruptions;
-        return false;
-    }
-
     Chunk *chunk = clientChunkProvider->prepareChunk(entry.chunkX, entry.chunkZ);
-    if (chunk == nullptr || !chunk->func_48494_a(data.data(), data.size(),
-                                                 entry.primaryMask, entry.addMask, true))
+    if (chunk == nullptr || !inflateIntoChunk(chunk, entry.compressed, entry.primaryMask, entry.addMask, true))
     {
         forgetDeferredChunk(entry.chunkX, entry.chunkZ);
         ++deferredChunkCorruptions;
@@ -504,8 +475,7 @@ bool WorldClient::promoteDeferredChunk(int_t chunkX, int_t chunkZ)
 
     for (const DeferredMapUpdate &update : entry.sectionUpdates)
     {
-        if (!inflateDeferredChunkPacket(update.compressed, update.primaryMask, false, data) ||
-            !chunk->func_48494_a(data.data(), data.size(), update.primaryMask, update.addMask, false))
+        if (!inflateIntoChunk(chunk, update.compressed, update.primaryMask, update.addMask, false))
         {
             forgetDeferredChunk(entry.chunkX, entry.chunkZ);
             ++deferredChunkCorruptions;
@@ -740,6 +710,45 @@ bool WorldClient::stashChunkCompressed(Chunk *chunk)
 #else
 bool WorldClient::stashChunkCompressed(Chunk *) { return false; }
 #endif
+
+
+bool WorldClient::inflateIntoChunk(Chunk *chunk, const std::vector<byte_t> &compressed,
+                                   int_t primaryMask, int_t addMask, bool includeInitialize)
+{
+    if (chunk == nullptr || compressed.empty())
+        return false;
+    struct Src
+    {
+        z_stream zs;
+        bool ended;
+    };
+    Src src;
+    std::memset(&src.zs, 0, sizeof(src.zs));
+    src.ended = false;
+    src.zs.next_in = const_cast<Bytef *>(reinterpret_cast<const Bytef *>(compressed.data()));
+    src.zs.avail_in = static_cast<uInt>(compressed.size());
+    if (inflateInit(&src.zs) != Z_OK)
+        return false;
+    const bool ok = chunk->readMapChunkData([](void *ctx, byte_t *dst, std::size_t n) -> bool
+    {
+        Src *s = static_cast<Src *>(ctx);
+        s->zs.next_out = reinterpret_cast<Bytef *>(dst);
+        s->zs.avail_out = static_cast<uInt>(n);
+        while (s->zs.avail_out > 0)
+        {
+            if (s->ended)
+                return false;
+            const int rc = inflate(&s->zs, Z_NO_FLUSH);
+            if (rc == Z_STREAM_END)
+                s->ended = true;
+            else if (rc != Z_OK)
+                return false;
+        }
+        return true;
+    }, &src, primaryMask, addMask, includeInitialize);
+    inflateEnd(&src.zs);
+    return ok;
+}
 
 void WorldClient::trimClientChunkCache()
 {

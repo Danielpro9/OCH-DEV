@@ -19,6 +19,7 @@ public:
     bool ensureDecompressed();
     std::vector<byte_t> takeCompressedData();
     std::vector<byte_t> copyCompressedData() const;
+    const std::vector<byte_t> &compressedData() const { return compressedChunk; }
 
     // Host side of the direct DS link: fill in an already deflated payload.
     void setCompressedData(std::vector<byte_t> &&data, int_t inflatedSize)

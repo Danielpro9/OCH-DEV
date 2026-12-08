@@ -24,6 +24,10 @@ struct WorldClientEntityEqual
 class WorldClient : public World
 {
 public:
+	// Inflates a map-chunk payload straight into the column's section arrays
+	// (no inflated copy of the whole payload: 60-200 KB in one piece).
+	static bool inflateIntoChunk(Chunk *chunk, const std::vector<byte_t> &compressed,
+	                             int_t primaryMask, int_t addMask, bool includeInitialize);
 	WorldClient(NetClientHandler *sendQueue, long_t seed, int_t dimension);
 	WorldClient(NetClientHandler *sendQueue, const WorldSettings &settings, int_t dimension, int_t difficulty);
 	~WorldClient() override;

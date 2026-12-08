@@ -650,9 +650,24 @@ void NetClientHandler::handleMapChunk(Packet51MapChunk* packet)
     // Keep the initialize packet plus subsequent section deltas compressed for
     // bounded client caches. This lets an evicted 1.2.5 column be reconstructed
     // without asking the server to resend a chunk it still considers loaded.
+#if defined(DSI_PLATFORM)
+    // The payload moves into the cache once the column has been filled from
+    // it (no second copy of it on the DS heap).
+    struct CacheOnExit
+    {
+        WorldClient *world;
+        Packet51MapChunk *packet;
+        ~CacheOnExit()
+        {
+            world->cacheCompressedChunk(packet->xCh, packet->zCh, packet->includeInitialize,
+                                        packet->yChMin, packet->yChMax, packet->takeCompressedData());
+        }
+    } cacheOnExit{worldClient, packet};
+#else
     worldClient->cacheCompressedChunk(
         packet->xCh, packet->zCh, packet->includeInitialize,
         packet->yChMin, packet->yChMax, packet->copyCompressedData());
+#endif
     if (!worldClient->shouldKeepChunk(packet->xCh, packet->zCh))
         return;
 #endif
@@ -677,9 +692,16 @@ void NetClientHandler::handleMapChunk(Packet51MapChunk* packet)
     if (chunk == nullptr || chunk->isEmptyChunk())
         return;
 
+#if defined(DSI_PLATFORM)
+    // Inflated straight into the column (see WorldClient::inflateIntoChunk()):
+    // the DS heap seldom has the whole payload's 60-200 KB in one piece.
+    if (!WorldClient::inflateIntoChunk(chunk, packet->compressedData(), packet->yChMin, packet->yChMax,
+                                       packet->includeInitialize))
+#else
     if (!packet->ensureDecompressed() ||
         !chunk->func_48494_a(packet->chunkData.data(), packet->chunkData.size(),
                              packet->yChMin, packet->yChMax, packet->includeInitialize))
+#endif
     {
         netManager->networkShutdown("disconnect.genericReason", {"Invalid compressed chunk data"});
         return;

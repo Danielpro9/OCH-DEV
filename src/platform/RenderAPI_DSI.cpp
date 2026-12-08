@@ -9,6 +9,7 @@
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/tuning/DsiWorldTuning.h"
 
+#include <array>
 #include <nds.h>
 #include <algorithm>
 #include <climits>
@@ -3342,10 +3343,21 @@ bool renderCaptureInterleaved(const RenderInterleavedMesh& mesh, RenderCapturedM
 		}
 		out.raw.reserve(grown);
 	}
-	out.raw.resize(need);
-	std::memcpy(out.raw.data() + oldSize,
-	            static_cast<const std::uint8_t*>(mesh.data) + (std::size_t)mesh.first * mesh.stride,
-	            bytes);
+	// Appended by insert(): resize() zero-filled the new words before the copy
+	// overwrote them (an emulated-ARM9 profile of a village: 4.9% of a
+	// section build). The vertices are whole 32-bit words (every field of the
+	// interleaved layout is), so the copy is the same bytes.
+	{
+		const std::int32_t* src = reinterpret_cast<const std::int32_t*>(
+			static_cast<const std::uint8_t*>(mesh.data) + (std::size_t)mesh.first * mesh.stride);
+		if ((bytes & 3u) == 0)
+			out.raw.insert(out.raw.end(), src, src + words);
+		else
+		{
+			out.raw.resize(need);
+			std::memcpy(out.raw.data() + oldSize, src, bytes);
+		}
+	}
 
 	out.vertexCount += mesh.count;
 	out.stride = mesh.stride;
@@ -6484,6 +6496,10 @@ void renderTextureImageRgbaInPlace(int width, int height, void* pixels)
 	g_argbLent = nullptr;
 }
 
+#if defined(DSI_NTR_BUILD)
+static std::array<std::uint8_t, 512> g_rowsPalMap;
+#endif
+
 // Streaming load of a texture whose RGBA image is never held: the caller feeds
 // scanlines and they are converted straight into the 16-bit CPU copy (128 KB for
 // a 256x256 sheet, against 256 KB for the image and then another 128 KB).
@@ -6497,6 +6513,27 @@ void renderTextureImageBeginRows(int width, int height)
 	tex->rgba.clear();
 	tex->quantizedCopy = false;
 	tex->vramName = 0;
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: the rows go straight into the 8-bit copy (64 KB for a 256x256
+	// sheet) while they have at most 255 colours -- what compact() makes of the
+	// 16-bit one afterwards, same indices in the same order -- and the 16-bit
+	// copy (128 KB in one block) is only built if a 256th colour turns up. After
+	// a server session the heap had 779 KB free but no 128 KB block, and the
+	// HUD sheet's reload on the way back to the menu ended the game
+	// (log 84980a34: new(131072) in this function).
+	g_rowsPalMap.fill(0);
+	try
+	{
+		tex->rgba.index.resize((std::size_t)width * height);
+		tex->rgba.palette.assign(1, 0);
+		tex->rgba.palette.reserve(256);
+		return;
+	}
+	catch (const std::bad_alloc &)
+	{
+		tex->rgba.clear();
+	}
+#endif
 	tex->rgba.argb.resize((std::size_t)width * height);
 }
 
@@ -6505,6 +6542,54 @@ void renderTextureImageRow(int y, const void* rgbaRow, int width)
 	DsiTexture* tex = textureSlot(g_boundTexture);
 	if (!tex || y < 0 || y >= tex->height || width != tex->width)
 		return;
+#if defined(DSI_NTR_BUILD)
+	if (tex->rgba.isCompact())
+	{
+		std::uint16_t row[256];
+		if (width > 256)
+			return;
+		convertRgba8ToDs(static_cast<const std::uint8_t*>(rgbaRow), row, width);
+		std::uint8_t* out = tex->rgba.index.data() + (std::size_t)y * width;
+		std::vector<std::uint16_t>& pal = tex->rgba.palette;
+		for (int x = 0; x < width; ++x)
+		{
+			const std::uint16_t c = row[x];
+			if (!(c & 0x8000u))
+			{
+				out[x] = 0;
+				continue;
+			}
+			// Open-addressed colour -> index table (512 slots for <= 255 colours).
+			unsigned h = ((c & 0x7fffu) * 40503u >> 7) & 511u;
+			for (;;)
+			{
+				const std::uint8_t e = g_rowsPalMap[h];
+				if (e == 0)
+				{
+					if (pal.size() == 256)
+					{
+						// A 256th colour: back to ARGB1555, as compact() would leave it.
+						tex->rgba.expand();
+						convertRgba8ToDs(static_cast<const std::uint8_t*>(rgbaRow),
+							tex->rgba.argb.data() + (std::size_t)y * width, width);
+						return;
+					}
+					g_rowsPalMap[h] = static_cast<std::uint8_t>(pal.size());
+					out[x] = static_cast<std::uint8_t>(pal.size());
+					pal.push_back(c);
+					break;
+				}
+				if (pal[e] == c)
+				{
+					out[x] = e;
+					break;
+				}
+				h = (h + 1) & 511u;
+			}
+		}
+		return;
+	}
+#endif
 	convertRgba8ToDs(static_cast<const std::uint8_t*>(rgbaRow), tex->rgba.argb.data() + (std::size_t)y * width, width);
 }
 

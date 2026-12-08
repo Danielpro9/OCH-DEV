@@ -2046,6 +2046,27 @@ bool Chunk::func_48494_a(const byte_t *bytes, std::size_t length,
 	if (length < required)
 		return false;
 
+	struct Mem { const byte_t *p; std::size_t left; };
+	Mem mem{bytes, length};
+	return readMapChunkData([](void *ctx, byte_t *dst, std::size_t n) -> bool
+	{
+		Mem *m = static_cast<Mem *>(ctx);
+		if (m->left < n)
+			return false;
+		std::memcpy(dst, m->p, n);
+		m->p += n;
+		m->left -= n;
+		return true;
+	}, &mem, primaryBitMask, addBitMask, includeBiomeData, bytesConsumed);
+}
+
+bool Chunk::readMapChunkData(MapChunkSource read, void *ctx, int_t primaryBitMask, int_t addBitMask,
+                             bool includeBiomeData, std::size_t *bytesConsumed)
+{
+	if (bytesConsumed != nullptr)
+		*bytesConsumed = 0u;
+	if (read == nullptr)
+		return false;
 	std::size_t offset = 0u;
 	for (int_t section = 0; section < SECTION_COUNT; ++section)
 	{
@@ -2053,7 +2074,8 @@ bool Chunk::func_48494_a(const byte_t *bytes, std::size_t length,
 		{
 			ExtendedBlockStorage *storage = ensureBlockStorage(section);
 			std::vector<byte_t> &lsb = storage->func_48692_g();
-			std::memcpy(lsb.data(), bytes + offset, lsb.size());
+			if (!read(ctx, lsb.data(), lsb.size()))
+				return false;
 			offset += lsb.size();
 		}
 		else if (includeBiomeData)
@@ -2062,7 +2084,7 @@ bool Chunk::func_48494_a(const byte_t *bytes, std::size_t length,
 		}
 	}
 
-	auto copyNibblePlane = [&](int plane)
+	auto copyNibblePlane = [&](int plane) -> bool
 	{
 		for (int_t section = 0; section < SECTION_COUNT; ++section)
 		{
@@ -2073,13 +2095,14 @@ bool Chunk::func_48494_a(const byte_t *bytes, std::size_t length,
 			if (plane == 0) array = &storage->func_48697_j();
 			else if (plane == 1) array = &storage->getBlocklightArray();
 			else array = &storage->getSkylightArray();
-			std::memcpy(array->data.data(), bytes + offset, array->data.size());
+			if (!read(ctx, array->data.data(), array->data.size()))
+				return false;
 			offset += array->data.size();
 		}
+		return true;
 	};
-	copyNibblePlane(0);
-	copyNibblePlane(1);
-	copyNibblePlane(2);
+	if (!copyNibblePlane(0) || !copyNibblePlane(1) || !copyNibblePlane(2))
+		return false;
 
 	for (int_t section = 0; section < SECTION_COUNT; ++section)
 	{
@@ -2088,13 +2111,17 @@ bool Chunk::func_48494_a(const byte_t *bytes, std::size_t length,
 			ExtendedBlockStorage *storage = storageArrays[section];
 			if (storage == nullptr)
 			{
+				static byte_t skip[2048];
+				if (!read(ctx, skip, sizeof(skip)))
+					return false;
 				offset += 2048u;
 				continue;
 			}
 			NibbleArray *array = storage->getBlockMSBArray();
 			if (array == nullptr)
 				array = storage->createBlockMSBArray();
-			std::memcpy(array->data.data(), bytes + offset, array->data.size());
+			if (!read(ctx, array->data.data(), array->data.size()))
+				return false;
 			offset += array->data.size();
 		}
 		else if (includeBiomeData && storageArrays[section] != nullptr && storageArrays[section]->getBlockMSBArray() != nullptr)
@@ -2105,7 +2132,8 @@ bool Chunk::func_48494_a(const byte_t *bytes, std::size_t length,
 
 	if (includeBiomeData)
 	{
-		std::memcpy(blockBiomeArray.data(), bytes + offset, blockBiomeArray.size());
+		if (!read(ctx, blockBiomeArray.data(), blockBiomeArray.size()))
+			return false;
 		offset += blockBiomeArray.size();
 	}
 

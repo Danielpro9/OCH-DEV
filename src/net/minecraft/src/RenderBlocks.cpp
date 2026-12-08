@@ -3822,9 +3822,17 @@ bool RenderBlocks::renderStandardBlockWithColorMultiplier(Block *block, int_t i,
 	float f4 = 1.0f;
 	float f5 = 0.8f;
 	float f6 = 0.6f;
+#if defined(DSI_PLATFORM)
+	// 1.0f * x is x: no soft-float multiply (the ARM9 has no FPU).
+	(void)f4;
+	float f7 = f;
+	float f8 = f1;
+	float f9 = f2;
+#else
 	float f7 = f4 * f;
 	float f8 = f4 * f1;
 	float f9 = f4 * f2;
+#endif
 	float f10 = f3;
 	float f11 = f5;
 	float f12 = f6;
@@ -3834,7 +3842,19 @@ bool RenderBlocks::renderStandardBlockWithColorMultiplier(Block *block, int_t i,
 	float f16 = f3;
 	float f17 = f5;
 	float f18 = f6;
+#if defined(DSI_PLATFORM)
+	// Most blocks have the white multiplier (1, 1, 1): the nine products
+	// below are then the shades themselves, without nine soft-float
+	// multiplies a block (~50 instructions each on the FPU-less ARM9).
+	std::uint32_t dsiMulBits[3];
+	std::memcpy(&dsiMulBits[0], &f, 4);
+	std::memcpy(&dsiMulBits[1], &f1, 4);
+	std::memcpy(&dsiMulBits[2], &f2, 4);
+	const bool dsiWhite = dsiMulBits[0] == 0x3f800000u && dsiMulBits[1] == 0x3f800000u && dsiMulBits[2] == 0x3f800000u;
+	if (block != static_cast<Block*>(Block::grass) && !dsiWhite)
+#else
 	if (block != static_cast<Block*>(Block::grass))
+#endif
 	{
 		f10 *= f;
 		f11 *= f;
@@ -4689,10 +4709,35 @@ static bool dsiBlockFaceSixteenths(Tessellator *tessellator, Block *block, int_t
 	if (!dsiExactIntOfFloat(d, bx) || !dsiExactIntOfFloat(d1, by) || !dsiExactIntOfFloat(d2, bz))
 		return false;
 	int_t x0, x1, y0, y1, z0, z1;
-	if (!dsiSixteenthsOfBound(block->minX, x0) || !dsiSixteenthsOfBound(block->maxX, x1) ||
-		!dsiSixteenthsOfBound(block->minY, y0) || !dsiSixteenthsOfBound(block->maxY, y1) ||
-		!dsiSixteenthsOfBound(block->minZ, z0) || !dsiSixteenthsOfBound(block->maxZ, z1))
-		return false;
+	{
+		// The six bounds of the last box decoded: a block's faces come one
+		// after another with the same box, so five of six decodes were the
+		// same work again. Keyed on the bounds' bits, not the block (stairs,
+		// fences and panes change their box between calls).
+		// minX..maxZ are six consecutive doubles in Block: read as words in
+		// place (std::memcpy of each became a library call here).
+		typedef std::uint32_t __attribute__((may_alias)) DsiAliasWord;
+		struct BoundsCache { std::uint32_t bits[12]; int_t v[6]; bool ok; bool valid; };
+		static BoundsCache s_bounds = {};
+		const DsiAliasWord *bits = reinterpret_cast<const DsiAliasWord *>(&block->minX);
+		std::uint32_t diff = s_bounds.valid ? 0u : 1u;
+		for (int w = 0; w < 12; ++w)
+			diff |= bits[w] ^ s_bounds.bits[w];
+		if (diff != 0u)
+		{
+			for (int w = 0; w < 12; ++w)
+				s_bounds.bits[w] = bits[w];
+			s_bounds.valid = true;
+			// v: minX, minY, minZ, maxX, maxY, maxZ (the fields' order).
+			s_bounds.ok = dsiSixteenthsOfBound(block->minX, s_bounds.v[0]) && dsiSixteenthsOfBound(block->minY, s_bounds.v[1]) &&
+				dsiSixteenthsOfBound(block->minZ, s_bounds.v[2]) && dsiSixteenthsOfBound(block->maxX, s_bounds.v[3]) &&
+				dsiSixteenthsOfBound(block->maxY, s_bounds.v[4]) && dsiSixteenthsOfBound(block->maxZ, s_bounds.v[5]);
+		}
+		if (!s_bounds.ok)
+			return false;
+		x0 = s_bounds.v[0]; y0 = s_bounds.v[1]; z0 = s_bounds.v[2];
+		x1 = s_bounds.v[3]; y1 = s_bounds.v[4]; z1 = s_bounds.v[5];
+	}
 	int width = 0, height = 0;
 	if (!dsiResidentTextureSize(ConnectedTextures::peekTerrainTextureId(), width, height) ||
 		width != 256 || height != 256)

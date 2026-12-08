@@ -139,6 +139,12 @@ public:
 	// when the supplied buffer is shorter than the masks require and leaves data
 	// already copied into earlier sections untouched, matching stream semantics
 	// while preventing out-of-bounds reads in C++.
+	// The map-chunk payload read from a source a piece at a time (the read
+	// fills exactly n bytes or fails): a zlib stream feeds it straight into the
+	// section arrays, with no 60-160 KB inflated copy of the column.
+	using MapChunkSource = bool (*)(void *ctx, byte_t *dst, std::size_t n);
+	bool readMapChunkData(MapChunkSource read, void *ctx, int_t primaryBitMask, int_t addBitMask,
+	                      bool includeBiomeData, std::size_t *bytesConsumed = nullptr);
 	bool func_48494_a(const byte_t *bytes, std::size_t length,
 	                  int_t primaryBitMask, int_t addBitMask,
 	                  bool includeBiomeData, std::size_t *bytesConsumed = nullptr);
