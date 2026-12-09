@@ -190,7 +190,27 @@ const std::vector<int_t> &WorldChunkManager::fastBiomeIdArea(int_t x, int_t z,
 	for (int_t s = 0; s < sampleCount; ++s)
 	{
 		const std::size_t sample = static_cast<std::size_t>(s);
+		// The continent first: open ocean (below 0.38) needs neither of the
+		// other two, and each is a soft-float division on the ARM9 -- the same
+		// answer as computing all three.
 		const float continent = toUnitRange(static_cast<float>(fastContinentField[sample]));
+		if (continent < 0.38f)
+		{
+			const float temperature = toUnitRange(static_cast<float>(fastTemperatureField[sample]));
+			if (!(temperature > 0.45f && temperature < 0.55f))
+			{
+				fastCoarseBiomeIds[sample] = BiomeGenBase::ocean->biomeID;
+				continue;
+			}
+			const float humidity = toUnitRange(static_cast<float>(fastHumidityField[sample]));
+			fastCoarseBiomeIds[sample] = selectBiomeId(continent, temperature, humidity);
+			continue;
+		}
+		if (continent < 0.42f)
+		{
+			fastCoarseBiomeIds[sample] = BiomeGenBase::ocean->biomeID;
+			continue;
+		}
 		const float temperature = toUnitRange(static_cast<float>(fastTemperatureField[sample]));
 		const float humidity = toUnitRange(static_cast<float>(fastHumidityField[sample]));
 		fastCoarseBiomeIds[sample] = selectBiomeId(continent, temperature, humidity);

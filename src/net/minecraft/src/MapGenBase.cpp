@@ -72,11 +72,18 @@ bool MapGenBase::generateRange(World *world, int_t chunkX, int_t chunkZ, byte_t 
         cursor = 0;
 
     int_t generated = 0;
+    int_t cursorRow = cursor / axis;
+    int_t cursorColumn = cursor - cursorRow * axis;
     while (cursor < columnCount && (sourceBudget <= 0 || generated < sourceBudget))
     {
         // Row-major over sourceX then sourceZ, the order the unsliced sweep used.
-        const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursor / axis);
-        const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursor % axis);
+        const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursorRow);
+        const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursorColumn);
+        if (++cursorColumn == axis)
+        {
+            cursorColumn = 0;
+            ++cursorRow;
+        }
 
         rand.setSeed(sourceSeed(sourceX, sourceZ, worldSeed));
         generateChunk(world, sourceX, sourceZ, chunkX, chunkZ, blocks);
@@ -136,10 +143,19 @@ bool MapGenBase::generateRangeShared(World *world, int_t chunkX, int_t chunkZ, b
         generators[index]->focusSourceWindow(chunkX, chunkZ);
 
     int_t generated = 0;
+    // cursor / axis and cursor % axis as running counters (a library division
+    // each, for the 17 x 17 columns of every generated chunk).
+    int_t cursorRow = cursor / axis;
+    int_t cursorColumn = cursor - cursorRow * axis;
     while (cursor < columnCount && (sourceBudget <= 0 || generated < sourceBudget))
     {
-        const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursor / axis);
-        const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursor % axis);
+        const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursorRow);
+        const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursorColumn);
+        if (++cursorColumn == axis)
+        {
+            cursorColumn = 0;
+            ++cursorRow;
+        }
 
         bool seeded = false;
         long_t seed = 0;

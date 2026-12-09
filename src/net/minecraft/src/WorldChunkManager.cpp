@@ -29,6 +29,46 @@ bool containsBiome(const std::vector<BiomeGenBase *> &biomes, BiomeGenBase *biom
     return std::find(biomes.begin(), biomes.end(), biome) != biomes.end();
 }
 
+// Which biome ids (as biomeFromId() maps them) are in the list, one bit
+// each: the per-cell test of the area searches below was a std::find over
+// the list (strongholds allow a dozen biomes) for every cell.
+struct AllowedBiomeIds
+{
+    std::uint32_t bits[8] = {};
+    bool outOfRangeAllowed = false; // out-of-range ids map to the ocean (biomeFromId())
+    explicit AllowedBiomeIds(const std::vector<BiomeGenBase *> &allowed)
+    {
+        // Ids with no biome registered also map to the ocean: worked out once.
+        static std::uint32_t s_unregistered[8];
+        static bool s_unregisteredReady = false;
+        if (!s_unregisteredReady)
+        {
+            for (int_t id = 0; id < 256; ++id)
+                if (BiomeGenBase::biomeList[id] == nullptr)
+                    s_unregistered[id >> 5] |= 1u << (id & 31);
+            s_unregisteredReady = true;
+        }
+        for (BiomeGenBase *biome : allowed)
+        {
+            if (biome == nullptr)
+                continue;
+            const int_t id = biome->biomeID;
+            if (id >= 0 && id < 256 && BiomeGenBase::biomeList[id] == biome)
+                bits[id >> 5] |= 1u << (id & 31);
+            if (biome == BiomeGenBase::ocean)
+            {
+                outOfRangeAllowed = true;
+                for (int w = 0; w < 8; ++w)
+                    bits[w] |= s_unregistered[w];
+            }
+        }
+    }
+    bool has(int_t id) const
+    {
+        return (id >= 0 && id < 256) ? ((bits[id >> 5] >> (id & 31)) & 1u) != 0u : outOfRangeAllowed;
+    }
+};
+
 BiomeGenBase *biomeFromId(int_t id)
 {
     if (id < 0 || id >= BiomeGenBase::BIOME_REGISTRY_SIZE || BiomeGenBase::biomeList[id] == nullptr)
@@ -375,8 +415,9 @@ bool WorldChunkManager::areBiomesViable(int_t x, int_t z, int_t radius,
     const int_t count = checkedBiomeAreaCount(width, height);
     const std::vector<int_t> &ids = coarseBiomeIdArea(minX, minZ, width, height);
     requireLayerArea(ids, count);
+    const AllowedBiomeIds allowed(allowedBiomes);
     for (int_t i = 0; i < count; ++i)
-        if (!containsBiome(allowedBiomes, biomeFromId(ids[i])))
+        if (!allowed.has(ids[i]))
             return false;
     return true;
 }
@@ -398,16 +439,24 @@ ChunkPosition *WorldChunkManager::findBiomePosition(int_t x, int_t z, int_t radi
 
     ChunkPosition *position = nullptr;
     int_t matches = 0;
+    const AllowedBiomeIds allowed(allowedBiomes);
+    // index % width and index / width kept as running counters (a library
+    // division each on the ARM9).
+    int_t column = 0, row = 0;
     for (int_t index = 0; index < count; ++index)
     {
-        const int_t blockX = JavaArithmetic::intShl(JavaArithmetic::intAdd(minX, index % width), 2);
-        const int_t blockZ = JavaArithmetic::intShl(JavaArithmetic::intAdd(minZ, index / width), 2);
-        BiomeGenBase *biome = biomeFromId(ids[index]);
-        if (containsBiome(allowedBiomes, biome) && (position == nullptr || random.nextInt(JavaArithmetic::intAdd(matches, 1)) == 0))
+        if (allowed.has(ids[index]) && (position == nullptr || random.nextInt(JavaArithmetic::intAdd(matches, 1)) == 0))
         {
+            const int_t blockX = JavaArithmetic::intShl(JavaArithmetic::intAdd(minX, column), 2);
+            const int_t blockZ = JavaArithmetic::intShl(JavaArithmetic::intAdd(minZ, row), 2);
             delete position;
             position = new ChunkPosition(blockX, 0, blockZ);
             matches = JavaArithmetic::intAdd(matches, 1);
+        }
+        if (++column == width)
+        {
+            column = 0;
+            ++row;
         }
     }
     return position;

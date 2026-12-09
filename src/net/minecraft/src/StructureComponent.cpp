@@ -16,6 +16,8 @@
 #include "TileEntityChest.h"
 #include "WeightedRandom.h"
 #include "World.h"
+#include <vector>
+#include <cstdint>
 #include "java/Random.h"
 #include "java/Arithmetic.h"
 
@@ -50,10 +52,99 @@ int_t StructureComponent::getComponentType() const
 	return componentType;
 }
 
+#if PLATFORM_DSI
+namespace
+{
+// The boxes of the pieces findIntersecting() is asked about, side by side in
+// one array: a structure being laid out asks for every new piece against all
+// the earlier ones (a mineshaft: hundreds), and each test chased two pointers
+// into the heap -- 17% of an emulated chunk generation's cycles, most of them
+// cache misses. The pieces are only appended while a start is laid out and
+// their boxes do not move until it is done, so the array grows with the
+// vector; anything else (another vector, a cleared and refilled one) is seen
+// by its first and last pieces and their boxes, and the array is rebuilt.
+struct PieceBoxCache
+{
+	const StructureComponent *const *data = nullptr;
+	const StructureComponent *first = nullptr;
+	const StructureComponent *last = nullptr;
+	std::int32_t firstBox[6] = {};
+	std::int32_t lastBox[6] = {};
+	std::vector<std::int32_t> boxes; // minX maxX minY maxY minZ maxZ, or an empty box for no piece
+	std::size_t count = 0;
+};
+PieceBoxCache g_pieceBoxes;
+
+inline void boxWords(const StructureComponent *c, std::int32_t out[6])
+{
+	const StructureBoundingBox *b = c != nullptr ? c->getBoundingBox() : nullptr;
+	if (b == nullptr)
+	{
+		// Never intersects: min above max on every axis.
+		out[0] = out[2] = out[4] = 0x7FFFFFFF;
+		out[1] = out[3] = out[5] = -0x7FFFFFFF;
+		return;
+	}
+	out[0] = b->minX; out[1] = b->maxX;
+	out[2] = b->minY; out[3] = b->maxY;
+	out[4] = b->minZ; out[5] = b->maxZ;
+}
+
+inline bool sameBox(const std::int32_t a[6], const std::int32_t b[6])
+{
+	return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] && a[4] == b[4] && a[5] == b[5];
+}
+}
+#endif
+
 StructureComponent *StructureComponent::findIntersecting(
 	const std::vector<StructureComponent *> &components,
 	const StructureBoundingBox &bounds)
 {
+#if PLATFORM_DSI
+	PieceBoxCache &c = g_pieceBoxes;
+	const std::size_t n = components.size();
+	bool valid = c.data == components.data() && c.count <= n && c.count > 0 &&
+		components[0] == c.first && components[c.count - 1] == c.last;
+	if (valid)
+	{
+		std::int32_t box[6];
+		boxWords(c.first, box);
+		valid = sameBox(box, c.firstBox);
+		if (valid)
+		{
+			boxWords(c.last, box);
+			valid = sameBox(box, c.lastBox);
+		}
+	}
+	if (!valid)
+	{
+		c.data = components.data();
+		c.count = 0;
+		c.boxes.clear();
+	}
+	if (c.count < n)
+	{
+		c.boxes.resize(n * 6);
+		for (std::size_t i = c.count; i < n; ++i)
+			boxWords(components[i], &c.boxes[i * 6]);
+		c.count = n;
+		c.first = components[0];
+		c.last = components[n - 1];
+		boxWords(c.first, c.firstBox);
+		boxWords(c.last, c.lastBox);
+	}
+	const std::int32_t bMinX = bounds.minX, bMaxX = bounds.maxX, bMinY = bounds.minY, bMaxY = bounds.maxY;
+	const std::int32_t bMinZ = bounds.minZ, bMaxZ = bounds.maxZ;
+	const std::int32_t *b = c.boxes.data();
+	for (std::size_t i = 0; i < n; ++i, b += 6)
+	{
+		// StructureBoundingBox::intersectsWith(), same order of tests.
+		if (b[1] >= bMinX && b[0] <= bMaxX && b[5] >= bMinZ && b[4] <= bMaxZ && b[3] >= bMinY && b[2] <= bMaxY)
+			return components[i];
+	}
+	return nullptr;
+#else
 	for (StructureComponent *component : components)
 	{
 		if (component != nullptr && component->getBoundingBox() != nullptr &&
@@ -61,6 +152,7 @@ StructureComponent *StructureComponent::findIntersecting(
 			return component;
 	}
 	return nullptr;
+#endif
 }
 
 ChunkPosition *StructureComponent::getCenter() const
