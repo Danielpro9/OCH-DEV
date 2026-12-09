@@ -138,6 +138,18 @@ bool scanForOwnRom(const std::string &dir, int depth, int &budget, std::string &
 // not there, which is a black screen.
 bool mountRomData()
 {
+	// The data on the card (<save dir>/assets.pak, user request: the DS ROM
+	// ships without it) is read first: the ROM's own NitroFS is not mounted
+	// and the card is not searched for the ROM.
+	{
+		const std::string cardPak = std::string(kSaveDir) + "/assets.pak";
+		if (std::FILE *f = std::fopen(cardPak.c_str(), "rb"))
+		{
+			std::fclose(f);
+			MC_LOG_INFO("dsi", "game data: %s (card)\n", cardPak.c_str());
+			return false;
+		}
+	}
 	if (__system_argv->argvMagic == ARGV_MAGIC && __system_argv->argc >= 1 && __system_argv->argv[0])
 	{
 		const std::string path = __system_argv->argv[0];

@@ -36,7 +36,7 @@ static void bootNote(const char *text)
 }
 #endif
 
-#if !defined(DSI_NTR_BUILD)
+// Both builds: the DS one reads its data from the card too.
 #include <sys/stat.h>
 #include <string>
 
@@ -63,7 +63,7 @@ static void showMissingDataScreen()
 	vramSetBankA(VRAM_A_MAIN_BG);
 	consoleDemoInit();
 	const char *dir = dsiGetSaveDir();
-	std::printf("OptiCraft DSi\n\n");
+	std::printf("OptiCraft\n\n");
 	std::printf("ERROR: game data not found\n");
 	std::printf("(textures and sounds).\n\n");
 	std::printf("Make a folder named OptiCraft\n");
@@ -84,7 +84,7 @@ static void showMissingDataScreen()
 			break;
 	}
 }
-#endif
+
 
 namespace DsiBootstrap
 {
@@ -128,43 +128,52 @@ bool initialize()
 	bootNote(nitroOk ? "data in ROM: OK" : "data in ROM: NO");
 #endif
 #if defined(DSI_NTR_BUILD)
-	// Plain-DS build: the game data is inside the ROM; the card is optional
-	// (saves and log only). Say what was found whenever either is missing, so a
-	// photo of the screen is enough to see which of the two a loader provides.
-	if (!storageOk || !nitroOk)
+	// Plain-DS build: the game data is <save dir>/assets.pak on the card
+	// (fat:/OptiCraft, or sd:/OptiCraft on a DSi), or a ROM that carries it;
+	// with neither there is nothing to play with.
+	const bool cardDataOk = storageOk && dsiGameDataPresent();
+	if (!nitroOk && !cardDataOk)
 	{
-		MC_LOG_ERROR("dsi", "storage: card=%d rom-data=%d\n", storageOk ? 1 : 0, nitroOk ? 1 : 0);
+		MC_LOG_ERROR("dsi", "game data missing: card=%d rom-data=0, no %s/assets.pak\n",
+			storageOk ? 1 : 0, dsiGetSaveDir());
+		if (storageOk)
+		{
+			showMissingDataScreen();
+		}
+		else
+		{
+			videoSetMode(MODE_0_2D);
+			vramSetBankA(VRAM_A_MAIN_BG);
+			consoleDemoInit();
+			std::printf("OptiCraft DS\n\n");
+			std::printf("ERROR: the SD card could not\n");
+			std::printf("be read, and the game data\n");
+			std::printf("(assets.pak) lives on it.\n\n");
+			std::printf("Put assets.pak in a folder\n");
+			std::printf("named OptiCraft on the root\n");
+			std::printf("of the card.\n\n");
+			std::printf("Press any button to exit.\n");
+			for (;;)
+			{
+				swiWaitForVBlank();
+				scanKeys();
+				if (keysDown() != 0)
+					break;
+			}
+		}
+		return false;
+	}
+	if (!storageOk)
+	{
+		MC_LOG_ERROR("dsi", "storage: card=0 rom-data=1\n");
 		videoSetMode(MODE_0_2D);
 		vramSetBankA(VRAM_A_MAIN_BG);
 		consoleDemoInit();
 		std::printf("OptiCraft DS\n\n");
-		std::printf("Game data in ROM: %s\n", nitroOk ? "OK" : "NO");
-		std::printf("SD card (saves):   %s\n\n", storageOk ? "OK" : "NO");
-		if (!nitroOk && !storageOk)
-		{
-			std::printf("ERROR: game data not found\n");
-			std::printf("(textures and sounds).\n\n");
-			std::printf("This ROM has no assets.pak\n");
-			std::printf("inside and the SD card could\n");
-			std::printf("not be read. Use the ROM from\n");
-			std::printf("the zip you downloaded (it has\n");
-			std::printf("the data built in).\n\n");
-			std::printf("Press any button to exit.\n");
-		}
-		else if (!storageOk)
-		{
-			std::printf("No SD card: you can play, but\n");
-			std::printf("worlds and the log are not\n");
-			std::printf("saved.\n\n");
-			std::printf("Press any button.\n");
-		}
-		else
-		{
-			std::printf("The ROM has no data inside;\n");
-			std::printf("using the SD card's OptiCraft\n");
-			std::printf("folder instead.\n\n");
-			std::printf("Press any button.\n");
-		}
+		std::printf("No SD card: you can play, but\n");
+		std::printf("worlds and the log are not\n");
+		std::printf("saved.\n\n");
+		std::printf("Press any button.\n");
 		for (;;)
 		{
 			swiWaitForVBlank();
@@ -172,8 +181,6 @@ bool initialize()
 			if (keysDown() != 0)
 				break;
 		}
-		if (!nitroOk && !storageOk)
-			return false;
 	}
 #else
 	if (!storageOk)

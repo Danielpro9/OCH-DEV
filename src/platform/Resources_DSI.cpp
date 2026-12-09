@@ -60,9 +60,11 @@ std::string PlatformResources::resolveExisting(const std::string& path)
 	// only the data/ tree keeps working and a pak can be partial.
 	// The ROM's own copy of the data (NitroFS, scripts/pack_ds_rom.pl) wins
 	// over the card's: it needs no FAT and cannot be half-copied.
-	if (dsiNitroMounted() && AssetPak::mountFrom("nitro:/") && AssetPak::exists(path))
-		return AssetPak::makePath(path);
+	// The card's copy first (user request: the DS ROM ships without the
+	// data), the ROM's own one when the card has none.
 	if (AssetPak::mountFrom(baseDir()) && AssetPak::exists(path))
+		return AssetPak::makePath(path);
+	if (dsiNitroMounted() && AssetPak::mountFrom("nitro:/") && AssetPak::exists(path))
 		return AssetPak::makePath(path);
 
 	std::string resolved;

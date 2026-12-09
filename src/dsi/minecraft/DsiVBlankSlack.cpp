@@ -201,6 +201,9 @@ long dsiMicrosUntilVBlankNow()
 	return dsiMicrosUntilVBlank();
 }
 
+// Time updateRenderers() spent choosing what to build (RenderGlobal.cpp).
+std::uint32_t g_dsiMeshSelectUs = 0;
+
 void dsiRunVBlankSlackWork()
 {
 #if DSI_VBLANK_SLACK_MESH_BUILD
@@ -343,6 +346,7 @@ void dsiRunVBlankSlackWork()
 		}
 		std::uint32_t unitsBefore[DSI_MESH_PROFILE_UNITS];
 		dsiMeshProfileUnits(unitsBefore);
+		const std::uint32_t selectBefore = g_dsiMeshSelectUs;
 		g_dsiMeshStepDeadlineUs = deadlineUs;
 		const uint64_t meshCallStartUs = PlatformCompat::getMonotonicMicros();
 		meshIdle = mc->renderGlobal->dsiUpdateRenderersWithin(mc->renderViewEntity, left);
@@ -365,9 +369,13 @@ void dsiRunVBlankSlackWork()
 				dsiMeshProfileUnits(units);
 				for (int i = 0; i < DSI_MESH_PROFILE_UNITS; ++i)
 					units[i] -= unitsBefore[i];
-				MC_LOG_INFO("dsi.perf", "mesh call ran %uus past its deadline (%ldus given): setup=%u prep=%u greedy=%u blocks=%u capture=%u repack=%u publish=%u, last in %s\n",
-					overUs, left, (unsigned)units[0], (unsigned)units[1], (unsigned)units[2], (unsigned)units[3],
-					(unsigned)units[4], (unsigned)units[5], (unsigned)units[6], g_dsiMeshStepPhase);
+				unsigned profiled = g_dsiMeshSelectUs - selectBefore;
+				for (int i = 0; i < DSI_MESH_PROFILE_UNITS; ++i)
+					profiled += units[i];
+				const unsigned callUs = (unsigned)(endUs - meshCallStartUs);
+				MC_LOG_INFO("dsi.perf", "mesh call ran %uus past its deadline (%ldus given): select=%u setup=%u prep=%u greedy=%u blocks=%u capture=%u repack=%u publish=%u unprofiled=%u, last in %s\n",
+					overUs, left, (unsigned)(g_dsiMeshSelectUs - selectBefore), (unsigned)units[0], (unsigned)units[1], (unsigned)units[2], (unsigned)units[3],
+					(unsigned)units[4], (unsigned)units[5], (unsigned)units[6], callUs > profiled ? callUs - profiled : 0u, g_dsiMeshStepPhase);
 			}
 		}
 	}

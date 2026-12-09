@@ -1480,8 +1480,18 @@ void RenderGlobal::markRenderersForNewPosition(int_t i, int_t j, int_t k)
 	}
 }
 
+#if PLATFORM_DSI
+// Bumped whenever a section joins the update queue or moves to its front:
+// updateRenderers() keeps its scanned and sorted candidate list for the rest
+// of a frame while it holds. (Compaction only drops published sections,
+// which the candidate loops already skip.)
+static std::uint32_t g_dsiRendererQueueRevision = 0;
+#endif
 void RenderGlobal::enqueueRendererUpdate(WorldRenderer *worldrenderer)
 {
+#if PLATFORM_DSI
+	++g_dsiRendererQueueRevision;
+#endif
 #ifdef PS2_PLATFORM
 	if (worldrenderer == nullptr || worldrenderer->queuedForUpdate)
 		return;
@@ -1498,6 +1508,9 @@ void RenderGlobal::enqueueRendererUpdatePriority(WorldRenderer *worldrenderer)
 {
 	if (worldrenderer == nullptr)
 		return;
+#if PLATFORM_DSI
+	++g_dsiRendererQueueRevision;
+#endif
 
 	// Block edits are tiny, but a console queue can already contain many
 	// slow chunk-build jobs. Put edited sections first so breaking/placing a
@@ -3035,6 +3048,20 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	}
 #endif
 
+#ifdef DSI_PLATFORM
+	// The scan and the sort below, once a frame: the slack scheduler calls
+	// this several times a frame, and each call walked the whole queue (a few
+	// hundred sections at 3 chunks, with chunk lookups for each) and sorted
+	// it again, for the same answer.
+	static std::uint32_t s_dsiSelFrame = ~0u, s_dsiSelRevision = ~0u;
+	static std::size_t s_dsiSelCount = 0;
+	static std::size_t s_dsiSelParked = 0;
+	const bool dsiReuseSelection = dsiMeshBudgetOverrideUs > 0 && s_dsiSelFrame == g_dsiUndergroundFrame &&
+		s_dsiSelRevision == g_dsiRendererQueueRevision;
+	const uint64_t dsiSelectStartUs = PlatformCompat::getMonotonicMicros();
+	if (!dsiReuseSelection)
+	{
+#endif
 	rendererUpdateCandidates.clear();
 #ifdef DSI_PLATFORM
 	const int_t dsiPlayerChunkX = MathHelper::floor_double(entityliving->posX) >> 4;
@@ -3107,6 +3134,9 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 #endif
 		rendererUpdateCandidates.push_back(candidate);
 	}
+#ifdef DSI_PLATFORM
+	}
+#endif
 
 	auto buildInProgress = [](WorldRenderer *renderer)
 	{
@@ -3156,7 +3186,12 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	// updates instead of one ~37 ms rebuild per mark (log e1b3a3fe: 3904
 	// section builds in 8 minutes for an 18-section grid). Player edits never
 	// wait: they are urgent.
-	if (sortedCandidateCount > 0)
+	if (dsiReuseSelection)
+	{
+		sortedCandidateCount = s_dsiSelCount;
+		dsiParkedCount = s_dsiSelParked;
+	}
+	else if (sortedCandidateCount > 0)
 	{
 		struct DsiKeyedCandidate
 		{
@@ -3282,6 +3317,19 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		// Nor counted as work waiting: the slack goes to generation and the
 		// sections not yet on screen instead.
 		dsiParkedCount += settlingCount;
+	}
+	{
+		extern std::uint32_t g_dsiMeshSelectUs;
+		g_dsiMeshSelectUs += (std::uint32_t)(PlatformCompat::getMonotonicMicros() - dsiSelectStartUs);
+	}
+	if (dsiMeshBudgetOverrideUs == 0)
+		s_dsiSelFrame = ~0u; // the frame's own call (flag may differ) rewrote the list
+	else if (!dsiReuseSelection)
+	{
+		s_dsiSelFrame = g_dsiUndergroundFrame;
+		s_dsiSelRevision = g_dsiRendererQueueRevision;
+		s_dsiSelCount = sortedCandidateCount;
+		s_dsiSelParked = dsiParkedCount;
 	}
 #else
 	const float movementX = (float)entityliving->motionX;
