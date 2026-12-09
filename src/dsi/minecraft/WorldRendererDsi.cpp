@@ -1378,13 +1378,6 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			dsiLastBlockUs = PlatformCompat::getMonotonicMicros(); // the per-block loop starts
 			while (dsiBuildCursor < totalBlocks && processed < blockBudget)
 			{
-				if (PLATFORM_CHUNK_BUILD_STEP_US > 0 && ++dsiCellsSinceClock >= DSI_BLOCK_CELLS_PER_CLOCK)
-				{
-					dsiCellsSinceClock = 0;
-					if (dsiMeshStepExpired(stepStartUs, PlatformCompat::getMonotonicMicros(),
-							(uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
-						break;
-				}
 #if PLATFORM_ENABLE_GREEDY_MESH
 				// A whole row (x = 0..15 at one y, z) with nothing for this pass
 				// to draw -- air, cubes the greedy pass already emitted (pass 0),
@@ -1433,6 +1426,17 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 					}
 				}
 #endif
+				// The clock every few drawn cells; a settled row above (a table
+				// read) has its own check every 16 rows and no longer counts
+				// here: with it, three of four clock reads in a mostly empty
+				// pass were for rows that cost a few instructions.
+				if (PLATFORM_CHUNK_BUILD_STEP_US > 0 && ++dsiCellsSinceClock >= DSI_BLOCK_CELLS_PER_CLOCK)
+				{
+					dsiCellsSinceClock = 0;
+					if (dsiMeshStepExpired(stepStartUs, PlatformCompat::getMonotonicMicros(),
+							(uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
+						break;
+				}
 				const int_t cursor = dsiBuildCursor++;
 				// sizeWidth/sizeDepth are always exactly 16: RenderGlobal.cpp's
 				// only WorldRenderer constructor call hardcodes size=16, and
