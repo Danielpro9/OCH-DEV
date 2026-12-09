@@ -5727,13 +5727,35 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
     if (w.chunks[12] == nullptr)
         return 0;
 
-    int_t minX = x, minY = y, minZ = z, maxX = x, maxY = y, maxZ = z;
+    // The box to rebuild grows only with cells whose light a drawn face can
+    // show: a block that is not air, or air next to one. With flat lighting
+    // a face takes the light of the cell in front of it, so a cell of air
+    // with air all round shows on no face -- a torch's light spreading
+    // through a room or the open air marked every section it reached
+    // (log cde044f7: placing torches took the meshing with it). Smooth
+    // lighting reads the corners too: every cell counts there.
+    const bool dsiAnyCellShows = Minecraft::isAmbientOcclusionEnabled();
+    int_t minX = 0, minY = 0, minZ = 0, maxX = -1, maxY = -1, maxZ = -1;
+    bool dsiBoxEmpty = true;
     int_t changed = 0;
     auto setLight = [&](int_t bx, int_t by, int_t bz, int_t value) __attribute__((always_inline))
     {
         if (!w.setLight(type, bx, by, bz, value))
             return;
         ++changed;
+        if (!dsiAnyCellShows && w.idAt(bx, by, bz) == 0 &&
+            w.idAt(bx - 1, by, bz) == 0 && w.idAt(bx + 1, by, bz) == 0 &&
+            w.idAt(bx, by - 1, bz) == 0 && w.idAt(bx, by + 1, bz) == 0 &&
+            w.idAt(bx, by, bz - 1) == 0 && w.idAt(bx, by, bz + 1) == 0)
+            return;
+        if (dsiBoxEmpty)
+        {
+            dsiBoxEmpty = false;
+            minX = maxX = bx;
+            minY = maxY = by;
+            minZ = maxZ = bz;
+            return;
+        }
         if (bx < minX) minX = bx;
         if (bx > maxX) maxX = bx;
         if (by < minY) minY = by;
@@ -5893,7 +5915,7 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
         }
     }
 
-    if (changed > 0)
+    if (changed > 0 && !dsiBoxEmpty)
     {
         // One mark for the whole box (a section rebuild picks up every cell
         // in it). Inside a lighting pass it goes to the pass's own batch.

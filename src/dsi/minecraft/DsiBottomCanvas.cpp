@@ -1172,7 +1172,7 @@ void release()
 	// The hotbar's tiles lived in the memory the bitmap just overwrote.
 	dsiBottomHotbarReset();
 	MC_LOG_INFO("dsi", "bottom canvas: released stackLow=0x%08lx\n", dsiGetStackLowWater());
-	McLog::flush();
+	// No commit here: an fsync is 20-350 ms, and this is every inventory close.
 }
 
 Box commandOverlayBox(const Canvas &c)
@@ -1279,7 +1279,7 @@ bool dsiBottomCanvasBegin(Minecraft *mc, int guiWidth, int guiHeight)
 		dsiVramPixelCacheSetLarge(true);
 #endif
 		MC_LOG_INFO("dsi", "bottom canvas: on (%dx%d gui)\n", guiWidth, guiHeight);
-		McLog::flush(); // a hang while a screen is open would otherwise lose the last 255 lines
+		// No commit (fsync, 20-350 ms) on every inventory open: errors commit.
 	}
 	Canvas &c = *g_c;
 	c.parked = false;

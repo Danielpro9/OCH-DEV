@@ -217,8 +217,7 @@ void writeFile(const char* line, McLog::Level level, const char* category)
 #ifdef DSI_PLATFORM
     // Committed from McLog::pumpFile() once the lines are out; only a long
     // run without idle time commits here.
-    if (++g_sinceCommit >= MC_LOG_COMMIT_EVERY * 4)
-        commitFile();
+    ++g_sinceCommit; // committed by errors, warnings and McLog::flush() only
 #else
     if (++g_sinceCommit >= MC_LOG_COMMIT_EVERY)
         commitFile();
@@ -363,13 +362,9 @@ bool McLog::pumpFile(long budgetUs)
         std::memmove(g_fileBuffer, g_fileBuffer + sizeof(g_fileIo), g_pending);
         wrote = true;
     }
-    else if (budgetUs >= 12000 && g_syncWrites && g_sinceCommit >= MC_LOG_COMMIT_EVERY)
-    {
-        // A long idle stretch (menus, a paced 30 FPS frame with room): the
-        // remainder and the directory entry.
-        commitFile();
-        wrote = true;
-    }
+    // No commit (fsync) from here: it rewrites the FAT and the directory
+    // entry, 20-350 ms on these cards whatever the idle time (log cde044f7).
+    // Errors and warnings commit, and so do McLog::flush() and closing.
     return wrote;
 #else
     (void)budgetUs;

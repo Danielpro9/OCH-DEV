@@ -354,19 +354,34 @@ inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_
 	{
 		renderer->dsiSurfaceTopology = topology;
 		renderer->dsiSurfaceFrame = g_dsiUndergroundFrame;
-		static const int_t kNeighbours[5][2] = {{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-		int_t minY = WorldHeight::HEIGHT;
-		for (const auto &n : kNeighbours)
+		// The same answer for the 8 sections of a column: worked out once a
+		// frame per column (a chunk loading changes the topology, and every
+		// queued section asked its 5 chunks again, a few hundred at 3 chunks).
+		struct ColumnMemo { int_t x, z; std::uint32_t topology, frame; int_t minY; bool valid; };
+		static ColumnMemo s_memo[64];
+		ColumnMemo &memo = s_memo[((chunkX & 7) << 3) | (chunkZ & 7)];
+		int_t minY;
+		if (memo.valid && memo.frame == g_dsiUndergroundFrame && memo.topology == topology && memo.x == chunkX && memo.z == chunkZ)
 		{
-			Chunk *chunk = world->getChunkIfExists(chunkX + n[0], chunkZ + n[1]);
-			if (chunk == nullptr || chunk->isEmptyChunk())
+			minY = memo.minY;
+		}
+		else
+		{
+			static const int_t kNeighbours[5][2] = {{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+			minY = WorldHeight::HEIGHT;
+			for (const auto &n : kNeighbours)
 			{
-				minY = -1; // a missing neighbour: nothing known, keep the section
-				break;
+				Chunk *chunk = world->getChunkIfExists(chunkX + n[0], chunkZ + n[1]);
+				if (chunk == nullptr || chunk->isEmptyChunk())
+				{
+					minY = -1; // a missing neighbour: nothing known, keep the section
+					break;
+				}
+				const int_t y = dsiChunkMinSolidSurfaceY(chunk);
+				if (y < minY)
+					minY = y;
 			}
-			const int_t y = dsiChunkMinSolidSurfaceY(chunk);
-			if (y < minY)
-				minY = y;
+			memo = ColumnMemo{chunkX, chunkZ, topology, g_dsiUndergroundFrame, minY, true};
 		}
 		renderer->dsiMinSurfaceY = minY;
 	}
