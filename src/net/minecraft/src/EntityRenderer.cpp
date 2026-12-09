@@ -1665,7 +1665,19 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
             // every mesh, no extra RAM); the light still reaches each face.
             dsiSetDynamicLight(false, level > 0, lx, ly, lz, level);
 #else
-            dsiSetDynamicLight(on, level > 0, lx, ly, lz, level);
+            // Per-corner colours only while a light is held: every mesh
+            // compiled with them carries up to four COLOR words a quad (more
+            // GX data each frame, more mesh RAM, slower builds) -- with the
+            // option on and nothing in hand that tax alone dropped 60 FPS to
+            // 30 while walking (user report). When a light comes on, the
+            // sections right around it are rebuilt with corners; further
+            // ones still take the light per face until they rebuild.
+            const bool lightNow = on && level > 0;
+            static bool s_lightBefore = false;
+            if (lightNow && !s_lightBefore && mc->renderGlobal != nullptr)
+                mc->renderGlobal->markBlockRangeNeedsUpdate(lx - 8, ly - 8, lz - 8, lx + 8, ly + 8, lz + 8);
+            s_lightBefore = lightNow;
+            dsiSetDynamicLight(lightNow, lightNow, lx, ly, lz, level);
 #endif
         }
     }

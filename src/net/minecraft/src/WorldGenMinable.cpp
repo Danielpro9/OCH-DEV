@@ -12,6 +12,22 @@
 #include "dsi/world/DsiOreVein.h"
 #include "platform/PlatformTuning.h"
 
+namespace
+{
+// The vein tables (DsiOreVein::tablesFor()) are cached per sine type: one
+// type for the chunk-local carve and one for the carve into the world (the
+// Java table is active only there), instead of one 2.8 KB cache per call
+// site -- four on every build, the plain DS's included.
+struct LocalVeinSine
+{
+	float operator()(float v) const { return MathHelper::sin(v); }
+};
+struct WorldVeinSine
+{
+	float operator()(float v) const { return MathHelper::sin(v); }
+};
+}
+
 WorldGenMinable::WorldGenMinable(int_t i, int_t j)
 {
 	minableBlockId = i;
@@ -97,7 +113,7 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 			if (boxMinY > target->highestNonAirY())
 			{
 				if (const DsiOreVein::SizeTables *tables = DsiOreVein::tablesFor(numberOfBlocks,
-						[](float v) { return MathHelper::sin(v); }))
+						LocalVeinSine{}))
 				{
 					random.advance(tables->jumpMul, tables->jumpAdd);
 					return true;
@@ -114,7 +130,7 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 				if (DsiOreVein::carve(draws, reinterpret_cast<uint8_t *>(window.blocks),
 						reinterpret_cast<uint8_t *>(window.metadata), numberOfBlocks,
 						static_cast<uint8_t>(stoneId), static_cast<uint8_t>(minableBlockId),
-						x0, x1, z0, z1, d4Int, d5Int, [](float v) { return MathHelper::sin(v); },
+						x0, x1, z0, z1, d4Int, d5Int, LocalVeinSine{},
 						// Nothing above the highest block can be stone.
 						target->highestNonAirY() < 127 ? target->highestNonAirY() : 127))
 					return true;
@@ -144,7 +160,7 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 		if ((d4Int < d5Int ? d4Int : d5Int) - 3 > world->populationFootprintTopY())
 		{
 			if (const DsiOreVein::SizeTables *tables = DsiOreVein::tablesFor(numberOfBlocks,
-					[](float v) { return MathHelper::sin(v); }))
+					WorldVeinSine{}))
 			{
 				random.advance(tables->jumpMul, tables->jumpAdd);
 				return true;
@@ -159,7 +175,7 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 		const bool direct = world->populationDirectReplace(stoneId, ore, falling);
 		Block *const oreBlock = Block::blocksList[ore];
 		if (DsiOreVein::carveAnywhere(draws, numberOfBlocks, spreadX, -spreadX, spreadZ, -spreadZ, d4Int, d5Int,
-				[](float v) { return MathHelper::sin(v); },
+				WorldVeinSine{},
 				[&](int x, int y, int z) {
 					const int_t wx = baseX + x, wz = baseZ + z;
 					if (direct)
