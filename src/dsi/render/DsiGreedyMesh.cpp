@@ -273,6 +273,30 @@ bool sectionBuriedImpl(ChunkCache &cc, int ox, int oy, int oz)
 			if (far->allIdsIn(t.opaque))
 				continue;
 		}
+		if (fids != nullptr)
+		{
+			// Plain ids: the face's 256 cells as 16 runs of 16 (a run is
+			// contiguous on faces 0-3, every 16th byte on faces 4/5), each
+			// run's flags ANDed without a branch per cell; the answer is the
+			// same (every cell must be opaque), the per-cell index arithmetic
+			// and test were most of this function's instructions.
+			const std::uint8_t *const ids = reinterpret_cast<const std::uint8_t *>(fids);
+			const bool *const op = t.opaque;
+			const int_t runStep = face < 2 ? 16 : 256;
+			const int_t cellStep = face < 4 ? 1 : 16;
+			const std::uint8_t *run = ids + (face == 0 ? 15 << 8 : face == 2 ? 15 << 4 : face == 4 ? 15 : 0);
+			for (int_t a = 0; a < 16; ++a, run += runStep)
+			{
+				const std::uint8_t *c = run;
+				unsigned all = 1u;
+				for (int_t b = 0; b < 16; b += 4, c += cellStep * 4)
+					all &= static_cast<unsigned>(op[c[0]]) & static_cast<unsigned>(op[c[cellStep]]) &
+						static_cast<unsigned>(op[c[cellStep * 2]]) & static_cast<unsigned>(op[c[cellStep * 3]]);
+				if (all == 0u)
+					return false;
+			}
+			continue;
+		}
 		for (int_t a = 0; a < 16; ++a)
 		{
 			for (int_t b = 0; b < 16; ++b)
@@ -284,7 +308,7 @@ bool sectionBuriedImpl(ChunkCache &cc, int ox, int oy, int oz)
 					index = (a << 8) | ((face == 2 ? 15 : 0) << 4) | b;       // z fixed; a = y, b = x
 				else
 					index = (a << 8) | (b << 4) | (face == 4 ? 15 : 0);       // x fixed; a = y, b = z
-				const int_t id = fids != nullptr ? static_cast<std::uint8_t>(fids[index]) : far->idAtIndex(index);
+				const int_t id = far->idAtIndex(index);
 				if (id < 0 || id > 255 || !t.opaque[id])
 					return false;
 			}
