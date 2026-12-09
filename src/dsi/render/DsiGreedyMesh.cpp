@@ -1693,6 +1693,15 @@ inline std::uint8_t smoothLightRead(ChunkCache &cc, const SectionSlab &s, int_t 
 	return static_cast<std::uint8_t>((((packed >> 20) & 15) << 4) | ((packed >> 4) & 15));
 }
 
+// A light cache miss of computeSmoothCorners(): the cell read into its slot.
+__attribute__((noinline)) unsigned smoothLightFill(ChunkCache &cc, const SectionSlab &s, std::uint8_t *slot,
+	int_t x, int_t y, int_t z)
+{
+	const std::uint8_t l = smoothLightRead(cc, s, x, y, z);
+	*slot = l;
+	return l;
+}
+
 
 // The face of cell (x, y, z) on `face`: its four corners. Per corner the light
 // is the average of the cell in front of the face and the three around that
@@ -1800,12 +1809,15 @@ bool computeSmoothCorners(ChunkCache &cc, const SectionSlab &slab, int_t face, i
 	const bool *opaque = slab.opaque;
 	// A neighbour's light, packed: from the cache, read on a miss (its world
 	// coordinates are only worked out then).
-	auto packedLight = [&](int_t du, int_t dv) -> unsigned
+	// The cached read is inline at every use (an out-of-line call per read,
+	// its prologue and epilogue, was most of what a hit cost); only a miss
+	// calls out to read the cell.
+	auto packedLight = [&](int_t du, int_t dv) __attribute__((always_inline)) -> unsigned
 	{
-		std::uint8_t &slot = lightCentre[du * lightStepU + dv * lightStepV];
-		if (slot == 0xFF)
-			slot = smoothLightRead(cc, slab, nx + du * ux + dv * vx, ny + du * uy + dv * vy, nz + du * uz + dv * vz);
-		const unsigned l = slot;
+		std::uint8_t *const slot = lightCentre + du * lightStepU + dv * lightStepV;
+		unsigned l = *slot;
+		if (__builtin_expect(l == 0xFFu, 0))
+			l = smoothLightFill(cc, slab, slot, nx + du * ux + dv * vx, ny + du * uy + dv * vy, nz + du * uz + dv * vz);
 		return ((l >> 4) << 8) | (l & 15u);
 	};
 	const unsigned centreLight = packedLight(0, 0);

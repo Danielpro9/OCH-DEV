@@ -88,9 +88,19 @@ bool ExtendedBlockStorage::allIdsIn(const bool table[256]) const
 #endif
 	if (const byte_t *ids = plainBlockIds())
 	{
-		for (int_t i = 0; i < BLOCK_COUNT; ++i)
-			if (!table[static_cast<ubyte_t>(ids[i])])
+		// 16 cells per test, their flags ANDed without a branch each: a
+		// buried section passes all 4096, and the per-cell compare and
+		// branch were half of what that cost.
+		const ubyte_t *c = reinterpret_cast<const ubyte_t *>(ids);
+		for (int_t i = 0; i < BLOCK_COUNT; i += 16, c += 16)
+		{
+			unsigned all = 1u;
+			for (int_t k = 0; k < 16; k += 4)
+				all &= static_cast<unsigned>(table[c[k]]) & static_cast<unsigned>(table[c[k + 1]]) &
+					static_cast<unsigned>(table[c[k + 2]]) & static_cast<unsigned>(table[c[k + 3]]);
+			if (all == 0u)
 				return false;
+		}
 		return true;
 	}
 	for (int_t i = 0; i < BLOCK_COUNT; ++i)
