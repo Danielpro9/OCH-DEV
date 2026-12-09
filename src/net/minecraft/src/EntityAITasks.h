@@ -5,8 +5,9 @@
 
 #include "java/Type.h"
 
+#include "EntityAITaskEntry.h"
+
 class EntityAIBase;
-class EntityAITaskEntry;
 
 // net.minecraft.src.EntityAITasks
 class EntityAITasks
@@ -24,6 +25,8 @@ private:
 	bool isExecuting(const EntityAITaskEntry *entry) const;
 	void removeExecuting(EntityAITaskEntry *entry);
 
-	std::vector<std::unique_ptr<EntityAITaskEntry>> tasksToDo;
+	// By value, in one block: onUpdateTasks() reads every entry each tick, and
+	// one heap block per entry was a cache line (and a miss) per task.
+	std::vector<EntityAITaskEntry> tasksToDo;
 	std::vector<EntityAITaskEntry *> executingTasks;
 };

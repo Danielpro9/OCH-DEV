@@ -13,10 +13,20 @@ void EntityAITasks::addTask(int_t priority, EntityAIBase *action)
 {
 	if (action == nullptr)
 		return;
-	EntityAITaskEntry *entry = new EntityAITaskEntry(this, priority, action);
-	entry->mutexBits = action->getMutexBits();
-	entry->continuous = action->isContinuous();
-	tasksToDo.push_back(std::unique_ptr<EntityAITaskEntry>(entry));
+	// Tasks are added while the mob is built, before any runs; should one be
+	// added later, the running ones are pointed into the grown array again.
+	const bool remap = tasksToDo.size() == tasksToDo.capacity() && !executingTasks.empty();
+	std::vector<std::size_t> executingIndex;
+	if (remap)
+		for (EntityAITaskEntry *running : executingTasks)
+			executingIndex.push_back(static_cast<std::size_t>(running - tasksToDo.data()));
+	tasksToDo.emplace_back(this, priority, action);
+	EntityAITaskEntry &entry = tasksToDo.back();
+	entry.mutexBits = action->getMutexBits();
+	entry.continuous = action->isContinuous();
+	if (remap)
+		for (std::size_t i = 0; i < executingTasks.size(); ++i)
+			executingTasks[i] = tasksToDo.data() + executingIndex[i];
 }
 
 void EntityAITasks::onUpdateTasks(bool evaluateTransitions)
@@ -28,9 +38,9 @@ void EntityAITasks::onUpdateTasks(bool evaluateTransitions)
 	EntityAITaskEntry *startingInline[kInline];
 	std::size_t startingCount = 0;
 	std::vector<EntityAITaskEntry *> startingOverflow;
-	for (const std::unique_ptr<EntityAITaskEntry> &ownedEntry : tasksToDo)
+	for (EntityAITaskEntry &ownedEntry : tasksToDo)
 	{
-		EntityAITaskEntry *entry = ownedEntry.get();
+		EntityAITaskEntry *entry = &ownedEntry;
 		bool executing = isExecuting(entry);
 		if (executing)
 		{

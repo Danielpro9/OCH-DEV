@@ -11,6 +11,12 @@ class EntityAITaskEntry
 public:
 	EntityAITaskEntry(EntityAITasks *tasks, int_t priority, EntityAIBase *action);
 	~EntityAITaskEntry();
+	// Entries live by value in EntityAITasks' array (one block, walked every
+	// tick): moving one hands its action over.
+	EntityAITaskEntry(EntityAITaskEntry &&other) noexcept;
+	EntityAITaskEntry(const EntityAITaskEntry &) = delete;
+	EntityAITaskEntry &operator=(const EntityAITaskEntry &) = delete;
+	EntityAITaskEntry &operator=(EntityAITaskEntry &&) = delete;
 
 	EntityAIBase *action;
 	int_t priority;
