@@ -3,6 +3,7 @@
 #include "java/Arithmetic.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -1371,6 +1372,47 @@ void Entity::moveFlying(float f, float f1, float f2)
 	motionZ += f1 * f5 + f * f4;
 }
 
+namespace
+{
+// The block row an entity's light is sampled at,
+// floor(posY - yOffset + (maxY - minY) * 0.66), remembered by its exact
+// inputs: four soft-float double operations (and a floor) on this FPU-less
+// ARM9, for every mob every tick (hostile ones) and every rendered entity
+// every frame, while a mob on level ground keeps all four inputs between
+// calls. The answer depends on nothing else, so a hit is the same value; the
+// entity's address only picks the slot.
+struct BrightnessRowMemo
+{
+	std::uint32_t posY[2], minY[2], maxY[2], yOffset;
+	int_t row;
+	bool valid;
+};
+BrightnessRowMemo s_brightnessRows[16];
+
+int_t brightnessSampleRow(const Entity *entity, double posY, float yOffset, const AxisAlignedBB *box)
+{
+	std::uint32_t py[2], mn[2], mx[2], yo;
+	std::memcpy(py, &posY, sizeof(py));
+	std::memcpy(mn, &box->minY, sizeof(mn));
+	std::memcpy(mx, &box->maxY, sizeof(mx));
+	std::memcpy(&yo, &yOffset, sizeof(yo));
+	const std::uintptr_t a = reinterpret_cast<std::uintptr_t>(entity);
+	BrightnessRowMemo &m = s_brightnessRows[((a >> 4) ^ (a >> 8)) & 15u];
+	if (m.valid && m.posY[0] == py[0] && m.posY[1] == py[1] && m.minY[0] == mn[0] && m.minY[1] == mn[1] &&
+		m.maxY[0] == mx[0] && m.maxY[1] == mx[1] && m.yOffset == yo)
+		return m.row;
+	const double verticalSample = (box->maxY - box->minY) * 0.66;
+	const int_t row = MathHelper::floor_double(posY - static_cast<double>(yOffset) + verticalSample);
+	m.posY[0] = py[0]; m.posY[1] = py[1];
+	m.minY[0] = mn[0]; m.minY[1] = mn[1];
+	m.maxY[0] = mx[0]; m.maxY[1] = mx[1];
+	m.yOffset = yo;
+	m.row = row;
+	m.valid = true;
+	return row;
+}
+}
+
 int_t Entity::getBrightnessForRender(float)
 {
 	const int_t x = MathHelper::floor_double(posX);
@@ -1378,8 +1420,7 @@ int_t Entity::getBrightnessForRender(float)
 	if (!worldObj->blockExists(x, 0, z))
 		return 0;
 
-	const double verticalSample = (boundingBox->maxY - boundingBox->minY) * 0.66;
-	const int_t y = MathHelper::floor_double(posY - static_cast<double>(yOffset) + verticalSample);
+	const int_t y = brightnessSampleRow(this, posY, yOffset, boundingBox);
 	return worldObj->getLightBrightnessForSkyBlocks(x, y, z, 0);
 }
 
@@ -1390,8 +1431,7 @@ float Entity::getEntityBrightness(float)
 	if (!worldObj->blockExists(i, 0, k))
 		return 0.0f;
 
-	const double verticalSample = (boundingBox->maxY - boundingBox->minY) * 0.66;
-	const int_t j = MathHelper::floor_double(posY - static_cast<double>(yOffset) + verticalSample);
+	const int_t j = brightnessSampleRow(this, posY, yOffset, boundingBox);
 	return worldObj->getLightBrightness(i, j, k);
 }
 
