@@ -871,12 +871,14 @@ PLATFORM_NTR_HOT_CODE void fillSlabFinish(SectionSlab &slab, ChunkCache &cc)
 	// against the neighbouring slab row; faces 4-5 ([x][y], bit z) are the
 	// same against the row shifted by one cell, then transposed per y.
 	std::uint32_t any0 = 0, any1 = 0, any2 = 0, any3 = 0, any4 = 0, any5 = 0;
+	std::uint32_t cubeLayers = 0; // bit y: a cube somewhere in layer y
 	for (int_t y = 0; y < 16; ++y)
 	{
 		std::uint32_t row0 = 0, row1 = 0;
 		for (int_t z = 0; z < 16; ++z)
 		{
 			const std::uint32_t cube = rowCube[y][z];
+			cubeLayers |= (cube != 0u ? 1u : 0u) << y;
 			const std::uint32_t e0 = cube & ~(rowOpaque[y][z + 1] >> 1) & 0xFFFFu;
 			const std::uint32_t e1 = cube & ~(rowOpaque[y + 2][z + 1] >> 1) & 0xFFFFu;
 			const std::uint32_t e2 = cube & ~(rowOpaque[y + 1][z] >> 1) & 0xFFFFu;
@@ -897,6 +899,18 @@ PLATFORM_NTR_HOT_CODE void fillSlabFinish(SectionSlab &slab, ChunkCache &cc)
 	std::uint16_t matrix5[16];
 	for (int_t y = 0; y < 16; ++y)
 	{
+		if (((cubeLayers >> y) & 1u) == 0u)
+		{
+			// No cube in the layer: no side face either, without the two
+			// transposes (air above the terrain, most layers of a surface
+			// section's top half).
+			for (int_t x = 0; x < 16; ++x)
+			{
+				slab.exposed[4][x][y] = 0;
+				slab.exposed[5][x][y] = 0;
+			}
+			continue;
+		}
 		for (int_t z = 0; z < 16; ++z)
 		{
 			const std::uint32_t cube = rowCube[y][z];
