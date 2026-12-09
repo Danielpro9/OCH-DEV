@@ -3778,36 +3778,6 @@ std::int32_t g_dsiDynLightX = 0, g_dsiDynLightY = 0, g_dsiDynLightZ = 0, g_dsiDy
 std::int32_t g_dsiDrawOriginX = 0, g_dsiDrawOriginY = 0, g_dsiDrawOriginZ = 0;
 bool g_dsiDrawOriginValid = false;
 
-void dsiSetDynamicLight(bool compilePerCorner, bool active, int x, int y, int z, int level)
-{
-	g_dsiDynLightCompile = compilePerCorner;
-	if (!active || level <= 0)
-	{
-		g_dsiDynLightKey = 0;
-		return;
-	}
-	g_dsiDynLightX = x;
-	g_dsiDynLightY = y;
-	g_dsiDynLightZ = z;
-	g_dsiDynLightLevel = level > 15 ? 15 : level;
-	std::uint32_t key = static_cast<std::uint32_t>(x) * 73856093u ^ static_cast<std::uint32_t>(y) * 19349663u ^
-		static_cast<std::uint32_t>(z) * 83492791u ^ static_cast<std::uint32_t>(level) * 2654435761u;
-	g_dsiDynLightKey = key | 1u;
-}
-
-void dsiSetDrawOrigin(int x, int y, int z)
-{
-	g_dsiDrawOriginX = x;
-	g_dsiDrawOriginY = y;
-	g_dsiDrawOriginZ = z;
-	g_dsiDrawOriginValid = true;
-}
-
-void dsiClearDrawOrigin()
-{
-	g_dsiDrawOriginValid = false;
-}
-
 namespace
 {
 // The key a mesh drawn at the current origin should carry: the light's, when
@@ -4735,6 +4705,38 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 }
 
 } // namespace
+
+// Outside the anonymous namespace: called from the game (DsiEarlyInit.h).
+void dsiSetDynamicLight(bool compilePerCorner, bool active, int x, int y, int z, int level)
+{
+	g_dsiDynLightCompile = compilePerCorner;
+	if (!active || level <= 0)
+	{
+		g_dsiDynLightKey = 0;
+		return;
+	}
+	g_dsiDynLightX = x;
+	g_dsiDynLightY = y;
+	g_dsiDynLightZ = z;
+	g_dsiDynLightLevel = level > 15 ? 15 : level;
+	std::uint32_t key = static_cast<std::uint32_t>(x) * 73856093u ^ static_cast<std::uint32_t>(y) * 19349663u ^
+		static_cast<std::uint32_t>(z) * 83492791u ^ static_cast<std::uint32_t>(level) * 2654435761u;
+	g_dsiDynLightKey = key | 1u;
+}
+
+void dsiSetDrawOrigin(int x, int y, int z)
+{
+	g_dsiDrawOriginX = x;
+	g_dsiDrawOriginY = y;
+	g_dsiDrawOriginZ = z;
+	g_dsiDrawOriginValid = true;
+}
+
+void dsiClearDrawOrigin()
+{
+	g_dsiDrawOriginValid = false;
+}
+
 
 void dsiFastCompileBegin(RenderCapturedMesh& acc, bool cullable, int expectedVertices)
 {
