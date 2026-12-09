@@ -258,6 +258,13 @@ void dsiSampleGpuRamUsage();
 // HUD, an open screen): set once per frame by the game, read by
 // dsiTerrainGeometryFull() before each far terrain section.
 void dsiSetGeometryReserve(int polys, int verts, int hudPolys, int hudVerts);
+// Dynamic lights (RenderAPI_DSI.cpp): the light this frame (world block,
+// level 0-15), and whether new meshes carry a colour per corner for it.
+void dsiSetDynamicLight(bool compilePerCorner, bool active, int x, int y, int z, int level);
+// The world origin of the section mesh about to be drawn (its vertices are
+// local to it), cleared after.
+void dsiSetDrawOrigin(int x, int y, int z);
+void dsiClearDrawOrigin();
 // Arms the per-group terrain guard for one section's draw (see
 // RenderAPI_DSI.cpp): nearViewer sections may use all but the HUD's share.
 void dsiTerrainGuardBegin(bool nearViewer);

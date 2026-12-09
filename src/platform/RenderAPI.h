@@ -391,6 +391,8 @@ struct RenderCapturedMesh
     // daylight moves, a stale mesh has those words recoloured in place
     // (dsiRelightCompiledMesh()) instead of being rebuilt.
     std::uint32_t dsiLightGen = 0;
+    // Dynamic light the colours carry (dsiSetDynamicLight()), 0 none.
+    std::uint32_t dsiDynKey = 0;
 
     // Compiled as it was emitted (dsiFastCompileQuad()): every quad's record
     // went straight into compileRecords when its four vertices were written,

@@ -2271,12 +2271,14 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	// a mineshaft's rails and fences, a dungeon -- used to overshoot the
 	// section-level check above and take the HUD with it.
 	dsiTerrainGuardBegin(nearViewer);
+	dsiSetDrawOrigin(posX, posY, posZ);
 	bool drew = renderStaticMeshDraw(dsiLiveMesh[pass]);
 	// Second mesh, same section-local transform: terrain-fast-path quads
 	// that were already v16/t16-converted at build time -- see
 	// dsiLiveMeshFast's own comment (WorldRenderer.h). A section built
 	// entirely from the fast path (common underground) draws only this one.
 	drew = renderStaticMeshDraw(dsiLiveMeshFast[pass]) || drew;
+	dsiClearDrawOrigin();
 	dsiTerrainGuardEnd();
 #if DSI_TERRAIN_FACE_CULL
 	if (sectionCull)

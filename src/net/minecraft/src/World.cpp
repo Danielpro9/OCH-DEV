@@ -5743,6 +5743,9 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
         if (!w.setLight(type, bx, by, bz, value))
             return;
         ++changed;
+        // Inside the box already: it cannot grow it, nothing to test.
+        if (!dsiBoxEmpty && bx >= minX && bx <= maxX && by >= minY && by <= maxY && bz >= minZ && bz <= maxZ)
+            return;
         if (!dsiAnyCellShows && w.idAt(bx, by, bz) == 0 &&
             w.idAt(bx - 1, by, bz) == 0 && w.idAt(bx + 1, by, bz) == 0 &&
             w.idAt(bx, by - 1, bz) == 0 && w.idAt(bx, by + 1, bz) == 0 &&

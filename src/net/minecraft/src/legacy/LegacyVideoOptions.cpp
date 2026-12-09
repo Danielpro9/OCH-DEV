@@ -34,6 +34,7 @@ enum LegacyVideoButtonId
     BUTTON_SHADOWS = 309,
     BUTTON_MINIMAP = 310,
     BUTTON_UNLOCK_60 = 311,
+    BUTTON_DYNAMIC_LIGHTS = 312,
     BUTTON_DONE = 399
 };
 
@@ -68,8 +69,18 @@ void LegacyVideoOptions::initGui()
         "Fancy Graphics", settings->fancyGraphics);
     smoothLightingCheckbox = new LegacyOptionCheckbox(BUTTON_SMOOTH_LIGHTING, x, legacyLayout.rowY(row++), w, h,
         "Smooth Lighting", legacySmoothLightingChecked(settings->ofAoLevel));
+#if PLATFORM_DSI
+    // View Bobbing and Dynamic Lights share a row (dynamic lights: off by
+    // default, user request).
+    viewBobbingCheckbox = new LegacyOptionCheckbox(BUTTON_VIEW_BOBBING, x, legacyLayout.rowY(row), w / 2 - 2, h,
+        "View Bobbing", settings->viewBobbing);
+    dynamicLightsCheckbox = new LegacyOptionCheckbox(BUTTON_DYNAMIC_LIGHTS, x + w / 2 + 2, legacyLayout.rowY(row++),
+        w - (w / 2 + 2), h, "Dynamic Lights", settings->dynamicLights);
+    controlList.push_back(dynamicLightsCheckbox);
+#else
     viewBobbingCheckbox = new LegacyOptionCheckbox(BUTTON_VIEW_BOBBING, x, legacyLayout.rowY(row++), w, h,
         "View Bobbing", settings->viewBobbing);
+#endif
 
     controlList.push_back(graphicsCheckbox);
     if (smoothLightingCheckbox != nullptr)
@@ -148,6 +159,8 @@ void LegacyVideoOptions::syncCheckboxes()
         shadowsCheckbox->setChecked(dsiGetShadows());
     if (minimapCheckbox != nullptr)
         minimapCheckbox->setChecked(dsiGetMinimap());
+    if (dynamicLightsCheckbox != nullptr)
+        dynamicLightsCheckbox->setChecked(settings->dynamicLights);
     if (unlock60Checkbox != nullptr)
     {
         unlock60Checkbox->setChecked(dsiFrameUnlock60Preference() && !dsiJavaTerrain());
@@ -176,6 +189,17 @@ void LegacyVideoOptions::actionPerformed(GuiButton *button)
         settings->setOptionValue(EnumOptions::VIEW_BOBBING, 1);
         syncCheckboxes();
         return;
+#if PLATFORM_DSI
+    case BUTTON_DYNAMIC_LIGHTS:
+        settings->dynamicLights = !settings->dynamicLights;
+        settings->saveOptions();
+        // The terrain meshes carry a colour per corner only while it is on
+        // (the light grades across a merged face): built again.
+        if (mc != nullptr && mc->renderGlobal != nullptr)
+            mc->renderGlobal->markAllRenderersDirty();
+        syncCheckboxes();
+        return;
+#endif
     case BUTTON_CLOUDS:
         settings->ofClouds = legacyCloudsToggledValue(settings->ofClouds);
         settings->saveOptions();

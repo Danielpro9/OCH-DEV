@@ -70,6 +70,7 @@
 #include "platform/PlatformCompat.h"
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
+#include "net/minecraft/src/ItemStack.h"
 #endif
 #include "platform/Profiler.h"
 #include "platform/ExtendedProfiler.h"
@@ -1621,6 +1622,46 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         // a margin); a near hole is preferred to a missing player.
         dsiSetGeometryReserve(260 + entityPolys + 60 + (screen ? 700 : 0), 1000 + entityVerts + 240 + (screen ? 2400 : 0),
                               260 + entityPolys + (screen ? 700 : 0), 1000 + entityVerts + (screen ? 2400 : 0));
+        // Dynamic lights (Video option, off by default): what the player holds
+        // or wears lights the terrain around them -- AtomicStryker's table, as
+        // the PS2 fork has it. Only the meshes near the light are recoloured
+        // (RenderAPI_DSI.cpp, dsiRelightCompiledMeshDyn()); the world's light
+        // and the meshes' builds are untouched.
+        {
+            const bool on = mc->gameSettings != nullptr && mc->gameSettings->dynamicLights;
+            int level = 0, lx = 0, ly = 0, lz = 0;
+            EntityPlayer *player = mc->thePlayer;
+            if (on && player != nullptr && player->inventory != nullptr)
+            {
+                auto lightOf = [](const ItemStack *stack, bool wet) -> int
+                {
+                    if (stack == nullptr || stack->stackSize <= 0)
+                        return 0;
+                    switch (stack->itemID)
+                    {
+                    case 50: return wet ? 0 : 15;  // torch
+                    case 89: return 12;            // glowstone
+                    case 91: return 15;            // jack-o-lantern
+                    case 76: return 10;            // redstone torch
+                    case 314: return 14;           // golden helmet
+                    case 327: return wet ? 0 : 15; // lava bucket
+                    case 331: return 10;           // redstone dust
+                    case 348: return 10;           // glowstone dust
+                    default: return 0;
+                    }
+                };
+                const bool wet = player->isInWater();
+                level = player->isBurning() ? 15 : 0;
+                level = std::max(level, lightOf(player->getCurrentEquippedItem(), wet));
+                level = std::max(level, lightOf(player->inventory->armorItemInSlot(3), false));
+                if (level < 8)
+                    level = 0;
+                lx = MathHelper::floor_double(player->posX);
+                ly = MathHelper::floor_double(player->boundingBox->minY + 1.0);
+                lz = MathHelper::floor_double(player->posZ);
+            }
+            dsiSetDynamicLight(on, level > 0, lx, ly, lz, level);
+        }
     }
 #endif
     if (mc->theWorld != nullptr)

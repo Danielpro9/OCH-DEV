@@ -70,6 +70,7 @@ void LegacyHeritageOptions::initGui()
 #if PLATFORM_DSI
     ++rowCount; // Change Skin -- see GuiSkinSelector.h
     ++rowCount; // Look with ABXY
+    ++rowCount; // Legacy Crafting
 #endif
 
     configureLegacyLayout(rowCount, true, LegacyOptionsLayoutPreset::Compact);
@@ -100,9 +101,15 @@ void LegacyHeritageOptions::initGui()
         "Legacy Look", settings->legacyLook);
     controlList.push_back(legacyLookCheckbox);
 
-    // Legacy Crafting is no longer an option here (user request): the bottom
-    // screen's crafting table opens it, the chest and X the Java inventory.
-    // The setting and its code stay (legacyCraftingCheckbox stays null).
+    // Legacy Crafting (user request: back in the options): on, a crafting
+    // table in the world opens the console crafting screen too. The bottom
+    // screen keeps its two buttons either way: the crafting table opens Legacy
+    // Crafting, the chest the Java inventory.
+#if PLATFORM_DSI
+    legacyCraftingCheckbox = new LegacyOptionCheckbox(BUTTON_LEGACY_CRAFTING, x, legacyLayout.rowY(row++), w, h,
+        "Legacy Crafting", settings->legacyCrafting);
+    controlList.push_back(legacyCraftingCheckbox);
+#endif
 
     autoJumpCheckbox = new LegacyOptionCheckbox(BUTTON_AUTO_JUMP, x, legacyLayout.rowY(row++), w, h,
         "Auto-Jump", settings->autoJump);

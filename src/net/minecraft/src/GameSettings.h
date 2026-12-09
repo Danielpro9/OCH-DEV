@@ -132,6 +132,10 @@ public:
 	// fork): the inventory and the crafting table open a recipe browser that
 	// crafts with one button. Off = the classic grid. OptiCraft Options.
 	bool legacyCrafting;
+	// Dynamic lights (Video settings, off by default): a light-giving item in
+	// the player's hand lights the terrain around them. DSi/DS: the compiled
+	// meshes near the player are recoloured in place (no relight, no rebuild).
+	bool dynamicLights;
 	// Climb one-block steps by walking into them (EntityPlayerSP::
 	// queueAutoJump, from OptiCraft Heritage). On by default (user request);
 	// OptiCraft Options and Controls both toggle it. Saved as "autoJumpOn":

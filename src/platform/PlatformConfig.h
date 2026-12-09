@@ -203,7 +203,7 @@
 // GuiIngame.cpp) are unconditional per-frame timer reads, already proven
 // cheap enough to ship on PS2's weaker-than-DSi EE core.
 #ifndef PLATFORM_PROFILE_RENDER_PHASES
-#  define PLATFORM_PROFILE_RENDER_PHASES (PLATFORM_PS2 || PLATFORM_WII || PLATFORM_DSI)
+#  define PLATFORM_PROFILE_RENDER_PHASES (PLATFORM_PS2 || PLATFORM_WII)
 #endif
 
 #ifndef PLATFORM_NATIVE_TERRAIN_PIPELINE
