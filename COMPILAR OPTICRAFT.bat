@@ -19,24 +19,24 @@ REM  Dentro de Docker se usa la imagen oficial de BlocksDS (compilador ARM,
 REM  libnds, DSWiFi, ndstool), asi que no hay que instalar devkitARM ni nada mas.
 REM
 REM  DATOS DEL JUEGO (texturas y sonidos): OptiCraft NO incluye ningun archivo
-REM  de Minecraft. Se generan en tu PC a partir de TU PROPIA copia del juego:
+REM  de Minecraft. Se generan en tu PC a partir de TU PROPIA copia (comprada)
+REM  de Minecraft Java Edition 1.2.5. Ponla en la carpeta de la raiz del proyecto:
 REM
-REM     MIS_ARCHIVOS\  (esta carpeta se crea sola la primera vez)
-REM        1.2.5.jar     OBLIGATORIO: el .jar de Minecraft 1.2.5
+REM     Java_DS_DSi\  (se crea sola la primera vez)
+REM        1.2.5.jar     el .jar de Minecraft 1.2.5
 REM                      (.minecraft\versions\1.2.5\1.2.5.jar, o minecraft.jar
 REM                      de una instalacion 1.2.5). Cualquier nombre .jar sirve.
-REM        resources\    OPCIONAL: la carpeta resources de esa instalacion
-REM                      (sound, newsound, music, newmusic, streaming). Sus .ogg
-REM                      se convierten a .wav del formato que lee la DS/DSi.
-REM                      Sin ella el juego no tiene sonido ni musica.
+REM        resources\    la carpeta resources de esa instalacion (sound,
+REM                      newsound, music, newmusic, streaming). Sus .ogg se
+REM                      convierten al formato que lee la DS/DSi.
 REM        extras\       OPCIONAL: archivos propios de OptiCraft (UI legacy,
 REM                      mundo tutorial...) con la forma de data\ (assets\...).
 REM
-REM  Con eso el .bat arma assets.pak y deja:
+REM  Si estan, el .bat convierte todo y deja, junto a las ROMs:
 REM     bin\OptiCraft\assets.pak   (copia la carpeta OptiCraft a la raiz de la SD)
-REM     las ROMs con assets.pak DENTRO (DS y DSi), listas para usar solas.
-REM     "COMPILAR OPTICRAFT.bat" noembed   no mete los datos en las ROMs (mas
-REM                                        livianas; leen sd:\OptiCraft\assets.pak)
+REM  Si no estan, compila solo las ROMs (sin assets.pak).
+REM  Las ROMs (DS y DSi) leen siempre OptiCraft\assets.pak de la tarjeta.
+REM
 REM     "COMPILAR OPTICRAFT.bat" datos     solo genera bin\OptiCraft\assets.pak
 REM ============================================================================
 
@@ -47,10 +47,12 @@ set "NTR_ARGS=VARIANT_NAME=OptiCraftDs NTR_COMPAT=1 OPT=-Os EXTRA_DEFINES='-DDSI
 set "NTR_NET_ARGS=VARIANT_NAME=OptiCraftDsNet NTR_COMPAT=1 NTR_NET=1 OPT=-Os EXTRA_DEFINES='-DDSI_NTR_BUILD=1 -DDSI_SAMPLE_PROFILER=0'"
 set "BUILD_DSI=1"
 set "BUILD_DS=1"
-set "EMBED=1"
+set "EMBED="
+set "NO_DATA="
 set "ONLY_DATA="
 set "FAILED="
-set "INPUT=MIS_ARCHIVOS"
+set "INPUT=Java_DS_DSi"
+if not exist "Java_DS_DSi\" if exist "MIS_ARCHIVOS\*.jar" set "INPUT=MIS_ARCHIVOS"
 set "PAK=bin\OptiCraft\assets.pak"
 set "ASSET_IMAGE=opticraft-assets:2"
 
@@ -58,7 +60,7 @@ if /i "%~1"=="clean" goto :clean
 for %%A in (%*) do (
     if /i "%%~A"=="dsi" set "BUILD_DS="
     if /i "%%~A"=="ds" set "BUILD_DSI="
-    if /i "%%~A"=="noembed" set "EMBED="
+    if /i "%%~A"=="embed" set "EMBED=1"
     if /i "%%~A"=="datos" set "ONLY_DATA=1"
 )
 
@@ -92,7 +94,12 @@ if defined FAILED (
     goto :fail
 )
 echo  Listo. Las ROMs estan en: %CD%\bin
-echo  Datos del juego: %CD%\bin\OptiCraft\assets.pak
+if defined NO_DATA (
+    echo  Sin assets.pak: pon tu .jar y resources de Minecraft 1.2.5 en %INPUT%\
+) else (
+    echo  Datos del juego: %CD%\bin\OptiCraft\assets.pak
+    echo  Copia la carpeta bin\OptiCraft a la raiz de tu tarjeta SD.
+)
 echo ============================================================
 pause
 exit /b 0
@@ -115,14 +122,16 @@ set "JAR="
 for %%J in ("%INPUT%\*.jar") do set "JAR=%%~nxJ"
 if not defined JAR (
     echo.
-    echo [FALTA EL .JAR] Pon tu archivo de Minecraft 1.2.5 ^(.jar^) en:
+    echo [SIN DATOS] No hay ningun .jar en %CD%\%INPUT%\
+    echo   Se compilan las ROMs, pero NO se genera assets.pak.
+    echo   Para generarlo pon tu Minecraft 1.2.5 ^(.jar^) y su carpeta "resources" en:
     echo     %CD%\%INPUT%\
-    echo   Normalmente esta en %%APPDATA%%\.minecraft\versions\1.2.5\1.2.5.jar
-    echo   ^(o es el minecraft.jar de una instalacion 1.2.5^).
-    echo   Opcional: copia tambien la carpeta "resources" de esa instalacion a
-    echo     %CD%\%INPUT%\resources\   para tener sonidos y musica.
+    echo   El .jar suele estar en %%APPDATA%%\.minecraft\versions\1.2.5\1.2.5.jar
     echo   OptiCraft no incluye archivos de Minecraft: se usan los tuyos.
-    exit /b 1
+    set "NO_DATA=1"
+    set "EMBED="
+    if defined ONLY_DATA exit /b 1
+    exit /b 0
 )
 echo.
 echo === Generando assets.pak desde %INPUT%\%JAR% ===
@@ -152,17 +161,19 @@ exit /b 0
 
 :write_readme
 (
-echo Pon aqui TU copia de Minecraft 1.2.5:
+echo Pon aqui TU copia ^(comprada^) de Minecraft Java Edition 1.2.5:
 echo.
-echo   1.2.5.jar   ^(obligatorio, cualquier nombre .jar^)
+echo   1.2.5.jar   el .jar ^(cualquier nombre .jar^)
 echo               Windows: %%APPDATA%%\.minecraft\versions\1.2.5\1.2.5.jar
-echo   resources\  ^(opcional^) la carpeta resources de esa instalacion:
+echo   resources\  la carpeta resources de esa instalacion:
 echo               sound, newsound, music, newmusic, streaming ^(.ogg^)
+echo               ^(sin ella el juego no tiene sonido ni musica^)
 echo   extras\     ^(opcional^) archivos propios de OptiCraft con la forma de
 echo               data\ ^(assets\legacy\..., etc.^)
 echo.
-echo Luego ejecuta "COMPILAR OPTICRAFT.bat". OptiCraft no trae ni reparte
-echo ningun archivo de Minecraft: los datos salen de tu propia copia.
+echo Luego ejecuta "COMPILAR OPTICRAFT.bat": genera bin\OptiCraft\assets.pak
+echo junto a las ROMs. OptiCraft no trae ni reparte ningun archivo de
+echo Minecraft: los datos salen de tu propia copia.
 ) > "%INPUT%\LEEME.txt"
 exit /b 0
 

@@ -5,6 +5,7 @@
 
 #include <nds.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -326,6 +327,28 @@ void upload()
 			}
 			for (int i = 0; i < 16; ++i)
 				*vram++ = stage[i];
+		}
+	for (int i = 0; i < 256; ++i)
+		BG_PALETTE_SUB[i] = g_palette[i];
+}
+
+// Only the tile columns tx0..tx1 of the strip (a slot or two), palette included.
+void uploadColumns(int tx0, int tx1)
+{
+	volatile std::uint32_t *base = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + 16;
+	std::uint32_t stage[16];
+	for (int ty = 0; ty < kTileRows; ++ty)
+		for (int tx = tx0; tx <= tx1 && tx < kTileCols; ++tx)
+		{
+			std::uint8_t *dst = reinterpret_cast<std::uint8_t *>(stage);
+			for (int y = 0; y < 8; ++y)
+			{
+				std::memcpy(dst, &g_pixels[ty * 8 + y][tx * 8], 8);
+				dst += 8;
+			}
+			volatile std::uint32_t *vram = base + (ty * kTileCols + tx) * 16;
+			for (int i = 0; i < 16; ++i)
+				vram[i] = stage[i];
 		}
 	for (int i = 0; i < 256; ++i)
 		BG_PALETTE_SUB[i] = g_palette[i];
@@ -1219,7 +1242,8 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 
 	// Icons whose item changed (or whose atlas was reloaded) are rebuilt; the
 	// strip is recomposed if anything visible changed.
-	bool changed = !g_drawnValid || g_drawnSelected != inv->currentItem;
+	bool changed = !g_drawnValid;
+	const bool selectionMoved = g_drawnValid && g_drawnSelected != inv->currentItem;
 	DsiIconAtlas terrain, items;
 	bool atlasesLoaded = false, haveTerrain = false, haveItems = false;
 	for (int i = 0; i < kSlots; ++i)
@@ -1284,6 +1308,43 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 	if (atlasesLoaded && (!haveTerrain || !haveItems) && g_iconRetryFrames == 0)
 		g_iconRetryFrames = 30;
 
+	auto drawSlotFrame = [&](int i)
+	{
+		const int x = kStripX + i * kSlotSize;
+		const int y = kStripY;
+		fillRect(x, y, kSlotSize, kSlotSize, kSlotInner);
+		if (i == inv->currentItem)
+		{
+			frameRect(x, y, kSlotSize, kSlotSize, 2, kSelectOuter);
+			frameRect(x + 2, y + 2, kSlotSize - 4, kSlotSize - 4, 1, kSelectInner);
+		}
+		else
+		{
+			frameRect(x, y, kSlotSize, kSlotSize, 1, kSlotBorder);
+		}
+		drawSlot(i, inv->mainInventory[i], x + (kSlotSize - kIconSize) / 2, y + (kSlotSize - kIconSize) / 2);
+	};
+	if (!changed && selectionMoved && g_drawnSelected >= 0 && g_drawnSelected < kSlots &&
+		inv->currentItem >= 0 && inv->currentItem < kSlots)
+	{
+		// Only the selection moved (sliding along the strip moves it every
+		// frame): the two slots it left and reached, and only their tiles --
+		// the whole strip was recomposed and uploaded each time.
+		const int was = g_drawnSelected;
+		drawSlotFrame(was);
+		drawSlotFrame(inv->currentItem);
+		g_drawnSelected = inv->currentItem;
+		const int a = std::min(was, inv->currentItem), b = std::max(was, inv->currentItem);
+		if (b - a <= 2)
+			uploadColumns((kStripX + a * kSlotSize) / 8, (kStripX + (b + 1) * kSlotSize - 1) / 8);
+		else
+		{
+			uploadColumns((kStripX + a * kSlotSize) / 8, (kStripX + (a + 1) * kSlotSize - 1) / 8);
+			uploadColumns((kStripX + b * kSlotSize) / 8, (kStripX + (b + 1) * kSlotSize - 1) / 8);
+		}
+	}
+	else if (selectionMoved)
+		changed = true;
 	if (changed)
 	{
 		resetPalette();

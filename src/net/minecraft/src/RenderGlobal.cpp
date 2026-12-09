@@ -3069,6 +3069,12 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	const int_t dsiPlayerFeetY = MathHelper::floor_double(entityliving->boundingBox->minY);
 	dsiParkedCount = 0;
 	const std::uint32_t dsiTopology = worldObj != nullptr ? worldObj->getChunkTopologyVersion() : 0u;
+	// Read once for the whole scan, and the distance test in integers (it
+	// was soft-float, a few hundred candidates a scan).
+	const std::uint64_t dsiScanNowUs = PlatformCompat::getMonotonicMicros();
+	const int_t dsiEyeIX = MathHelper::floor_double(entityliving->posX);
+	const int_t dsiEyeIY = MathHelper::floor_double(entityliving->posY);
+	const int_t dsiEyeIZ = MathHelper::floor_double(entityliving->posZ);
 #endif
 	for (WorldRenderer *candidate : worldRenderersToUpdate)
 	{
@@ -3117,8 +3123,12 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		if (!candidate->isTerrainBuildInProgress() && !candidate->urgentRebuild &&
 			candidate->hasPublishedTerrain() && candidate->dsiDirtyReasons == World::DsiMarkTick &&
 			candidate->dsiTickMarkUs != 0 &&
-			PlatformCompat::getMonotonicMicros() - candidate->dsiTickMarkUs < 2000000ull &&
-			candidate->distanceToEntitySquared(entityliving) > 16.0f * 16.0f)
+			dsiScanNowUs - candidate->dsiTickMarkUs < 2000000ull &&
+			[&]() {
+				const int_t dx = candidate->posXPlus - dsiEyeIX, dy = candidate->posYPlus - dsiEyeIY,
+					dz = candidate->posZPlus - dsiEyeIZ;
+				return dx * dx + dy * dy + dz * dz > 16 * 16;
+			}())
 			continue;
 #endif
 #if PLATFORM_DEFER_MESH_DURING_POPULATE
@@ -3307,13 +3317,22 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 				static_cast<std::uint64_t>(high) << 31 |
 				(static_cast<std::uint32_t>(renderer->chunkIndex) & 0x7FFFFFFFu), renderer });
 		}
-		std::sort(keyed.begin(), keyed.end(),
+		// Only the first attemptLimit are ever looked at: those in order, the
+		// rest left where they fall (was a full sort of every candidate).
+		const std::size_t dsiSortTop = std::min<std::size_t>(keyed.size(), static_cast<std::size_t>(attemptLimit));
+		std::partial_sort(keyed.begin(), keyed.begin() + dsiSortTop, keyed.end(),
 			[](const DsiKeyedCandidate &a, const DsiKeyedCandidate &b) { return a.key < b.key; });
 		for (std::size_t i = 0; i < keyed.size(); ++i)
 			rendererUpdateCandidates[i] = keyed[i].renderer;
+		// The parked ones (high bit) sort after the rest: count those inside
+		// the sorted top, which is all the count below needs.
+		std::size_t dsiSettlingInTop = 0;
+		for (std::size_t i = 0; i < dsiSortTop; ++i)
+			if (keyed[i].key >> 63)
+				++dsiSettlingInTop;
 		// Settling sections sort last; leave them out of this call entirely.
 		// They stay queued and come back once settled.
-		sortedCandidateCount = std::min(sortedCandidateCount, keyed.size() - settlingCount);
+		sortedCandidateCount = std::min(sortedCandidateCount, dsiSortTop - dsiSettlingInTop);
 		// Nor counted as work waiting: the slack goes to generation and the
 		// sections not yet on screen instead.
 		dsiParkedCount += settlingCount;

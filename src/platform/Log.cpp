@@ -39,6 +39,15 @@ alignas(64) char g_earlyLog[16384];
 #endif
 std::size_t g_earlyLogSize = 0;
 bool g_earlyLogTruncated = false;
+#ifdef DSI_PLATFORM
+// The lines wait in g_fileBuffer (RAM) and go to the card in sector-sized
+// pieces from the frame's idle time before the vblank (McLog::pumpFile()):
+// a FILE buffer filling up, or a commit every 256 lines, wrote to the SD card
+// from wherever the line came from -- 50-540 ms stalls inside mesh steps and
+// frames (log f9e050b1). Errors and warnings still go out at once.
+alignas(32) char g_fileIo[512];
+std::size_t g_pending = 0;
+#endif
 
 void appendEarly(const char* line)
 {
@@ -97,6 +106,11 @@ void commitFile()
         return;
 
 #ifdef DSI_PLATFORM
+    if (g_pending > 0)
+    {
+        std::fwrite(g_fileBuffer, 1, g_pending, g_logFile);
+        g_pending = 0;
+    }
     const unsigned long long startTicks = systemCounterGetTicks();
 #endif
     std::fflush(g_logFile);
@@ -121,7 +135,11 @@ void commitFile()
 
     g_logFile = std::fopen(g_logPath, "a");
     if (g_logFile)
+#ifdef DSI_PLATFORM
+        std::setvbuf(g_logFile, g_fileIo, _IOFBF, sizeof(g_fileIo));
+#else
         std::setvbuf(g_logFile, g_fileBuffer, _IOFBF, sizeof(g_fileBuffer));
+#endif
 #ifdef DSI_PLATFORM
     const unsigned long long us = ((systemCounterGetTicks() - startTicks) * 1000000ULL) / (BUS_CLOCK / 64);
     ++g_commitCount;
@@ -159,15 +177,28 @@ void writeFile(const char* line, McLog::Level level, const char* category)
         return;
 
 #ifdef DSI_PLATFORM
-    const unsigned long long putStart = systemCounterGetTicks();
-    std::fputs(line, g_logFile);
-    const unsigned long long putUs = ((systemCounterGetTicks() - putStart) * 1000000ULL) / (BUS_CLOCK / 64);
-    if (putUs >= 3000)
     {
-        ++g_slowIoCount;
-        g_slowIoTotalUs += putUs;
-        if (putUs > g_slowIoMaxUs)
-            g_slowIoMaxUs = static_cast<unsigned>(putUs);
+        const std::size_t len = std::strlen(line);
+        if (g_pending + len > sizeof(g_fileBuffer))
+        {
+            // Full (the idle time has not kept up): out now, as before.
+            const unsigned long long putStart = systemCounterGetTicks();
+            std::fwrite(g_fileBuffer, 1, g_pending, g_logFile);
+            g_pending = 0;
+            std::fflush(g_logFile);
+            const unsigned long long putUs = ((systemCounterGetTicks() - putStart) * 1000000ULL) / (BUS_CLOCK / 64);
+            ++g_slowIoCount;
+            g_slowIoTotalUs += putUs;
+            if (putUs > g_slowIoMaxUs)
+                g_slowIoMaxUs = static_cast<unsigned>(putUs);
+        }
+        if (len > sizeof(g_fileBuffer))
+            std::fputs(line, g_logFile);
+        else
+        {
+            std::memcpy(g_fileBuffer + g_pending, line, len);
+            g_pending += len;
+        }
     }
 #else
     std::fputs(line, g_logFile);
@@ -183,8 +214,15 @@ void writeFile(const char* line, McLog::Level level, const char* category)
     if (!g_syncWrites || isHighFrequencyTrace(level, category))
         return;
 
+#ifdef DSI_PLATFORM
+    // Committed from McLog::pumpFile() once the lines are out; only a long
+    // run without idle time commits here.
+    if (++g_sinceCommit >= MC_LOG_COMMIT_EVERY * 4)
+        commitFile();
+#else
     if (++g_sinceCommit >= MC_LOG_COMMIT_EVERY)
         commitFile();
+#endif
 }
 #endif
 }
@@ -250,7 +288,12 @@ bool McLog::openSessionFile(const char* directory)
         return false;
 
     g_logFile = file;
+#ifdef DSI_PLATFORM
+    std::setvbuf(g_logFile, g_fileIo, _IOFBF, sizeof(g_fileIo));
+    g_pending = 0;
+#else
     std::setvbuf(g_logFile, g_fileBuffer, _IOFBF, sizeof(g_fileBuffer));
+#endif
     // Retained so commitFile() can reopen the same file in append mode.
     std::snprintf(g_logPath, sizeof(g_logPath), "%s", path);
     g_sinceCommit = 0;
@@ -303,6 +346,46 @@ bool McLog::openSessionFile(const char* directory)
 #endif
 }
 
+bool McLog::pumpFile(long budgetUs)
+{
+#if MC_LOG_LEVEL > 0 && defined(DSI_PLATFORM)
+    if (!g_logFile)
+        return false;
+    // One 512-byte piece a call while there is a full one waiting (a single
+    // sector write), then the commit once everything is out. budgetUs: what
+    // the caller can spare; a piece is only started with 3 ms of it left.
+    bool wrote = false;
+    if (budgetUs >= 3000 && g_pending >= sizeof(g_fileIo))
+    {
+        std::fwrite(g_fileBuffer, 1, sizeof(g_fileIo), g_logFile);
+        std::fflush(g_logFile);
+        g_pending -= sizeof(g_fileIo);
+        std::memmove(g_fileBuffer, g_fileBuffer + sizeof(g_fileIo), g_pending);
+        wrote = true;
+    }
+    else if (budgetUs >= 12000 && g_syncWrites && g_sinceCommit >= MC_LOG_COMMIT_EVERY)
+    {
+        // A long idle stretch (menus, a paced 30 FPS frame with room): the
+        // remainder and the directory entry.
+        commitFile();
+        wrote = true;
+    }
+    return wrote;
+#else
+    (void)budgetUs;
+    return false;
+#endif
+}
+
+bool McLog::pumpWaiting()
+{
+#if MC_LOG_LEVEL > 0 && defined(DSI_PLATFORM)
+    return g_logFile != nullptr && g_pending >= sizeof(g_fileIo);
+#else
+    return false;
+#endif
+}
+
 void McLog::flush()
 {
 #if MC_LOG_LEVEL > 0
@@ -336,6 +419,11 @@ void McLog::resetPlatformLog()
 #if MC_LOG_LEVEL > 0
     if (g_logFile)
     {
+#ifdef DSI_PLATFORM
+        if (g_pending > 0)
+            std::fwrite(g_fileBuffer, 1, g_pending, g_logFile);
+        g_pending = 0;
+#endif
         std::fflush(g_logFile);
         std::fclose(g_logFile);
         g_logFile = nullptr;

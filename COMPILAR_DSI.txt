@@ -8,28 +8,41 @@ Lo que necesitas (una sola vez):
      Despues de instalarlo: reinicia si lo pide, abre Docker Desktop y espera
      a que diga "Engine running".
   3. Este proyecto completo, descomprimido (incluye external\zlib y external\stb).
-  4. Para la ROM de DS original: tu archivo assets.pak (texturas y sonidos),
-     copiado junto a "COMPILAR OPTICRAFT.bat". No se incluye en el proyecto.
+  4. Para los datos del juego (texturas, sonidos y musica): TU PROPIA copia
+     comprada de Minecraft Java Edition 1.2.5. OptiCraft no incluye ni reparte
+     ningun archivo de Minecraft. Copia en la carpeta "Java_DS_DSi" de la raiz
+     del proyecto (se crea sola la primera vez que ejecutas el .bat):
+       Java_DS_DSi\1.2.5.jar    el .jar de Minecraft 1.2.5 (cualquier nombre .jar)
+                                Windows: %APPDATA%\.minecraft\versions\1.2.5\1.2.5.jar
+       Java_DS_DSi\resources\   la carpeta resources de esa instalacion
+                                (sound, newsound, music, newmusic, streaming)
 
 Compilar:
   - Doble clic en "COMPILAR OPTICRAFT.bat". Compila las tres ROMs:
        bin\OptiCraftDsi.nds   DSi (y 3DS en modo DSi)
-       bin\OptiCraftDs.nds    DS original (modo NTR), sin red (mas RAM libre), con assets.pak dentro
+       bin\OptiCraftDs.nds    DS original (modo NTR), sin red (mas RAM libre)
        bin\OptiCraftDsNet.nds DS original (modo NTR) con Wi-Fi: LAN y Multijugador
-  - La primera vez descarga la imagen de compilacion (grande, tarda varios
-    minutos). Las siguientes veces solo recompila lo que cambio.
-  - Si no hay assets.pak, la ROM de DS sale como bin\OptiCraftDs_sin_datos.nds.
+  - Si en Java_DS_DSi estan el .jar y la carpeta resources, ademas convierte
+    todo al formato que lee el port y genera:
+       bin\OptiCraft\assets.pak
+    Si no estan, compila solo las ROMs, sin assets.pak.
+  - La primera vez descarga la imagen de compilacion y prepara el convertidor
+    (grande, tarda varios minutos). Las siguientes veces solo recompila lo que
+    cambio.
 
 Otras opciones (ventana de comandos dentro de la carpeta):
   "COMPILAR OPTICRAFT.bat" dsi     solo la ROM de DSi
-  "COMPILAR OPTICRAFT.bat" ds      solo la ROM de DS
+  "COMPILAR OPTICRAFT.bat" ds      solo las ROMs de DS
+  "COMPILAR OPTICRAFT.bat" datos   solo genera bin\OptiCraft\assets.pak
   "COMPILAR OPTICRAFT.bat" clean   borra la compilacion anterior
   ("build dsi.bat" sigue funcionando como antes: solo DSi, o "ds".)
 
-Datos del juego en la tarjeta SD:
-  - DSi: sd:\OptiCraft\assets.pak  (o la carpeta sd:\OptiCraft\data, una de las dos)
-  - DS:  los datos van dentro de la ROM (assets.pak al compilar).
-  - Paquetes de texturas: sd:\OptiCraft\texturepacks\
+Datos del juego en la tarjeta SD (DS y DSi):
+  - Copia la carpeta bin\OptiCraft a la raiz de la tarjeta, de modo que quede:
+       OptiCraft\assets.pak
+    (en la DSi tambien vale la carpeta OptiCraft\data en lugar del .pak)
+  - Paquetes de texturas: OptiCraft\texturepacks\
+  - Ahi mismo se guardan los mundos y el debug.log.
 
 Linux / macOS (sin .bat), desde la carpeta src/dsi con Docker:
   docker run --rm -v "$PWD/../..:/repo" -w /repo/src/dsi skylyrac/blocksds:slim-latest \
@@ -39,10 +52,14 @@ Linux / macOS (sin .bat), desde la carpeta src/dsi con Docker:
     EXTRA_DEFINES='-DDSI_NTR_BUILD=1 -DNO_NETWORK -DDSI_SAMPLE_PROFILER=0'"  # DS sin red
   ... make -j4 -f Makefile.game VARIANT_NAME=OptiCraftDsNet NTR_COMPAT=1 NTR_NET=1 OPT=-Os \
     EXTRA_DEFINES='-DDSI_NTR_BUILD=1 -DDSI_SAMPLE_PROFILER=0'"  # DS con red
-  python3 scripts/pack_ds_rom.py src/dsi/OptiCraftDs.nds assets.pak OptiCraftDs.nds
-  (o: perl scripts/pack_ds_rom.pl ...)
+  assets.pak (desde la raiz del proyecto, con la imagen de tools/assets):
+    docker build -t opticraft-assets:2 tools/assets
+    docker run --rm -v "$PWD:/repo" -w /repo opticraft-assets:2 python scripts/build_assets.py \
+      --jar /repo/Java_DS_DSi/1.2.5.jar --resources /repo/Java_DS_DSi/resources \
+      --work /repo/build_assets --out /repo/bin/OptiCraft/assets.pak
 
 Si algo falla:
   - "Docker no esta encendido": abre Docker Desktop y espera a "Engine running".
   - "Falta la carpeta external\zlib": el proyecto no se descomprimio completo.
   - "No se genero ...nds": busca las lineas que digan "error:" en la ventana.
+  - "[SIN DATOS]": falta el .jar en Java_DS_DSi (las ROMs se compilan igual).

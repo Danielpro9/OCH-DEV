@@ -122,6 +122,9 @@ void dsiReportVBlankSlackIfDue()
 		McLog::takeCommitStats(commitN, commitUs, commitMax);
 		// What writing this very log costs: if these are large, hitches in the
 		// frame lines of the same window are the log, not the game.
+		if (ioN != 0 || commitN != 0)
+			MC_LOG_INFO("dsi.perf", "log io: %u forced writes (max %uus), %u commits (%lluus, max %uus)\n",
+				ioN, ioMax, commitN, commitUs, commitMax);
 	}
 	for (int &bucket : g_dsiWorkBuckets)
 		bucket = 0;
@@ -220,6 +223,13 @@ void dsiRunVBlankSlackWork()
 	// a step it expects to finish in time, and a mesh step stops at the
 	// deadline (g_dsiMeshStepDeadlineUs). The frame itself carries none of it,
 	// so its length is what the game and the renderer need and nothing else.
+	// The debug log's waiting lines, one sector at a time (McLog::pumpFile()):
+	// written from here, not from whichever line filled a buffer mid-frame.
+	if (McLog::pumpWaiting())
+	{
+		const long logSlack = dsiMicrosUntilVBlank() - DSI_VBLANK_SLACK_GUARD_US;
+		McLog::pumpFile(logSlack);
+	}
 	const uint64_t startUs = PlatformCompat::getMonotonicMicros();
 	g_dsiSlackSeenUs = startUs;
 	const long slackAtStart = dsiMicrosUntilVBlank();
@@ -396,6 +406,8 @@ void dsiRunVBlankSlackWork()
 	const bool meshServed = meshRan && (!dsiGetFrameUnlock60() || meshUs >= 1500L);
 	dsiSlackNoteMesh(meshServed, !meshIdle && mc->renderGlobal->dsiHasRendererUpdatesQueued());
 
+	// A long idle stretch left over: the log's remainder and its commit.
+	McLog::pumpFile(dsiMicrosUntilVBlank() - DSI_VBLANK_SLACK_GUARD_US);
 	const uint64_t usedUs = PlatformCompat::getMonotonicMicros() - startUs;
 	g_dsiSlackUsedUs += (long long)usedUs;
 	++g_dsiSlackWorkCalls;

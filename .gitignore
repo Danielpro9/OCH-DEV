@@ -389,6 +389,7 @@ ninja.exe
 assets/
 # Player-supplied game files and what is generated from them: never committed
 MIS_ARCHIVOS/
+Java_DS_DSi/
 build_assets/
 bin/OptiCraft/
 /*.jar

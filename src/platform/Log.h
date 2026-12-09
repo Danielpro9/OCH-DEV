@@ -111,6 +111,13 @@ bool openSessionFile(const char* directory);
 // a per-line filesystem sync on Wii/PS2.
 void flush();
 
+// DSi/DS: writes one sector-sized piece of the waiting lines (or commits the
+// file during a long idle stretch) when budgetUs allows; called from the
+// frame's idle time. True when it wrote.
+bool pumpFile(long budgetUs);
+// A full piece is waiting.
+bool pumpWaiting();
+
 // Enables crash-oriented file commits. Normal lines are committed in batches
 // selected by MC_LOG_COMMIT_EVERY; errors and warnings commit immediately.
 // On PS2, per-frame trace breadcrumbs stay buffered so they do not turn the USB
