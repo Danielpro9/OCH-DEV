@@ -161,7 +161,7 @@ void reportTickPhasesIfDue()
 		len += std::snprintf(line + len, sizeof(line) - len, " %s=%ld.%ld/%ldms",
 			slot.name, avgTenths / 10, avgTenths % 10, (long)(slot.maxNs / 1000000LL));
 	}
-	MC_LOG_INFO("dsi.perf", "tickphase%s\n", line);
+	MC_LOG_DEBUG("dsi.perf", "tickphase%s\n", line);
 
 	for (int i = 0; i < g_tickPhaseCount; ++i)
 		g_tickPhases[i] = DsiTickPhase{};

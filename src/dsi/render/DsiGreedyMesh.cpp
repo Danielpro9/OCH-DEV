@@ -2631,11 +2631,21 @@ void dsi_note_snow_top(int x0, int y0, int z0, int lx, int ly, int lz, bool firs
 	g_snowRows[ly & 15][lz & 15] |= (std::uint16_t)(1u << (lx & 15));
 }
 
-bool dsi_greedy_mesh_snow(ChunkCache &cc, int x0, int y0, int z0, const DsiGreedySectionView *view)
+bool dsi_greedy_mesh_snow(ChunkCache &cc, int x0, int y0, int z0, const DsiGreedySectionView *view,
+	int layerBegin, int layerEnd)
 {
 	const bool useRows = g_snowRowsValid && g_snowOrigin[0] == x0 && g_snowOrigin[1] == y0 && g_snowOrigin[2] == z0;
-	g_snowRowsValid = false;
-	g_snowOrigin[0] = 0x7fffffff;
+	// The noted rows stay for the remaining layers of this section (the merge
+	// goes a few layers a step); given up once the last layer is done.
+	if (layerEnd >= 16)
+	{
+		g_snowRowsValid = false;
+		g_snowOrigin[0] = 0x7fffffff;
+	}
+	if (layerBegin < 0)
+		layerBegin = 0;
+	if (layerEnd > 16)
+		layerEnd = 16;
 	// dsi_fast_snow_layer()'s conditions: where it ran, it left the top here.
 	if (Block::snow == nullptr)
 		return false;
@@ -2652,7 +2662,7 @@ bool dsi_greedy_mesh_snow(ChunkCache &cc, int x0, int y0, int z0, const DsiGreed
 	const bool lighting = dsiGetLighting();
 	const int_t snowId = snow->blockID;
 	bool drew = false;
-	for (int_t ly = 0; ly < 16; ++ly)
+	for (int_t ly = layerBegin; ly < layerEnd; ++ly)
 	{
 		// Merge key per cell: layer count (the top's height) and brightness.
 		std::int32_t key[256];

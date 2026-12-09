@@ -456,7 +456,7 @@ bool ensureReady()
 		BG_PALETTE_SUB[kMapMarkerEdge] = RGB15(31, 31, 31);
 	}
 	BG_PALETTE_SUB[0] = RGB15(0, 0, 0);
-	MC_LOG_INFO("dsi", "bottom hotbar: sub BG0 on VRAM bank H ready\n");
+	MC_LOG_DEBUG("dsi", "bottom hotbar: sub BG0 on VRAM bank H ready\n");
 	return true;
 }
 
@@ -1008,7 +1008,7 @@ void minimapFrame(Minecraft *mc)
 	if (++g_mapProf.frames >= 300)
 	{
 		const unsigned f = g_mapProf.frames;
-		MC_LOG_INFO("dsi.perf", "minimap us/frame total=%u scan=%u compose=%u (%u) upload=%u coord=%u (%u)\n",
+		MC_LOG_DEBUG("dsi.perf", "minimap us/frame total=%u scan=%u compose=%u (%u) upload=%u coord=%u (%u)\n",
 			(unsigned)(g_mapProf.totalUs / f), (unsigned)(g_mapProf.scanUs / f), (unsigned)(g_mapProf.composeUs / f),
 			g_mapProf.composes, (unsigned)(g_mapProf.uploadUs / f), (unsigned)(g_mapProf.coordUs / f), g_mapProf.coords);
 		g_mapProf = MinimapProfile();

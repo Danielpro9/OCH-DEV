@@ -61,9 +61,13 @@ PASO 3 - COMPILAR
 PASO 4 - INSTALAR EN LA TARJETA SD / FLASHCARD
 ----------------------------------------------
   1. Copia la carpeta bin\OptiCraft a la RAIZ de la tarjeta, de modo que quede:
-         (raiz)\OptiCraft\assets.pak
-     Es la misma para DSi y DS. (En la DSi tambien vale una carpeta
-     OptiCraft\data en lugar del .pak; usa solo una de las dos.)
+         DS original:  (raiz)\OptiCraft\assets.pak
+         DSi / 3DS:    (raiz)\OptiCraftDSi\assets.pak   (renombra la carpeta)
+     La version DSi busca primero OptiCraftDSi (da igual mayusculas o
+     minusculas) y, si ahi no hay datos, usa OptiCraft. Asi, en una consola
+     donde tengas las dos versiones, cada una guarda sus mundos y opciones en
+     su propia carpeta. (En la DSi tambien vale una carpeta data en lugar del
+     .pak; usa solo una de las dos.)
   2. Copia la ROM que vayas a usar donde tu menu busca los juegos:
        - DSi / 3DS (TWiLight Menu++, Unlaunch...): OptiCraftDsi.nds
        - DS original con flashcard: OptiCraftDs.nds (o OptiCraftDsNet.nds
@@ -73,9 +77,10 @@ PASO 4 - INSTALAR EN LA TARJETA SD / FLASHCARD
 
 PASO 5 - JUGAR
 --------------
-  - Arranca la ROM desde tu menu. Lee los datos de (raiz)\OptiCraft\assets.pak.
-  - En (raiz)\OptiCraft se guardan tambien los mundos (saves\), las opciones
-    y el debug.log (util para reportar errores).
+  - Arranca la ROM desde tu menu. La DS lee (raiz)\OptiCraft\assets.pak; la
+    DSi lee (raiz)\OptiCraftDSi\assets.pak, o (raiz)\OptiCraft si no existe.
+  - En esa misma carpeta se guardan tambien los mundos (saves\), las
+    opciones y el debug.log (util para reportar errores).
   - Si falta assets.pak, la ROM muestra una pantalla que dice donde ponerlo.
 
 

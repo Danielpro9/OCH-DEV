@@ -1482,7 +1482,7 @@ int_t RenderEngine::getTexture(const std::string &s)
 			{
 				const std::size_t bytes = dsiTextureVramBytes(entry.second);
 				if (bytes > 0)
-					MC_LOG_INFO("dsi", "  resident: '%s' ~%uKB\n", entry.first.c_str(), (unsigned)(bytes / 1024u));
+					MC_LOG_DEBUG("dsi", "  resident: '%s' ~%uKB\n", entry.first.c_str(), (unsigned)(bytes / 1024u));
 			}
 		}
 		setupTexture(missingTextureImage.get(), texture, isTileAtlasResource(s), isTerrainAlphaFixResource(s));
@@ -1577,10 +1577,6 @@ void RenderEngine::setupTexture(BufferedImage *bufferedimage, int_t texture, boo
 	int_t width = bufferedimage->getWidth();
 	int_t height = bufferedimage->getHeight();
 	textureDimensions[texture] = std::make_pair(width, height);
-#if defined(DSI_NTR_BUILD)
-	if (width * height >= 128 * 128)
-		platformMemoryCheckpoint("setupTexture begin");
-#endif
 	if (highPrecision)
 		textureHighPrecision[texture] = true;
 	else
@@ -1749,10 +1745,6 @@ void RenderEngine::setupTexture(BufferedImage *bufferedimage, int_t texture, boo
 			previousHeight = mipHeight;
 		}
 	}
-#if defined(DSI_NTR_BUILD)
-	if (width * height >= 128 * 128)
-		platformMemoryCheckpoint("setupTexture end");
-#endif
 }
 
 void RenderEngine::updateTextureSubImage(const std::vector<int_t> &ai, int_t width, int_t height, int_t texture)
@@ -2612,7 +2604,7 @@ void RenderEngine::dsiLogResidentTextures(const char *when)
 		if (entry.second > maxId)
 			maxId = entry.second;
 		if (bytes > 0)
-			MC_LOG_INFO("dsi", "  [%s] resident: '%s' id=%d ~%uKB\n", when, entry.first.c_str(), (int)entry.second,
+			MC_LOG_DEBUG("dsi", "  [%s] resident: '%s' id=%d ~%uKB\n", when, entry.first.c_str(), (int)entry.second,
 				(unsigned)(bytes / 1024u));
 	}
 	for (int_t id = 1; id <= maxId + 32; ++id)

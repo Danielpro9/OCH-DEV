@@ -66,9 +66,16 @@ static void showMissingDataScreen()
 	std::printf("OptiCraft\n\n");
 	std::printf("ERROR: game data not found\n");
 	std::printf("(textures and sounds).\n\n");
+#if defined(DSI_NTR_BUILD)
 	std::printf("Make a folder named OptiCraft\n");
 	std::printf("on the root of your SD card and\n");
 	std::printf("put ONE of these inside it:\n\n");
+#else
+	std::printf("Make a folder named\n");
+	std::printf("OptiCraftDSi (or OptiCraft)\n");
+	std::printf("on the root of your SD card and\n");
+	std::printf("put ONE of these inside it:\n\n");
+#endif
 	std::printf("  assets.pak     (one file)\n");
 	std::printf("  or\n");
 	std::printf("  data           (folder)\n\n");

@@ -209,6 +209,12 @@ public:
 	int_t ofAfLevel;           // 1,2,4,8,16, backend-clamped
 	bool ofCustomFonts;
 	int_t ofRenderDistanceFine;  // 32..512 blocks; consoles stay platform-clamped
+	// The player's own render distance while an out-of-memory drop
+	// (dsiDropToOneChunk()) holds a smaller one for this world: what the
+	// options file keeps, and what the next world gets back. 0: no drop.
+	int_t dsiRenderFineBeforeDrop = 0;
+	int_t dsiRenderDistanceBeforeDrop = 0;
+	void dsiRestoreDroppedRenderDistance();
 	bool ofVoidParticles;
 	bool ofWaterParticles;
 	bool ofRainSplash;

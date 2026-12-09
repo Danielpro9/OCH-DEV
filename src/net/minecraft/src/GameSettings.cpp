@@ -504,6 +504,8 @@ void GameSettings::setOptionFloatValue(const EnumOptions *enumoptions, float f)
 		if (newDistance != ofRenderDistanceFine)
 		{
 			ofRenderDistanceFine = newDistance;
+			dsiRenderFineBeforeDrop = 0; // the player's own choice from here on
+			dsiRenderDistanceBeforeDrop = 0;
 			platformGameSettingsUpdateRenderDistanceFromFine(ofRenderDistanceFine, renderDistance);
 #if defined(DSI_NTR_BUILD)
 			// 1.5/2 refused for lack of RAM: the slider shows the 1 it got.
@@ -516,8 +518,26 @@ void GameSettings::setOptionFloatValue(const EnumOptions *enumoptions, float f)
 }
 
 #if defined(DSI_NTR_BUILD)
+void GameSettings::dsiRestoreDroppedRenderDistance()
+{
+	if (dsiRenderFineBeforeDrop <= 0)
+		return;
+	ofRenderDistanceFine = dsiRenderFineBeforeDrop;
+	renderDistance = dsiRenderDistanceBeforeDrop;
+	dsiRenderFineBeforeDrop = 0;
+	dsiRenderDistanceBeforeDrop = 0;
+}
+
 void GameSettings::dsiDropToOneChunk()
 {
+	// Only for the world being played: the player's choice is what the
+	// options file keeps and what the next world starts with (log 9cd97a76:
+	// a drop saved with the next options change left the game on one chunk).
+	if (dsiRenderFineBeforeDrop <= 0)
+	{
+		dsiRenderFineBeforeDrop = ofRenderDistanceFine;
+		dsiRenderDistanceBeforeDrop = renderDistance;
+	}
 	// One stop down: 1.5/2 -> 1 (3x3), 1 -> one chunk.
 	ofRenderDistanceFine = ofRenderDistanceFine > 16 ? 16 : 8;
 	platformGameSettingsUpdateRenderDistanceFromFine(ofRenderDistanceFine, renderDistance);
@@ -546,6 +566,8 @@ void GameSettings::setOptionValue(const EnumOptions *enumoptions, int_t i)
 		invertMouse = !invertMouse;
 	if (enumoptions == EnumOptions::RENDER_DISTANCE)
 	{
+		dsiRenderFineBeforeDrop = 0;
+		dsiRenderDistanceBeforeDrop = 0;
 		renderDistance = platformGameSettingsCycleRenderDistance(renderDistance, i);
 		ofRenderDistanceFine = JavaArithmetic::intShl(32, JavaArithmetic::intSub(3, renderDistance));
 		ofRenderDistanceFine = platformGameSettingsClampFineRenderDistance(ofRenderDistanceFine);

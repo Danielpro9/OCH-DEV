@@ -710,7 +710,7 @@ void prepareSheet(Canvas &c, int texId)
 	if (paletteImageRows(c, texId, *free))
 	{
 		free->failed = false;
-		MC_LOG_INFO("dsi", "bottom canvas: decoded texture %d (%dx%d) by rows\n", texId, free->w, free->h);
+		MC_LOG_DEBUG("dsi", "bottom canvas: decoded texture %d (%dx%d) by rows\n", texId, free->w, free->h);
 		return;
 	}
 #endif
@@ -731,7 +731,7 @@ void prepareSheet(Canvas &c, int texId)
 		return;
 	}
 	free->failed = false;
-	MC_LOG_INFO("dsi", "bottom canvas: decoded texture %d (%dx%d)\n", texId, free->w, free->h);
+	MC_LOG_DEBUG("dsi", "bottom canvas: decoded texture %d (%dx%d)\n", texId, free->w, free->h);
 }
 
 // --- rasteriser ------------------------------------------------------------
@@ -1278,7 +1278,7 @@ bool dsiBottomCanvasBegin(Minecraft *mc, int guiWidth, int guiHeight)
 		// Room for every icon a container shows, read from VRAM once.
 		dsiVramPixelCacheSetLarge(true);
 #endif
-		MC_LOG_INFO("dsi", "bottom canvas: on (%dx%d gui)\n", guiWidth, guiHeight);
+		MC_LOG_DEBUG("dsi", "bottom canvas: on (%dx%d gui)\n", guiWidth, guiHeight);
 		// No commit (fsync, 20-350 ms) on every inventory open: errors commit.
 	}
 	Canvas &c = *g_c;

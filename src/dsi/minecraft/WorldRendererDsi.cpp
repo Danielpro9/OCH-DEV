@@ -569,7 +569,7 @@ void WorldRenderer::updateRenderer()
 			top[len] = '\0';
 			for (int id = 0; id < 256; ++id)
 				g_dsiTickMarkIds[id] = 0;
-			MC_LOG_INFO("dsi.perf", "tick marks by block id:%s\n", top);
+			MC_LOG_DEBUG("dsi.perf", "tick marks by block id:%s\n", top);
 		}
 		MC_LOG_INFO("dsi.perf", "section rebuild causes (128): light=%u edit=%u populate=%u publish=%u tick=%u fluid=%u (translucent-only builds so far: %u)\n",
 			(unsigned)profile.reasonCount[0], (unsigned)profile.reasonCount[1], (unsigned)profile.reasonCount[2],
@@ -1617,12 +1617,20 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			// go, 25-31 ms past a 5-7 ms step (log bd981759).
 			// The snow tops the loop left out, merged once it has walked
 			// every cell (dsi_greedy_mesh_snow()).
-			if (dsiBuildPass == 0 && dsiBuildHasSnow && dsiBuildCursor >= totalBlocks && dsiBuildWaterLayer == 0)
+			// Four layers a step, as the water: a snowy section merged all
+			// sixteen in one go, 8-16 ms past its deadline on the DS (log
+			// 9cd97a76, "blocks=22978" in a 4.6 ms step).
+			while (dsiBuildPass == 0 && dsiBuildHasSnow && dsiBuildCursor >= totalBlocks && dsiBuildWaterLayer < 16)
 			{
+				const int_t layerEnd = dsiBuildWaterLayer + 4;
 				stepDrew |= dsi_greedy_mesh_snow(chunkcache, (int)x0, (int)y0, (int)z0,
-					dsiHaveSectionView ? &dsiSectionView : nullptr);
+					dsiHaveSectionView ? &dsiSectionView : nullptr, (int)dsiBuildWaterLayer, (int)layerEnd);
 				dsiDrainFastStream();
-				dsiBuildWaterLayer = 16;
+				dsiBuildWaterLayer = layerEnd;
+				if (dsiBuildWaterLayer < 16 && PLATFORM_CHUNK_BUILD_STEP_US > 0 &&
+					dsiMeshStepExpired(stepStartUs, PlatformCompat::getMonotonicMicros(),
+						(uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
+					break;
 			}
 			if (dsiBuildPass == 1 && dsiBuildHasIce && dsiAllowGreedyMesh && dsiBuildCursor >= totalBlocks)
 			{
@@ -1799,8 +1807,8 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 
 		if (dsiBuildCursor < totalBlocks)
 			return false;
-		if (dsiBuildPass == 1 && dsiBuildWaterLayer > 0 && dsiBuildWaterLayer < 16)
-			return false; // the water tops go on next step
+		if (dsiBuildWaterLayer > 0 && dsiBuildWaterLayer < 16 && (dsiBuildPass == 1 || dsiBuildHasSnow))
+			return false; // the water (or snow) tops go on next step
 
 		// This pass's whole block loop is done: compile whatever it emitted
 		// into the DSi captured-mesh backend (RenderStaticMesh, generic --

@@ -163,7 +163,10 @@ bool dsi_fast_snow_layer(ChunkCache& cc, int x, int y, int z, const DsiGreedySec
 // The tops dsi_fast_snow_layer(skipTop) left out, merged per layer height
 // and brightness: a snowy biome has a layer on nearly every surface column,
 // one quad each until now (a section of them ran out the GPU's vertices).
-bool dsi_greedy_mesh_snow(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedySectionView* view);
+// Layers [layerBegin, layerEnd) of the section, so a snowy section's merge
+// goes a few layers a step with the deadline looked at in between.
+bool dsi_greedy_mesh_snow(ChunkCache& cc, int x0, int y0, int z0, const DsiGreedySectionView* view,
+	int layerBegin = 0, int layerEnd = 16);
 // The per-block pass hands each such top over (first: the section's first).
 void dsi_note_snow_top(int x0, int y0, int z0, int lx, int ly, int lz, bool first);
 

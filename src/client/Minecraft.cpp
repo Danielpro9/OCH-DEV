@@ -1665,8 +1665,7 @@ void Minecraft::displayGuiScreen(GuiScreen *guiscreen)
         legacySetSplitMenuLayout(dsiSplit);
         if (dsiSplit)
         {
-            MC_LOG_INFO("dsi", "split menu: %s\n", typeid(*guiscreen).name());
-            McLog::flush();
+            MC_LOG_DEBUG("dsi", "split menu: %s\n", typeid(*guiscreen).name());
         }
     }
 #endif
@@ -2027,12 +2026,23 @@ void Minecraft::flushDeferredWorldDeletes()
             const uint64_t trimStartUs = PlatformCompat::getMonotonicMicros();
             AxisAlignedBB::trimBoundingBoxPool();
             Vec3D::trimVectorPool();
+#if PLATFORM_DSI && PLATFORM_MODEL_IMMEDIATE
+            {
+                // The mob models' compiled parts were made while the world's
+                // chunks filled the heap: left in place they split the space
+                // the world gave back into pieces too small for a menu texture
+                // (log 9cd97a76: 997 KB free, no 64 KB block). They compile
+                // again when a mob is next drawn.
+                extern unsigned g_dsiModelFrame;
+                ModelRenderer::dsiReleaseIdleModels(g_dsiModelFrame + 1u, 0u);
+            }
+#endif
             const uint64_t poolTrimUs = PlatformCompat::getMonotonicMicros() - trimStartUs;
 
             const uint64_t releaseAssetsStartUs = PlatformCompat::getMonotonicMicros();
             ClientPlatformPolicy::releaseWorldExitAssets(renderEngine);
 #if PLATFORM_DSI
-            renderEngine->dsiLogResidentTextures("after world exit");
+            // (resident-texture listing dropped from the log)
 #endif
             const uint64_t releaseAssetsUs = PlatformCompat::getMonotonicMicros() - releaseAssetsStartUs;
 
@@ -2108,7 +2118,9 @@ void Minecraft::runTick()
         if (g_dsiNtrOutOfMemory)
         {
             g_dsiNtrOutOfMemory = false;
-            if (dsiNtrFull() && gameSettings != nullptr)
+            // A failure in the menus (a texture after a world: log 9cd97a76)
+            // says nothing about the world's render distance.
+            if (dsiNtrFull() && gameSettings != nullptr && theWorld != nullptr)
             {
                 MC_LOG_WARN("dsi", "out of memory: render distance one stop down\n");
                 gameSettings->dsiDropToOneChunk();
@@ -3070,6 +3082,12 @@ void Minecraft::changeWorld(World *world, const std::string &s, EntityPlayerSP *
             DsiLocalLink::stop();
     }
 #endif
+#if defined(DSI_NTR_BUILD)
+    // An out-of-memory drop held for the world being left: the next world
+    // starts at the player's own render distance (a portal trip keeps it).
+    if ((world == nullptr || oldWorld == nullptr) && gameSettings != nullptr)
+        gameSettings->dsiRestoreDroppedRenderDistance();
+#endif
     statFileWriter->prepareStatsForSync();
     statFileWriter->syncStats();
     renderViewEntity = nullptr;
@@ -3118,7 +3136,7 @@ void Minecraft::changeWorld(World *world, const std::string &s, EntityPlayerSP *
     if (world == nullptr)
         ClientPlatformPolicy::releaseWorldExitAssets(renderEngine);
 #if PLATFORM_DSI
-        renderEngine->dsiLogResidentTextures("after world exit");
+        // (resident-texture listing dropped from the log)
 #endif
 #endif
 

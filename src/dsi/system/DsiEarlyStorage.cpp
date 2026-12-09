@@ -12,6 +12,7 @@
 #include <nds/memory.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <cstring>
 #include <string>
@@ -40,7 +41,8 @@ bool g_nitroReady = false;
 // memory map and 67 MHz clock, data and saves included.
 const char* kSaveDir = "fat:/OptiCraft";
 #else
-const char* const kSaveDir = "sd:/OptiCraft";
+// DSi: sd:/OptiCraftDSi first, then sd:/OptiCraft (chooseDsiSaveDir()).
+const char* kSaveDir = "sd:/OptiCraftDSi";
 #endif
 }
 
@@ -168,6 +170,35 @@ bool mountRomData()
 }
 }
 
+#if !defined(DSI_NTR_BUILD)
+namespace
+{
+// The DSi build's folder (user request): the DS build reads <card>/OptiCraft,
+// and on a 3DS or a DSi that runs both, one shared folder mixed the two
+// builds' assets.pak and saves. Its own folder, OptiCraftDSi, is looked at
+// first (FAT names: any case matches); a card that only has the OptiCraft
+// one keeps working with it; with neither, OptiCraftDSi is where the game
+// says to put the data.
+void chooseDsiSaveDir()
+{
+	static const char *const kDirs[2] = {"sd:/OptiCraftDSi", "sd:/OptiCraft"};
+	for (const char *dir : kDirs)
+	{
+		const std::string base(dir);
+		struct stat st;
+		if (stat((base + "/assets.pak").c_str(), &st) == 0 ||
+			stat((base + "/data/assets/terrain.png").c_str(), &st) == 0 ||
+			stat((base + "/data/assets/assets/terrain.png").c_str(), &st) == 0)
+		{
+			kSaveDir = dir;
+			return;
+		}
+	}
+	kSaveDir = kDirs[0];
+}
+}
+#endif
+
 bool dsiEnsureStorage()
 {
 	if (g_storageTried)
@@ -180,6 +211,10 @@ bool dsiEnsureStorage()
 #endif
 	MC_LOG_INFO("dsi", "mounting sd card...\n");
 	g_storageReady = fatInitDefault();
+#if !defined(DSI_NTR_BUILD)
+	if (g_storageReady)
+		chooseDsiSaveDir();
+#endif
 	// The game data inside the ROM is read through the card (the ROM file
 	// itself); no card, no ROM data -- see mountRomData() for why cartridge
 	// commands are not tried. The DSi build carries it too when the build

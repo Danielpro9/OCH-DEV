@@ -155,7 +155,7 @@ void dsiReportDmaWaitIfDue()
 		return;
 	// How long the CPU spins on the GX DMA a frame (terrain and mobs): the
 	// time a reordered frame could hand to other work while the FIFO fills.
-	MC_LOG_INFO("dsi.perf", "gxdma wait=%lldus/frame max=%lldus mobs=%lldus/frame\n",
+	MC_LOG_DEBUG("dsi.perf", "gxdma wait=%lldus/frame max=%lldus mobs=%lldus/frame\n",
 		g_dsiDmaWaitSumUs / g_dsiDmaWaitFrames, g_dsiDmaWaitMaxUs, g_dsiMobDmaWaitSumUs / g_dsiDmaWaitFrames);
 	g_dsiMobDmaWaitSumUs = 0;
 	g_dsiMobDmaBursts = 0;
@@ -240,7 +240,7 @@ void dsiReportCapturedMeshReplayIfDue()
 	::g_dsiTerrainGroupsShed = 0;
 	{
 		const long frames = g_dsiDepthFrames > 0 ? g_dsiDepthFrames : 1;
-		MC_LOG_INFO("dsi.perf", "depthocc frames=%ld tested=%ld hidden=%ld occluders=%ld px=%ld (per frame)\n",
+		MC_LOG_DEBUG("dsi.perf", "depthocc frames=%ld tested=%ld hidden=%ld occluders=%ld px=%ld (per frame)\n",
 			::g_dsiDepthFrames, ::g_dsiDepthTested / frames, g_dsiDepthHidden / frames, g_dsiDepthOccluders / frames,
 			g_dsiDepthPixels / frames);
 		g_dsiDepthTested = g_dsiDepthHidden = g_dsiDepthOccluders = g_dsiDepthPixels = g_dsiDepthFrames = 0;
@@ -861,7 +861,7 @@ static void dsiMoveIndexImageToVram(int name, DsiTexture& tex)
 	}
 	tex.vramName = name;
 	++g_vramIndexEpoch;
-	MC_LOG_INFO("dsi", "texture %d %dx%d: index image kept in VRAM only (-%u KB RAM)\n", name, tex.width, tex.height,
+	MC_LOG_DEBUG("dsi", "texture %d %dx%d: index image kept in VRAM only (-%u KB RAM)\n", name, tex.width, tex.height,
 		static_cast<unsigned>(pixels / 1024));
 }
 #endif
@@ -1153,7 +1153,7 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 				firstOpaque = tex.rgba[i];
 				break;
 			}
-		MC_LOG_INFO("dsi", "small palette id=%d %dx%d: %u entries [%04x %04x %04x] first opaque source pixel %04x\n", name, tex.width,
+		MC_LOG_DEBUG("dsi", "small palette id=%d %dx%d: %u entries [%04x %04x %04x] first opaque source pixel %04x\n", name, tex.width,
 			tex.height, (unsigned)palette.size(), (unsigned)palette[0], (unsigned)(palette.size() > 1 ? palette[1] : 0u),
 			(unsigned)(palette.size() > 2 ? palette[2] : 0u), (unsigned)firstOpaque);
 	}
@@ -2496,7 +2496,7 @@ void dsiPrewarmTerrainTiles(int atlasName, const int* tiles, int count)
 		dsiEnsureTerrainTile(atlasName, tiles[i]);
 	}
 	g_tileCache.createdThisFrame = 0;
-	MC_LOG_INFO("dsi", "terrain tile textures prewarmed: %d ready, %uB texture VRAM\n",
+	MC_LOG_DEBUG("dsi", "terrain tile textures prewarmed: %d ready, %uB texture VRAM\n",
 		g_tileCache.readyCount, (unsigned)g_tileCache.vramBytes);
 #else
 	(void)atlasName;
@@ -6708,7 +6708,7 @@ static void renderTextureFinishFullLoad(DsiTexture* tex, int width, int height)
 	{
 		const bool compact = tex->rgba.compact();
 		if (width * height >= 128 * 128)
-			MC_LOG_INFO("dsi", "texture %d %dx%d CPU copy: %s, %u KB\n", g_boundTexture, width, height,
+			MC_LOG_DEBUG("dsi", "texture %d %dx%d CPU copy: %s, %u KB\n", g_boundTexture, width, height,
 				compact ? "8-bit + palette" : "ARGB1555 (>255 colours)",
 				(unsigned)((compact ? (std::size_t)width * height + tex->rgba.palette.size() * 2
 				                    : (std::size_t)width * height * 2) / 1024));

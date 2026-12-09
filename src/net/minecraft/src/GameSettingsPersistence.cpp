@@ -483,8 +483,15 @@ void GameSettings::saveOptions()
 #endif
 		{
 			const std::size_t pos = line.find(':');
+#if PLATFORM_DSI
+			// Lines no option reads any more (dsiNewTextures, the "Use New
+			// Textures" option that was never finished, and the like) are
+			// not carried over: they stayed at the top of the file for good.
+			(void)pos;
+#else
 			if (pos == std::string::npos || knownKeys.find(line.substr(0, pos)) == knownKeys.end())
 				preservedLines.push_back(line);
+#endif
 		}
 	}
 
@@ -500,13 +507,17 @@ void GameSettings::saveOptions()
 	printwriter << "music:" << musicVolume << "\n";
 	printwriter << "sound:" << soundVolume << "\n";
 	printwriter << "invertYMouse:" << (invertMouse ? "true" : "false") << "\n";
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "mouseSensitivity:" << mouseSensitivity << "\n";
+#endif
 	printwriter << "fov:" << fovSetting << "\n";
-	printwriter << "viewDistance:" << renderDistance << "\n";
+	printwriter << "viewDistance:" << (dsiRenderFineBeforeDrop > 0 ? dsiRenderDistanceBeforeDrop : renderDistance) << "\n";
 	printwriter << "guiScale:" << guiScale << "\n";
 	printwriter << "particles:" << particleSetting << "\n";
 	printwriter << "bobView:" << (viewBobbing ? "true" : "false") << "\n";
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "anaglyph3d:" << (anaglyph ? "true" : "false") << "\n";
+#endif
 	printwriter << "advancedOpengl:" << (advancedOpengl ? "true" : "false") << "\n";
 	printwriter << "fpsLimit:" << limitFramerate << "\n";
 	printwriter << "difficulty:" << difficulty << "\n";
@@ -525,7 +536,9 @@ void GameSettings::saveOptions()
 	printwriter << "buttonLook:" << (buttonLook ? "true" : "false") << "\n";
 	printwriter << "legacyGuiScaleRestore:" << legacyGuiScaleRestore << "\n";
 	printwriter << "alternativeControllerLayout:" << (alternativeControllerLayout ? "true" : "false") << "\n";
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "controllerDeadzone:" << controllerDeadzone << "\n";
+#endif
 #ifndef PS2_PLATFORM
 	platformGameSettingsWriteOptions(*this, printwriter);
 #endif
@@ -538,11 +551,17 @@ void GameSettings::saveOptions()
 	printwriter << "ofFogFancy:" << (ofFogFancy ? "true" : "false") << "\n";
 	printwriter << "ofFogOff:" << (ofFogOff ? "true" : "false") << "\n";
 	printwriter << "ofFogStart:" << ofFogStart << "\n";
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofLoadFar:" << (ofLoadFar ? "true" : "false") << "\n";
+#endif
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofPreloadedChunks:" << ofPreloadedChunks << "\n";
+#endif
 	printwriter << "ofOcclusionFancy:" << (ofOcclusionFancy ? "true" : "false") << "\n";
 	printwriter << "ofSmoothFps:" << (ofSmoothFps ? "true" : "false") << "\n";
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofSmoothInput:" << (ofSmoothInput ? "true" : "false") << "\n";
+#endif
 	printwriter << "ofBrightness:" << ofBrightness << "\n";
 	printwriter << "ofAoLevel:" << ofAoLevel << "\n";
 	printwriter << "ofClouds:" << ofClouds << "\n";
@@ -559,7 +578,9 @@ void GameSettings::saveOptions()
 	printwriter << "ofAnimatedExplosion:" << (ofAnimatedExplosion ? "true" : "false") << "\n";
 	printwriter << "ofAnimatedFlame:" << (ofAnimatedFlame ? "true" : "false") << "\n";
 	printwriter << "ofAnimatedSmoke:" << (ofAnimatedSmoke ? "true" : "false") << "\n";
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofFastDebugInfo:" << (ofFastDebugInfo ? "true" : "false") << "\n";
+#endif
 	printwriter << "ofAutoSaveTicks:" << ofAutoSaveTicks << "\n";
 	printwriter << "ofBetterGrass:" << ofBetterGrass << "\n";
 	printwriter << "ofWeather:" << (ofWeather ? "true" : "false") << "\n";
@@ -567,25 +588,45 @@ void GameSettings::saveOptions()
 	printwriter << "ofStars:" << (ofStars ? "true" : "false") << "\n";
 	printwriter << "ofChunkUpdates:" << ofChunkUpdates << "\n";
 	printwriter << "ofChunkUpdatesDynamic:" << (ofChunkUpdatesDynamic ? "true" : "false") << "\n";
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofFarView:" << (ofFarView ? "true" : "false") << "\n";
+#endif
 	printwriter << "ofTime:" << ofTime << "\n";
 	printwriter << "ofClearWater:" << (ofClearWater ? "true" : "false") << "\n";
 	printwriter << "ofSunMoon:" << (ofSunMoon ? "true" : "false") << "\n";
 	printwriter << "ofDepthFog:" << (ofDepthFog ? "true" : "false") << "\n";
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofProfiler:" << (ofProfiler ? "true" : "false") << "\n";
+#endif
 	printwriter << "ofBetterSnow:" << (ofBetterSnow ? "true" : "false") << "\n";
 	printwriter << "ofSwampColors:" << (ofSwampColors ? "true" : "false") << "\n";
 	printwriter << "ofSmoothBiomes:" << (ofSmoothBiomes ? "true" : "false") << "\n";
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofRandomMobs:" << (ofRandomMobs ? "true" : "false") << "\n";
+#endif
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofCustomColors:" << (ofCustomColors ? "true" : "false") << "\n";
+#endif
 	printwriter << "ofConnectedTextures:" << ofConnectedTextures << "\n";
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofNaturalTextures:" << (ofNaturalTextures ? "true" : "false") << "\n";
+#endif
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofMipmapLevel:" << ofMipmapLevel << "\n";
+#endif
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofMipmapLinear:" << (ofMipmapLinear ? "true" : "false") << "\n";
+#endif
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofAaLevel:" << ofAaLevel << "\n";
+#endif
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofAfLevel:" << ofAfLevel << "\n";
+#endif
+#if !PLATFORM_DSI // nothing on the DS/DSi reads it
 	printwriter << "ofCustomFonts:" << (ofCustomFonts ? "true" : "false") << "\n";
-	printwriter << "ofRenderDistanceFine:" << ofRenderDistanceFine << "\n";
+#endif
+	printwriter << "ofRenderDistanceFine:" << (dsiRenderFineBeforeDrop > 0 ? dsiRenderFineBeforeDrop : ofRenderDistanceFine) << "\n";
 	printwriter << "ofVoidParticles:" << (ofVoidParticles ? "true" : "false") << "\n";
 	printwriter << "ofWaterParticles:" << (ofWaterParticles ? "true" : "false") << "\n";
 	printwriter << "ofRainSplash:" << (ofRainSplash ? "true" : "false") << "\n";
