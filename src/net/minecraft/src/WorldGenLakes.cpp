@@ -75,10 +75,18 @@ bool WorldGenLakes::generate(World *world, Random &random, int_t i, int_t j, int
 			const LakeGenReal d7 = (static_cast<LakeGenReal>(a) - d4) / (d1 / LAKE_R(2.0));
 			sqY[a] = d7 * d7;
 		}
+		// The three terms are squares (never negative), and a sum of them
+		// is at least each one (round-to-nearest is monotonic): a row or a
+		// column whose own term reaches 1 has no cell inside -- skipped
+		// whole, same cells as before.
 		for (int_t j4 = 1; j4 < 15; j4++)
 		{
+			if (!(sqX[j4] < LAKE_R(1.0)))
+				continue;
 			for (int_t k4 = 1; k4 < 15; k4++)
 			{
+				if (!(sqZ[k4] < LAKE_R(1.0)))
+					continue;
 				for (int_t l4 = 1; l4 < 7; l4++)
 				{
 					LakeGenReal d9 = sqX[j4] + sqY[l4] + sqZ[k4];
