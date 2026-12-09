@@ -1660,7 +1660,13 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
                 ly = MathHelper::floor_double(player->boundingBox->minY + 1.0);
                 lz = MathHelper::floor_double(player->posZ);
             }
+#if defined(DSI_NTR_BUILD)
+            // Plain DS: a colour per face, not per corner (no extra words in
+            // every mesh, no extra RAM); the light still reaches each face.
+            dsiSetDynamicLight(false, level > 0, lx, ly, lz, level);
+#else
             dsiSetDynamicLight(on, level > 0, lx, ly, lz, level);
+#endif
         }
     }
 #endif

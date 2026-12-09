@@ -3823,7 +3823,7 @@ inline std::uint32_t dsiDynKeyForDraw()
 	};
 	const std::int32_t gap = axisGap(g_dsiDynLightX, g_dsiDrawOriginX) + axisGap(g_dsiDynLightY, g_dsiDrawOriginY) +
 		axisGap(g_dsiDynLightZ, g_dsiDrawOriginZ);
-	return gap < L ? g_dsiDynLightKey : 0u;
+	return gap < L - 1 ? g_dsiDynLightKey : 0u; // as far as it raises a corner by one level
 }
 
 inline std::int32_t dsiSext10(std::uint32_t v)
@@ -3834,13 +3834,150 @@ inline std::int32_t dsiSext10(std::uint32_t v)
 
 // dsiRelightCompiledMesh() plus the dynamic light: the walk keeps the current
 // vertex position (section-local, 1/16 block) and gives each COLOR word the
-// light at the vertex it precedes. dynKey 0: the plain daylight recolour.
+// light at the vertex it precedes. dynKey 0: the light is gone from here.
+//
+// Cost (user request: as little as possible, the plain DS included): a light
+// that only moved rewalks just the clusters (8 a mesh, DsiCompiledGroups) it
+// reaches now or had reached, not the whole mesh; a mesh it never reaches is
+// not walked at all (dsiDynKeyForDraw()); per vertex it is three
+// subtractions, three absolute values and a table read.
+namespace
+{
+struct DsiDynWalk
+{
+	std::int32_t lx, ly, lz, L;
+	const std::uint32_t* table;
+};
+
+// Walks [begin, end) -- a group's words: whole records, each opening with a
+// full VTX_16 position before any partial vertex command.
+std::uint32_t dsiDynWalkRange(std::uint32_t* words, std::uint32_t begin, std::uint32_t end, const DsiDynWalk& w,
+	bool rewriteAll)
+{
+	std::int32_t px = 0, py = 0, pz = 0;
+	std::uint32_t colorAt = 0xFFFFFFFFu;
+	std::uint32_t i = begin;
+	while (i < end)
+	{
+		const std::uint32_t header = words[i++];
+		for (unsigned k = 0; k < 4u; ++k)
+		{
+			const unsigned id = (header >> (8u * k)) & 0xFFu;
+			bool vertex = false;
+			switch (id)
+			{
+				case 0x00: case 0x41:
+					break;
+				case 0x20: // COLOR: coloured once its vertex is known
+					colorAt = i++;
+					break;
+				case 0x23: // VTX_16
+					px = static_cast<std::int16_t>(words[i] & 0xFFFFu);
+					py = static_cast<std::int16_t>(words[i] >> 16);
+					pz = static_cast<std::int16_t>(words[i + 1] & 0xFFFFu);
+					i += 2;
+					vertex = true;
+					break;
+				case 0x24: // VTX_10
+					px = dsiSext10(words[i]) << 6;
+					py = dsiSext10(words[i] >> 10) << 6;
+					pz = dsiSext10(words[i] >> 20) << 6;
+					++i;
+					vertex = true;
+					break;
+				case 0x25: // VTX_XY
+					px = static_cast<std::int16_t>(words[i] & 0xFFFFu);
+					py = static_cast<std::int16_t>(words[i] >> 16);
+					++i;
+					vertex = true;
+					break;
+				case 0x26: // VTX_XZ
+					px = static_cast<std::int16_t>(words[i] & 0xFFFFu);
+					pz = static_cast<std::int16_t>(words[i] >> 16);
+					++i;
+					vertex = true;
+					break;
+				case 0x27: // VTX_YZ
+					py = static_cast<std::int16_t>(words[i] & 0xFFFFu);
+					pz = static_cast<std::int16_t>(words[i] >> 16);
+					++i;
+					vertex = true;
+					break;
+				case 0x28: // VTX_DIFF (1/8 of a v16 unit)
+					px += dsiSext10(words[i]) >> 3;
+					py += dsiSext10(words[i] >> 10) >> 3;
+					pz += dsiSext10(words[i] >> 20) >> 3;
+					++i;
+					vertex = true;
+					break;
+				case 0x21: case 0x22: case 0x29: case 0x2A: case 0x2B: case 0x30: case 0x31: case 0x40:
+					++i;
+					break;
+				default:
+					return i - begin;
+			}
+			if (vertex && colorAt != 0xFFFFFFFFu)
+			{
+				const std::uint32_t word = words[colorAt];
+				const unsigned tag = word >> 23;
+				if (tag != 0u && tag <= g_dsiBasePaletteCount)
+				{
+					unsigned cell = (word >> 15) & 0xFFu;
+					const std::int32_t dx = px - w.lx, dy = py - w.ly, dz = pz - w.lz;
+					const std::int32_t dyn = w.L -
+						(((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy) + (dz < 0 ? -dz : dz) + 8) >> 4);
+					if (dyn > static_cast<std::int32_t>(cell & 15u))
+						cell = (cell & 0xF0u) | static_cast<unsigned>(dyn);
+					else if (!rewriteAll)
+					{
+						// Out of the light's reach in a cluster it had not lit:
+						// the word already holds its own light.
+						colorAt = 0xFFFFFFFFu;
+						continue;
+					}
+					const std::uint32_t rgb = g_dsiBasePalette[tag - 1u];
+					words[colorAt] = dsiLitColor15(w.table[cell], (rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu) |
+						(word & 0xFFFF8000u);
+				}
+				colorAt = 0xFFFFFFFFu;
+			}
+		}
+	}
+	return i - begin;
+}
+
+// Clusters (bit c) whose quads lie within the light's reach.
+std::uint8_t dsiDynClustersInReach(const DsiCompiledGroups& t, const DsiDynWalk& w)
+{
+	const std::int32_t reach = (w.L - 1) * 16 + 8;
+	auto gap = [](std::int32_t p, std::int32_t lo, std::int32_t hi) -> std::int32_t
+	{
+		return p < lo ? lo - p : (p > hi ? p - hi : 0);
+	};
+	std::uint8_t mask = 0;
+	for (int c = 0; c < DsiCompiledGroups::kClusterCount; ++c)
+	{
+		if (t.clusterMin[c][0] > t.clusterMax[c][0])
+			continue;
+		const std::int32_t d = gap(w.lx, t.clusterMin[c][0], t.clusterMax[c][0]) +
+			gap(w.ly, t.clusterMin[c][1], t.clusterMax[c][1]) + gap(w.lz, t.clusterMin[c][2], t.clusterMax[c][2]);
+		if (d < reach)
+			mask |= static_cast<std::uint8_t>(1u << c);
+	}
+	return mask;
+}
+}
+
 std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t dynKey)
 {
-	if (dynKey == 0)
+	const bool daylightMoved = mesh.dsiLightGen != g_lightmapGeneration;
+	if (dynKey == 0 && (daylightMoved || mesh.dsiGroups.empty() || mesh.dsiDynLitClusters == 0xFFu))
 	{
+		// No light here any more (or the daylight moved too): the plain
+		// recolour, which also takes back what the light had lit.
 		const std::uint32_t walked = dsiRelightCompiledMesh(mesh);
 		mesh.dsiDynKey = 0;
+		mesh.dsiDynLitClusters = 0;
 		return walked;
 	}
 	++g_dsiCompiledWriteSerial;
@@ -3848,108 +3985,37 @@ std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t 
 	mesh.dsiDynKey = dynKey;
 	if (g_lightmapSide != 16)
 		return 0;
-	// The light's centre in the section's own 1/16-block space.
-	const std::int32_t lx = (g_dsiDynLightX - g_dsiDrawOriginX) * 16 + 8;
-	const std::int32_t ly = (g_dsiDynLightY - g_dsiDrawOriginY) * 16 + 8;
-	const std::int32_t lz = (g_dsiDynLightZ - g_dsiDrawOriginZ) * 16 + 8;
-	const std::int32_t L = g_dsiDynLightLevel;
+	DsiDynWalk w;
+	w.lx = (g_dsiDynLightX - g_dsiDrawOriginX) * 16 + 8;
+	w.ly = (g_dsiDynLightY - g_dsiDrawOriginY) * 16 + 8;
+	w.lz = (g_dsiDynLightZ - g_dsiDrawOriginZ) * 16 + 8;
+	w.L = dynKey != 0 ? g_dsiDynLightLevel : 0; // 0: every corner back to its own light
+	w.table = g_lightmapColors.data();
 	std::uint32_t* const words = mesh.compiledCommands.data();
 	const std::uint32_t count = static_cast<std::uint32_t>(mesh.compiledCommands.size());
-	const std::uint32_t* const table = g_lightmapColors.data();
-	std::int32_t px = 0, py = 0, pz = 0;
-	std::uint32_t colorAt = 0xFFFFFFFFu;
-	auto applyColor = [&]()
+	if (daylightMoved || mesh.dsiGroups.empty())
 	{
-		if (colorAt == 0xFFFFFFFFu)
-			return;
-		const std::uint32_t word = words[colorAt];
-		const unsigned tag = word >> 23;
-		if (tag != 0u && tag <= g_dsiBasePaletteCount)
-		{
-			unsigned cell = (word >> 15) & 0xFFu;
-			const std::int32_t dx = px - lx, dy = py - ly, dz = pz - lz;
-			const std::int32_t dist = ((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy) + (dz < 0 ? -dz : dz) + 8) >> 4;
-			const std::int32_t dyn = L - dist;
-			if (dyn > static_cast<std::int32_t>(cell & 15u))
-				cell = (cell & 0xF0u) | static_cast<unsigned>(dyn);
-			const std::uint32_t rgb = g_dsiBasePalette[tag - 1u];
-			words[colorAt] = dsiLitColor15(table[cell], (rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu) |
-				(word & 0xFFFF8000u);
-		}
-		colorAt = 0xFFFFFFFFu;
-	};
-	std::uint32_t i = 0;
-	while (i < count)
-	{
-		const std::uint32_t header = words[i++];
-		for (unsigned k = 0; k < 4u; ++k)
-		{
-			const unsigned id = (header >> (8u * k)) & 0xFFu;
-			switch (id)
-			{
-				case 0x00: // NOP
-				case 0x41: // END
-					break;
-				case 0x20: // COLOR: coloured once the vertex it is for is known
-					if (i >= count)
-						return i;
-					applyColor();
-					colorAt = i++;
-					break;
-				case 0x23: // VTX_16
-					if (i + 1 >= count)
-						return i;
-					px = static_cast<std::int16_t>(words[i] & 0xFFFFu);
-					py = static_cast<std::int16_t>(words[i] >> 16);
-					pz = static_cast<std::int16_t>(words[i + 1] & 0xFFFFu);
-					i += 2;
-					applyColor();
-					break;
-				case 0x24: // VTX_10
-					px = dsiSext10(words[i]) << 6;
-					py = dsiSext10(words[i] >> 10) << 6;
-					pz = dsiSext10(words[i] >> 20) << 6;
-					++i;
-					applyColor();
-					break;
-				case 0x25: // VTX_XY
-					px = static_cast<std::int16_t>(words[i] & 0xFFFFu);
-					py = static_cast<std::int16_t>(words[i] >> 16);
-					++i;
-					applyColor();
-					break;
-				case 0x26: // VTX_XZ
-					px = static_cast<std::int16_t>(words[i] & 0xFFFFu);
-					pz = static_cast<std::int16_t>(words[i] >> 16);
-					++i;
-					applyColor();
-					break;
-				case 0x27: // VTX_YZ
-					py = static_cast<std::int16_t>(words[i] & 0xFFFFu);
-					pz = static_cast<std::int16_t>(words[i] >> 16);
-					++i;
-					applyColor();
-					break;
-				case 0x28: // VTX_DIFF (1/8 of a v16 unit)
-					px += dsiSext10(words[i]) >> 3;
-					py += dsiSext10(words[i] >> 10) >> 3;
-					pz += dsiSext10(words[i] >> 20) >> 3;
-					++i;
-					applyColor();
-					break;
-				case 0x21: case 0x22: case 0x29: case 0x2A: case 0x2B: case 0x30: case 0x31: case 0x40:
-					i += 1;
-					break;
-				default:
-					applyColor();
-					return i;
-			}
-		}
+		mesh.dsiDynLitClusters = 0xFFu;
+		return dsiDynWalkRange(words, 0, count, w, true);
 	}
-	applyColor();
-	return i;
+	// Only the light moved: the clusters it reaches now, and those it had lit.
+	const DsiCompiledGroups& t = mesh.dsiGroups[0];
+	const std::uint8_t reach = dynKey != 0 ? dsiDynClustersInReach(t, w) : 0;
+	const std::uint8_t litBefore = mesh.dsiDynLitClusters;
+	const std::uint8_t todo = static_cast<std::uint8_t>(reach | litBefore);
+	mesh.dsiDynLitClusters = reach;
+	std::uint32_t walked = 0;
+	std::uint32_t begin = 0;
+	for (int g = 0; g < DsiCompiledGroups::kGroupCount; ++g)
+	{
+		const std::uint32_t end = t.endWord[g];
+		const int cluster = (g % DsiCompiledGroups::kCellCount) % DsiCompiledGroups::kClusterCount;
+		if (end > begin && end <= count && ((todo >> cluster) & 1u))
+			walked += dsiDynWalkRange(words, begin, end, w, ((litBefore >> cluster) & 1u) != 0u);
+		begin = end;
+	}
+	return walked;
 }
-
 
 std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
 {
@@ -4687,6 +4753,7 @@ void dsiFastCompileBegin(RenderCapturedMesh& acc, bool cullable, int expectedVer
 	acc.dsiPrecompiled = true;
 	acc.dsiLightGen = g_lightmapGeneration;
 	acc.dsiDynKey = 0; // compiled without the dynamic light
+	acc.dsiDynLitClusters = 0;
 	if (expectedVertices <= 0)
 		expectedVertices = s_dsiTypicalFastVertices;
 	const std::size_t quads = expectedVertices > 0 ? (std::size_t)(expectedVertices >> 2) : 64u;
@@ -4710,8 +4777,11 @@ PLATFORM_NTR_ARM_CODE void dsiFastCompileQuad(RenderCapturedMesh& acc, const std
 	// quads saw more than one is recoloured when first drawn (any stale
 	// generation is, dsiRelightCompiledMesh() works from the tags alone).
 	if (acc.vertexCount == 0)
+	{
 		acc.dsiLightGen = g_lightmapGeneration;
 		acc.dsiDynKey = 0; // compiled without the dynamic light
+		acc.dsiDynLitClusters = 0;
+	}
 	else if (acc.dsiLightGen != g_lightmapGeneration)
 		acc.dsiLightGen = g_lightmapGeneration - 1u;
 	const std::uint8_t* quad = reinterpret_cast<const std::uint8_t*>(quadWords);
@@ -4811,6 +4881,7 @@ PLATFORM_NTR_HOT_CODE void dsiFastCompileDirect(RenderCapturedMesh& acc, const D
 	{
 		acc.dsiLightGen = g_lightmapGeneration;
 		acc.dsiDynKey = 0; // compiled without the dynamic light
+		acc.dsiDynLitClusters = 0;
 		acc.dsiPreAlphaFirst = alphaFirst;
 	}
 	else if (acc.dsiLightGen != g_lightmapGeneration)
@@ -5270,8 +5341,11 @@ PLATFORM_NTR_ARM_CODE bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, i
 	// terrain into DsiCompiledGroups' face/cluster cells for the draw-time
 	// cull. Meshes with normals keep the legacy fixed-size records below.
 	if (cursor == 0)
+	{
 		mesh.dsiLightGen = g_lightmapGeneration;
 		mesh.dsiDynKey = 0; // compiled without the dynamic light
+		mesh.dsiDynLitClusters = 0;
+	}
 	if (!mesh.hasNormals && (mesh.vertexCount & 3) == 0)
 		return dsiCompileCompactStep(mesh, vertexBudget, stage, cursor, groupFaces);
 

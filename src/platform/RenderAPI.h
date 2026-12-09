@@ -393,6 +393,9 @@ struct RenderCapturedMesh
     std::uint32_t dsiLightGen = 0;
     // Dynamic light the colours carry (dsiSetDynamicLight()), 0 none.
     std::uint32_t dsiDynKey = 0;
+    // Clusters (DsiCompiledGroups) whose colours carry it: a moved light
+    // rewalks only these and the ones it reaches now.
+    std::uint8_t dsiDynLitClusters = 0;
 
     // Compiled as it was emitted (dsiFastCompileQuad()): every quad's record
     // went straight into compileRecords when its four vertices were written,
