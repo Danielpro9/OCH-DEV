@@ -3724,6 +3724,10 @@ std::uint32_t dsiRelightCompiledMesh(RenderCapturedMesh& mesh)
 	std::uint32_t* const words = mesh.compiledCommands.data();
 	const std::uint32_t count = static_cast<std::uint32_t>(mesh.compiledCommands.size());
 	const std::uint32_t* const table = g_lightmapColors.data();
+	// Neighbouring COLOR words mostly repeat one base colour and light cell
+	// (a merged face's corners, a run of faces in one light): the last
+	// tag+cell's colour is reused instead of recomputed (same value).
+	std::uint32_t lastKey = 0xFFFFFFFFu, lastColor = 0;
 	std::uint32_t i = 0;
 	while (i < count)
 	{
@@ -3744,10 +3748,15 @@ std::uint32_t dsiRelightCompiledMesh(RenderCapturedMesh& mesh)
 					const unsigned tag = word >> 23;
 					if (tag != 0u && tag <= g_dsiBasePaletteCount)
 					{
-						const unsigned cell = (word >> 15) & 0xFFu;
-						const std::uint32_t rgb = g_dsiBasePalette[tag - 1u];
-						words[i] = dsiLitColor15(table[cell], (rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu) |
-							(word & 0xFFFF8000u);
+						const std::uint32_t key = word >> 15;
+						if (key != lastKey)
+						{
+							const unsigned cell = key & 0xFFu;
+							const std::uint32_t rgb = g_dsiBasePalette[tag - 1u];
+							lastColor = dsiLitColor15(table[cell], (rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu);
+							lastKey = key;
+						}
+						words[i] = lastColor | (word & 0xFFFF8000u);
 					}
 					++i;
 					break;
@@ -3826,6 +3835,7 @@ std::uint32_t dsiDynWalkRange(std::uint32_t* words, std::uint32_t begin, std::ui
 {
 	std::int32_t px = 0, py = 0, pz = 0;
 	std::uint32_t colorAt = 0xFFFFFFFFu;
+	std::uint32_t lastKey = 0xFFFFFFFFu, lastColor = 0; // see dsiRelightCompiledMesh()
 	std::uint32_t i = begin;
 	while (i < end)
 	{
@@ -3905,9 +3915,14 @@ std::uint32_t dsiDynWalkRange(std::uint32_t* words, std::uint32_t begin, std::ui
 						colorAt = 0xFFFFFFFFu;
 						continue;
 					}
-					const std::uint32_t rgb = g_dsiBasePalette[tag - 1u];
-					words[colorAt] = dsiLitColor15(w.table[cell], (rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu) |
-						(word & 0xFFFF8000u);
+					const std::uint32_t key = tag << 8 | cell;
+					if (key != lastKey)
+					{
+						const std::uint32_t rgb = g_dsiBasePalette[tag - 1u];
+						lastColor = dsiLitColor15(w.table[cell], (rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu);
+						lastKey = key;
+					}
+					words[colorAt] = lastColor | (word & 0xFFFF8000u);
 				}
 				colorAt = 0xFFFFFFFFu;
 			}

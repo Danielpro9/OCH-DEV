@@ -118,10 +118,35 @@ GenLayer::IntArray &GenLayerVoronoiZoom::getInts(int_t x, int_t z, int_t width, 
         static std::vector<std::int32_t> jitter;
         if (jitter.size() < static_cast<std::size_t>(cornerCount) * 2u)
             jitter.resize(static_cast<std::size_t>(cornerCount) * 2u);
+        // A cell whose four corners hold one biome is that biome whatever the
+        // jitter (every pixel picks one of them): only the corners of the
+        // other cells draw theirs (a corner's draws are its own -- its seed
+        // is set from it alone), most of a uniform area draws none.
+        static std::vector<std::uint8_t> cornerNeeded;
+        if (cornerNeeded.size() < static_cast<std::size_t>(cornerCount))
+            cornerNeeded.resize(static_cast<std::size_t>(cornerCount));
+        std::fill(cornerNeeded.begin(), cornerNeeded.begin() + cornerCount, std::uint8_t{0});
+        for (int_t parentRow = 0; parentRow < parentHeight - 1; ++parentRow)
+        {
+            for (int_t parentColumn = 0; parentColumn < parentWidth - 1; ++parentColumn)
+            {
+                const int_t c = parentColumn + parentRow * parentWidth;
+                const int_t b = source[c];
+                if (source[c + 1] != b || source[c + parentWidth] != b || source[c + parentWidth + 1] != b)
+                {
+                    cornerNeeded[c] = 1;
+                    cornerNeeded[c + 1] = 1;
+                    cornerNeeded[c + parentWidth] = 1;
+                    cornerNeeded[c + parentWidth + 1] = 1;
+                }
+            }
+        }
         for (int_t row = 0; row < parentHeight; ++row)
         {
             for (int_t column = 0; column < parentWidth; ++column)
             {
+                if (cornerNeeded[row * parentWidth + column] == 0)
+                    continue;
                 initChunkSeed(static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(column, parentX), zoomBits)),
                               static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(row, parentZ), zoomBits)));
                 const std::int32_t jx = (static_cast<std::int32_t>(nextInt(1024)) - 512) * 9;
@@ -148,6 +173,16 @@ GenLayer::IntArray &GenLayerVoronoiZoom::getInts(int_t x, int_t z, int_t width, 
                 const int_t topRightBiome = source[parentColumn + 1 + parentRow * parentWidth];
                 const int_t bottomLeftBiome = source[parentColumn + (parentRow + 1) * parentWidth];
                 const int_t bottomRightBiome = source[parentColumn + 1 + (parentRow + 1) * parentWidth];
+                if (topLeftBiome == topRightBiome && topLeftBiome == bottomLeftBiome && topLeftBiome == bottomRightBiome)
+                {
+                    for (int_t localZ = 0; localZ < zoom; ++localZ)
+                    {
+                        int_t outputIndex = ((parentRow << zoomBits) + localZ) * expandedWidth + (parentColumn << zoomBits);
+                        for (int_t localX = 0; localX < zoom; ++localX)
+                            expanded[outputIndex++] = topLeftBiome;
+                    }
+                    continue;
+                }
 
                 for (int_t localZ = 0; localZ < zoom; ++localZ)
                 {

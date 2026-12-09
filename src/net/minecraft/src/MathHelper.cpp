@@ -163,15 +163,36 @@ namespace
 	}
 }
 
+#if !defined(DSI_NTR_BUILD)
+namespace
+{
+	// The quarter table as data (64 KB): computing it was 16385 soft-float
+	// double sines, ~20M instructions on every Java world's loading screen.
+	union JavaSinWord
+	{
+		std::uint32_t bits;
+		float value;
+	};
+	const JavaSinWord kJavaSinQuarter[0x4001] = {
+#include "JavaSinQuarterTable.inc"
+	};
+	static_assert(sizeof(JavaSinWord) == sizeof(float), "the table is read as floats");
+}
+#endif
+
 void MathHelper::prepareJavaSinTable()
 {
 	if (g_javaSinQuarter != nullptr)
 		return;
+#if !defined(DSI_NTR_BUILD)
+	g_javaSinQuarter = const_cast<float *>(&kJavaSinQuarter[0].value);
+#else
 	float *table = new float[0x4001];
 	for (int_t i = 0; i <= 0x4000; ++i)
 		table[i] = (float)JavaMath::sin(((double)i * 3.1415926535897931 * 2.0) / 65536.0);
-	g_javaSinPi = (float)JavaMath::sin(((double)0x8000 * 3.1415926535897931 * 2.0) / 65536.0);
 	g_javaSinQuarter = table;
+#endif
+	g_javaSinPi = (float)JavaMath::sin(((double)0x8000 * 3.1415926535897931 * 2.0) / 65536.0);
 }
 
 void MathHelper::setJavaSinTable(bool on)

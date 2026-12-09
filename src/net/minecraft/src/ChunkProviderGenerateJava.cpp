@@ -246,6 +246,7 @@ void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_
 		q[i] = static_cast<std::int32_t>(v);
 	}
 	const auto at = [&](int_t x, int_t z, int_t y) { return q[(x * kNoiseDepth + z) * kNoiseHeight + y]; };
+	const bool wordAligned = (reinterpret_cast<std::uintptr_t>(blocks) & 3u) == 0u;
 
 	for (int_t cellX = firstCellX; cellX < endCellX && cellX < kCells; ++cellX)
 	{
@@ -263,6 +264,11 @@ void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_
 				const std::int32_t delta10 = ((at(cellX + 1, cellZ, cellY + 1) >> 1) - (density10 >> 1)) >> 2;
 				const std::int32_t delta11 = ((at(cellX + 1, cellZ + 1, cellY + 1) >> 1) - (density11 >> 1)) >> 2;
 
+				// The cell's 4x8x4 blocks into a small buffer, [x][z][y], then
+				// each of its 16 columns' 8 blocks written in one go: the
+				// writes went to 16 different lines per layer (columns are
+				// 128 bytes apart), a write-buffer stall each.
+				alignas(4) byte_t cellBlocks[16][8];
 				for (int_t subY = 0; subY < 8; ++subY)
 				{
 					const int_t y = cellY * 8 + subY;
@@ -271,16 +277,14 @@ void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_
 					std::int32_t right = density01;
 					const std::int32_t leftDelta = ((density10 >> 1) - (density00 >> 1)) >> 1;
 					const std::int32_t rightDelta = ((density11 >> 1) - (density01 >> 1)) >> 1;
-					byte_t *column = blocks + (((cellX * 4) << 11) | ((cellZ * 4) << 7) | y);
 
 					for (int_t subX = 0; subX < 4; ++subX)
 					{
 						const std::int32_t depthDelta = ((right >> 1) - (left >> 1)) >> 1;
 						std::int32_t density = left;
-						byte_t *cell = column + (subX << 11);
 						for (int_t subZ = 0; subZ < 4; ++subZ)
 						{
-							cell[subZ << 7] = density > 0 ? stoneId : empty;
+							cellBlocks[subX * 4 + subZ][subY] = density > 0 ? stoneId : empty;
 							density += depthDelta;
 						}
 						left += leftDelta;
@@ -291,6 +295,23 @@ void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_
 					density01 += delta01;
 					density10 += delta10;
 					density11 += delta11;
+				}
+				typedef std::uint32_t __attribute__((may_alias)) AliasWord;
+				for (int_t c = 0; c < 16; ++c)
+				{
+					byte_t *const column = blocks + ((((cellX * 4) + (c >> 2)) << 11) | (((cellZ * 4) + (c & 3)) << 7) | (cellY * 8));
+					if (wordAligned)
+					{
+						AliasWord *const dst = reinterpret_cast<AliasWord *>(column);
+						const AliasWord *const src = reinterpret_cast<const AliasWord *>(cellBlocks[c]);
+						dst[0] = src[0];
+						dst[1] = src[1];
+					}
+					else
+					{
+						for (int_t k = 0; k < 8; ++k)
+							column[k] = cellBlocks[c][k];
+					}
 				}
 			}
 		}

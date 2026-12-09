@@ -55,8 +55,10 @@ void GenLayer::initWorldGenSeed(long_t worldSeedValue)
     chunkSeedBase = mixSeed(worldGenSeed, 0);
 }
 
-void GenLayer::initChunkSeed(long_t x, long_t z)
+void GenLayer::computeChunkSeed()
 {
+    seedPending = false;
+    const long_t x = pendingX, z = pendingZ;
     // mixSeed(worldGenSeed, x) == mixSeed(worldGenSeed, 0) + x: its products
     // depend on the layer's seed only, so they are taken once per world.
     chunkSeed = JavaArithmetic::longAdd(chunkSeedBase, x);
@@ -67,6 +69,8 @@ void GenLayer::initChunkSeed(long_t x, long_t z)
 
 int_t GenLayer::nextInt(int_t bound)
 {
+    if (seedPending)
+        computeChunkSeed();
     const long_t shifted = JavaArithmetic::longShr(chunkSeed, 24);
 #if defined(DSI_PLATFORM)
     // Java's (int)(shifted % bound), made non-negative, is shifted mod bound.
@@ -90,14 +94,30 @@ int_t GenLayer::nextInt(int_t bound)
         // 32-bit remainders (was five), with 2^32 mod b kept per bound.
         const std::uint32_t hi = static_cast<std::uint32_t>(magnitude >> 32);
         const std::uint32_t lo = static_cast<std::uint32_t>(magnitude);
-        static std::uint32_t cachedBound = 0, cachedPow32 = 0;
+        static std::uint32_t cachedBound = 0, cachedPow32 = 0, cachedRecip = 0;
         if (b != cachedBound)
         {
             // 2^32 mod b, as ((2^32 - 1) mod b + 1) mod b.
             cachedPow32 = (0xFFFFFFFFu % b + 1u) % b;
+            cachedRecip = 0xFFFFFFFFu / b;
             cachedBound = b;
         }
-        const std::uint32_t r = hi != 0u ? (hi * cachedPow32 + lo % b) % b : lo % b;
+        // a mod b by the reciprocal: q = (a * floor((2^32 - 1) / b)) >> 32
+        // is floor(a / b) or one less, so a - q * b is the remainder or the
+        // remainder plus b -- one multiply-high and a compare instead of a
+        // library division (two of them per draw were a quarter of a Java
+        // world's biome layers).
+        const std::uint32_t recip = cachedRecip;
+        auto mod = [b, recip](std::uint32_t a) -> std::uint32_t
+        {
+            const std::uint32_t q = static_cast<std::uint32_t>((static_cast<std::uint64_t>(a) * recip) >> 32);
+            std::uint32_t rem = a - q * b;
+            if (rem >= b)
+                rem -= b;
+            return rem;
+        };
+        const std::uint32_t loMod = mod(lo);
+        const std::uint32_t r = hi != 0u ? mod(hi * cachedPow32 + loMod) : loMod;
         value = static_cast<int_t>(negative && r != 0u ? b - r : r);
     }
     else

@@ -21,7 +21,14 @@ public:
     static std::array<Ptr, 3> func_48425_a(long_t worldSeed, WorldType *worldType);
 
     virtual void initWorldGenSeed(long_t worldSeed);
-    void initChunkSeed(long_t x, long_t z);
+    // Lazy: the seed is only worked out when the cell draws a number (most
+    // cells of a uniform area never do); same sequence when it does.
+    void initChunkSeed(long_t x, long_t z)
+    {
+        pendingX = x;
+        pendingZ = z;
+        seedPending = true;
+    }
     virtual IntArray &getInts(int_t x, int_t z, int_t width, int_t height) = 0;
 
 protected:
@@ -37,4 +44,7 @@ private:
     long_t baseSeed;
     // mixSeed(worldGenSeed, 0): initChunkSeed()'s first step minus its x.
     long_t chunkSeedBase = 0;
+    long_t pendingX = 0, pendingZ = 0;
+    bool seedPending = false;
+    void computeChunkSeed();
 };

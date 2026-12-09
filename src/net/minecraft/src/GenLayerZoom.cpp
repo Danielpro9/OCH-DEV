@@ -28,6 +28,20 @@ GenLayer::IntArray &GenLayerZoom::getInts(int_t x, int_t z, int_t width, int_t h
 
         for (int_t parentColumn = 0; parentColumn < parentWidth - 1; ++parentColumn)
         {
+            const int_t topRightPeek = source[parentColumn + 1 + parentRow * parentWidth];
+            if (topLeft == topRightPeek && topLeft == bottomLeft)
+            {
+                // All three equal: each choice below picks topLeft whatever
+                // it draws (the four-way one returns it untied), and the
+                // draws are this cell's own (its seed is set per cell): no
+                // number is drawn at all, same output.
+                expanded[outputIndex] = topLeft;
+                expanded[outputIndex++ + expandedWidth] = topLeft;
+                expanded[outputIndex] = topLeft;
+                expanded[outputIndex++ + expandedWidth] = topLeft;
+                bottomLeft = source[parentColumn + 1 + (parentRow + 1) * parentWidth];
+                continue;
+            }
             initChunkSeed(static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(parentColumn, parentX), 1)),
                           static_cast<long_t>(JavaArithmetic::intShl(JavaArithmetic::intAdd(parentRow, parentZ), 1)));
             const int_t topRight = source[parentColumn + 1 + parentRow * parentWidth];

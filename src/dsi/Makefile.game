@@ -527,6 +527,34 @@ DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/GenLayerVoronoiZoom.cpp \
 		   ../net/minecraft/src/GenLayerZoom.cpp \
 		   ../net/minecraft/src/IntCache.cpp
+# Java 1.2.5 worlds' own generation and decoration (ravines at the full
+# radius, the trilinear fill, structures, the biome decorators' trees,
+# mushrooms, clay, vines...): ARM too -- their float and 64-bit seed math
+# was the Thumb part of a Java chunk.
+DSI_ARM_MODE_CPP += ../net/minecraft/src/ChunkProviderGenerateJava.cpp \
+		   ../net/minecraft/src/MapGenRavine.cpp \
+		   ../net/minecraft/src/MapGenMineshaft.cpp \
+		   ../net/minecraft/src/MapGenStronghold.cpp \
+		   ../net/minecraft/src/MapGenVillage.cpp \
+		   ../net/minecraft/src/StructureComponent.cpp \
+		   ../net/minecraft/src/StructureBoundingBox.cpp \
+		   ../net/minecraft/src/StructureStart.cpp \
+		   ../net/minecraft/src/SpawnerAnimals.cpp \
+		   ../net/minecraft/src/WorldGenBigMushroom.cpp \
+		   ../net/minecraft/src/WorldGenCactus.cpp \
+		   ../net/minecraft/src/WorldGenClay.cpp \
+		   ../net/minecraft/src/WorldGenDeadBush.cpp \
+		   ../net/minecraft/src/WorldGenDungeons.cpp \
+		   ../net/minecraft/src/WorldGenForest.cpp \
+		   ../net/minecraft/src/WorldGenHugeTrees.cpp \
+		   ../net/minecraft/src/WorldGenPumpkin.cpp \
+		   ../net/minecraft/src/WorldGenSand.cpp \
+		   ../net/minecraft/src/WorldGenShrub.cpp \
+		   ../net/minecraft/src/WorldGenSwamp.cpp \
+		   ../net/minecraft/src/WorldGenTaiga1.cpp \
+		   ../net/minecraft/src/WorldGenTaiga2.cpp \
+		   ../net/minecraft/src/WorldGenVines.cpp \
+		   ../net/minecraft/src/WorldGenWaterlily.cpp
 # The Java 1.2.5 biome layers (GenLayer*, DSi only: the plain DS has no Java
 # terrain): their LCG is 64-bit (initChunkSeed()/nextInt()), which in Thumb is
 # an __aeabi_lmul call per multiply -- ~97k calls a chunk, a quarter of a Java
