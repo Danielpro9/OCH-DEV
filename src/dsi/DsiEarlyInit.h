@@ -140,6 +140,8 @@ bool dsiMenuTouchHeld();
 // to upload, which can only mean the banks were already full) that made a
 // guess not good enough here.
 std::size_t dsiTotalTextureVramBytes();
+// "texRam=..KB in N (top id:KB ...)": textures' CPU-side bytes (memdiag log; "!" = not in VRAM).
+std::size_t dsiFormatTextureRam(char *out, std::size_t capacity);
 
 // Same cost query, for one already-resolved GL texture id. 0 if `name` holds
 // nothing right now. See dsiTotalTextureVramBytes() above for the budget this

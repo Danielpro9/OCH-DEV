@@ -2278,6 +2278,44 @@ std::size_t dsiTotalTextureVramBytes()
 	return total;
 }
 
+// RAM held by textures' CPU-side data (pixel copy, index/LUT caches,
+// palettes): the total and the four largest, for the memdiag log line.
+std::size_t dsiFormatTextureRam(char *out, std::size_t capacity)
+{
+	if (out == nullptr || capacity == 0)
+		return 0;
+	struct Top { int name; std::size_t bytes; };
+	Top top[4] = {};
+	std::size_t total = 0;
+	unsigned count = 0;
+	for (std::size_t name = 1; name < g_textures.size(); ++name)
+	{
+		const DsiTexture &t = g_textures[name];
+		const std::size_t bytes = t.rgba.argb.capacity() * sizeof(t.rgba.argb[0]) + t.rgba.index.capacity() +
+			t.rgba.palette.capacity() * 2u + t.indexCache.capacity() + t.nearestLut.capacity() +
+			t.nearestMemo.capacity() * 4u + t.stablePalette.capacity() * 2u;
+		if (bytes == 0)
+			continue;
+		total += bytes;
+		++count;
+		for (int i = 0; i < 4; ++i)
+			if (bytes > top[i].bytes)
+			{
+				for (int k = 3; k > i; --k)
+					top[k] = top[k - 1];
+				top[i] = Top{static_cast<int>(name), bytes};
+				break;
+			}
+	}
+	const int n = std::snprintf(out, capacity, "texRam=%uKB in %u (top %d:%uKB%s %d:%uKB%s %d:%uKB%s %d:%uKB%s)",
+		static_cast<unsigned>(total / 1024), count,
+		top[0].name, static_cast<unsigned>(top[0].bytes / 1024), g_textures.size() > static_cast<std::size_t>(top[0].name) && top[0].name && g_textures[top[0].name].allocated ? "" : "!",
+		top[1].name, static_cast<unsigned>(top[1].bytes / 1024), g_textures.size() > static_cast<std::size_t>(top[1].name) && top[1].name && g_textures[top[1].name].allocated ? "" : "!",
+		top[2].name, static_cast<unsigned>(top[2].bytes / 1024), g_textures.size() > static_cast<std::size_t>(top[2].name) && top[2].name && g_textures[top[2].name].allocated ? "" : "!",
+		top[3].name, static_cast<unsigned>(top[3].bytes / 1024), g_textures.size() > static_cast<std::size_t>(top[3].name) && top[3].name && g_textures[top[3].name].allocated ? "" : "!");
+	return n > 0 && static_cast<std::size_t>(n) < capacity ? static_cast<std::size_t>(n) : 0;
+}
+
 // Same cost query as above, for one texture name's already-resolved GL id.
 // Lets RenderEngine.cpp (which only knows resource-name -> id via its own
 // textureMap, not this file's internals) print a per-texture breakdown, not
