@@ -437,6 +437,12 @@ inline bool dsiMeshStepExpired(std::uint64_t stepStartUs, std::uint64_t nowUs, s
 // from swiWaitForVBlank() for it.
 void dsiPaceFrameBeforeFlush();
 void dsiNoteVBlank();
+// Running total of the time spent blocked waiting for a vblank (pacing and
+// swap), in microseconds: F3 takes the frame's CPU share as everything else.
+std::uint64_t dsiIdleWaitTotalUs();
+// The 3D engine's load over the frames since the last call: the larger of
+// polygon RAM (of 2048) and vertex RAM (of 6144) used per frame, in percent.
+int dsiTakeGpuGeometryPercent();
 // After the flush and the slack work: waits for the vblank the swap was queued
 // for, unless it has already begun (the slack ran past it). Waiting then would
 // idle a whole display period for a frame that is already up.

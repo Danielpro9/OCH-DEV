@@ -139,6 +139,21 @@ void dsiReportVBlankSlackIfDue()
 }
 }
 
+// Time the CPU spends blocked in swiWaitForVBlank() (frame pacing and the
+// swap): the only real idle time of a frame. F3's CPU share is the rest.
+namespace
+{
+std::uint64_t g_dsiIdleWaitUs = 0;
+void dsiIdleWaitForVBlank()
+{
+	const std::uint64_t t0 = PlatformCompat::getMonotonicMicros();
+	swiWaitForVBlank();
+	g_dsiIdleWaitUs += PlatformCompat::getMonotonicMicros() - t0;
+}
+}
+
+std::uint64_t dsiIdleWaitTotalUs() { return g_dsiIdleWaitUs; }
+
 void dsiArmVBlankSlackWork(bool armed)
 {
 	g_dsiSlackArmed = armed;
@@ -539,7 +554,7 @@ void dsiPaceFrameBeforeFlush()
 	if (periods > 0)
 		return;
 	dsiRunVBlankSlackWork();
-	swiWaitForVBlank();
+	dsiIdleWaitForVBlank();
 	++g_dsiPacedFrames;
 #endif
 }
@@ -571,7 +586,7 @@ void dsiWaitForSwapVBlank(std::uint64_t flushUs, long untilVBlankUs)
 			dsiReportVBlankSlackIfDue();
 		return;
 	}
-	swiWaitForVBlank();
+	dsiIdleWaitForVBlank();
 	dsiNoteVBlank();
 }
 

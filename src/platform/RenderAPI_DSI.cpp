@@ -230,6 +230,8 @@ long long g_dsiCullQuadsDrawn = 0, g_dsiCullQuadsSkippedFace = 0, g_dsiCullQuads
 int g_dsiGpuPolysMax = 0, g_dsiGpuVertsMax = 0;
 long long g_dsiGpuPolysSum = 0, g_dsiGpuVertsSum = 0;
 int g_dsiGpuSamples = 0;
+long long g_dsiGpuLoadSum = 0;
+int g_dsiGpuLoadFrames = 0;
 
 // Per-tile texture cache totals (defined with DsiTerrainTileCache below).
 int dsiTileReadyCount();
@@ -2670,6 +2672,18 @@ void dsiSampleGpuRamUsage()
 	if (verts > g_dsiGpuVertsMax)
 		g_dsiGpuVertsMax = verts;
 	++g_dsiGpuSamples;
+	// F3's window (its own, not the 300-frame perf report's).
+	const int load = polys * 6144 > verts * 2048 ? polys * 100 / 2048 : verts * 100 / 6144;
+	g_dsiGpuLoadSum += load;
+	++g_dsiGpuLoadFrames;
+}
+
+int dsiTakeGpuGeometryPercent()
+{
+	const int pct = g_dsiGpuLoadFrames > 0 ? (int)(g_dsiGpuLoadSum / g_dsiGpuLoadFrames) : 0;
+	g_dsiGpuLoadSum = 0;
+	g_dsiGpuLoadFrames = 0;
+	return pct;
 }
 
 void dsiAdvanceMeshRepack(DsiMeshRepackState &state, RenderStaticMesh &live, bool recompiled)
