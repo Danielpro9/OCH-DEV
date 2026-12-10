@@ -4741,9 +4741,12 @@ static bool dsiBlockFaceSixteenths(Tessellator *tessellator, Block *block, int_t
 		struct BoundsCache { std::uint32_t bits[12]; int_t v[6]; bool ok; bool valid; };
 		static BoundsCache s_bounds = {};
 		const DsiAliasWord *bits = reinterpret_cast<const DsiAliasWord *>(&block->minX);
-		std::uint32_t diff = s_bounds.valid ? 0u : 1u;
-		for (int w = 0; w < 12; ++w)
-			diff |= bits[w] ^ s_bounds.bits[w];
+		// Written out: the loop's counter and branch were half of each word.
+		const std::uint32_t *c = s_bounds.bits;
+		const std::uint32_t diff = (s_bounds.valid ? 0u : 1u) |
+			(bits[0] ^ c[0]) | (bits[1] ^ c[1]) | (bits[2] ^ c[2]) | (bits[3] ^ c[3]) |
+			(bits[4] ^ c[4]) | (bits[5] ^ c[5]) | (bits[6] ^ c[6]) | (bits[7] ^ c[7]) |
+			(bits[8] ^ c[8]) | (bits[9] ^ c[9]) | (bits[10] ^ c[10]) | (bits[11] ^ c[11]);
 		if (diff != 0u)
 		{
 			for (int w = 0; w < 12; ++w)
