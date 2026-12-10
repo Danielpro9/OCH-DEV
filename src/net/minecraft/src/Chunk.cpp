@@ -688,6 +688,8 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 		// reached 0. Y-major has to track that across columns to keep the same
 		// early exit, otherwise it would keep sweeping layers that write nothing.
 		int_t liveColumns = 0;
+		std::uint8_t liveList[256];
+		int_t liveCount = 0;
 #if PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
 		// Below scanTop and at or above every selected column's height, each
 		// selected column is in phase 2 (open sky): the same light written on
@@ -760,65 +762,46 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 			}
 #endif
 
-			for (int_t z = 0; z < 16; ++z)
+			// Below scanTop only columns whose light is still above 0 can write
+			// anything (every phase is gated on light > 0 and none raises it), so
+			// those layers visit the live list -- ascending column index, the
+			// order of the full z/x sweep -- instead of all 256 columns.
+			auto skyColumn = [&](const int_t columnIndex) __attribute__((always_inline))
 			{
-				for (int_t x = 0; x < 16; ++x)
+				const int_t x = columnIndex & 15;
+				const int_t z = columnIndex >> 4;
+				const int_t columnHeight = heightMap[columnIndex];
+				int_t light = columnLight[columnIndex];
+
+				// Phase 1: the topmost scanned block seeds the column.
+				if (y == scanTop)
 				{
-					const int_t columnIndex = z << 4 | x;
-					if (!skylightColumnSelected(columnMask, columnIndex))
-						continue;
-					const int_t columnHeight = heightMap[columnIndex];
-					int_t light = columnLight[columnIndex];
-
-					// Phase 1: the topmost scanned block seeds the column.
-					if (y == scanTop)
-					{
-						light = 15 - getBlockLightOpacity(x, scanTop, z);
-						if (light < 0)
-							light = 0;
-						columnLight[columnIndex] = (byte_t)light;
-						if (light > 0)
-							++liveColumns;
-						// Only a value that changes dirties the section (an unchanged one
-						// re-marked it and its neighbours for a rebuild that drew the same).
-						if (light > 0 && section != nullptr && section->getExtSkylightValue(x, scanTop & 15, z) != light)
-						{
-							section->setExtSkylightValue(x, scanTop & 15, z, light);
-							wroteLayer = true;
-#if !PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
-							worldObj->markBlockAsNeedsUpdate(JavaArithmetic::intAdd(JavaArithmetic::intShl(xPosition, 4), x), scanTop, JavaArithmetic::intAdd(JavaArithmetic::intShl(zPosition, 4), z));
-#endif
-						}
-						// A column whose top block is opaque puts heightMap at
-						// scanTop + 1, and the original ran its attenuating pass
-						// over scanTop as well. Fall through to phase 3 for it.
-						if (y > columnHeight - 1)
-							continue;
-					}
-					else if (y >= columnHeight)
-					{
-						// Phase 2: open sky above the column's own terrain. The
-						// value does not change, so nothing is recomputed here.
-						if (light > 0 && section != nullptr && section->getExtSkylightValue(x, y & 15, z) != light)
-						{
-							section->setExtSkylightValue(x, y & 15, z, light);
-							wroteLayer = true;
-#if !PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
-							worldObj->markBlockAsNeedsUpdate(JavaArithmetic::intAdd(JavaArithmetic::intShl(xPosition, 4), x), y, JavaArithmetic::intAdd(JavaArithmetic::intShl(zPosition, 4), z));
-#endif
-						}
-						continue;
-					}
-
-					// Phase 3: below the column's terrain, attenuate per block.
-					if (light <= 0)
-						continue;
-					light -= getBlockLightOpacity(x, y, z);
+					light = 15 - getBlockLightOpacity(x, scanTop, z);
 					if (light < 0)
 						light = 0;
 					columnLight[columnIndex] = (byte_t)light;
-					if (light <= 0)
-						--liveColumns;
+					if (light > 0)
+						++liveColumns;
+					// Only a value that changes dirties the section (an unchanged one
+					// re-marked it and its neighbours for a rebuild that drew the same).
+					if (light > 0 && section != nullptr && section->getExtSkylightValue(x, scanTop & 15, z) != light)
+					{
+						section->setExtSkylightValue(x, scanTop & 15, z, light);
+						wroteLayer = true;
+#if !PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
+						worldObj->markBlockAsNeedsUpdate(JavaArithmetic::intAdd(JavaArithmetic::intShl(xPosition, 4), x), scanTop, JavaArithmetic::intAdd(JavaArithmetic::intShl(zPosition, 4), z));
+#endif
+					}
+					// A column whose top block is opaque puts heightMap at
+					// scanTop + 1, and the original ran its attenuating pass
+					// over scanTop as well. Fall through to phase 3 for it.
+					if (y > columnHeight - 1)
+						return;
+				}
+				else if (y >= columnHeight)
+				{
+					// Phase 2: open sky above the column's own terrain. The
+					// value does not change, so nothing is recomputed here.
 					if (light > 0 && section != nullptr && section->getExtSkylightValue(x, y & 15, z) != light)
 					{
 						section->setExtSkylightValue(x, y & 15, z, light);
@@ -827,7 +810,49 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 						worldObj->markBlockAsNeedsUpdate(JavaArithmetic::intAdd(JavaArithmetic::intShl(xPosition, 4), x), y, JavaArithmetic::intAdd(JavaArithmetic::intShl(zPosition, 4), z));
 #endif
 					}
+					return;
 				}
+
+				// Phase 3: below the column's terrain, attenuate per block.
+				if (light <= 0)
+					return;
+				light -= getBlockLightOpacity(x, y, z);
+				if (light < 0)
+					light = 0;
+				columnLight[columnIndex] = (byte_t)light;
+				if (light <= 0)
+					--liveColumns;
+				if (light > 0 && section != nullptr && section->getExtSkylightValue(x, y & 15, z) != light)
+				{
+					section->setExtSkylightValue(x, y & 15, z, light);
+					wroteLayer = true;
+#if !PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
+					worldObj->markBlockAsNeedsUpdate(JavaArithmetic::intAdd(JavaArithmetic::intShl(xPosition, 4), x), y, JavaArithmetic::intAdd(JavaArithmetic::intShl(zPosition, 4), z));
+#endif
+				}
+			};
+			if (y == scanTop)
+			{
+				for (int_t columnIndex = 0; columnIndex < 256; ++columnIndex)
+				{
+					if (!skylightColumnSelected(columnMask, columnIndex))
+						continue;
+					skyColumn(columnIndex);
+					if (columnLight[columnIndex] > 0)
+						liveList[liveCount++] = static_cast<std::uint8_t>(columnIndex);
+				}
+			}
+			else
+			{
+				int_t kept = 0;
+				for (int_t i = 0; i < liveCount; ++i)
+				{
+					const int_t columnIndex = liveList[i];
+					skyColumn(columnIndex);
+					if (columnLight[columnIndex] > 0)
+						liveList[kept++] = static_cast<std::uint8_t>(columnIndex);
+				}
+				liveCount = kept;
 			}
 
 #if PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
