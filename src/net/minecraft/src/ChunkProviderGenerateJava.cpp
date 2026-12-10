@@ -101,6 +101,31 @@ bool ChunkProviderGenerate::javaDensityStep(int_t chunkX, int_t chunkZ, int_t &c
 
 // Java's initializeNoiseField() after its noise sampling: the biome blend and
 // the vertical shaping, into javaField (layout (x * 5 + z) * 17 + y).
+const ChunkProviderGenerate::JavaBiomeTerms &ChunkProviderGenerate::javaBiomeTermsFor(BiomeGenBase *biome,
+	int_t offset, bool halved)
+{
+	const int_t id = biome->biomeID & 0xff;
+	std::unique_ptr<JavaBiomeTerms[]> &table = javaBiomeTerms[static_cast<std::size_t>(id)];
+	if (!table)
+	{
+		table.reset(new JavaBiomeTerms[50]);
+		for (int_t o = 0; o < 25; ++o)
+		{
+			for (int_t h = 0; h < 2; ++h)
+			{
+				float weight = javaBiomeWeights[static_cast<std::size_t>(o)] / (biome->minHeight + 2.0f);
+				if (h != 0)
+					weight /= 2.0f;
+				JavaBiomeTerms &t = table[o * 2 + h];
+				t.weight = weight;
+				t.maxTimesWeight = biome->maxHeight * weight;
+				t.minTimesWeight = biome->minHeight * weight;
+			}
+		}
+	}
+	return table[offset * 2 + (halved ? 1 : 0)];
+}
+
 void ChunkProviderGenerate::javaShapeDensity()
 {
 	javaDensity->finish(javaSelector, javaLow, javaHigh);
@@ -142,14 +167,15 @@ void ChunkProviderGenerate::javaShapeDensity()
 				{
 					BiomeGenBase *neighbor = biomesForGeneration[
 						static_cast<std::size_t>(localX + offsetX + 2 + (localZ + offsetZ + 2) * (kNoiseWidth + 5))];
-					float weight = javaBiomeWeights[static_cast<std::size_t>(offsetX + 2 + (offsetZ + 2) * 5)] /
-						(neighbor->minHeight + 2.0f);
-					if (neighbor->minHeight > centerBiome->minHeight)
-						weight /= 2.0f;
-
-					averageMaxHeight += neighbor->maxHeight * weight;
-					averageMinHeight += neighbor->minHeight * weight;
-					totalWeight += weight;
+					// weight, maxHeight * weight and minHeight * weight depend only on
+					// the offset, the neighbour's biome and whether it is halved: the
+					// same floats, worked out once per biome instead of 625 soft-float
+					// divisions and 1250 multiplications a chunk.
+					const JavaBiomeTerms &terms = javaBiomeTermsFor(neighbor,
+						static_cast<int_t>(offsetX + 2 + (offsetZ + 2) * 5), neighbor->minHeight > centerBiome->minHeight);
+					averageMaxHeight += terms.maxTimesWeight;
+					averageMinHeight += terms.minTimesWeight;
+					totalWeight += terms.weight;
 				}
 			}
 

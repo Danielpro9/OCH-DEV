@@ -2,6 +2,7 @@
 #include "NoiseBuffer.h"
 
 #include <cstddef>
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -132,6 +133,11 @@ private:
 	void javaPrepareDepth(int_t chunkX, int_t chunkZ);
 	bool javaDensityStep(int_t chunkX, int_t chunkZ, int_t &cursor);
 	void javaShapeDensity();
+	// javaShapeDensity()'s per-neighbour biome terms, per biome id (built on
+	// first use, after javaBiomeWeights).
+	struct JavaBiomeTerms { float weight, maxTimesWeight, minTimesWeight; };
+	std::array<std::unique_ptr<JavaBiomeTerms[]>, 256> javaBiomeTerms;
+	const JavaBiomeTerms &javaBiomeTermsFor(BiomeGenBase *biome, int_t offset, bool halved);
 	void javaFillCells(byte_t *blocks, int_t firstCellX, int_t endCellX);
 	void javaGenerateTerrain(int_t chunkX, int_t chunkZ, byte_t *blocks);
 	void javaStoneNoise(int_t chunkX, int_t chunkZ);
