@@ -167,6 +167,15 @@ public:
 		return dsiTerrainFastEmit && isDrawing && drawMode == 7 && !hasNormals && hasColor && hasBrightness &&
 			!convertQuadsToTriangles;
 	}
+	// The translation now, in sixteenths (false when not a whole number of
+	// them): what addAxisAlignedFaceSixteenthsDsi() adds to its corners.
+	bool dsiSixteenthsOffsetNow(std::int32_t out[3])
+	{
+		if (!dsiRefreshSixteenthsOffset())
+			return false;
+		out[0] = dsiSixteenthsOffset[0]; out[1] = dsiSixteenthsOffset[1]; out[2] = dsiSixteenthsOffset[2];
+		return true;
+	}
 	// addAxisAlignedFaceTiledDsi() on integer corners in sixteenths of a block
 	// (the greedy mesher's merged faces, seam overlap included): the same
 	// words, from the same tile texture, without the float/double work --

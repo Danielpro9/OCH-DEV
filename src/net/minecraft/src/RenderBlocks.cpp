@@ -4501,7 +4501,7 @@ namespace
 struct DsiHeldFace
 {
 	Tessellator *tess;
-	std::int32_t x, y, z, w, h;     // as addAxisAlignedFaceSixteenthsDsi() takes them
+	std::int32_t x, y, z, w, h;     // corners with the translation at queue time included
 	std::int32_t u0, u1, v0, v1;    // the first piece's atlas t16 (written as is when unmerged)
 	std::int32_t color, bright;
 	std::uint32_t key;              // side | tile << 3 | plane << 11: equal for faces that may merge
@@ -4541,9 +4541,16 @@ void dsiEmitHeld(const DsiHeldFace &f)
 {
 	const std::int32_t cc[4] = {f.color, f.color, f.color, f.color};
 	const std::int32_t cb[4] = {f.bright, f.bright, f.bright, f.bright};
+	// The face was queued with the translation of its own block (a cactus
+	// side's 1/16 inset); the flush can come during another block's (an
+	// overflow while a cactus side is set up): take today's back out.
+	std::int32_t off[3];
+	if (!f.tess->dsiSixteenthsOffsetNow(off))
+		return;
+	const std::int32_t fx = f.x - off[0], fy = f.y - off[1], fz = f.z - off[2];
 	if (f.pieces == 1)
 	{
-		f.tess->addAxisAlignedFaceSixteenthsDsi(f.side, f.x, f.y, f.z, f.w, f.h, f.u0, f.u1, f.v0, f.v1, 0, cc, cb);
+		f.tess->addAxisAlignedFaceSixteenthsDsi(f.side, fx, fy, fz, f.w, f.h, f.u0, f.u1, f.v0, f.v1, 0, cc, cb);
 		return;
 	}
 	std::uint32_t tag = 0;
@@ -4567,7 +4574,7 @@ void dsiEmitHeld(const DsiHeldFace &f)
 	}
 	const std::int32_t V0 = f.v0 / 16 - tileV;
 	const std::int32_t V1 = f.side <= 1 ? V0 + f.h : (f.v1 + 1) / 16 - tileV;
-	f.tess->addAxisAlignedFaceSixteenthsDsi(f.side, f.x, f.y, f.z, f.w, f.h,
+	f.tess->addAxisAlignedFaceSixteenthsDsi(f.side, fx, fy, fz, f.w, f.h,
 		U0 * texels, U1 * texels, V0 * texels, V1 * texels, tag, cc, cb);
 }
 
@@ -4779,11 +4786,13 @@ static bool dsiBlockFaceSixteenths(Tessellator *tessellator, Block *block, int_t
 	case 4: px = ox + x0; py = oy + y0; pz = oz + z0; w = z1 - z0; h = y1 - y0; break;
 	default: px = ox + x1 - 16; py = oy + y0; pz = oz + z0; w = z1 - z0; h = y1 - y0; break;
 	}
-	if (g_dsiFaceMergeOn && tessellator->dsiSixteenthsReady())
+	std::int32_t off[3];
+	if (g_dsiFaceMergeOn && tessellator->dsiSixteenthsReady() && tessellator->dsiSixteenthsOffsetNow(off))
 	{
 		const int_t lo = side <= 3 ? x0 : z0;
 		const int_t hi = side <= 3 ? x1 : z1;
-		dsiQueueFace(tessellator, side, px, py, pz, w, h, u0, u1, v0, v1, k + (j >> 4), lo + hi);
+		// Held where it really goes: with this block's translation in.
+		dsiQueueFace(tessellator, side, px + off[0], py + off[1], pz + off[2], w, h, u0, u1, v0, v1, k + (j >> 4), lo + hi);
 		return true;
 	}
 	return tessellator->addAxisAlignedFaceSixteenthsDsi(side, px, py, pz, w, h, u0, u1, v0, v1);
