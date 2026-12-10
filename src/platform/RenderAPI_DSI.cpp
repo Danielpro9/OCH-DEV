@@ -234,10 +234,16 @@ std::size_t dsiTileVramBytes();
 
 // Called once per frame from renderSubmitFrame() below, same cadence as
 // dsiReportDmaWaitIfDue() above.
+// Dynamic/daylight recolour of compiled meshes over the report window: words
+// walked, time spent, frames that hit the per-frame allowance.
+std::uint32_t g_dsiRelightWordsWindow = 0, g_dsiRelightUsWindow = 0, g_dsiRelightCappedFrames = 0;
 void dsiReportCapturedMeshReplayIfDue()
 {
 	if (++g_dsiMeshReplayFrames < 300)
 		return;
+	MC_LOG_INFO("dsi.perf", "relight words=%u/frame time=%uus/frame capped=%u frames\n",
+		(unsigned)(g_dsiRelightWordsWindow / 300u), (unsigned)(g_dsiRelightUsWindow / 300u), (unsigned)g_dsiRelightCappedFrames);
+	g_dsiRelightWordsWindow = g_dsiRelightUsWindow = g_dsiRelightCappedFrames = 0;
 	const int gpuSamples = g_dsiGpuSamples > 0 ? g_dsiGpuSamples : 1;
 	MC_LOG_INFO("dsi.perf", "gpu polys=%ld/%d verts=%ld/%d (avg/max of 2048/6144) cull drawn=%lld face=%lld frustum=%lld quads tiles=%d/%uB shed=%d/%d\n",
 		(long)(g_dsiGpuPolysSum / gpuSamples), g_dsiGpuPolysMax,
@@ -6102,7 +6108,11 @@ __attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& me
 		const std::uint32_t dynKey = dsiDynKeyForDraw();
 		if ((mesh.dsiLightGen != g_lightmapGeneration || mesh.dsiDynKey != dynKey) &&
 			g_dsiRelightWordsThisFrame < kDsiRelightWordsPerFrame)
+		{
+			const std::uint64_t relightStartUs = PlatformCompat::getMonotonicMicros();
 			g_dsiRelightWordsThisFrame += dsiRelightCompiledMeshDyn(const_cast<RenderCapturedMesh&>(mesh), dynKey);
+			g_dsiRelightUsWindow += static_cast<std::uint32_t>(PlatformCompat::getMonotonicMicros() - relightStartUs);
+		}
 	}
 	if (!mesh.compiledCommands.empty())
 	{
@@ -7458,6 +7468,9 @@ void renderSubmitFrame()
 	dsiReportDmaWaitIfDue();
 	dsiReportCapturedMeshReplayIfDue();
 	g_tileCache.createdThisFrame = 0;
+	g_dsiRelightWordsWindow += g_dsiRelightWordsThisFrame;
+	if (g_dsiRelightWordsThisFrame >= kDsiRelightWordsPerFrame)
+		++g_dsiRelightCappedFrames;
 	g_dsiRelightWordsThisFrame = 0;
 }
 
