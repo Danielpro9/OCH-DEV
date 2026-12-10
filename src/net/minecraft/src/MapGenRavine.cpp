@@ -155,16 +155,19 @@ MapGenRavine::RavineStepResult MapGenRavine::carveRavineStep(int_t chunkX, int_t
 
                 for (int_t localY = maxY - 1; localY >= minY; --localY)
                 {
-                    if (ravineBelowOne(horizontalDistanceSquared * ravineReal(shape[localY]) +
+                    // Only stone, dirt and grass are touched (grass also marks
+                    // removedGrass): any other block skips the soft-float cell
+                    // test, whose answer would change nothing there.
+                    const byte_t block = blocks[index];
+                    if ((block == static_cast<byte_t>(Block::stone->blockID) ||
+                         block == static_cast<byte_t>(Block::dirt->blockID) ||
+                         block == static_cast<byte_t>(Block::grass->blockID)) &&
+                        ravineBelowOne(horizontalDistanceSquared * ravineReal(shape[localY]) +
                         verticalTerm[localY]))
                     {
-                        const byte_t block = blocks[index];
                         if (block == static_cast<byte_t>(Block::grass->blockID))
                             removedGrass = true;
 
-                        if (block == static_cast<byte_t>(Block::stone->blockID) ||
-                            block == static_cast<byte_t>(Block::dirt->blockID) ||
-                            block == static_cast<byte_t>(Block::grass->blockID))
                         {
                             if (localY < 10)
                                 blocks[index] = static_cast<byte_t>(Block::lavaMoving->blockID);
@@ -471,16 +474,17 @@ void MapGenRavine::generateRavine(long_t seed, int_t chunkX, int_t chunkZ, byte_
 
                 for (int_t localY = maxY - 1; localY >= minY; --localY)
                 {
-                    if (horizontalDistanceSquared * ravineReal(ravineShape[localY]) +
+                    // As in carveRavineStep(): only stone, dirt and grass get the test.
+                    const byte_t block = blocks[index];
+                    if ((block == static_cast<byte_t>(Block::stone->blockID) ||
+                         block == static_cast<byte_t>(Block::dirt->blockID) ||
+                         block == static_cast<byte_t>(Block::grass->blockID)) &&
+                        horizontalDistanceSquared * ravineReal(ravineShape[localY]) +
                         verticalTerm[localY] < ravineReal(1.0))
                     {
-                        const byte_t block = blocks[index];
                         if (block == static_cast<byte_t>(Block::grass->blockID))
                             removedGrass = true;
 
-                        if (block == static_cast<byte_t>(Block::stone->blockID) ||
-                            block == static_cast<byte_t>(Block::dirt->blockID) ||
-                            block == static_cast<byte_t>(Block::grass->blockID))
                         {
                             if (localY < 10)
                                 blocks[index] = static_cast<byte_t>(Block::lavaMoving->blockID);
