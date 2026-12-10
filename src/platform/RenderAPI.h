@@ -396,6 +396,13 @@ struct RenderCapturedMesh
     // Clusters (DsiCompiledGroups) whose colours carry it: a moved light
     // rewalks only these and the ones it reaches now.
     std::uint8_t dsiDynLitClusters = 0;
+    // The dynamic light's walk, decoded once (RenderAPI_DSI.cpp,
+    // dsiDynBuildSites()): per group, each COLOR word that gets a colour and
+    // the position of the vertex it is worked out at -- a moved light then
+    // only visits those instead of decoding every command again. Empty = not
+    // built; cleared whenever compiledCommands is rebuilt.
+    std::vector<std::uint32_t> dsiDynSites;      // {word index, x | y << 16, z} per site
+    std::vector<std::uint32_t> dsiDynSiteBegin;  // per group: first site (kGroupCount + 1)
 
     // Compiled as it was emitted (dsiFastCompileQuad()): every quad's record
     // went straight into compileRecords when its four vertices were written,
@@ -465,6 +472,8 @@ struct RenderCapturedMesh
         dsiPreAlphaLast = 255;
         std::vector<std::uint32_t>().swap(dsiVertexCache);
         dsiVertexCacheKey = 0;
+        std::vector<std::uint32_t>().swap(dsiDynSites);
+        std::vector<std::uint32_t>().swap(dsiDynSiteBegin);
 #endif
     }
 };

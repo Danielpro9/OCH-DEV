@@ -743,6 +743,8 @@ bool WorldRenderer::lastTerrainBuildStepDidWork() const
 
 bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 {
+	dsiDynCompileSection(true, (int)posX, (int)posY, (int)posZ);
+	struct DynSectionEnd { ~DynSectionEnd() { dsiDynCompileSection(false, 0, 0, 0); } } dsiDynSectionEnd;
 	const uint64_t dsiStepEntryUs = PlatformCompat::getMonotonicMicros();
 	g_dsiMeshStepPhase = "setup";
 	dsiStepDidWork = false;

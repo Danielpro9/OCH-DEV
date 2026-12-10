@@ -266,6 +266,9 @@ void dsiSetDynamicLight(bool compilePerCorner, bool active, int x, int y, int z,
 // The world origin of the section mesh about to be drawn (its vertices are
 // local to it), cleared after.
 void dsiSetDrawOrigin(int x, int y, int z);
+// Section builds: quads get per-corner dynamic-light colours only in a section
+// the light can reach (x0..z0 its corner); inStep false ends the build step.
+void dsiDynCompileSection(bool inStep, int x0, int y0, int z0);
 void dsiClearDrawOrigin();
 // Arms the per-group terrain guard for one section's draw (see
 // RenderAPI_DSI.cpp): nearViewer sections may use all but the HUD's share.
