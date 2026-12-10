@@ -100,12 +100,16 @@ inline int32_t inverseRadius(int32_t radius)
 #endif
 }
 
-inline int32_t squareQ16(int32_t a, int32_t centre, int32_t inverseRadius)
+// |t| >= 1.0 already saturates (t * t >> 16 >= 65536), and below that t * t
+// fits 32 unsigned bits: the same value without a 64-bit square.
+__attribute__((always_inline)) inline int32_t squareQ16(int32_t a, int32_t centre, int32_t inverseRadius)
 {
     const int32_t offset = a * 65536 + 32768 - centre;
     const int32_t t = static_cast<int32_t>((static_cast<int64_t>(offset) * inverseRadius) >> 16);
-    const int64_t sq = (static_cast<int64_t>(t) * t) >> 16;
-    return sq >= 65536 ? 65536 : static_cast<int32_t>(sq);
+    if (t >= 65536 || t <= -65536)
+        return 65536;
+    const uint32_t sq = (static_cast<uint32_t>(t) * static_cast<uint32_t>(t)) >> 16;
+    return sq >= 65536u ? 65536 : static_cast<int32_t>(sq);
 }
 
 // Rng must provide next26() and next27(): the two draws Random::nextDoubleFloat()
