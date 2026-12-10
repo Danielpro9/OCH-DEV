@@ -227,6 +227,20 @@ void Chunk::importGeneratedSections(const byte_t *blocks, std::size_t blockCount
 	// line), all of which stay cached while x runs across them, and each source
 	// column (16 aligned bytes) is read once, as four words -- an all-air
 	// column, most of the world above ground, costs four loads and a compare.
+	// Chunk-local decoration knows which columns it wrote non-zero metadata
+	// to (ChunkLocalDecorationTarget::metadataColumns()): the word path reads
+	// only those, and none at all when there are none.
+	const std::uint32_t *metaColumns = metadata != nullptr && worldObj != nullptr
+		? worldObj->chunkLocalMetadataColumns(metadata) : nullptr;
+	const std::uint8_t *wordMetadata = reinterpret_cast<const std::uint8_t *>(metadata);
+	if (metaColumns != nullptr)
+	{
+		std::uint32_t any = 0;
+		for (int_t word = 0; word < 8; ++word)
+			any |= metaColumns[word];
+		if (any == 0u)
+			wordMetadata = nullptr;
+	}
 	for (int_t sectionIndex = firstSection; sectionIndex < endSection; ++sectionIndex)
 	{
 		const int_t sectionBaseY = sectionIndex << 4;
@@ -246,7 +260,7 @@ void Chunk::importGeneratedSections(const byte_t *blocks, std::size_t blockCount
 		{
 			// See dsi/world/DsiChunkImport.h.
 			const std::uint32_t acc = DsiChunkImport::importSection(
-				reinterpret_cast<const std::uint8_t *>(blocks), reinterpret_cast<const std::uint8_t *>(metadata),
+				reinterpret_cast<const std::uint8_t *>(blocks), wordMetadata,
 				sectionBaseY, s_importCounts,
 				[&](std::uint8_t *&ids, std::uint8_t *&nibbles)
 				{
@@ -259,7 +273,7 @@ void Chunk::importGeneratedSections(const byte_t *blocks, std::size_t blockCount
 					g_dsiBuildChunkAllocUs += PlatformCompat::getMonotonicMicros() - allocStartUs;
 					++g_dsiBuildChunkAllocs;
 					return true;
-				});
+				}, metaColumns);
 			blockTotal = static_cast<int_t>(acc & 0xffffu);
 			tickTotal = static_cast<int_t>(acc >> 16);
 		}

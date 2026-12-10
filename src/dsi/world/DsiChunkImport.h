@@ -28,9 +28,12 @@ namespace DsiChunkImport
 // nibble array (two per byte, low nibble = even x), both zeroed; allocated by
 // `allocate` the first time a z row holds a block (it returns false if the
 // section stays empty). Returns blocks + (ticks << 16).
+// metaColumns: nullptr, or the columns (bit x << 4 | z) whose metadata may be
+// non-zero; the others are not read (32 KB of mostly zero bytes otherwise).
 template <class Allocate>
 std::uint32_t importSection(const std::uint8_t *source, const std::uint8_t *metadata, int sectionBaseY,
-                            const std::uint32_t counts[256], Allocate allocate)
+                            const std::uint32_t counts[256], Allocate allocate,
+                            const std::uint32_t *metaColumns = nullptr)
 {
 	std::uint8_t *sectionBlocks = nullptr;
 	std::uint8_t *sectionMeta = nullptr;
@@ -102,6 +105,8 @@ std::uint32_t importSection(const std::uint8_t *source, const std::uint8_t *meta
 		{
 			for (int x = 0; x < 16; ++x)
 			{
+				if (metaColumns != nullptr && ((metaColumns[x >> 1] >> (((x & 1) << 4) | z)) & 1u) == 0u)
+					continue;
 				std::uint32_t m[4];
 				std::memcpy(m, __builtin_assume_aligned(
 					metadata + (static_cast<std::size_t>(x << 11 | z << 7) + static_cast<std::size_t>(sectionBaseY)), 4), 16);
