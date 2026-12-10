@@ -5848,21 +5848,30 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
             const int_t py = ((packed >> 6) & 63) - 32 + y;
             const int_t pz = ((packed >> 12) & 63) - 32 + z;
             const int_t level = (packed >> 18) & 15;
+            // As in the refill below: neighbours inside the cell's own section
+            // are read from it directly.
+            const int_t pc = w.column(px, pz);
+            const ExtendedBlockStorage *ps = pc >= 0 && py >= 0 && py < WorldHeight::HEIGHT
+                ? w.sections[pc * DsiFloodWindow::kSections + (py >> 4)] : nullptr;
+            const int_t lx = px & 15, ly = py & 15, lz = pz & 15;
             for (int_t side = 0; side < 6; ++side)
             {
                 int_t nx = px, ny = py, nz = pz;
+                bool inside;
                 switch (side)
                 {
-                    case 0: --nx; break;
-                    case 1: ++nx; break;
-                    case 2: --ny; break;
-                    case 3: ++ny; break;
-                    case 4: --nz; break;
-                    default: ++nz; break;
+                    case 0: --nx; inside = lx != 0; break;
+                    case 1: ++nx; inside = lx != 15; break;
+                    case 2: --ny; inside = ly != 0; break;
+                    case 3: ++ny; inside = ly != 15; break;
+                    case 4: --nz; inside = lz != 0; break;
+                    default: ++nz; inside = lz != 15; break;
                 }
                 if (ny < 0 || ny >= WorldHeight::HEIGHT)
                     continue;
-                const int_t neighbourLight = w.lightAt(nx, ny, nz);
+                const int_t neighbourLight = inside && ps != nullptr
+                    ? (w.sky ? ps->getExtSkylightValue(nx & 15, ny & 15, nz & 15) : ps->getExtBlocklightValue(nx & 15, ny & 15, nz & 15))
+                    : w.lightAt(nx, ny, nz);
                 if (neighbourLight == 0)
                     continue;
                 if (neighbourLight < level)
@@ -5913,24 +5922,45 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
         const int_t py = ((packed >> 6) & 63) - 32 + y;
         const int_t pz = ((packed >> 12) & 63) - 32 + z;
         const int_t level = (packed >> 18) & 15;
-        if (level <= 1 || w.lightAt(px, py, pz) != level)
+        if (level <= 1)
+            continue;
+        // The listed cell's section, found once: the neighbours inside it
+        // (most of them) are read straight from it -- the same cells
+        // idAt()/lightAt() would find.
+        const int_t pc = w.column(px, pz);
+        const ExtendedBlockStorage *ps = pc >= 0 ? w.sections[pc * DsiFloodWindow::kSections + (py >> 4)] : nullptr;
+        const int_t lx = px & 15, ly = py & 15, lz = pz & 15;
+        if ((ps != nullptr ? (w.sky ? ps->getExtSkylightValue(lx, ly, lz) : ps->getExtBlocklightValue(lx, ly, lz))
+                           : w.lightAt(px, py, pz)) != level)
             continue;
         for (int_t side = 0; side < 6; ++side)
         {
             int_t nx = px, ny = py, nz = pz;
+            bool inside;
             switch (side)
             {
-                case 0: --nx; break;
-                case 1: ++nx; break;
-                case 2: --ny; break;
-                case 3: ++ny; break;
-                case 4: --nz; break;
-                default: ++nz; break;
+                case 0: --nx; inside = lx != 0; break;
+                case 1: ++nx; inside = lx != 15; break;
+                case 2: --ny; inside = ly != 0; break;
+                case 3: ++ny; inside = ly != 15; break;
+                case 4: --nz; inside = lz != 0; break;
+                default: ++nz; inside = lz != 15; break;
             }
             if (ny < 0 || ny >= WorldHeight::HEIGHT)
                 continue;
-            const int_t candidate = level - DsiFloodWindow::opacityOf(w.idAt(nx, ny, nz));
-            if (candidate > w.lightAt(nx, ny, nz))
+            int_t candidate, current;
+            if (inside && ps != nullptr)
+            {
+                const int_t sx = nx & 15, sy = ny & 15, sz = nz & 15;
+                candidate = level - DsiFloodWindow::opacityOf(ps->getExtBlockID(sx, sy, sz));
+                current = w.sky ? ps->getExtSkylightValue(sx, sy, sz) : ps->getExtBlocklightValue(sx, sy, sz);
+            }
+            else
+            {
+                candidate = level - DsiFloodWindow::opacityOf(w.idAt(nx, ny, nz));
+                current = w.lightAt(nx, ny, nz);
+            }
+            if (candidate > current)
             {
                 setLight(nx, ny, nz, candidate);
                 if (writeIndex < listSize)
