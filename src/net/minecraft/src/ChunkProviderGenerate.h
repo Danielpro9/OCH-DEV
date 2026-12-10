@@ -322,7 +322,7 @@ private:
 	};
 
 	GenerationTask generationTask;
-#if defined(DSI_NTR_BUILD) && PLATFORM_INCREMENTAL_CHUNK_GENERATION
+#if PLATFORM_DSI && PLATFORM_INCREMENTAL_CHUNK_GENERATION
 	void ntrSyncScratch(byte_t *&blocks, byte_t *&metadata);
 	void ntrReleaseSyncScratch();
 #endif
