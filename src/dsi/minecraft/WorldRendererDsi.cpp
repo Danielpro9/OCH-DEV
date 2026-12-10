@@ -658,6 +658,9 @@ void WorldRenderer::dsiResetBuildState()
 	dsiWaitTopology = 0;
 	dsiBuildPass = 0;
 	dsiBuildCursor = 0;
+	dsiDeferredCells.clear();
+	dsiDeferredPos = 0;
+	dsiDeferredSorted = false;
 	dsiBuildWaterLayer = 0;
 	dsiBuildGreedyFace = 0;
 	dsiBuildGreedySlice = 0;
@@ -1008,6 +1011,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		{
 			dsiBuildPass = 2;
 			dsiBuildCursor = 0;
+			dsiDeferredCells.clear();
+			dsiDeferredPos = 0;
+			dsiDeferredSorted = false;
 			break;
 		}
 		if (dsiBuildFluidOnly && dsiBuildPass == 0)
@@ -1039,6 +1045,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			dsiRepackStageFast[0] = 2;
 			dsiBuildPass = 1;
 			dsiBuildCursor = 0;
+			dsiDeferredCells.clear();
+			dsiDeferredPos = 0;
+			dsiDeferredSorted = false;
 			dsiBuildWaterLayer = 0;
 			++g_dsiFluidOnlyBuilds;
 		}
@@ -1587,6 +1596,16 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						}
 						else
 #endif
+						if (dsiBuildPass == 0 && dsiType != 0)
+						{
+							// Drawn after the walk, with the other cells of its shape.
+							// type << 24 | id << 16 | cell: sorted, each shape's cells
+							// come together and, within it, each block's.
+							dsiDeferredCells.push_back(static_cast<std::uint32_t>(dsiType & 0xFF) << 24 |
+								static_cast<std::uint32_t>(id & 0xFF) << 16 | static_cast<std::uint32_t>(cursor));
+							continue;
+						}
+						else
 						stepDrew |= renderblocks.renderBlockByRenderType(block, x, y, z);
 						dsiDrainFastStream();
 						const std::uint64_t dsiTypeEndUs = PlatformCompat::getMonotonicMicros();
@@ -1610,6 +1629,40 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						break;
 				}
 			}
+			// The cells the walk listed, shape by shape (see dsiDeferredCells).
+			if (dsiBuildCursor >= totalBlocks && dsiDeferredPos < dsiDeferredCells.size())
+			{
+				if (!dsiDeferredSorted)
+				{
+					std::sort(dsiDeferredCells.begin(), dsiDeferredCells.end());
+					dsiDeferredSorted = true;
+				}
+				while (dsiDeferredPos < dsiDeferredCells.size() && processed < blockBudget)
+				{
+					const std::uint32_t entry = dsiDeferredCells[dsiDeferredPos++];
+					const int_t cursor = static_cast<int_t>(entry & 0xFFFFu);
+					const int_t dsiType = static_cast<int_t>(entry >> 24);
+					const int_t x = x0 + (cursor & 15);
+					const int_t y = y0 + (cursor >> 8);
+					const int_t z = z0 + ((cursor >> 4) & 15);
+					++processed;
+					Block *block = Block::blocksList[(entry >> 16) & 0xFFu];
+					if (block == nullptr)
+						continue;
+					const int dsiSlot = dsiType >= 0 && dsiType <= 6 ? (int)dsiType : 7;
+					const std::uint64_t dsiTypeStartUs = dsiLastBlockUs;
+					stepDrew |= renderblocks.renderBlockByRenderType(block, x, y, z);
+					dsiDrainFastStream();
+					const std::uint64_t dsiTypeEndUs = PlatformCompat::getMonotonicMicros();
+					dsiLastBlockUs = dsiTypeEndUs;
+					g_dsiMeshBuildProfile.typeUs[dsiSlot] += dsiTypeEndUs - dsiTypeStartUs;
+					++g_dsiMeshBuildProfile.typeCount[dsiSlot];
+					if (PLATFORM_CHUNK_BUILD_STEP_US > 0 &&
+						dsiMeshStepExpired(stepStartUs, dsiTypeEndUs, (uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
+						break;
+				}
+			}
+			const bool dsiCellsDone = dsiBuildCursor >= totalBlocks && dsiDeferredPos >= dsiDeferredCells.size();
 #if PLATFORM_ENABLE_GREEDY_MESH
 			// The ice the loop above left out, merged in one go once the pass
 			// has walked every cell (dsi_greedy_mesh_ice()).
@@ -1622,7 +1675,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			// Four layers a step, as the water: a snowy section merged all
 			// sixteen in one go, 8-16 ms past its deadline on the DS (log
 			// 9cd97a76, "blocks=22978" in a 4.6 ms step).
-			while (dsiBuildPass == 0 && dsiBuildHasSnow && dsiBuildCursor >= totalBlocks && dsiBuildWaterLayer < 16)
+			while (dsiBuildPass == 0 && dsiBuildHasSnow && dsiCellsDone && dsiBuildWaterLayer < 16)
 			{
 				const int_t layerEnd = dsiBuildWaterLayer + 4;
 				stepDrew |= dsi_greedy_mesh_snow(chunkcache, (int)x0, (int)y0, (int)z0,
@@ -1634,7 +1687,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 						(uint64_t)PLATFORM_CHUNK_BUILD_STEP_US))
 					break;
 			}
-			if (dsiBuildPass == 1 && dsiBuildHasIce && dsiAllowGreedyMesh && dsiBuildCursor >= totalBlocks)
+			if (dsiBuildPass == 1 && dsiBuildHasIce && dsiAllowGreedyMesh && dsiCellsDone)
 			{
 				if (dsiBuildWaterLayer == 0)
 				{
@@ -1807,7 +1860,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiBuildChunkLit |= Chunk::isLit;
 		dsiStepDidWork |= processed > 0;
 
-		if (dsiBuildCursor < totalBlocks)
+		if (dsiBuildCursor < totalBlocks || dsiDeferredPos < dsiDeferredCells.size())
 			return false;
 		if (dsiBuildWaterLayer > 0 && dsiBuildWaterLayer < 16 && (dsiBuildPass == 1 || dsiBuildHasSnow))
 			return false; // the water (or snow) tops go on next step
@@ -1929,6 +1982,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// the next build starts.
 		dsiBuildPass++;
 		dsiBuildCursor = 0;
+		dsiDeferredCells.clear();
+		dsiDeferredPos = 0;
+		dsiDeferredSorted = false;
 		dsiBuildWaterLayer = 0;
 		if (processed >= blockBudget)
 			return false;
