@@ -850,15 +850,79 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 			}
 			else
 			{
+#if PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
+				// Phase 2 (open sky above the column's own terrain) only
+				// writes the column's unchanging light: on a section whose
+				// skylight bytes exist, all such cells of the layer go in as
+				// masked words, the same values, the section's write count
+				// raised once per nibble that changes (as the per-cell sets
+				// did). The phase 3 cells take the per-cell path.
+				bool layerWords = false;
+				if (section != nullptr)
+				{
+					const NibbleArray &skyView = section->skylightNibbles();
+					layerWords = !skyView.data.empty() && skyView.data.size() == 2048u;
+				}
+				SkyWord phase2ValueWords[32];
+				SkyWord phase2MaskWords[32];
+				std::uint8_t *const phase2Value = reinterpret_cast<std::uint8_t *>(phase2ValueWords);
+				std::uint8_t *const phase2Mask = reinterpret_cast<std::uint8_t *>(phase2MaskWords);
+				bool phase2Any = false;
+				if (layerWords)
+				{
+					for (int_t w = 0; w < 32; ++w)
+						phase2ValueWords[w] = phase2MaskWords[w] = 0u;
+				}
+#endif
 				int_t kept = 0;
 				for (int_t i = 0; i < liveCount; ++i)
 				{
 					const int_t columnIndex = liveList[i];
+#if PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
+					if (layerWords && y >= heightMap[columnIndex])
+					{
+						// Live columns have light > 0; phase 2 leaves it as is.
+						const int_t shift = (columnIndex & 1) << 2;
+						phase2Value[columnIndex >> 1] |= static_cast<std::uint8_t>(columnLight[columnIndex] << shift);
+						phase2Mask[columnIndex >> 1] |= static_cast<std::uint8_t>(0xF << shift);
+						phase2Any = true;
+						liveList[kept++] = static_cast<std::uint8_t>(columnIndex);
+						continue;
+					}
+#endif
 					skyColumn(columnIndex);
 					if (columnLight[columnIndex] > 0)
 						liveList[kept++] = static_cast<std::uint8_t>(columnIndex);
 				}
 				liveCount = kept;
+#if PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
+				if (phase2Any)
+				{
+					// section->skylightNibbles() is the same array; written in
+					// place without getSkylightArray()'s bulk-write bump.
+					SkyWord *layer = reinterpret_cast<SkyWord *>(const_cast<byte_t *>(
+						section->skylightNibbles().data.data()) + ((y & 15) << 7));
+					std::uint32_t changedNibbles = 0;
+					for (int_t w = 0; w < 32; ++w)
+					{
+						const SkyWord before = layer[w];
+						const SkyWord after = (before & ~phase2MaskWords[w]) | phase2ValueWords[w];
+						SkyWord diff = before ^ after;
+						if (diff == 0u)
+							continue;
+						layer[w] = after;
+						diff |= diff >> 1;
+						diff |= diff >> 2;
+						diff &= 0x11111111u;
+						changedNibbles += static_cast<std::uint32_t>(__builtin_popcount(diff));
+					}
+					if (changedNibbles != 0u)
+					{
+						section->dsiWriteSerial += changedNibbles;
+						wroteLayer = true;
+					}
+				}
+#endif
 			}
 
 #if PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
