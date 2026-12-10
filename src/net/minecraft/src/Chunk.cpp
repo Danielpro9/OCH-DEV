@@ -772,6 +772,16 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 			// anything (every phase is gated on light > 0 and none raises it), so
 			// those layers visit the live list -- ascending column index, the
 			// order of the full z/x sweep -- instead of all 256 columns.
+			// getBlockLightOpacity() of this layer's cells: the layer's section
+			// is already at hand (y is in range and x/z local), so no bounds
+			// checks or section lookup per cell.
+			auto layerOpacity = [section, y](int_t x, int_t z) __attribute__((always_inline)) -> int_t
+			{
+				if (section == nullptr)
+					return 0;
+				const int_t id = section->getExtBlockID(x, y & 15, z);
+				return validBlockId(id) ? Block::lightOpacity[id] : 0;
+			};
 			auto skyColumn = [&](const int_t columnIndex) __attribute__((always_inline))
 			{
 				const int_t x = columnIndex & 15;
@@ -782,7 +792,7 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 				// Phase 1: the topmost scanned block seeds the column.
 				if (y == scanTop)
 				{
-					light = 15 - getBlockLightOpacity(x, scanTop, z);
+					light = 15 - layerOpacity(x, z);
 					if (light < 0)
 						light = 0;
 					columnLight[columnIndex] = (byte_t)light;
@@ -822,7 +832,7 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 				// Phase 3: below the column's terrain, attenuate per block.
 				if (light <= 0)
 					return;
-				light -= getBlockLightOpacity(x, y, z);
+				light -= layerOpacity(x, z);
 				if (light < 0)
 					light = 0;
 				columnLight[columnIndex] = (byte_t)light;

@@ -114,8 +114,12 @@ private:
 	{
 		explicit JavaNoise(Random &random)
 			: low(random, 16), high(random, 16), selector(random, 8), stone(random, 4),
-			  scale(random, 10), depth(random, 16), mobSpawner(random, 8)
+			  scale(random, 10), depth(random, 16)
 		{
+			// Java's mobSpawnerNoise: drawn here like Java does (same random
+			// state afterwards), but never read -- not kept (~4.5 KB).
+			NoiseGeneratorOctaves mobSpawner(random, 8);
+			(void)mobSpawner;
 		}
 		NoiseGeneratorOctaves low;
 		NoiseGeneratorOctaves high;
@@ -123,7 +127,6 @@ private:
 		NoiseGeneratorOctaves stone;
 		NoiseGeneratorOctaves scale;
 		NoiseGeneratorOctaves depth;
-		NoiseGeneratorOctaves mobSpawner;
 	};
 	void javaPrepareTerrain(int_t chunkX, int_t chunkZ);
 	void javaPrepareDepth(int_t chunkX, int_t chunkZ);
