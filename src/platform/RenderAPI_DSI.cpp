@@ -24,8 +24,11 @@
 // matching once compiledCommands is rebuilt.
 static inline void dsiDropDynSites(RenderCapturedMesh& mesh)
 {
+#if !defined(DSI_NTR_BUILD)
 	std::vector<std::uint32_t>().swap(mesh.dsiDynSites);
-	std::vector<std::uint32_t>().swap(mesh.dsiDynSiteBegin);
+#else
+	(void)mesh;
+#endif
 }
 
 // -----------------------------------------------------------------------------
@@ -4166,11 +4169,8 @@ std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t 
 		return 0;
 	// The decoded walk, built on the first visit (one ordinary walk) and
 	// reused while the light moves. Its result per site is the walk's.
-	bool haveSites = !mesh.dsiDynSiteBegin.empty();
 #if defined(DSI_NTR_BUILD)
-	// Plain DS: only where the heap has room (at most 1.5 words a command
-	// word); otherwise the decoding walk, as before.
-	if (!haveSites && !dsiHeapCanTake(static_cast<std::size_t>(count) * 6u + 512u))
+	// Plain DS: the decoding walk (per-face colours, few words a quad).
 	{
 		std::uint32_t walked = 0;
 		std::uint32_t begin = 0;
@@ -4184,25 +4184,26 @@ std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t 
 		}
 		return walked;
 	}
-#endif
-	if (!haveSites)
+#else
+	constexpr std::uint32_t kHead = DsiCompiledGroups::kGroupCount + 1;
+	if (mesh.dsiDynSites.empty())
 	{
 		std::vector<std::uint32_t>& sites = mesh.dsiDynSites;
-		sites.reserve(static_cast<std::size_t>(count) * 3u / 2u + 3u);
-		std::vector<std::uint32_t>& firstSite = mesh.dsiDynSiteBegin;
-		firstSite.reserve(DsiCompiledGroups::kGroupCount + 1);
+		sites.reserve(kHead + static_cast<std::size_t>(count) * 3u / 2u + 3u);
+		sites.resize(kHead);
 		std::uint32_t groupBegin = 0;
 		for (int g = 0; g < DsiCompiledGroups::kGroupCount; ++g)
 		{
-			firstSite.push_back(static_cast<std::uint32_t>(sites.size() / 3u));
+			sites[g] = static_cast<std::uint32_t>((sites.size() - kHead) / 3u);
 			const std::uint32_t end = t.endWord[g];
 			if (end > groupBegin && end <= count)
 				dsiDynCollectSites(words, groupBegin, end, sites);
 			groupBegin = end;
 		}
-		firstSite.push_back(static_cast<std::uint32_t>(sites.size() / 3u));
+		sites[DsiCompiledGroups::kGroupCount] = static_cast<std::uint32_t>((sites.size() - kHead) / 3u);
 	}
-	const std::uint32_t* sites = mesh.dsiDynSites.data();
+	const std::uint32_t* head = mesh.dsiDynSites.data();
+	const std::uint32_t* sites = head + kHead;
 	std::uint32_t walked = 0;
 	std::uint32_t begin = 0;
 	for (int g = 0; g < DsiCompiledGroups::kGroupCount; ++g)
@@ -4211,8 +4212,7 @@ std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t 
 		const int cluster = (g % DsiCompiledGroups::kCellCount) % DsiCompiledGroups::kClusterCount;
 		if (end > begin && end <= count && ((todo >> cluster) & 1u))
 		{
-			dsiDynWalkSites(words, sites, mesh.dsiDynSiteBegin[g], mesh.dsiDynSiteBegin[g + 1], w,
-				((litBefore >> cluster) & 1u) != 0u);
+			dsiDynWalkSites(words, sites, head[g], head[g + 1], w, ((litBefore >> cluster) & 1u) != 0u);
 			walked += end - begin; // what the decoding walk counted: the same pacing per frame
 		}
 		begin = end;
@@ -4221,6 +4221,7 @@ std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t 
 	if (dynKey == 0)
 		dsiDropDynSites(mesh);
 	return walked;
+#endif
 }
 
 std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)

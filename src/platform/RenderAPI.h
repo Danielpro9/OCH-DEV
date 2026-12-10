@@ -401,8 +401,12 @@ struct RenderCapturedMesh
     // the position of the vertex it is worked out at -- a moved light then
     // only visits those instead of decoding every command again. Empty = not
     // built; cleared whenever compiledCommands is rebuilt.
-    std::vector<std::uint32_t> dsiDynSites;      // {word index, x | y << 16, z} per site
-    std::vector<std::uint32_t> dsiDynSiteBegin;  // per group: first site (kGroupCount + 1)
+    // Layout: kGroupCount + 1 words of each group's first site, then three
+    // words a site: word index, x | y << 16, z. Not on the plain DS (its
+    // per-face colours; it keeps the decoding walk and pays nothing here).
+#if !defined(DSI_NTR_BUILD)
+    std::vector<std::uint32_t> dsiDynSites;
+#endif
 
     // Compiled as it was emitted (dsiFastCompileQuad()): every quad's record
     // went straight into compileRecords when its four vertices were written,
@@ -472,8 +476,9 @@ struct RenderCapturedMesh
         dsiPreAlphaLast = 255;
         std::vector<std::uint32_t>().swap(dsiVertexCache);
         dsiVertexCacheKey = 0;
+#if !defined(DSI_NTR_BUILD)
         std::vector<std::uint32_t>().swap(dsiDynSites);
-        std::vector<std::uint32_t>().swap(dsiDynSiteBegin);
+#endif
 #endif
     }
 };
