@@ -5719,10 +5719,20 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
                 w.chunks[i * 5 + j] = chunk;
             }
     }
+    // All 25 columns' section pointers, loaded by an earlier call on this
+    // window, still stand while no section of any chunk was created or
+    // removed since (g_chunkSectionLayoutSerial): a lighting pass floods
+    // thousands of cells of one window, and reloading 400 pointers was ~15%
+    // of each real fill.
+    static bool s_sectionsLoaded = false;
+    static unsigned s_sectionsSerial = 0;
+    const bool sectionsFresh = reuseChunks && s_sectionsLoaded && s_sectionsSerial == g_chunkSectionLayoutSerial;
     if (!lease.heap)
     {
         g_dsiFloodWindowWorld = this;
         s_windowTopology = topology;
+        if (!sectionsFresh)
+            s_sectionsLoaded = false;
     }
     if (w.chunks[12] == nullptr)
         return 0;
@@ -5796,17 +5806,28 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
     };
     // The start cell and its four horizontal neighbours' columns (at most
     // three distinct ones) answer the check; most calls end there.
-    w.loadColumnAt(x, z);
-    if (((x - 1) >> 4) != (x >> 4)) w.loadColumnAt(x - 1, z);
-    if (((x + 1) >> 4) != (x >> 4)) w.loadColumnAt(x + 1, z);
-    if (((z - 1) >> 4) != (z >> 4)) w.loadColumnAt(x, z - 1);
-    if (((z + 1) >> 4) != (z >> 4)) w.loadColumnAt(x, z + 1);
+    if (!sectionsFresh)
+    {
+        w.loadColumnAt(x, z);
+        if (((x - 1) >> 4) != (x >> 4)) w.loadColumnAt(x - 1, z);
+        if (((x + 1) >> 4) != (x >> 4)) w.loadColumnAt(x + 1, z);
+        if (((z - 1) >> 4) != (z >> 4)) w.loadColumnAt(x, z - 1);
+        if (((z + 1) >> 4) != (z >> 4)) w.loadColumnAt(x, z + 1);
+    }
     const int_t oldLight = w.lightAt(x, y, z);
     const int_t newLight = w.targetAt(x, y, z);
     if (newLight == oldLight)
         return 0;
-    for (int_t c = 0; c < 25; ++c)
-        w.loadColumn(c);
+    if (!sectionsFresh)
+    {
+        for (int_t c = 0; c < 25; ++c)
+            w.loadColumn(c);
+        if (!lease.heap)
+        {
+            s_sectionsLoaded = true;
+            s_sectionsSerial = g_chunkSectionLayoutSerial;
+        }
+    }
     // Brightening sources wait at the top of the list while a darkening
     // runs up from the bottom (they cannot meet: neither half outgrows the
     // cells within 15 of the start).
@@ -6135,10 +6156,12 @@ int_t World::dsiStartLightFill()
             ++kept;
             continue;
         }
+        const unsigned layoutBefore = g_chunkSectionLayoutSerial;
         changed += dsiFloodLight(EnumSkyBlock::Block, cx, cy, cz);
         // That update can have created a section.
-        for (int_t c = 0; c < 25; ++c)
-            w.loadColumn(c);
+        if (g_chunkSectionLayoutSerial != layoutBefore)
+            for (int_t c = 0; c < 25; ++c)
+                w.loadColumn(c);
     }
     // The brighter ones are the sources of one fill.
     DsiLightFillSteps steps{w, fill, dsiLightFillRing.data(), static_cast<unsigned>(dsiLightFillRing.size()) - 1u};

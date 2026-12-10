@@ -480,6 +480,7 @@ Chunk::~Chunk()
 		delete storageArrays[section];
 		storageArrays[section] = nullptr;
 	}
+	++g_chunkSectionLayoutSerial;
 }
 
 bool Chunk::isAtLocation(int_t i, int_t j)
@@ -554,6 +555,7 @@ void Chunk::setStorageArrays(ExtendedBlockStorage *const *storage, int_t count)
             delete storageArrays[section];
         storageArrays[section] = incoming[section];
         ++blockSectionRevision[section];
+        ++g_chunkSectionLayoutSerial;
 #if PLATFORM_DSI
         noteWholeSection(section);
 #endif
@@ -575,7 +577,10 @@ ExtendedBlockStorage *Chunk::ensureBlockStorage(int_t sectionY)
 	if (sectionY < 0 || sectionY >= SECTION_COUNT)
 		return nullptr;
 	if (storageArrays[sectionY] == nullptr)
+	{
 		storageArrays[sectionY] = new ExtendedBlockStorage(sectionY << 4);
+		++g_chunkSectionLayoutSerial;
+	}
 	return storageArrays[sectionY];
 }
 
@@ -586,6 +591,7 @@ void Chunk::clearBlockStorage(int_t sectionY)
 	delete storageArrays[sectionY];
 	storageArrays[sectionY] = nullptr;
 	++blockSectionRevision[sectionY];
+	++g_chunkSectionLayoutSerial;
 #if PLATFORM_DSI
 	noteWholeSection(sectionY);
 #endif
@@ -1185,6 +1191,7 @@ int_t Chunk::getBlockMetadata(int_t i, int_t j, int_t k)
 
 // Bumped by every block id or metadata write through a chunk (see Chunk.h).
 unsigned g_dsiChunkWriteSerial = 1;
+unsigned g_chunkSectionLayoutSerial = 1;
 
 bool Chunk::setBlockID(int_t i, int_t j, int_t k, int_t l)
 {
