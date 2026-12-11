@@ -99,10 +99,18 @@ public:
     int_t getTopSolidOrLiquidBlock(int_t x, int_t z) const;
     // Upper bound for the highest stone in the buffer: the highest y holding
     // any non-air block, -1 for an empty buffer. Worked out on the first call
-    // after bind() and kept. Ore veins only ever replace stone, so one lying
-    // entirely above this changes nothing (placing blocks never lowers it
-    // below real stone, so a stale value is still a valid bound).
+    // after bind() and kept up to date by setBlock() (raised by any block
+    // placed above it; never lowered, so it stays an upper bound). Ore veins
+    // only ever replace stone, so one lying entirely above this changes
+    // nothing.
     int_t highestNonAirY() const;
+    // Whether a read can answer "stone" for air (a reserved structure cell,
+    // see setStructureAvoidanceEnabled()): highestNonAirY() is then not the
+    // highest block a read can see.
+    bool readsReservedCells() const
+    {
+        return structureAvoidanceEnabled && structureBounds != nullptr && !structureBounds->empty();
+    }
 
     // The columns (bit localX << 4 | localZ) of `buffer` that may hold
     // non-zero metadata: bind() clears the metadata buffer it is given, and

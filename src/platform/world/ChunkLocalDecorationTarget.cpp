@@ -151,6 +151,10 @@ bool ChunkLocalDecorationTarget::setBlock(int_t x, int_t y, int_t z, int_t block
     const std::size_t at = index(static_cast<int_t>(lx), y, static_cast<int_t>(lz));
     blocks[at] = static_cast<byte_t>(blockId);
     metadata[at] = static_cast<byte_t>(blockMetadata & 0xf);
+    // highestNonAirY() stays the highest block of the buffer (trees grow
+    // above the terrain it was worked out from).
+    if (blockId != 0 && cachedHighestY != -2 && y > cachedHighestY)
+        cachedHighestY = y;
     if ((blockMetadata & 0xf) != 0)
     {
         const std::uint32_t column = lx << 4 | lz;
