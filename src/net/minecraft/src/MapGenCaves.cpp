@@ -1290,6 +1290,9 @@ const MapGenCaves::CaveNodeRecord *MapGenCaves::walkedNodes(const CaveSegmentRec
     bool isLargeNode = false;
     CaveFixedBranch branch;
     std::vector<CaveNodeRecord> &out = slot->nodes;
+    // At most a node a step: one allocation, no growth copies.
+    if (segment.endStep > segment.startStep)
+        out.reserve(static_cast<std::size_t>(segment.endStep - segment.startStep) + 1u);
     walkCaveSegmentFixed(segment.seed, segment.startX, segment.startY, segment.startZ, segment.width,
         segment.startYaw, segment.startPitch, segment.startStep, segment.endStep, isLargeNode, branch,
         [&out](const CaveNodeRecord &node) { out.push_back(node); });

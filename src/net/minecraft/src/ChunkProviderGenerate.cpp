@@ -1185,6 +1185,9 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		// vblank at 60 FPS and so ran inside a frame (log 7fc7fac0).
 		if (generationTask.chunk == nullptr)
 		{
+			// The structure starts far from this chunk are freed here too (the
+			// synchronous provideChunk() did it; the stepped task never did).
+			trimStructureStarts(generationTask.chunkX, generationTask.chunkZ);
 			generationTask.chunk = new Chunk(worldObj, generationTask.chunkX, generationTask.chunkZ);
 			std::vector<byte_t> &biomeArray = generationTask.chunk->getBiomeArray();
 			for (std::size_t index = 0; index < biomeArray.size() && index < 256; ++index)

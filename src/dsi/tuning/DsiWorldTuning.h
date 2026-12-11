@@ -221,6 +221,15 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 32, 48};
 #define PLATFORM_CHUNK_UNLOAD_RADIUS             (dsiViewRadius() + 1)
 #undef  PLATFORM_CHUNK_MAP_RESERVE
 #define PLATFORM_CHUNK_MAP_RESERVE               16
+// Structure starts further than this from the chunk being generated are freed
+// and found again from the seed when needed (as on the plain DS and the Wii):
+// without it every village, mine and stronghold seen in a Java world stayed
+// in the heap for the session.
+#undef  PLATFORM_STRUCTURE_START_RETENTION_BLOCKS
+#define PLATFORM_STRUCTURE_START_RETENTION_BLOCKS 320
+// The 1.2.5 biome cache (BiomeCache): at most this many 16x16 blocks (~3 KB
+// each), least recently used freed first; it was only aged out by time.
+#define PLATFORM_BIOME_CACHE_MAX_BLOCKS          64
 
 // Online worlds: a 1.2.5 server streams a 17x17 (289 columns) window and the
 // protocol cannot ask for a column again, so keeping every one resident ran the
@@ -2220,6 +2229,8 @@ int dsiJavaTerrain(void);
 // starts of every village, mine and stronghold seen stayed in the heap.
 #undef  PLATFORM_STRUCTURE_START_RETENTION_BLOCKS
 #define PLATFORM_STRUCTURE_START_RETENTION_BLOCKS 320
+#undef  PLATFORM_BIOME_CACHE_MAX_BLOCKS
+#define PLATFORM_BIOME_CACHE_MAX_BLOCKS           24
 #undef  PLATFORM_POPULATE_DUNGEONS
 #define PLATFORM_POPULATE_DUNGEONS                0
 #undef  PLATFORM_POPULATE_LAKES

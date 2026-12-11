@@ -3,6 +3,7 @@
 #include "BiomeCacheBlock.h"
 #include "java/System.h"
 #include "java/Arithmetic.h"
+#include "platform/PlatformTuning.h"
 
 #include <cstddef>
 
@@ -29,6 +30,23 @@ BiomeCacheBlock *BiomeCache::getBiomeCacheBlock(int_t x, int_t z)
     auto found = cacheMap.find(key);
     if (found == cacheMap.end())
     {
+#if defined(PLATFORM_BIOME_CACHE_MAX_BLOCKS) && PLATFORM_BIOME_CACHE_MAX_BLOCKS > 0
+        // Full: the least recently used block goes (callers copy what they read).
+        if (cacheMap.size() >= static_cast<std::size_t>(PLATFORM_BIOME_CACHE_MAX_BLOCKS))
+        {
+            auto oldest = cacheMap.begin();
+            for (auto it = cacheMap.begin(); it != cacheMap.end(); ++it)
+                if (it->second->lastAccessTime < oldest->second->lastAccessTime)
+                    oldest = it;
+            for (std::size_t i = 0; i < cacheOrder.size(); ++i)
+                if (cacheOrder[i] == oldest->first)
+                {
+                    cacheOrder.erase(cacheOrder.begin() + static_cast<std::ptrdiff_t>(i));
+                    break;
+                }
+            cacheMap.erase(oldest);
+        }
+#endif
         auto block = std::make_unique<BiomeCacheBlock>(this, chunkX, chunkZ);
         BiomeCacheBlock *raw = block.get();
         cacheMap.emplace(key, std::move(block));
