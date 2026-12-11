@@ -111,6 +111,39 @@ namespace
 		return inRange;
 	}
 
+	// All 8 corners (every z >= kNear), as project() each. On the console the
+	// hardware divider runs the next corner's division while this one's
+	// multiplies and clamps run, instead of the CPU waiting out each
+	// division in turn: the same quotients, so the same screen positions.
+	// Returns whether every corner was in range.
+	inline bool projectAll(Corners &c)
+	{
+#if defined(DSI_PLATFORM) && !defined(DSI_DEPTH_OCCLUSION_HOST_TEST)
+		bool all = true;
+		div32_asynch(static_cast<std::int32_t>(1 << 30), c.z[0] >> 2);
+		for (int k = 0; k < 8; ++k)
+		{
+			const std::int32_t invz = div32_result();
+			if (k < 7)
+				div32_asynch(static_cast<std::int32_t>(1 << 30), c.z[k + 1] >> 2);
+			std::int64_t rx = (static_cast<std::int64_t>(c.vx[k]) * invz) >> 16;
+			std::int64_t ry = (static_cast<std::int64_t>(c.vy[k]) * invz) >> 16;
+			if (rx > kMaxRatioQ16) { rx = kMaxRatioQ16; all = false; }
+			if (rx < -kMaxRatioQ16) { rx = -kMaxRatioQ16; all = false; }
+			if (ry > kMaxRatioQ16) { ry = kMaxRatioQ16; all = false; }
+			if (ry < -kMaxRatioQ16) { ry = -kMaxRatioQ16; all = false; }
+			c.sx[k] = (W * 8) + ((static_cast<std::int32_t>(rx) * g_kx) >> 16);
+			c.sy[k] = (H * 8) - ((static_cast<std::int32_t>(ry) * g_ky) >> 16);
+		}
+		return all;
+#else
+		bool all = true;
+		for (int k = 0; k < 8; ++k)
+			all = project(c, k) && all;
+		return all;
+#endif
+	}
+
 	// Depth error of the Q12 rotation over the distance, plus a fixed 1/8.
 	inline std::int32_t depthSlack(std::int32_t z)
 	{
@@ -355,9 +388,9 @@ bool testBoxVisible(int minX, int minY, int minZ, int maxX, int maxY, int maxZ)
 	if (c.zMin < kNear)
 		return true;
 	std::int32_t x0 = 0x7FFFFFFF, x1 = -0x7FFFFFFF, y0 = 0x7FFFFFFF, y1 = -0x7FFFFFFF;
+	projectAll(c); // clamped corners only widen the rectangle's reach to the screen edge
 	for (int k = 0; k < 8; ++k)
 	{
-		project(c, k); // clamped corners only widen the rectangle's reach to the screen edge
 		x0 = std::min(x0, c.sx[k]);
 		x1 = std::max(x1, c.sx[k]);
 		y0 = std::min(y0, c.sy[k]);
@@ -483,11 +516,11 @@ void drawOccluderPart(int minX, int minY, int minZ, int maxX, int maxY, int maxZ
 	const int code = (farZ + 4095) >> 12;
 	if (code >= kEmpty)
 		return;
+	if (!projectAll(c))
+		return; // clamped corners would bend the outline: skip it
 	std::int32_t yMin = 0x7FFFFFFF, yMax = -0x7FFFFFFF;
 	for (int k = 0; k < 8; ++k)
 	{
-		if (!project(c, k))
-			return; // clamped corners would bend the outline: skip it
 		yMin = std::min(yMin, c.sy[k]);
 		yMax = std::max(yMax, c.sy[k]);
 	}
