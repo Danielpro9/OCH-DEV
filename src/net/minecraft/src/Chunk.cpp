@@ -713,6 +713,18 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 		SkyWord openMask[32];
 		bool openLayerReady = false;
 		bool openLayerAny = false;
+#if defined(DSI_NTR_BUILD)
+		// The mixed layers below openSkyFrom (see the per-layer branch).
+		bool mixedReady = false;
+		SkyWord p2ValueWords[32];
+		SkyWord p2MaskWords[32];
+		std::uint8_t *const p2Value = reinterpret_cast<std::uint8_t *>(p2ValueWords);
+		std::uint8_t *const p2Mask = reinterpret_cast<std::uint8_t *>(p2MaskWords);
+		std::uint8_t p2Order[256];
+		int_t p2Count = 0, p2Next = 0;
+		std::uint8_t p3List[256];
+		int_t p3Count = 0;
+#endif
 #endif
 
 		for (int_t y = scanTop; y > 0; --y)
@@ -875,8 +887,6 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 				}
 				SkyWord phase2ValueWords[32];
 				SkyWord phase2MaskWords[32];
-				std::uint8_t *const phase2Value = reinterpret_cast<std::uint8_t *>(phase2ValueWords);
-				std::uint8_t *const phase2Mask = reinterpret_cast<std::uint8_t *>(phase2MaskWords);
 				bool phase2Any = false;
 				if (layerWords)
 				{
@@ -884,6 +894,86 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 						phase2ValueWords[w] = phase2MaskWords[w] = 0u;
 				}
 #endif
+#if PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES && defined(DSI_NTR_BUILD)
+				// The live columns still in open sky (y >= their height) keep
+				// their light from layer to layer: their nibbles are kept as
+				// words (p2Value/p2Mask), and each leaves them, for the per-cell
+				// list (p3List), on the first layer below its height -- the
+				// columns sorted by height, highest first. Per layer only the
+				// columns under their terrain are visited one by one.
+				if (!mixedReady)
+				{
+					mixedReady = true;
+					for (int_t w = 0; w < 32; ++w)
+						p2ValueWords[w] = p2MaskWords[w] = 0u;
+					// Counting sort of the open-sky columns by height, descending.
+					std::uint16_t byHeight[130] = {};
+					for (int_t i = 0; i < liveCount; ++i)
+					{
+						const int_t columnIndex = liveList[i];
+						if (y >= heightMap[columnIndex])
+							++byHeight[heightMap[columnIndex]];
+						else
+							p3List[p3Count++] = static_cast<std::uint8_t>(columnIndex);
+					}
+					std::uint16_t start[130];
+					std::uint16_t at = 0;
+					for (int_t h = 129; h >= 0; --h)
+					{
+						start[h] = at;
+						at = static_cast<std::uint16_t>(at + byHeight[h]);
+					}
+					for (int_t i = 0; i < liveCount; ++i)
+					{
+						const int_t columnIndex = liveList[i];
+						if (y < heightMap[columnIndex])
+							continue;
+						p2Order[start[heightMap[columnIndex]]++] = static_cast<std::uint8_t>(columnIndex);
+						const int_t shift = (columnIndex & 1) << 2;
+						p2Value[columnIndex >> 1] |= static_cast<std::uint8_t>(columnLight[columnIndex] << shift);
+						p2Mask[columnIndex >> 1] |= static_cast<std::uint8_t>(0xF << shift);
+					}
+					p2Count = at;
+					p2Next = 0;
+				}
+				// Columns whose terrain starts at this layer go per cell.
+				while (p2Next < p2Count && heightMap[p2Order[p2Next]] > y)
+				{
+					const int_t columnIndex = p2Order[p2Next++];
+					const int_t shift = (columnIndex & 1) << 2;
+					p2Value[columnIndex >> 1] &= static_cast<std::uint8_t>(~(0xF << shift));
+					p2Mask[columnIndex >> 1] &= static_cast<std::uint8_t>(~(0xF << shift));
+					p3List[p3Count++] = static_cast<std::uint8_t>(columnIndex);
+				}
+				{
+					int_t kept = 0;
+					for (int_t i = 0; i < p3Count; ++i)
+					{
+						const int_t columnIndex = p3List[i];
+						skyColumn(columnIndex);
+						if (columnLight[columnIndex] > 0)
+							p3List[kept++] = static_cast<std::uint8_t>(columnIndex);
+					}
+					p3Count = kept;
+				}
+				if (p2Next < p2Count)
+				{
+					if (layerWords)
+					{
+						for (int_t w = 0; w < 32; ++w)
+						{
+							phase2ValueWords[w] = p2ValueWords[w];
+							phase2MaskWords[w] = p2MaskWords[w];
+						}
+						phase2Any = true;
+					}
+					else
+					{
+						for (int_t i = p2Next; i < p2Count; ++i)
+							skyColumn(p2Order[i]);
+					}
+				}
+#else
 				int_t kept = 0;
 				for (int_t i = 0; i < liveCount; ++i)
 				{
@@ -892,6 +982,8 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 					if (layerWords && y >= heightMap[columnIndex])
 					{
 						// Live columns have light > 0; phase 2 leaves it as is.
+						std::uint8_t *const phase2Value = reinterpret_cast<std::uint8_t *>(phase2ValueWords);
+						std::uint8_t *const phase2Mask = reinterpret_cast<std::uint8_t *>(phase2MaskWords);
 						const int_t shift = (columnIndex & 1) << 2;
 						phase2Value[columnIndex >> 1] |= static_cast<std::uint8_t>(columnLight[columnIndex] << shift);
 						phase2Mask[columnIndex >> 1] |= static_cast<std::uint8_t>(0xF << shift);
@@ -905,6 +997,7 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 						liveList[kept++] = static_cast<std::uint8_t>(columnIndex);
 				}
 				liveCount = kept;
+#endif
 #if PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES
 				if (phase2Any)
 				{
