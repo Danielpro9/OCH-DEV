@@ -165,7 +165,6 @@ bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uin
         // d10 = (sin + 1) * d9 + 1; the half extent is d10 / 2 on every axis.
         const int32_t d10 = static_cast<int32_t>(((static_cast<int64_t>(tables->sine[l]) + 65536) * d9) >> 16) + 65536;
         const int32_t radius = d10 >> 1;
-        const int32_t inverse = inverseRadius(radius);
 
         const int i1 = (c6 - radius) >> 16, l1 = (c6 + radius) >> 16;
         const int j1 = (c7 - radius) >> 16, i2 = (c7 + radius) >> 16;
@@ -181,6 +180,10 @@ bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uin
         // are already taken.
         if (xFrom > xTo || zFrom > zTo || yFrom > yTo)
             continue;
+        // Only now, for a step with cells to test: about half the steps of a
+        // vein lie past the buffer's edge (veins centre 8 blocks into the
+        // next chunk), and this is the ARM9 divider's ~34-cycle wait.
+        const int32_t inverse = inverseRadius(radius);
 
         // Only the cells inside the buffer are ever looked up.
         int32_t squareX[16], squareY[16], squareZ[16];
@@ -254,7 +257,6 @@ bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, fl
         const int32_t d9 = static_cast<int32_t>((static_cast<uint32_t>(high >> 10) * static_cast<uint32_t>(numberOfBlocks)) >> 4);
         const int32_t d10 = static_cast<int32_t>(((static_cast<int64_t>(tables->sine[l]) + 65536) * d9) >> 16) + 65536;
         const int32_t radius = d10 >> 1;
-        const int32_t inverse = inverseRadius(radius);
 
         const int xFrom = (c6 - radius) >> 16, xTo = (c6 + radius) >> 16;
         int yFrom = (c7 - radius) >> 16, yTo = (c7 + radius) >> 16;
@@ -265,6 +267,7 @@ bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, fl
         if (yTo > 127) yTo = 127;
         if (yFrom > yTo)
             continue;
+        const int32_t inverse = inverseRadius(radius);
 
         int32_t squareX[16], squareY[16], squareZ[16];
         squaresFrom(squareX, xFrom, xTo, c6, inverse);
