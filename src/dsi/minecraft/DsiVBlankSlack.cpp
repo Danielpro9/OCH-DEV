@@ -337,7 +337,19 @@ void dsiRunVBlankSlackWork()
 	if (provider != nullptr && !urgentWaiting && (!meshWaiting || s_passesSinceGeneration >= kGenEveryPasses))
 	{
 		const long share = meshWaiting ? budgetUs * kGenSharePct / 100 : budgetUs;
-		genRan = provider->dsiServiceSlackGeneration(budgetUs, share, genPending);
+		// A decoratable chunk near the player before more terrain (see
+		// dsiServiceSlackPopulate()): out of the same share, its last step
+		// may run past the deadline by one feature, hence the margin.
+		bool popRan = false;
+		if (share - DSI_SLACK_POPULATE_MARGIN_US >= 2000L)
+			popRan = provider->dsiServiceSlackPopulate(share - DSI_SLACK_POPULATE_MARGIN_US, DSI_SLACK_POPULATE_NEAR_CHUNKS);
+		const long genBudget = leftUs();
+		const long genShare = share - (budgetUs - genBudget);
+		if (genShare > 0)
+			genRan = provider->dsiServiceSlackGeneration(genBudget, genShare, genPending);
+		else
+			provider->dsiServiceSlackGeneration(0, 0, genPending);
+		genRan = genRan || popRan;
 	}
 	else if (provider != nullptr)
 	{

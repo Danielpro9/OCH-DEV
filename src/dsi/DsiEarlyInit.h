@@ -407,6 +407,15 @@ bool dsiSlackSchedulerServing();
 void dsiSlackNoteGeneration(bool ran, bool pending);
 void dsiSlackNoteMesh(bool ran, bool pending);
 bool dsiSlackGenerationStarved();
+// Slack-time decoration (DsiVBlankSlack.cpp): chunks within this many chunks
+// of the player are decorated before more terrain is generated; the margin is
+// kept back from the share for the last decoration step's overrun.
+#ifndef DSI_SLACK_POPULATE_NEAR_CHUNKS
+#define DSI_SLACK_POPULATE_NEAR_CHUNKS 2
+#endif
+#ifndef DSI_SLACK_POPULATE_MARGIN_US
+#define DSI_SLACK_POPULATE_MARGIN_US 1500L
+#endif
 bool dsiSlackMeshStarved();
 // The moment the current slack pass must be over (monotonic microseconds, 0 =
 // no deadline): every mesh-build step also stops there, so a step started
