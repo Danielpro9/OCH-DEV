@@ -16,7 +16,7 @@ public:
 	int_t next(int_t bits);
 	// next(bits) in the caller (no call), for the hottest generation loops:
 	// the same split 48-bit step as Random.cpp's next(), the same seed after.
-	inline int_t nextInline(int_t bits)
+	__attribute__((always_inline)) inline int_t nextInline(int_t bits)
 	{
 		const unsigned long long seedBits = static_cast<unsigned long long>(seed);
 		const unsigned int sl = static_cast<unsigned int>(seedBits);

@@ -229,7 +229,7 @@ int_t Random::nextInt(int_t bound)
 		throw std::invalid_argument("bound must be positive");
 
 	const int_t m = bound - 1;
-	int_t r = next(31);
+	int_t r = nextInline(31);
 	if ((bound & m) == 0)
 	{
 		// next(31) is non-negative, so this multiplication/shift is defined and
@@ -346,7 +346,7 @@ int_t Random::nextInt5()
 {
 	// Exact specialization of nextInt(5). Keeping the divisor constant lets the
 	// compiler replace the hot modulo/division with its constant-divisor form.
-	int_t r = next(31);
+	int_t r = nextInline(31);
 	for (;;)
 	{
 		const int_t u = r;
@@ -355,7 +355,7 @@ int_t Random::nextInt5()
 			- static_cast<std::uint32_t>(r) + 4u;
 		if ((wrapped & 0x80000000u) == 0u)
 			return r;
-		r = next(31);
+		r = nextInline(31);
 	}
 }
 
@@ -400,6 +400,15 @@ int_t Random::nextIntDifference(int_t bound)
 
 int_t Random::nextIntOffset(int_t base, int_t bound)
 {
+	if (bound > 0 && (bound & (bound - 1)) == 0)
+	{
+		// nextInt(bound) for a power of two, twice, without the calls: the
+		// same (bound * next(31)) >> 31 as nextInt().
+		const std::uint64_t b = static_cast<std::uint32_t>(bound);
+		const int_t first = static_cast<int_t>((b * static_cast<std::uint32_t>(nextInline(31))) >> 31);
+		const int_t second = static_cast<int_t>((b * static_cast<std::uint32_t>(nextInline(31))) >> 31);
+		return JavaArithmetic::intSub(JavaArithmetic::intAdd(base, first), second);
+	}
 	const int_t first = nextInt(bound);
 	const int_t second = nextInt(bound);
 	return JavaArithmetic::intSub(JavaArithmetic::intAdd(base, first), second);
