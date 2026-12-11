@@ -7966,6 +7966,18 @@ void dsiSetMobDrawDmaCategory(bool inMobDraw)
 #endif // DSI_PLATFORM
 
 #ifdef DSI_LAB_HOOKS
+// ARM-emulated lab only (never in a game build): a texture slot that reads as
+// uploaded (resident, width x height) without any VRAM behind it.
+void dsiLabMakeTextureResident(int id, int width, int height)
+{
+	DsiTexture *tex = textureSlot(id);
+	if (tex == nullptr)
+		return;
+	tex->allocated = true;
+	tex->width = width;
+	tex->height = height;
+}
+
 // ARM-emulated lab only (never in a game build): the draw path's dynamic-light
 // recolour of one mesh, with the current light.
 std::uint32_t dsiLabRelightDyn(RenderCapturedMesh& mesh)
