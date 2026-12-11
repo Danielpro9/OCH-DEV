@@ -112,6 +112,25 @@ __attribute__((always_inline)) inline int32_t squareQ16(int32_t a, int32_t centr
     return sq >= 65536u ? 65536 : static_cast<int32_t>(sq);
 }
 
+// squareQ16(a, centre, inverseRadius) for a = from..to into out[0..]. The
+// offset steps by exactly 65536 a cell, so t = offset * inverse >> 16 steps by
+// exactly `inverse` (65536 * inverse is a multiple of 2^16): one product for
+// the first cell instead of one per cell, the same values.
+__attribute__((always_inline)) inline void squaresFrom(int32_t *out, int from, int to, int32_t centre, int32_t inverse)
+{
+    int32_t t = static_cast<int32_t>((static_cast<int64_t>(from * 65536 + 32768 - centre) * inverse) >> 16);
+    for (int a = from; a <= to; ++a, t += inverse)
+    {
+        if (t >= 65536 || t <= -65536)
+        {
+            *out++ = 65536;
+            continue;
+        }
+        const uint32_t sq = (static_cast<uint32_t>(t) * static_cast<uint32_t>(t)) >> 16;
+        *out++ = sq >= 65536u ? 65536 : static_cast<int32_t>(sq);
+    }
+}
+
 // Rng must provide next26() and next27(): the two draws Random::nextDoubleFloat()
 // makes (26 then 27 bits), so the stream is consumed exactly as before.
 //
@@ -165,12 +184,9 @@ bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uin
 
         // Only the cells inside the buffer are ever looked up.
         int32_t squareX[16], squareY[16], squareZ[16];
-        for (int a = xFrom; a <= xTo; ++a)
-            squareX[a - xFrom] = squareQ16(a, c6, inverse);
-        for (int a = yFrom; a <= yTo; ++a)
-            squareY[a - yFrom] = squareQ16(a, c7, inverse);
-        for (int a = zFrom; a <= zTo; ++a)
-            squareZ[a - zFrom] = squareQ16(a, c8, inverse);
+        squaresFrom(squareX, xFrom, xTo, c6, inverse);
+        squaresFrom(squareY, yFrom, yTo, c7, inverse);
+        squaresFrom(squareZ, zFrom, zTo, c8, inverse);
 
         for (int x = xFrom; x <= xTo; ++x)
         {
@@ -251,12 +267,9 @@ bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, fl
             continue;
 
         int32_t squareX[16], squareY[16], squareZ[16];
-        for (int a = xFrom; a <= xTo; ++a)
-            squareX[a - xFrom] = squareQ16(a, c6, inverse);
-        for (int a = yFrom; a <= yTo; ++a)
-            squareY[a - yFrom] = squareQ16(a, c7, inverse);
-        for (int a = zFrom; a <= zTo; ++a)
-            squareZ[a - zFrom] = squareQ16(a, c8, inverse);
+        squaresFrom(squareX, xFrom, xTo, c6, inverse);
+        squaresFrom(squareY, yFrom, yTo, c7, inverse);
+        squaresFrom(squareZ, zFrom, zTo, c8, inverse);
 
         for (int x = xFrom; x <= xTo; ++x)
         {
