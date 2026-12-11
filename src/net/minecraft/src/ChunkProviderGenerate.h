@@ -259,6 +259,11 @@ private:
 	// The blended biome shape at the 5x5 lattice points of the chunk being
 	// generated: written by heightmapPrepareBlend(), read by heightmapColumns().
 	LiteTerrain::BiomeShape liteLatticeShape[5][5];
+#if PLATFORM_DSI
+	// liteLatticeShape in 16.16 (baseHeight, heightVariation), converted once
+	// per chunk by heightmapPrepareBlend() for heightmapColumns().
+	std::int32_t liteLatticeQ16[5][5][2] = {};
+#endif
 #endif
 
 	TerrainNoiseBuffer field_4185_d;
