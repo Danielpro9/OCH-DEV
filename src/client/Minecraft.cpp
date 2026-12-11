@@ -2614,14 +2614,6 @@ void Minecraft::runTick()
                     dsiGetStackLowWater(), dsiGetStackLowSite());
                 if (s_dsiMemtrendCount % 10 == 1)
                 {
-                    // Container sizes that could grow without bound, so a log
-                    // that shows inUse climbing says which of them climbs too.
-                    char diag[512];
-                    theWorld->formatMemDiag(diag, sizeof(diag));
-                    MC_LOG_INFO("dsi.perf", "memdiag %s\n", diag);
-                    char texDiag[160];
-                    if (dsiFormatTextureRam(texDiag, sizeof(texDiag)) != 0)
-                        MC_LOG_INFO("dsi.perf", "memdiag %s\n", texDiag);
 #if DSI_HEAP_PROFILE
                     dsiHeapProfileReport();
 #endif

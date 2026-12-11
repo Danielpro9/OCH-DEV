@@ -2089,6 +2089,15 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	}
 	}
 
+	// What the visibility walk and the depth pass read from this section
+	// (RenderGlobalDsi.cpp): whether it is initialized, which passes draw and
+	// -- below -- its published face connectivity and occluders. A rebuild
+	// that changes none of them (relighting under a moving torch, a block
+	// swapped for another of the same opacity) leaves their answers as they
+	// were, so the graph epoch is moved only when one of them changed.
+	const bool graphWasInitialized = isInitialized;
+	const bool graphOldSkip0 = _skipRenderPass[0], graphOldSkip1 = _skipRenderPass[1];
+	bool graphChanged = !graphWasInitialized;
 	// Publish: swap each pass's freshly compiled staging mesh into the live
 	// slot drawCapturedTerrain() reads, then free what used to be live (now
 	// sitting in the staging slot after the swap). Both passes swap together,
@@ -2191,6 +2200,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		++g_dsiOpacityKept;
 	else
 	{
+	graphChanged = true;
 	dsiOpacityDigest[0] = digest0;
 	dsiOpacityDigest[1] = digest1;
 	dsiOpacityDigestValid = true;
@@ -2224,12 +2234,15 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	for (int_t face = 0; face < 6; ++face)
 		dsiPublishedVisibility[face] = 0x3f;
 #endif
+	if (graphOldSkip0 != _skipRenderPass[0] || graphOldSkip1 != _skipRenderPass[1])
+		graphChanged = true;
 	isInitialized = true;
 	dsiInputDigestValid = dsiBuildCamClass > 0;
 	dsiInputDigest[0] = dsiBuildInputDigest[0];
 	dsiInputDigest[1] = dsiBuildInputDigest[1];
 	dsiInputCamClass = dsiBuildCamClass;
-	++g_dsiSectionGraphEpoch;
+	if (graphChanged)
+		++g_dsiSectionGraphEpoch;
 	needsUpdate = dirtyDuringBuild;
 	chunksUpdated++;
 	++g_dsiTotalRendererRebuilds;

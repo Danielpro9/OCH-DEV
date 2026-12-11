@@ -257,10 +257,8 @@ int buildOccluders(const std::uint64_t *bits, std::uint32_t *out)
 	return n;
 }
 
-bool beginFrame(const float *mv, const float *proj, double eyeX, double eyeY, double eyeZ)
+bool computeFrameKey(const float *mv, const float *proj, double eyeX, double eyeY, double eyeZ, FrameKey &key)
 {
-	g_valid = false;
-	g_stats = Stats();
 	// A plain symmetric perspective (gluPerspective): anything else -- an
 	// off-centre or orthographic projection -- and nothing is culled.
 	if (!(proj[11] < -0.99f && proj[11] > -1.01f) || proj[15] > 0.01f || proj[15] < -0.01f ||
@@ -277,26 +275,66 @@ bool beginFrame(const float *mv, const float *proj, double eyeX, double eyeY, do
 	if (mv[3] != 0.0f || mv[7] != 0.0f || mv[11] != 0.0f)
 		return false;
 
-	g_baseX = static_cast<int>(eyeX >= 0.0 ? eyeX : eyeX - 1.0);
-	g_baseY = static_cast<int>(eyeY >= 0.0 ? eyeY : eyeY - 1.0);
-	g_baseZ = static_cast<int>(eyeZ >= 0.0 ? eyeZ : eyeZ - 1.0);
-	const float dx = static_cast<float>(static_cast<double>(g_baseX) - eyeX);
-	const float dy = static_cast<float>(static_cast<double>(g_baseY) - eyeY);
-	const float dz = static_cast<float>(static_cast<double>(g_baseZ) - eyeZ);
+	key.base[0] = static_cast<int>(eyeX >= 0.0 ? eyeX : eyeX - 1.0);
+	key.base[1] = static_cast<int>(eyeY >= 0.0 ? eyeY : eyeY - 1.0);
+	key.base[2] = static_cast<int>(eyeZ >= 0.0 ? eyeZ : eyeZ - 1.0);
+	const float dx = static_cast<float>(static_cast<double>(key.base[0]) - eyeX);
+	const float dy = static_cast<float>(static_cast<double>(key.base[1]) - eyeY);
+	const float dz = static_cast<float>(static_cast<double>(key.base[2]) - eyeZ);
 	for (int a = 0; a < 3; ++a)
 	{
 		const float r0 = mv[a], r1 = mv[4 + a], r2 = mv[8 + a];
-		g_r[a][0] = static_cast<std::int32_t>(r0 * 4096.0f + (r0 >= 0.0f ? 0.5f : -0.5f));
-		g_r[a][1] = static_cast<std::int32_t>(r1 * 4096.0f + (r1 >= 0.0f ? 0.5f : -0.5f));
-		g_r[a][2] = static_cast<std::int32_t>(r2 * 4096.0f + (r2 >= 0.0f ? 0.5f : -0.5f));
+		key.r[a * 3 + 0] = static_cast<std::int32_t>(r0 * 4096.0f + (r0 >= 0.0f ? 0.5f : -0.5f));
+		key.r[a * 3 + 1] = static_cast<std::int32_t>(r1 * 4096.0f + (r1 >= 0.0f ? 0.5f : -0.5f));
+		key.r[a * 3 + 2] = static_cast<std::int32_t>(r2 * 4096.0f + (r2 >= 0.0f ? 0.5f : -0.5f));
 		const float t = mv[12 + a] + r0 * dx + r1 * dy + r2 * dz;
 		if (!(t > -64.0f && t < 64.0f))
 			return false;
-		g_t[a] = static_cast<std::int32_t>(t * 4096.0f);
+		key.t[a] = static_cast<std::int32_t>(t * 4096.0f);
+	}
+	key.kx = static_cast<std::int32_t>(proj[0] * (W * 8));
+	key.ky = static_cast<std::int32_t>(proj[5] * (H * 8));
+	return true;
+}
+
+bool FrameKey::operator==(const FrameKey &o) const
+{
+	for (int i = 0; i < 9; ++i)
+		if (r[i] != o.r[i])
+			return false;
+	return t[0] == o.t[0] && t[1] == o.t[1] && t[2] == o.t[2] && base[0] == o.base[0] &&
+		base[1] == o.base[1] && base[2] == o.base[2] && kx == o.kx && ky == o.ky;
+}
+
+namespace
+{
+FrameKey g_key;
+}
+
+const FrameKey &frameKey()
+{
+	return g_key;
+}
+
+bool beginFrame(const float *mv, const float *proj, double eyeX, double eyeY, double eyeZ)
+{
+	g_valid = false;
+	g_stats = Stats();
+	if (!computeFrameKey(mv, proj, eyeX, eyeY, eyeZ, g_key))
+		return false;
+	g_baseX = g_key.base[0];
+	g_baseY = g_key.base[1];
+	g_baseZ = g_key.base[2];
+	for (int a = 0; a < 3; ++a)
+	{
+		g_r[a][0] = g_key.r[a * 3 + 0];
+		g_r[a][1] = g_key.r[a * 3 + 1];
+		g_r[a][2] = g_key.r[a * 3 + 2];
+		g_t[a] = g_key.t[a];
 	}
 	g_partBudget = kPartsPerFrame;
-	g_kx = static_cast<std::int32_t>(proj[0] * (W * 8));
-	g_ky = static_cast<std::int32_t>(proj[5] * (H * 8));
+	g_kx = g_key.kx;
+	g_ky = g_key.ky;
 	std::memset(g_depth, kEmpty, sizeof(g_depth));
 	g_valid = true;
 	return true;
