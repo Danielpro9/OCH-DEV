@@ -26,8 +26,20 @@ int terrainGenerator()
 
 bool javaTerrain()
 {
-	return terrainGenerator() == kJava;
+	const int generator = terrainGenerator();
+	return generator == kJava
+#if defined(DSI_BETA_TERRAIN)
+		|| generator == kBeta
+#endif
+		;
 }
+
+#if defined(DSI_BETA_TERRAIN)
+bool betaTerrain()
+{
+	return terrainGenerator() == kBeta;
+}
+#endif
 #endif
 
 void setTerrainGenerator(int generator)
@@ -37,15 +49,21 @@ void setTerrainGenerator(int generator)
 	// would otherwise build Java's 256 KB sine table); see WorldGenProfile.h.
 	(void)generator;
 #elif PLATFORM_RUNTIME_JAVA_TERRAIN
-	if (generator != kJava && generator != kSimplified)
+	if (generator != kJava && generator != kSimplified
+#if defined(DSI_BETA_TERRAIN)
+		&& generator != kBeta
+#endif
+		)
 		generator = kSimplifiedLegacy;
 	if (generator != g_terrainGenerator)
 		MC_LOG_INFO("worldgen", "overworld generator: %s\n",
-			generator == kJava ? "Java 1.2.5" : (generator == kSimplified ? "simplified" : "simplified (legacy)"));
+			generator == kJava ? "Java 1.2.5" : (generator == kSimplified ? "simplified" :
+			(generator == kSimplifiedLegacy ? "simplified (legacy)" : "Beta 1.7.3")));
 	g_terrainGenerator = generator;
-	// Java worlds steer caves, ravines and ore veins by Java's sine table; build
-	// it now, on the loading screen, rather than in the first generation step.
-	if (generator == kJava)
+	// Java and Beta worlds steer caves, ravines and ore veins by Java's sine
+	// table; build it now, on the loading screen, rather than in the first
+	// generation step.
+	if (generator != kSimplified && generator != kSimplifiedLegacy)
 		MathHelper::prepareJavaSinTable();
 #else
 	(void)generator;
@@ -57,7 +75,11 @@ void applyWorldInfo(const WorldInfo *info, int_t dimension)
 	if (info == nullptr)
 		return;
 	const int generator = info->getTerrainGenerator();
-	setTerrainGenerator(dimension != 0 && generator == kJava ? kSimplified : generator);
+	setTerrainGenerator(dimension != 0 && (generator == kJava
+#if defined(DSI_BETA_TERRAIN)
+		|| generator == kBeta
+#endif
+		) ? kSimplified : generator);
 }
 
 GenerationScope::GenerationScope()
