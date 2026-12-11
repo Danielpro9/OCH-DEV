@@ -368,7 +368,7 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 				{
 					rand.skipNextInt5(skippedBedrockDraws);
 					skippedBedrockDraws = 0;
-					bedrock = y <= rand.nextInt5();
+					bedrock = y <= rand.nextInt5Inline();
 				}
 				if (bedrock)
 #else

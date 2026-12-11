@@ -49,6 +49,18 @@ public:
 	double nextDouble();
 	float nextDoubleFloat();
 	int_t nextInt5();
+	// nextInt5() in the caller: the same draws (rejection included), the same
+	// value. The draw is 31 bits, so the unsigned modulo is the signed one.
+	__attribute__((always_inline)) inline int_t nextInt5Inline()
+	{
+		for (;;)
+		{
+			const std::uint32_t u = static_cast<std::uint32_t>(nextInline(31));
+			const std::uint32_t r = u % 5u;
+			if (((u - r + 4u) & 0x80000000u) == 0u)
+				return static_cast<int_t>(r);
+		}
+	}
 	// Takes `count` nextInt(5) draws whose values are not needed: the same
 	// seed afterwards (rejected draws included), one LCG step each.
 	void skipNextInt5(int_t count);

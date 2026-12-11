@@ -693,7 +693,7 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, Biome
 
 			for (int_t y = 4; y >= 0; --y)
 			{
-				if (y <= rand.nextInt5())
+				if (y <= rand.nextInt5Inline())
 					blocks[base + y] = bedrockId;
 			}
 		}
