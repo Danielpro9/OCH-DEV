@@ -369,26 +369,36 @@ void Random::skipNextInt5(int_t count)
 	// chunk. Same states, same rejections.
 	const ulong_t start = static_cast<ulong_t>(seed);
 	std::uint32_t sl = static_cast<std::uint32_t>(start);
-	std::uint32_t sh = static_cast<std::uint32_t>(start >> 32) & 0xffffu;
+	// The high word is kept unmasked between steps: bits 16..31 of it only
+	// ever reach bits 48 and up of the next products (sh * ml), never the
+	// low 16 bits the state is made of; masked once at the end.
+	std::uint32_t sh = static_cast<std::uint32_t>(start >> 32);
 	const std::uint32_t ml = static_cast<std::uint32_t>(RANDOM_MUL);
 	const std::uint32_t mh = static_cast<std::uint32_t>(RANDOM_MUL >> 32);
-	while (count-- > 0)
+	// One LCG step; true when its draw (state >> 17, 31 bits) is one nextInt(5)
+	// rejects: draw >= 2^31 - 3, i.e. state bits 32..47 all ones and the low
+	// word >= 0xFFFA0000 -- about once in 7 * 10^8 draws.
+	auto step = [&sl, &sh, ml, mh]() __attribute__((always_inline)) -> bool
 	{
-		for (;;)
-		{
-			const std::uint64_t low = static_cast<std::uint64_t>(sl) * ml;
-			std::uint32_t hi = static_cast<std::uint32_t>(low >> 32) + sh * ml + sl * mh;
-			const std::uint32_t lo = static_cast<std::uint32_t>(low) + static_cast<std::uint32_t>(RANDOM_ADD);
-			if (lo < static_cast<std::uint32_t>(low))
-				++hi;
-			sl = lo;
-			sh = hi & 0xffffu;
-			// s >> 17, the 31-bit draw.
-			if (((sh << 15) | (sl >> 17)) < 0x7FFFFFFDu)
-				break;
-		}
+		const std::uint64_t low = static_cast<std::uint64_t>(sl) * ml;
+		std::uint32_t hi = static_cast<std::uint32_t>(low >> 32) + sh * ml + sl * mh;
+		const std::uint32_t lo = static_cast<std::uint32_t>(low) + static_cast<std::uint32_t>(RANDOM_ADD);
+		if (lo < static_cast<std::uint32_t>(low))
+			++hi;
+		sl = lo;
+		sh = hi;
+		return (hi & 0xffffu) == 0xffffu && lo >= 0xFFFA0000u;
+	};
+	while (count >= 2)
+	{
+		// A rejected draw is drawn again, as nextInt(5) does.
+		while (step()) {}
+		while (step()) {}
+		count -= 2;
 	}
-	seed = static_cast<long_t>((static_cast<ulong_t>(sh) << 32) | sl);
+	if (count > 0)
+		while (step()) {}
+	seed = static_cast<long_t>((static_cast<ulong_t>(sh & 0xffffu) << 32) | sl);
 }
 
 int_t Random::nextIntDifference(int_t bound)
