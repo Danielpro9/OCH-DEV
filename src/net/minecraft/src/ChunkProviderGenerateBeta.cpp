@@ -35,6 +35,7 @@
 #include "BlockSand.h"
 #include "BlockTallGrass.h"
 #include "Material.h"
+#include "MapGenStronghold.h"
 #include "MathHelper.h"
 #include "World.h"
 #include "WorldChunkManager.h"
@@ -451,6 +452,9 @@ namespace
 {
 enum BetaPopulateStage
 {
+	// Strongholds first, as Java places its structures before the lakes
+	// (a piece a step); nothing is drawn in chunks without one.
+	kStrongholds,
 	kWaterLake,
 	kLavaLake,
 	kDungeons,
@@ -515,6 +519,18 @@ bool ChunkProviderGenerate::advanceBetaPopulateTask()
 
 	switch (task.betaStage)
 	{
+	case kStrongholds:
+		if (strongholdGenerator != nullptr && mapFeaturesEnabled)
+		{
+			bool generated = false;
+			if (!strongholdGenerator->dsiPlaceStructuresStep(world, random, task.chunkX, task.chunkZ, generated))
+				break; // the next piece on the next step
+			task.betaStage = kWaterLake;
+			break;
+		}
+		// No structures: straight on to the lakes, no step spent.
+		task.betaStage = kWaterLake;
+		[[fallthrough]];
 	case kWaterLake:
 		if (random.nextInt(4) == 0)
 		{

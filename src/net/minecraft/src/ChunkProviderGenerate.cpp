@@ -99,10 +99,9 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 	// Java's noise generators draw from rand right after its seeding, as in
 	// Java's constructor, before anything else could use it.
 #if defined(DSI_BETA_TERRAIN)
-	// Beta 1.7.3 worlds: no structures, ravines or 1.2.5 decoration.
+	// Beta 1.7.3 worlds: strongholds only (as Java places them, when the
+	// world has structures on); no villages, mineshafts or ravines.
 	useBetaTerrain = WorldGenProfile::betaTerrain();
-	if (useBetaTerrain)
-		mapFeaturesEnabled = false;
 #endif
 	if (useJavaTerrain)
 	{
@@ -136,8 +135,13 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 	// features also keeps their persistent structure maps out of the heap.
 	if (DSI_STRUCTURES_ON)
 	{
-		mineshaftGenerator = DSI_MINE_VILLAGE_ON ? new MapGenMineshaft() : nullptr;
-		villageGenerator = DSI_MINE_VILLAGE_ON ? new MapGenVillage(0) : nullptr;
+#if defined(DSI_BETA_TERRAIN)
+		const bool mineVillage = DSI_MINE_VILLAGE_ON && !useBetaTerrain;
+#else
+		const bool mineVillage = DSI_MINE_VILLAGE_ON;
+#endif
+		mineshaftGenerator = mineVillage ? new MapGenMineshaft() : nullptr;
+		villageGenerator = mineVillage ? new MapGenVillage(0) : nullptr;
 		strongholdGenerator = new MapGenStronghold();
 	}
 	else

@@ -99,9 +99,11 @@ GenerationScope::~GenerationScope()
 #if PLATFORM_RUNTIME_JAVA_TERRAIN
 // Read by the tuning macros (dsi/tuning/DsiWorldTuning.h) that differ between
 // the two generators: populate counts, cave radius, ravines, lakes.
+// Beta 1.7.3 worlds count as Java ones here: Java's cave radius, budgets,
+// the 3x3 preload and the 30 FPS lock (no "Unlock 60 FPS").
 extern "C" int dsiJavaTerrain(void)
 {
-	return g_terrainGenerator == WorldGenProfile::kJava ? 1 : 0;
+	return (g_terrainGenerator == WorldGenProfile::kJava || g_terrainGenerator == WorldGenProfile::kBeta) ? 1 : 0;
 }
 
 // MapGenCaves: every world but the legacy simplified ones carves its caves in
