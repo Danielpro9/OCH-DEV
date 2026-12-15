@@ -5672,6 +5672,79 @@ struct DsiFloodWindow
         if ((n = lightAt(bx, by, bz + 1) - opacity) > result) result = n;
         return result;
     }
+    // targetAt() for a cell whose six neighbours share its section, read
+    // straight from the section's id bytes and its light bytes (held, or the
+    // one value of a uniform array); targetAt() itself otherwise. Its early
+    // returns only stop once nothing can change the result, so the answer is
+    // max(own, max over neighbours of their light - opacity), as here.
+    DSI_FLOOD_INLINE int_t targetAtDirect(int_t bx, int_t by, int_t bz) const
+    {
+        const int_t lx = bx & 15, ly = by & 15, lz = bz & 15;
+        const int_t c = column(bx, bz);
+        if (c < 0 || static_cast<unsigned>(lx - 1) >= 14u || static_cast<unsigned>(ly - 1) >= 14u ||
+            static_cast<unsigned>(lz - 1) >= 14u || by < 0 || by >= WorldHeight::HEIGHT)
+            return targetAt(bx, by, bz);
+        const ExtendedBlockStorage *section = sections[c * kSections + (by >> 4)];
+        const byte_t *ids = section != nullptr ? section->plainBlockIds() : nullptr;
+        if (ids == nullptr)
+            return targetAt(bx, by, bz);
+        const NibbleArray &nibbles = sky ? section->skylightNibbles() : section->blocklightNibbles();
+        const byte_t *lights = section->heldLightBytes(sky);
+        if (lights == nullptr && !nibbles.isUniform())
+            return targetAt(bx, by, bz);
+        const int_t index = ly << 8 | lz << 4 | lx;
+        const int_t id = static_cast<unsigned char>(ids[index]);
+        const int_t opacity = opacityOf(id);
+        int_t result;
+        if (sky)
+        {
+            if (by >= chunks[c]->heightMap[lz << 4 | lx])
+                return 15;
+            result = 0;
+        }
+        else
+        {
+            result = (id > 0 && id < Block::BLOCK_REGISTRY_SIZE) ? Block::lightValue[id] : 0;
+        }
+        int_t brightest;
+        if (lights == nullptr)
+        {
+            brightest = nibbles.uniformValue();
+        }
+        else
+        {
+            auto at = [lights](int_t i) __attribute__((always_inline)) -> int_t
+            {
+                return (lights[i >> 1] >> ((i & 1) << 2)) & 15;
+            };
+            brightest = at(index - 1);
+            int_t n;
+            if ((n = at(index + 1)) > brightest) brightest = n;
+            if ((n = at(index - 256)) > brightest) brightest = n;
+            if ((n = at(index + 256)) > brightest) brightest = n;
+            if ((n = at(index - 16)) > brightest) brightest = n;
+            if ((n = at(index + 16)) > brightest) brightest = n;
+        }
+        return brightest - opacity > result ? brightest - opacity : result;
+    }
+    // lightAt() of the same cell, from the same views.
+    DSI_FLOOD_INLINE int_t lightAtDirect(int_t bx, int_t by, int_t bz) const
+    {
+        if (by < 0 || by >= WorldHeight::HEIGHT)
+            return lightAt(bx, by, bz);
+        const int_t c = column(bx, bz);
+        if (c < 0)
+            return defaultLight;
+        const ExtendedBlockStorage *section = sections[c * kSections + (by >> 4)];
+        if (section == nullptr)
+            return defaultLight;
+        const byte_t *lights = section->heldLightBytes(sky);
+        if (lights == nullptr)
+            return sky ? section->getExtSkylightValue(bx & 15, by & 15, bz & 15)
+                       : section->getExtBlocklightValue(bx & 15, by & 15, bz & 15);
+        const int_t index = (by & 15) << 8 | (bz & 15) << 4 | (bx & 15);
+        return (lights[index >> 1] >> ((index & 1) << 2)) & 15;
+    }
 };
 }
 
@@ -6318,7 +6391,7 @@ int_t World::dsiStartLightFill()
         const int_t cx = cells[i * 3], cy = cells[i * 3 + 1], cz = cells[i * 3 + 2];
         const unsigned lx = static_cast<unsigned>(cx - w.baseX), lz = static_cast<unsigned>(cz - w.baseZ);
         if (lx - 15u <= 49u && lz - 15u <= 49u && cy >= 0 && cy < WorldHeight::HEIGHT && w.column(cx, cz) >= 0 &&
-            w.targetAt(cx, cy, cz) >= w.lightAt(cx, cy, cz))
+            w.targetAtDirect(cx, cy, cz) >= w.lightAtDirect(cx, cy, cz))
         {
             cells[kept * 3] = cx;
             cells[kept * 3 + 1] = cy;
@@ -6338,8 +6411,8 @@ int_t World::dsiStartLightFill()
     for (int_t i = 0; i < kept; ++i)
     {
         const int_t cx = cells[i * 3], cy = cells[i * 3 + 1], cz = cells[i * 3 + 2];
-        const int_t target = w.targetAt(cx, cy, cz);
-        if (target > w.lightAt(cx, cy, cz))
+        const int_t target = w.targetAtDirect(cx, cy, cz);
+        if (target > w.lightAtDirect(cx, cy, cz))
             steps.raise(cx, cy, cz, target);
     }
     dsiLightBatchCells.clear();

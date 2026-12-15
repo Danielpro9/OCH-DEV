@@ -2422,8 +2422,33 @@ int_t Chunk::getPrecipitationHeight(int_t localX, int_t localZ)
 
 	int_t y = std::min(getTopFilledSegment() + 15, WORLD_HEIGHT - 1);
 	result = -1;
+	// Air (id 0) is read as Material::air below: when that lets the scan go
+	// on, a run of air -- the sky over the column, most of the scan -- is
+	// stepped through straight from the section bytes (a missing section
+	// reads 0 throughout), to the same y the loop would reach.
+	const bool airPasses = Material::air != nullptr && !Material::air->getIsSolid() && !Material::air->getIsLiquid();
 	while (y > 0 && result == -1)
 	{
+		if (airPasses)
+		{
+			const int_t before = y;
+			const ExtendedBlockStorage *section = storageArrays[y >> 4];
+			if (section == nullptr)
+			{
+				y = (y & ~15) - 1;
+				if (y < 0)
+					y = 0;
+			}
+			else if (const byte_t *ids = section->plainBlockIds())
+			{
+				const int_t sectionY = y >> 4;
+				const byte_t *column = ids + (localZ << 4 | localX);
+				while (y > 0 && (y >> 4) == sectionY && column[(y & 15) << 8] == 0)
+					--y;
+			}
+			if (y != before)
+				continue;
+		}
 		const int_t blockId = getBlockID(localX, y, localZ);
 		Material *material = blockId == 0 || !validBlockId(blockId) || Block::blocksList[blockId] == nullptr
 			? Material::air

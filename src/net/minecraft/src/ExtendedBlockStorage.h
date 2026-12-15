@@ -225,6 +225,11 @@ public:
 		NibbleArray &array = sky ? skylightArray : blocklightArray;
 		return array.data.empty() ? nullptr : array.data.data();
 	}
+	const byte_t *heldLightBytes(bool sky) const
+	{
+		const NibbleArray &array = sky ? skylightArray : blocklightArray;
+		return array.data.empty() ? nullptr : array.data.data();
+	}
 
 	void setBlockLSBArray(std::vector<byte_t> bytes);
 	void setBlockMSBArray(std::unique_ptr<NibbleArray> array);
