@@ -65,6 +65,32 @@ int_t ChunkLocalDecorationTarget::highestNonAirY() const
     // 128-byte aligned, so the words are aligned whenever the buffer is.
     int_t best = -1;
     const bool aligned = (reinterpret_cast<std::uintptr_t>(blocks) & 3u) == 0u;
+    static_assert(BUFFER_HEIGHT % 16 == 0, "16-byte column groups");
+    if (aligned)
+    {
+        // Four words (one LDM) per test instead of one: the air above the
+        // terrain, which is most of what this walks, goes 16 bytes at a time.
+        // Same answer: a group is only skipped when all 16 bytes are air or it
+        // lies wholly at or below the best y already found.
+        for (int_t column = 0; column < 256; ++column)
+        {
+            const std::uint8_t *col = reinterpret_cast<const std::uint8_t *>(blocks) + (static_cast<std::size_t>(column) << 7);
+            for (int_t y = BUFFER_HEIGHT - 16; y + 15 > best; y -= 16)
+            {
+                const std::uint32_t *q = static_cast<const std::uint32_t *>(__builtin_assume_aligned(col + y, 4));
+                if ((q[0] | q[1] | q[2] | q[3]) == 0u)
+                    continue;
+                int_t top = y + 15;
+                while (col[top] == 0)
+                    --top;
+                if (top > best)
+                    best = top;
+                break;
+            }
+        }
+        cachedHighestY = best;
+        return best;
+    }
     for (int_t column = 0; column < 256; ++column)
     {
         const std::uint8_t *col = reinterpret_cast<const std::uint8_t *>(blocks) + (static_cast<std::size_t>(column) << 7);

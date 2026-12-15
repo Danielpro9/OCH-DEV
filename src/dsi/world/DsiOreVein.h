@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #if defined(__NDS__) && defined(ARM9)
 #include <nds/arm9/math.h>
 #endif
@@ -83,6 +84,30 @@ const SizeTables *tablesFor(int blocks, SineFn sineOf)
 
 inline int32_t toQ16(float v)
 {
+    // static_cast<int32_t>(v * 65536.0f + (v < 0.0f ? -0.5f : 0.5f)), four
+    // soft-float operations on the ARM9, from the float's bits for |v| < 128
+    // (every vein end point): |v| * 65536 + 0.5 = (m + 2^(k-1)) * 2^-k with
+    // v = m * 2^(ex - 150), k = 134 - ex, rounded to the float's 24 bits
+    // (nearest, ties to even: the sum has at most 25) and truncated. Checked
+    // against the float expression for all 2 248 146 944 floats it covers.
+    std::uint32_t bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    const std::uint32_t ex = (bits >> 23) & 255u;
+    if (ex < 134u)
+    {
+        if (ex <= 108u)
+            return 0; // |v * 65536| < 0.25
+        const std::uint32_t k = 134u - ex;
+        std::uint32_t sum = ((bits & 0x7FFFFFu) | 0x800000u) + (1u << (k - 1u));
+        if (sum >= (1u << 24))
+        {
+            if ((sum & 3u) == 3u)
+                sum += 1u;
+            sum &= ~1u;
+        }
+        const int32_t magnitude = static_cast<int32_t>(sum >> k);
+        return (bits >> 31) != 0u ? -magnitude : magnitude;
+    }
     return static_cast<int32_t>(v * 65536.0f + (v < 0.0f ? -0.5f : 0.5f));
 }
 

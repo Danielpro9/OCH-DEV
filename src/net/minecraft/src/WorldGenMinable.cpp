@@ -66,10 +66,11 @@ typedef double gen_real_t;
 bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, int_t k)
 {
 	float f = random.nextFloat() * 3.1415927f;
-	gen_real_t d = (float)JavaArithmetic::intAdd(i, 8) + (MathHelper::sin(f) * (float)numberOfBlocks) / 8.0f;
-	gen_real_t d1 = (float)JavaArithmetic::intAdd(i, 8) - (MathHelper::sin(f) * (float)numberOfBlocks) / 8.0f;
-	gen_real_t d2 = (float)JavaArithmetic::intAdd(k, 8) + (MathHelper::cos(f) * (float)numberOfBlocks) / 8.0f;
-	gen_real_t d3 = (float)JavaArithmetic::intAdd(k, 8) - (MathHelper::cos(f) * (float)numberOfBlocks) / 8.0f;
+	// The vein's half extent along x and z: the one expression the end points
+	// below all repeated (three sines, three cosines and six products before),
+	// evaluated once -- the same float values.
+	const float spreadX = (MathHelper::sin(f) * (float)numberOfBlocks) / 8.0f;
+	const float spreadZ = (MathHelper::cos(f) * (float)numberOfBlocks) / 8.0f;
 	const int_t d4Int = JavaArithmetic::intSub(JavaArithmetic::intAdd(j, random.nextInt(3)), 2);
 	const int_t d5Int = JavaArithmetic::intSub(JavaArithmetic::intAdd(j, random.nextInt(3)), 2);
 	gen_real_t d4 = d4Int;
@@ -92,8 +93,6 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 		{
 			const int_t relI = JavaArithmetic::intSub(JavaArithmetic::intAdd(i, 8), window.baseX);
 			const int_t relK = JavaArithmetic::intSub(JavaArithmetic::intAdd(k, 8), window.baseZ);
-			const float spreadX = (MathHelper::sin(f) * (float)numberOfBlocks) / 8.0f;
-			const float spreadZ = (MathHelper::cos(f) * (float)numberOfBlocks) / 8.0f;
 			const float x0 = (float)relI + spreadX, x1 = (float)relI - spreadX;
 			const float z0 = (float)relK + spreadZ, z1 = (float)relK - spreadZ;
 			// Bounding box of the whole vein (radius never exceeds 3 blocks) in
@@ -145,8 +144,6 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 	{
 		const int_t baseX = JavaArithmetic::intAdd(i, 8);
 		const int_t baseZ = JavaArithmetic::intAdd(k, 8);
-		const float spreadX = (MathHelper::sin(f) * (float)numberOfBlocks) / 8.0f;
-		const float spreadZ = (MathHelper::cos(f) * (float)numberOfBlocks) / 8.0f;
 		struct Draws
 		{
 			Random &random;
@@ -193,6 +190,11 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 			return true;
 	}
 #endif
+	// The generic loop's end points (only it reads them).
+	gen_real_t d = (float)JavaArithmetic::intAdd(i, 8) + spreadX;
+	gen_real_t d1 = (float)JavaArithmetic::intAdd(i, 8) - spreadX;
+	gen_real_t d2 = (float)JavaArithmetic::intAdd(k, 8) + spreadZ;
+	gen_real_t d3 = (float)JavaArithmetic::intAdd(k, 8) - spreadZ;
 #if PLATFORM_FLOAT_ORE_VEINS
 	const gen_real_t inverseBlockCount = GEN_R(1.0) / static_cast<gen_real_t>(numberOfBlocks);
 #endif

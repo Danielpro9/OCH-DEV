@@ -41,6 +41,12 @@
 #include <cstdint>
 #include <cstring>
 
+#if PLATFORM_DSI && !DSI_SIMPLIFIED_DROP_FINE_DETAIL && !DSI_SIMPLIFIED_DROP_FINEST_CONTINENTAL
+#define Q16_PERLIN_PARTS 1
+#else
+#define Q16_PERLIN_PARTS 0
+#endif
+
 namespace
 {
 	// Gradient table for the 2D Perlin below, as coefficients rather than cases.
@@ -105,6 +111,26 @@ namespace
 				DsiHeightmap::prepareAxis(static_cast<std::int32_t>(JavaArithmetic::intAdd(chunkBlockZ, axis) + offZInt),
 					q16ContinentalZ[axis], q16DetailZ[axis]);
 			}
+#if Q16_PERLIN_PARTS
+			// The z parts of every octave's gradients (see
+			// DsiHeightmap::gradientPartsZ()), for the chunk's two x cells.
+			for (int_t octave = 0; octave < 6; ++octave)
+			{
+				q16BaseCellX[octave] = axisX(0, octave).cell;
+				q16BaseCellZ[octave] = axisZ(0, octave).cell;
+				q16SplitZ[octave] = 16;
+				for (int_t z = 0; z < 16; ++z)
+				{
+					if (q16SplitZ[octave] == 16 && axisZ(z, octave).cell != q16BaseCellZ[octave])
+						q16SplitZ[octave] = static_cast<std::uint8_t>(z);
+					ZParts &parts = q16ZParts[octave][z];
+					for (int_t xi = 0; xi < 2; ++xi)
+						DsiHeightmap::gradientPartsZ(perm, (q16BaseCellX[octave] + xi) & 255, axisZ(z, octave),
+							parts.gradient[xi]);
+					parts.fade = axisZ(z, octave).fade;
+				}
+			}
+#endif
 		}
 
 		// The light variant's lattice (WorldGenProfile::kSimplified): the three
@@ -141,6 +167,63 @@ namespace
 				PLATFORM_HEIGHTMAP_BASE_HEIGHT, PLATFORM_HEIGHTMAP_AMPLITUDE, detailOut);
 		}
 
+#if Q16_PERLIN_PARTS
+		// The noise of surfaceHeightQ16() (light: surfaceHeightLightQ16()) for
+		// the 16 rows of column `x`: the normalised continental and detail
+		// sums, the very values those functions compute. One octave at a time
+		// down the column, from the gradient parts (DsiHeightmap::
+		// gradientPartsX/Z()): the same octave values, summed in the same
+		// weights -- a column's six octaves at once kept the ARM9 spilling
+		// most of its registers to the stack.
+		void surfaceNoiseColumnQ16(int_t x, bool light, std::int32_t (&continental)[16], std::int32_t (&detail)[16]) const
+		{
+			std::int32_t sums[2][16];
+			for (int_t z = 0; z < 16; ++z)
+			{
+				sums[0][z] = 0;
+				sums[1][z] = 0;
+			}
+#pragma GCC unroll 1
+			for (int_t octave = light ? 3 : 0; octave < 6; ++octave)
+			{
+				const DsiHeightmap::Axis &ax = axisX(x, octave);
+				std::int32_t gx[2][4];
+				DsiHeightmap::gradientPartsX(perm, ax, q16BaseCellZ[octave], gx[0]);
+				DsiHeightmap::gradientPartsX(perm, ax, (q16BaseCellZ[octave] + 1) & 255, gx[1]);
+				const int_t xi = (ax.cell - q16BaseCellX[octave]) & 1;
+				const std::int32_t fadeX = ax.fade;
+				const int_t shift = octave < 4 ? octave : octave - 4;
+				std::int32_t *sum = sums[octave < 4 ? 0 : 1];
+				// perlin2PartsQ16() row by row (the same three lerps), the rows
+				// before the octave's second z cell against its first.
+				const int_t split = q16SplitZ[octave];
+				addOctaveRows(sum, q16ZParts[octave], 0, split, xi, gx[0], fadeX, shift);
+				addOctaveRows(sum, q16ZParts[octave], split, 16, xi, gx[1], fadeX, shift);
+			}
+			for (int_t z = 0; z < 16; ++z)
+			{
+				if (light)
+				{
+					const int_t cellX = x >> 2;
+					const int_t cellZ = z >> 2;
+					const std::int32_t fractionX = (x & 3) * 16384;
+					const std::int32_t fractionZ = (z & 3) * 16384;
+					const std::int32_t c00 = q16CoarseLattice[cellX][cellZ], c10 = q16CoarseLattice[cellX + 1][cellZ];
+					const std::int32_t c01 = q16CoarseLattice[cellX][cellZ + 1], c11 = q16CoarseLattice[cellX + 1][cellZ + 1];
+					const std::int32_t near = c00 + DsiHeightmap::mulQ16(fractionX, c10 - c00);
+					const std::int32_t far = c01 + DsiHeightmap::mulQ16(fractionX, c11 - c01);
+					const std::int32_t coarse = near + DsiHeightmap::mulQ16(fractionZ, far - near);
+					continental[z] = DsiHeightmap::mulQ16(coarse + sums[0][z], 34953); // / 1.875
+				}
+				else
+				{
+					continental[z] = DsiHeightmap::mulQ16(sums[0][z], 34953); // / 1.875
+				}
+				detail[z] = DsiHeightmap::mulQ16(sums[1][z], 43691); // / 1.5
+			}
+		}
+#endif
+
 		std::int32_t surfaceYQ16(int_t localX, int_t localZ, const DsiHeightmap::Shape &s00, const DsiHeightmap::Shape &s10,
 			const DsiHeightmap::Shape &s01, const DsiHeightmap::Shape &s11, std::int32_t fractionX, std::int32_t fractionZ,
 			std::int32_t &detailOut) const
@@ -158,6 +241,7 @@ namespace
 			float fadeValue;
 		};
 
+#if !PLATFORM_DSI
 		void prepareChunk(int_t chunkBlockX, int_t chunkBlockZ)
 		{
 			for (int_t axis = 0; axis < 16; ++axis)
@@ -189,15 +273,20 @@ namespace
 			const float amp = (float)PLATFORM_HEIGHTMAP_AMPLITUDE;
 			return LiteTerrain::surfaceHeight(base, amp, continental, detail, biome);
 		}
+#endif
 
 	private:
 		unsigned char perm[512];
 		float offX;
 		float offZ;
+#if !PLATFORM_DSI
+		// The float lattice: the DSi and DS use the Q16 one below only
+		// (2.3 KB of the generator's state).
 		AxisSample continentalX[16][4];
 		AxisSample continentalZ[16][4];
 		AxisSample detailX[16][2];
 		AxisSample detailZ[16][2];
+#endif
 #if PLATFORM_DSI
 		int_t offXInt = 0;
 		int_t offZInt = 0;
@@ -206,6 +295,47 @@ namespace
 		DsiHeightmap::Axis q16DetailX[16][2];
 		DsiHeightmap::Axis q16DetailZ[16][2];
 		std::int32_t q16CoarseLattice[5][5] = {};
+#if Q16_PERLIN_PARTS
+		// Octave o: 0..3 continental, 4..5 detail.
+		const DsiHeightmap::Axis &axisX(int_t x, int_t octave) const
+		{
+			return octave < 4 ? q16ContinentalX[x][octave] : q16DetailX[x][octave - 4];
+		}
+		const DsiHeightmap::Axis &axisZ(int_t z, int_t octave) const
+		{
+			return octave < 4 ? q16ContinentalZ[z][octave] : q16DetailZ[z][octave - 4];
+		}
+		std::int32_t q16BaseCellX[6] = {};
+		std::int32_t q16BaseCellZ[6] = {};
+		// Per octave and row: the z parts of the gradients for the chunk's two
+		// x cells, and the row's fade, read together down a column.
+		struct ZParts
+		{
+			std::int32_t gradient[2][4];
+			std::int32_t fade;
+		};
+		ZParts q16ZParts[6][16] = {};
+		// sum[z] += (octave value) >> shift for rows [from, to), one x part.
+		static void addOctaveRows(std::int32_t *sum, const ZParts *rows, int_t from, int_t to, int_t xi,
+			const std::int32_t (&gx)[4], std::int32_t fadeX, int_t shift)
+		{
+			const std::int32_t gaa = gx[0], gba = gx[1], gab = gx[2], gbb = gx[3];
+#pragma GCC unroll 1
+			for (int_t z = from; z < to; ++z)
+			{
+				const std::int32_t *gz = rows[z].gradient[xi];
+				const std::int32_t aa = gaa + gz[0];
+				const std::int32_t ba = gba + gz[1];
+				const std::int32_t ab = gab + gz[2];
+				const std::int32_t bb = gbb + gz[3];
+				const std::int32_t x1 = DsiHeightmap::lerpQ16(fadeX, aa, ba);
+				const std::int32_t x2 = DsiHeightmap::lerpQ16(fadeX, ab, bb);
+				sum[z] += DsiHeightmap::lerpQ16(rows[z].fade, x1, x2) >> shift;
+			}
+		}
+		// The first row whose cell is the octave's second one (16: none).
+		std::uint8_t q16SplitZ[6] = {};
+#endif
 #endif
 
 		static int_t ifloor(float v)
@@ -467,16 +597,43 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 	// continental octaves interpolated from the lattice); older worlds keep the
 	// per-column one they were generated with.
 	const bool lightNoise = WorldGenProfile::terrainGenerator() == WorldGenProfile::kSimplified;
+#if Q16_PERLIN_PARTS
+	static_assert(latticeShift == 2, "columnShapeLatticeQ16() takes quarter fractions");
+	bool latticeFits = true;
+	for (int_t a = 0; a < 5; ++a)
+		for (int_t b = 0; b < 5; ++b)
+			latticeFits = latticeFits && DsiHeightmap::shapeFitsLattice(latticeQ16[a][b]);
+#endif
 	for (int_t l = l0; l < l1; l++)
 	{
 		const int_t latticeX = l >> latticeShift;
 		const std::int32_t fractionXQ16 = (l & ((1 << latticeShift) - 1)) * 16384;
+#if Q16_PERLIN_PARTS
+		std::int32_t columnContinental[16], columnDetail[16];
+		if (latticeFits)
+			noise->surfaceNoiseColumnQ16(l, lightNoise, columnContinental, columnDetail);
+#endif
 		for (int_t k = 0; k < 16; k++)
 		{
 			const int_t latticeZ = k >> latticeShift;
 			const std::int32_t fractionZQ16 = (k & ((1 << latticeShift) - 1)) * 16384;
 			std::int32_t detailQ16 = 0;
-			const std::int32_t heightQ16 = lightNoise
+			std::int32_t heightQ16;
+#if Q16_PERLIN_PARTS
+			if (latticeFits)
+			{
+				// The same height as below: the lattice part of the surface
+				// formula in 32-bit products, the noise from gradient parts.
+				const DsiHeightmap::ColumnShape shape = DsiHeightmap::columnShapeLatticeQ16(
+					latticeQ16[latticeX][latticeZ], latticeQ16[latticeX + 1][latticeZ],
+					latticeQ16[latticeX][latticeZ + 1], latticeQ16[latticeX + 1][latticeZ + 1],
+					l & 3, k & 3, PLATFORM_HEIGHTMAP_BASE_HEIGHT, PLATFORM_HEIGHTMAP_AMPLITUDE);
+				detailQ16 = columnDetail[k];
+				heightQ16 = DsiHeightmap::surfaceFromShapeQ16(columnContinental[k], detailQ16, shape, PLATFORM_HEIGHTMAP_AMPLITUDE);
+			}
+			else
+#endif
+			heightQ16 = lightNoise
 				? noise->surfaceYLightQ16(l, k,
 					latticeQ16[latticeX][latticeZ], latticeQ16[latticeX + 1][latticeZ],
 					latticeQ16[latticeX][latticeZ + 1], latticeQ16[latticeX + 1][latticeZ + 1],
@@ -513,8 +670,8 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 		}
 	}
 	(void)latticeInverseStep;
-	return;
-#endif
+	(void)detailToStoneNoise;
+#else
 	for (int_t l = l0; l < l1; l++)
 	{
 		const int_t latticeX = l >> latticeShift;
@@ -559,6 +716,7 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 			}
 		}
 	}
+#endif
 }
 
 void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *abyte0)

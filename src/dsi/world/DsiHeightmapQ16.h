@@ -98,11 +98,70 @@ inline int32_t perlin2Q16(const unsigned char *perm, const Axis &x, const Axis &
     return lerpQ16(z.fade, x1, x2);
 }
 
+// perlin2Q16() split by axis, for a chunk's columns. Within 16 blocks every
+// octave (wavelengths 16..128) spans at most two lattice cells per axis, so
+// the four corner hashes of a column take at most 2 x 2 values, and each of
+// the four gradients cx * fx + cz * fz is the sum of an x part (by column and
+// z cell) and a z part (by row and x cell): exact integers, added in place of
+// the six perm[] loads and four table multiplies of every evaluation. The
+// three lerps are the very same. Corner order: aa, ba, ab, bb.
+inline void cornerHashes(const unsigned char *perm, int32_t xCell, int32_t zCell, int32_t (&h)[4])
+{
+    const int32_t px0 = perm[xCell];
+    const int32_t px1 = perm[xCell + 1];
+    h[0] = perm[px0 + zCell];
+    h[1] = perm[px1 + zCell];
+    h[2] = perm[px0 + zCell + 1];
+    h[3] = perm[px1 + zCell + 1];
+}
+
+// The x parts of the four gradients of column `x` against z cell `zCell`.
+inline void gradientPartsX(const unsigned char *perm, const Axis &x, int32_t zCell, int32_t (&out)[4])
+{
+    int32_t h[4];
+    cornerHashes(perm, x.cell, zCell, h);
+    out[0] = kCoefX[h[0] & 7] * x.fraction;
+    out[1] = kCoefX[h[1] & 7] * (x.fraction - 65536);
+    out[2] = kCoefX[h[2] & 7] * x.fraction;
+    out[3] = kCoefX[h[3] & 7] * (x.fraction - 65536);
+}
+
+// The z parts of the four gradients of row `z` against x cell `xCell`.
+inline void gradientPartsZ(const unsigned char *perm, int32_t xCell, const Axis &z, int32_t (&out)[4])
+{
+    int32_t h[4];
+    cornerHashes(perm, xCell, z.cell, h);
+    out[0] = kCoefZ[h[0] & 7] * z.fraction;
+    out[1] = kCoefZ[h[1] & 7] * z.fraction;
+    out[2] = kCoefZ[h[2] & 7] * (z.fraction - 65536);
+    out[3] = kCoefZ[h[3] & 7] * (z.fraction - 65536);
+}
+
+// perlin2Q16(perm, x, z) from the parts above (gx for x's column against z's
+// cell, gz for z's row against x's cell): the same value.
+inline int32_t perlin2PartsQ16(const int32_t *gx, const int32_t *gz, int32_t fadeX, int32_t fadeZ)
+{
+    const int32_t aa = gx[0] + gz[0];
+    const int32_t ba = gx[1] + gz[1];
+    const int32_t ab = gx[2] + gz[2];
+    const int32_t bb = gx[3] + gz[3];
+    const int32_t x1 = lerpQ16(fadeX, aa, ba);
+    const int32_t x2 = lerpQ16(fadeX, ab, bb);
+    return lerpQ16(fadeZ, x1, x2);
+}
+
 struct Shape
 {
     int32_t baseHeight;      // Q16
     int32_t heightVariation; // Q16
 };
+
+// The surface noise sums from the six octaves' values (perlin2Q16 of
+// continental 0..3, detail 0..1): surfaceHeightQ16()'s exact arithmetic.
+inline int32_t continentalFromOctavesQ16(int32_t c0, int32_t c1, int32_t c2, int32_t c3)
+{
+    return mulQ16(c0 + (c1 >> 1) + (c2 >> 2) + (c3 >> 3), 34953); // / 1.875
+}
 
 inline int32_t clampQ16(int32_t v, int32_t lo, int32_t hi)
 {
@@ -131,6 +190,53 @@ inline int32_t surfaceFromNoiseQ16(int32_t continental, int32_t detail,
         relief = mulQ16(relief, 36045); // * 0.55
     const int32_t detailAmplitude = amplitude * (7864 + mulQ16(relief, 7864)); // amp * (0.12 + relief * 0.12), Q16
     return baseHeight * 65536 + biomeOffset + amplitude * mulQ16(continental, relief) + mulQ16(detail, detailAmplitude);
+}
+
+// surfaceFromNoiseQ16() split in two: the part fixed by the column's place in
+// the biome lattice (offset, relief, detail amplitude) and the part that
+// takes the noise. Same operations on the same values, so the same result.
+struct ColumnShape
+{
+    int32_t offset;          // baseHeight * 65536 + biomeOffset
+    int32_t relief;
+    int32_t detailAmplitude;
+};
+
+inline ColumnShape columnShapeFromBiomeQ16(int32_t biomeBase, int32_t biomeVar, int32_t baseHeight, int32_t amplitude)
+{
+    const int32_t biomeOffset = clampQ16(biomeBase * 16, -18 * 65536, 24 * 65536);
+    int32_t relief = clampQ16(mulQ16(biomeVar, 49152) + 9830, 9830, 75366); // *0.75 + 0.15, [0.15, 1.15]
+    if (biomeBase < 0)
+        relief = mulQ16(relief, 36045); // * 0.55
+    const int32_t detailAmplitude = amplitude * (7864 + mulQ16(relief, 7864)); // amp * (0.12 + relief * 0.12), Q16
+    return ColumnShape{baseHeight * 65536 + biomeOffset, relief, detailAmplitude};
+}
+
+// The column shape for the 4-block biome lattice: fractions a/4 and b/4
+// (a, b = 0..3). Its bilinear weights, mulQ16 of multiples of 16384, are
+// exactly c * 4096 with c = (4 - a)(4 - b), a(4 - b), (4 - a)b, ab, so
+// (sum of shape * c * 4096) >> 16 is (sum of shape * c) >> 4: the same values
+// in 32-bit products, while the shapes stay below 2^26 in size (the sum of
+// the c is 16) -- which `ok` reports, so a caller can fall back otherwise.
+inline ColumnShape columnShapeLatticeQ16(const Shape &s00, const Shape &s10, const Shape &s01, const Shape &s11,
+    int32_t a, int32_t b, int32_t baseHeight, int32_t amplitude)
+{
+    const int32_t c00 = (4 - a) * (4 - b), c10 = a * (4 - b), c01 = (4 - a) * b, c11 = a * b;
+    const int32_t biomeBase = (s00.baseHeight * c00 + s10.baseHeight * c10 + s01.baseHeight * c01 + s11.baseHeight * c11) >> 4;
+    const int32_t biomeVar = (s00.heightVariation * c00 + s10.heightVariation * c10 +
+        s01.heightVariation * c01 + s11.heightVariation * c11) >> 4;
+    return columnShapeFromBiomeQ16(biomeBase, biomeVar, baseHeight, amplitude);
+}
+
+inline bool shapeFitsLattice(const Shape &s)
+{
+    const int32_t limit = 1 << 26;
+    return s.baseHeight > -limit && s.baseHeight < limit && s.heightVariation > -limit && s.heightVariation < limit;
+}
+
+inline int32_t surfaceFromShapeQ16(int32_t continental, int32_t detail, const ColumnShape &shape, int32_t amplitude)
+{
+    return shape.offset + amplitude * mulQ16(continental, shape.relief) + mulQ16(detail, shape.detailAmplitude);
 }
 
 // The two detail octaves (wavelengths 32 and 16 blocks), normalised.

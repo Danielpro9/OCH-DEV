@@ -16,6 +16,10 @@ class MapGenStronghold : public MapGenStructure
 public:
 	MapGenStronghold();
 	~MapGenStronghold() override;
+	// Only the three stronghold columns ever start one: the shared source
+	// sweep (17x17 columns a generated chunk) skips the rest without asking
+	// the structure caches. Same structures (each source is seeded on its own).
+	bool sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChunkZ) override;
 
 protected:
 	bool canSpawnStructureAtCoords(int_t chunkX, int_t chunkZ) override;

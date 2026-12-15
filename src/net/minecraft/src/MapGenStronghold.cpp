@@ -81,6 +81,15 @@ void MapGenStronghold::ensureStructureCoords()
 	ranBiomeCheck = true;
 }
 
+bool MapGenStronghold::sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChunkZ)
+{
+	// canSpawnStructureAtCoords() draws nothing from the source's Random: a
+	// column it refuses would only have been added to the negative cache.
+	if (!canSpawnStructureAtCoords(sourceChunkX, sourceChunkZ))
+		return false;
+	return MapGenStructure::sourceNeedsGeneration(sourceChunkX, sourceChunkZ);
+}
+
 bool MapGenStronghold::canSpawnStructureAtCoords(int_t chunkX, int_t chunkZ)
 {
 	// Every stronghold lands at least ~29 chunks from the origin: the ring
