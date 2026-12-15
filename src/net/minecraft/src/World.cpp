@@ -5931,6 +5931,13 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
     {
         return (bx - x + 32) | ((by - y + 32) << 6) | ((bz - z + 32) << 12) | (level << 18);
     };
+    // The refill's entries: the cell's place in the window and its level (see
+    // the refill below).
+    const int_t windowX = w.baseX, windowZ = w.baseZ;
+    auto local = [windowX, windowZ](int_t bx, int_t by, int_t bz, int_t level) __attribute__((always_inline))
+    {
+        return (bx - windowX) | ((bz - windowZ) << 7) | (by << 14) | (level << 22);
+    };
     // The light a cell has of its own: its block's emission, or for sky 15 at
     // or above the column's height.
     auto baseLightAt = [&w](int_t bx, int_t by, int_t bz) -> int_t
@@ -6042,33 +6049,37 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
             const int_t level = (packed >> 18) & 15;
             if (w.lightAt(px, py, pz) < level)
                 setLight(px, py, pz, level);
-            list[writeIndex++] = packed;
+            list[writeIndex++] = local(px, py, pz, level);
         }
     }
     else if (newLight > oldLight)
     {
         setLight(x, y, z, newLight);
-        list[writeIndex++] = pack(x, y, z, newLight);
+        list[writeIndex++] = local(x, y, z, newLight);
     }
     // Refill: each listed cell gives its neighbours its level less their
     // opacity, where that is more than they have. An entry whose cell has
     // since been raised further is stale (the raise listed it again).
+    //
+    // Its entries hold the cell's place in the window -- 7 bits x, 7 bits z,
+    // 8 bits y -- and the level in bits 22-25 (the batch fill's ring layout):
+    // a neighbour inside the popped cell's section is listed by adding a
+    // constant to its entry, and nothing in the loop rebuilds coordinates but
+    // a raise's box test. Same cells listed, in the same order.
     int_t readIndex = 0;
     while (readIndex < writeIndex)
     {
         const int_t packed = list[readIndex++];
-        const int_t px = (packed & 63) - 32 + x;
-        const int_t py = ((packed >> 6) & 63) - 32 + y;
-        const int_t pz = ((packed >> 12) & 63) - 32 + z;
-        const int_t level = (packed >> 18) & 15;
+        const int_t level = (packed >> 22) & 15;
         if (level <= 1)
             continue;
-        // The listed cell's section, found once: the neighbours inside it
-        // (most of them) are read straight from it -- the same cells
-        // idAt()/lightAt() would find.
-        const int_t pc = w.column(px, pz);
-        ExtendedBlockStorage *const ps = pc >= 0 ? w.sections[pc * DsiFloodWindow::kSections + (py >> 4)] : nullptr;
-        const int_t lx = px & 15, ly = py & 15, lz = pz & 15;
+        const int_t wx = packed & 127, wz = (packed >> 7) & 127, py = (packed >> 14) & 255;
+        // Every listed cell is inside the window (see pack() above): only a
+        // missing chunk makes column() -1 here.
+        const int_t pc = static_cast<int_t>((static_cast<unsigned>(wx) >> 4) * 5u + (static_cast<unsigned>(wz) >> 4));
+        Chunk *const pChunk = w.chunks[pc];
+        ExtendedBlockStorage *const ps = pChunk != nullptr ? w.sections[pc * DsiFloodWindow::kSections + (py >> 4)] : nullptr;
+        const int_t lx = wx & 15, ly = py & 15, lz = wz & 15;
         // The section's id bytes and held light bytes, when it has both (the
         // usual case): the cell and its neighbours inside the section are
         // read and raised straight through them -- the same values, writes
@@ -6088,9 +6099,10 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
             };
             if (nibbleAt(pIndex) != level)
                 continue;
-            Chunk *const pChunk = w.chunks[pc];
-            // One neighbour inside the section, at index offset d.
-            auto inner = [&](int_t nx, int_t ny, int_t nz, int_t d) __attribute__((always_inline))
+            const int_t place = packed & 0x3FFFFF;
+            // One neighbour inside the section: index offset d, entry offset
+            // step.
+            auto inner = [&](int_t d, int_t step) __attribute__((always_inline))
             {
                 const int_t index = pIndex + d;
                 const int_t candidate = level - DsiFloodWindow::opacityOf(static_cast<unsigned char>(ids[index]));
@@ -6101,7 +6113,11 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
                     byte_t &cell = lights[index >> 1];
                     cell = (index & 1) == 0 ? static_cast<byte_t>((cell & 0xf0) | candidate)
                                             : static_cast<byte_t>((cell & 0x0f) | (candidate << 4));
-                    ps->dsiNoteWrite(nx & 15, ny & 15, nz & 15);
+                    ps->dsiNoteWrite(0, 0, 0);
+                    const int_t neighbour = place + step;
+                    const int_t nx = w.baseX + (neighbour & 127);
+                    const int_t ny = (neighbour >> 14) & 255;
+                    const int_t nz = w.baseZ + ((neighbour >> 7) & 127);
                     // A cell clear of the section's faces has its six
                     // neighbours in the id bytes too.
                     noteSetWith(nx, ny, nz, [&]() __attribute__((always_inline))
@@ -6119,30 +6135,33 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
                             w.idAt(nx, ny, nz - 1) == 0 && w.idAt(nx, ny, nz + 1) == 0;
                     });
                     if (writeIndex < listSize)
-                        list[writeIndex++] = pack(nx, ny, nz, candidate);
+                        list[writeIndex++] = neighbour | (candidate << 22);
                 }
             };
             // One across the section's face: through the window.
-            auto outer = [&](int_t nx, int_t ny, int_t nz) __attribute__((always_inline))
+            auto outer = [&](int_t dx, int_t dy, int_t dz) __attribute__((always_inline))
             {
+                const int_t ny = py + dy;
                 if (ny < 0 || ny >= WorldHeight::HEIGHT)
                     return;
+                const int_t nx = w.baseX + wx + dx, nz = w.baseZ + wz + dz;
                 const int_t candidate = level - DsiFloodWindow::opacityOf(w.idAt(nx, ny, nz));
                 if (candidate > w.lightAt(nx, ny, nz))
                 {
                     setLight(nx, ny, nz, candidate);
                     if (writeIndex < listSize)
-                        list[writeIndex++] = pack(nx, ny, nz, candidate);
+                        list[writeIndex++] = local(nx, ny, nz, candidate);
                 }
             };
-            if (lx != 0) inner(px - 1, py, pz, -1); else outer(px - 1, py, pz);
-            if (lx != 15) inner(px + 1, py, pz, 1); else outer(px + 1, py, pz);
-            if (ly != 0) inner(px, py - 1, pz, -256); else outer(px, py - 1, pz);
-            if (ly != 15) inner(px, py + 1, pz, 256); else outer(px, py + 1, pz);
-            if (lz != 0) inner(px, py, pz - 1, -16); else outer(px, py, pz - 1);
-            if (lz != 15) inner(px, py, pz + 1, 16); else outer(px, py, pz + 1);
+            if (lx != 0) inner(-1, -1); else outer(-1, 0, 0);
+            if (lx != 15) inner(1, 1); else outer(1, 0, 0);
+            if (ly != 0) inner(-256, -(1 << 14)); else outer(0, -1, 0);
+            if (ly != 15) inner(256, 1 << 14); else outer(0, 1, 0);
+            if (lz != 0) inner(-16, -(1 << 7)); else outer(0, 0, -1);
+            if (lz != 15) inner(16, 1 << 7); else outer(0, 0, 1);
             continue;
         }
+        const int_t px = w.baseX + wx, pz = w.baseZ + wz;
         if ((ps != nullptr ? (w.sky ? ps->getExtSkylightValue(lx, ly, lz) : ps->getExtBlocklightValue(lx, ly, lz))
                            : w.lightAt(px, py, pz)) != level)
             continue;
@@ -6177,7 +6196,7 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
             {
                 setLight(nx, ny, nz, candidate);
                 if (writeIndex < listSize)
-                    list[writeIndex++] = pack(nx, ny, nz, candidate);
+                    list[writeIndex++] = local(nx, ny, nz, candidate);
             }
         }
     }
