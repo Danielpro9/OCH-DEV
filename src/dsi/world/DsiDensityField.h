@@ -70,6 +70,8 @@ public:
 		validOut.assign(static_cast<std::size_t>(columns), all);
 		hitValid.assign(static_cast<std::size_t>(columns), 0);
 		hitFlags.assign(static_cast<std::size_t>(columns), 0);
+		refiner = nullptr;
+		refinerCtx = nullptr;
 		cacheTag = nullptr;
 		cachedColumns = 0;
 	}
@@ -138,6 +140,38 @@ public:
 			}
 	}
 	int_t cachedColumnCount() const { return cachedColumns; }
+
+	// A shaping that can tell from partial sums where the rest of the octaves
+	// cannot change a block: with a refiner set, the fields' octaves are summed
+	// coarsest first (the same sums: integer additions in another order), and
+	// after each pair of both fields refine(ctx, *this, bound) is called with
+	// the most the octaves still to come can add to a field's sum; it may then
+	// drop samples (dropFieldSamples()) whose remaining octaves are not
+	// needed. Call after restrictToNeeded().
+	typedef void (*Refiner)(void *ctx, DsiDensityField &field, std::int64_t remainingBound);
+	void setRefiner(Refiner fn, void *ctx)
+	{
+		refiner = fn;
+		refinerCtx = ctx;
+	}
+	// Stops summing both fields at the samples not in keep[c] (bit y). Their
+	// sums stay partial: a neighbour's cache does not take them.
+	void dropFieldSamples(const std::uint64_t *keep)
+	{
+		for (int_t c = 0; c < columns; ++c)
+		{
+			mask[static_cast<std::size_t>(columns + c)] &= keep[c];
+			mask[static_cast<std::size_t>(columns * 2 + c)] &= keep[c];
+			if (!isHitColumn(c))
+				validOut[static_cast<std::size_t>(c)] &= keep[c];
+		}
+	}
+	// The samples of column c whose sums are complete (a cached column's, or
+	// the ones still summed here), for a refiner.
+	bool columnFromCache(int_t c) const { return isHitColumn(c); }
+	std::uint64_t columnValid(int_t c) const { return validOut[static_cast<std::size_t>(c)]; }
+	// The most one field octave can add to its sum (see the shaping).
+	static std::int64_t fieldOctaveBound(int_t octave) { return (std::int64_t(320) << octave) + 1; }
 	// A new world (new seeds): nothing kept may be reused.
 	static void clearColumnCache() { columnCache().clear(); }
 
@@ -156,6 +190,26 @@ public:
 			                              scales.selectorXZ, first, first + 2 > 8 ? 8 : first + 2, mask.data());
 			if (cursor == selectorSteps() - 1)
 				buildFieldMasks();
+		}
+		else if (refiner != nullptr)
+		{
+			// Coarsest pair first, low then high field; refined after each.
+			const int_t index = cursor - selectorSteps();
+			const bool isHigh = (index & 1) != 0;
+			const int_t pair = fieldSteps() - 1 - index / 2;
+			const int_t first = fieldSkip + pair * 2;
+			const NoiseGeneratorOctaves &generator = isHigh ? high : low;
+			generator.dsiAddDensityOctaves(selAcc + points * (isHigh ? 2 : 1), x0, z0, sizeX, sizeY, sizeZ,
+			                               scales.fieldXZ, scales.fieldY, scales.fieldXZ, first,
+			                               first + 2 > 16 ? 16 : first + 2,
+			                               mask.data() + columns * (isHigh ? 2 : 1));
+			if (isHigh && pair > 0)
+			{
+				std::int64_t remaining = 0;
+				for (int_t o = fieldSkip; o < first; ++o)
+					remaining += fieldOctaveBound(o);
+				refiner(refinerCtx, *this, remaining);
+			}
 		}
 		else
 		{
@@ -251,6 +305,8 @@ private:
 	std::vector<std::uint64_t> validOut, hitValid;
 	std::vector<std::uint8_t> hitFlags;
 	std::uint64_t allBits = 0;
+	Refiner refiner = nullptr;
+	void *refinerCtx = nullptr;
 	bool isHitColumn(int_t c) const
 	{
 		return static_cast<std::size_t>(c) < hitFlags.size() && hitFlags[static_cast<std::size_t>(c)] != 0;

@@ -158,6 +158,9 @@ private:
 	void javaComputeColumnTerms();
 	void betaComputeColumnTerms();
 	void restrictDensityToNeeded();
+	static void refineDensityThunk(void *ctx, DsiDensityField &field, std::int64_t remainingBound);
+	void refineDensity(DsiDensityField &field, std::int64_t remainingBound);
+	std::int8_t densityCertain[25][17] = {};
 	std::int32_t densityCenterQ16[25] = {};
 	std::int32_t densitySlopeQ16[25] = {};
 	bool javaDensityStep(int_t chunkX, int_t chunkZ, int_t &cursor);

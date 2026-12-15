@@ -115,45 +115,43 @@ void ChunkProviderGenerate::javaPrepareDepth(int_t chunkX, int_t chunkZ, bool ja
 // are not summed (they stay 0, so the shaping writes a value inside the same
 // bound: the same uniform fill). Exact: every block is what the full noise
 // gives.
-void ChunkProviderGenerate::restrictDensityToNeeded()
+namespace
 {
-	constexpr std::int64_t kMixBound = 10485760 + 4096;
+// The shaping's density at lattice height y for a mix (Q16) anywhere in
+// [mixLo, mixHi]: +1 when it is above 32 for every such mix (stone), -1 when
+// below -32 (air), 0 otherwise -- javaFillCells()'s uniform-cell margin. The
+// same operations as the shaping, which are all monotone in the mix.
+int densityCertainty(std::int32_t centerQ16, std::int32_t slopeQ16, int_t y, std::int64_t mixLo, std::int64_t mixHi)
+{
 	constexpr std::int64_t kSafe = std::int64_t(1) << 30;
-	std::int8_t certain[kNoiseWidth * kNoiseDepth][kNoiseHeight];
-	for (int_t c = 0; c < kNoiseWidth * kNoiseDepth; ++c)
+	if (y == kNoiseHeight - 1)
+		return -1; // a constant -10
+	std::int32_t offset = static_cast<std::int32_t>(
+		(static_cast<std::int64_t>((y << 16) - centerQ16) * slopeQ16) >> 16);
+	if (offset < 0)
+		offset *= 4;
+	std::int64_t lo = mixLo - offset, hi = mixHi - offset;
+	if (lo <= -kSafe || hi >= kSafe)
+		return 0; // outside what the int32 shaping is checked for
+	if (y == kNoiseHeight - 3)
 	{
-		for (int_t y = 0; y < kNoiseHeight; ++y)
-		{
-			if (y == kNoiseHeight - 1)
-			{
-				certain[c][y] = -1; // a constant -10
-				continue;
-			}
-			// The shaping's own offset, the same operations.
-			std::int32_t offset = static_cast<std::int32_t>(
-				(static_cast<std::int64_t>((y << 16) - densityCenterQ16[c]) * densitySlopeQ16[c]) >> 16);
-			if (offset < 0)
-				offset *= 4;
-			std::int64_t lo = -kMixBound - offset, hi = kMixBound - offset;
-			if (lo <= -kSafe || hi >= kSafe)
-			{
-				certain[c][y] = 0; // outside what the int32 shaping is checked for
-				continue;
-			}
-			if (y == kNoiseHeight - 3)
-			{
-				lo = lo * 2 / 3 - 655360 / 3;
-				hi = hi * 2 / 3 - 655360 / 3;
-			}
-			else if (y == kNoiseHeight - 2)
-			{
-				lo = lo / 3 - 655360 * 2 / 3;
-				hi = hi / 3 - 655360 * 2 / 3;
-			}
-			certain[c][y] = lo > 32 ? 1 : (hi < -32 ? -1 : 0);
-		}
+		lo = lo * 2 / 3 - 655360 / 3;
+		hi = hi * 2 / 3 - 655360 / 3;
 	}
-	std::uint64_t needed[kNoiseWidth * kNoiseDepth] = {};
+	else if (y == kNoiseHeight - 2)
+	{
+		lo = lo / 3 - 655360 * 2 / 3;
+		hi = hi / 3 - 655360 * 2 / 3;
+	}
+	return lo > 32 ? 1 : (hi < -32 ? -1 : 0);
+}
+
+// The samples some cell with an uncertain corner reads: a 4x8x4 cell whose
+// eight corners are certain the same way is filled whole without them.
+void neededFromCertainty(const std::int8_t (*certain)[kNoiseHeight], std::uint64_t *needed)
+{
+	for (int_t c = 0; c < kNoiseWidth * kNoiseDepth; ++c)
+		needed[c] = 0;
 	for (int_t cx = 0; cx < kCells; ++cx)
 		for (int_t cz = 0; cz < kCells; ++cz)
 			for (int_t cy = 0; cy < kNoiseHeight - 1; ++cy)
@@ -173,7 +171,83 @@ void ChunkProviderGenerate::restrictDensityToNeeded()
 				needed[c10] |= bits;
 				needed[c11] |= bits;
 			}
+}
+} // namespace
+
+// Which lattice samples' noise the shaping can need, before any is summed:
+// the mix within +-kMixBound, whatever the noise (see above). The samples
+// only certain cells use are not summed; while the fields are summed
+// (coarsest octaves first), refineDensity() narrows this again from the
+// partial sums.
+void ChunkProviderGenerate::restrictDensityToNeeded()
+{
+	constexpr std::int64_t kMixBound = 10485760 + 4096;
+	for (int_t c = 0; c < kNoiseWidth * kNoiseDepth; ++c)
+		for (int_t y = 0; y < kNoiseHeight; ++y)
+			densityCertain[c][y] = static_cast<std::int8_t>(
+				densityCertainty(densityCenterQ16[c], densitySlopeQ16[c], y, -kMixBound, kMixBound));
+	std::uint64_t needed[kNoiseWidth * kNoiseDepth];
+	neededFromCertainty(densityCertain, needed);
 	javaDensity->restrictToNeeded(needed);
+	javaDensity->setRefiner(&ChunkProviderGenerate::refineDensityThunk, this);
+}
+
+void ChunkProviderGenerate::refineDensityThunk(void *ctx, DsiDensityField &field, std::int64_t remainingBound)
+{
+	static_cast<ChunkProviderGenerate *>(ctx)->refineDensity(field, remainingBound);
+}
+
+// After a pair of field octaves: a sample not yet certain becomes so when its
+// partial sums with any rest within +-remainingBound (per field sum) give a
+// certain density. The selector is complete: it says which field(s) the mix
+// reads. A field sum s gives s >> 1 in Q16 (the shaping's / 512).
+void ChunkProviderGenerate::refineDensity(DsiDensityField &field, std::int64_t remainingBound)
+{
+	const std::int32_t *const selector = field.rawSums();
+	const int_t points = field.pointCount();
+	const std::int32_t *const lowSums = selector + points;
+	const std::int32_t *const highSums = selector + points * 2;
+	bool changed = false;
+	for (int_t c = 0; c < kNoiseWidth * kNoiseDepth; ++c)
+	{
+		const std::uint64_t valid = field.columnValid(c);
+		const std::int64_t rest = field.columnFromCache(c) ? 0 : remainingBound;
+		for (int_t y = 0; y < kNoiseHeight; ++y)
+		{
+			if (densityCertain[c][y] != 0 || ((valid >> y) & 1u) == 0u)
+				continue;
+			const int_t n = c * kNoiseHeight + y;
+			const std::int64_t lowLo = (lowSums[n] - rest) >> 1, lowHi = (lowSums[n] + rest) >> 1;
+			const std::int64_t highLo = (highSums[n] - rest) >> 1, highHi = (highSums[n] + rest) >> 1;
+			std::int64_t mixLo, mixHi;
+			if (selector[n] < -2560)
+			{
+				mixLo = lowLo;
+				mixHi = lowHi;
+			}
+			else if (selector[n] > 2560)
+			{
+				mixLo = highLo;
+				mixHi = highHi;
+			}
+			else
+			{
+				mixLo = lowLo < highLo ? lowLo : highLo;
+				mixHi = lowHi > highHi ? lowHi : highHi;
+			}
+			const int sign = densityCertainty(densityCenterQ16[c], densitySlopeQ16[c], y, mixLo, mixHi);
+			if (sign != 0)
+			{
+				densityCertain[c][y] = static_cast<std::int8_t>(sign);
+				changed = true;
+			}
+		}
+	}
+	if (!changed)
+		return;
+	std::uint64_t keep[kNoiseWidth * kNoiseDepth];
+	neededFromCertainty(densityCertain, keep);
+	field.dropFieldSamples(keep);
 }
 
 bool ChunkProviderGenerate::javaDensityStep(int_t chunkX, int_t chunkZ, int_t &cursor)
