@@ -139,7 +139,12 @@ private:
     // A Java sweep needs ~25000 nodes: at this cap node records were freed
     // and walked again for nearly every chunk (half of all Java generation
     // instructions, ARM-emulated profile).
+#if defined(DSI_NTR_BUILD)
+    // Plain DS (4 MB, 3-chunk source radius): ~250 fixed-point segments.
+    static constexpr std::size_t kCaveMaxCachedNodes = 2048;
+#else
     static constexpr std::size_t kCaveMaxCachedNodes = 16384;
+#endif
     static constexpr std::size_t kSegmentWeight = 8;
     std::size_t cachedNodes = 0;
     std::size_t recordWeight(const CaveSourceRecord &record) const

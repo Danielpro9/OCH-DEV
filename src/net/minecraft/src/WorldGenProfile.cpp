@@ -110,6 +110,11 @@ extern "C" int dsiJavaTerrain(void)
 // fixed point (faster, a block off Java's float shapes here and there).
 extern "C" int dsiFixedCaves(void)
 {
+#if defined(DSI_NTR_BUILD)
+	// The plain DS had no caves before: every world's are new, in integers.
+	return 1;
+#else
 	return g_terrainGenerator != WorldGenProfile::kSimplifiedLegacy ? 1 : 0;
+#endif
 }
 #endif

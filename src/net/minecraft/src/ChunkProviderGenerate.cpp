@@ -116,10 +116,10 @@ ChunkProviderGenerate::ChunkProviderGenerate(World *world, long_t seed, bool map
 #endif
 	stoneNoise.resize(256);
 #if defined(DSI_NTR_BUILD)
-	// Plain DS: no caves, ravines or structures in new terrain (tuning), and no Java
-	// terrain at all -- the generators are never built, so their code is not linked.
+	// Plain DS: caves, but no ravines or structures in new terrain (tuning), and
+	// no Java terrain at all -- the ravine generator is never built.
 	(void)mapFeaturesEnabledValue;
-	caveGenerator = nullptr;
+	caveGenerator = new MapGenCaves();
 	ravineGenerator = nullptr;
 #else
 	caveGenerator = new MapGenCaves();

@@ -2213,10 +2213,12 @@ int dsiJavaTerrain(void);
 #define DSI_NIGHT_MAX_PER_PASS_MONSTER            2
 #undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
 #define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         4
-// 67 MHz: no caves, ravines, structures, dungeons or lakes in new terrain
-// (heightmap, trees, ores and the rest of the decoration stay).
+// 67 MHz: no ravines, structures, dungeons or lakes in new terrain
+// (heightmap, caves, trees, ores and the rest of the decoration stay). Caves
+// are back (user request): integer (fixed-point) tunnels, the simplified
+// profile's 3-chunk source radius, a small record cache (MapGenCaves.h).
 #undef  PLATFORM_SKIP_CAVE_GENERATION
-#define PLATFORM_SKIP_CAVE_GENERATION             1
+#define PLATFORM_SKIP_CAVE_GENERATION             0
 #undef  PLATFORM_SKIP_RAVINE_GENERATION
 #define PLATFORM_SKIP_RAVINE_GENERATION           1
 #undef  PLATFORM_GENERATE_MAP_FEATURES
