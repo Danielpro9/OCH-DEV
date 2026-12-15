@@ -1285,9 +1285,9 @@ bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudge
 #if defined(DSI_NTR_BUILD)
 #define DSI_CAVE_WALK_CACHE 8
 #elif defined(DSI_PLATFORM)
-#define DSI_CAVE_WALK_CACHE 64
+#define DSI_CAVE_WALK_CACHE 256
 #else
-#define DSI_CAVE_WALK_CACHE 64
+#define DSI_CAVE_WALK_CACHE 256
 #endif
 
 const MapGenCaves::CaveNodeRecord *MapGenCaves::walkedNodes(const CaveSegmentRecord &segment)
@@ -1296,9 +1296,23 @@ const MapGenCaves::CaveNodeRecord *MapGenCaves::walkedNodes(const CaveSegmentRec
     std::memcpy(&widthBits, &segment.width, sizeof(widthBits));
     if (walkCache.size() != DSI_CAVE_WALK_CACHE)
         walkCache.resize(DSI_CAVE_WALK_CACHE);
+    // Set-associative: the segment's key picks a set of kWalkWays entries,
+    // searched and replaced (least recently used) within it -- a full scan of
+    // the cache was a few thousand instructions a segment replay at this size.
+    constexpr std::size_t kWalkWays = DSI_CAVE_WALK_CACHE >= 16 ? 4 : DSI_CAVE_WALK_CACHE;
+    constexpr std::size_t kWalkSets = DSI_CAVE_WALK_CACHE / kWalkWays;
+    static_assert((kWalkSets & (kWalkSets - 1)) == 0, "a power of two of sets");
+    std::uint32_t keyHash = static_cast<std::uint32_t>(segment.seed) ^ static_cast<std::uint32_t>(
+        static_cast<std::uint64_t>(segment.seed) >> 32);
+    keyHash ^= static_cast<std::uint32_t>(segment.startStep) * 0x9E3779B1u;
+    keyHash ^= keyHash >> 15;
+    keyHash *= 0x2C1B3C6Du;
+    keyHash ^= keyHash >> 12;
+    CaveWalkCacheEntry *const set = walkCache.data() + (keyHash & (kWalkSets - 1)) * kWalkWays;
     CaveWalkCacheEntry *slot = nullptr;
-    for (CaveWalkCacheEntry &e : walkCache)
+    for (std::size_t way = 0; way < kWalkWays; ++way)
     {
+        CaveWalkCacheEntry &e = set[way];
         if (e.valid && e.seed == segment.seed && e.startX == segment.startX && e.startY == segment.startY &&
             e.startZ == segment.startZ && e.startYaw == segment.startYaw && e.startPitch == segment.startPitch &&
             e.widthBits == widthBits && e.startStep == segment.startStep && e.endStep == segment.endStep)
