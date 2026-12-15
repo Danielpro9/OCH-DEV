@@ -66,8 +66,40 @@ public:
 		const std::uint64_t all = (sizeY >= 64 ? ~static_cast<std::uint64_t>(0)
 		                                       : ((static_cast<std::uint64_t>(1) << sizeY) - 1u)) & ~skipY;
 		mask.assign(static_cast<std::size_t>(columns) * 3u, all);
+		allBits = all;
+		validOut.assign(static_cast<std::size_t>(columns), all);
+		hitValid.assign(static_cast<std::size_t>(columns), 0);
+		hitFlags.assign(static_cast<std::size_t>(columns), 0);
 		cacheTag = nullptr;
 		cachedColumns = 0;
+	}
+
+	// The samples the shaping pass will actually read, per column (bit y),
+	// for a generator that knows before the noise where the density cannot
+	// change a block (see javaDensityNeeded()). The others are not summed: they
+	// stay 0. Call after useColumnCache() and before the first step(). A
+	// column a neighbour cached with fewer samples than these is summed here
+	// after all.
+	void restrictToNeeded(const std::uint64_t *needed)
+	{
+		for (int_t c = 0; c < columns; ++c)
+		{
+			const std::uint64_t want = needed[c] & allBits;
+			if (isHitColumn(c))
+			{
+				if ((want & ~hitValid[c]) == 0u)
+					continue; // the cached sums cover every sample read
+				// Not enough in the cache: summed here, from zero.
+				for (int f = 0; f < 3; ++f)
+					for (int_t y = 0; y < sizeY; ++y)
+						acc[static_cast<std::size_t>(points * f + c * sizeY + y)] = 0;
+				hitValid[c] = 0;
+				hitFlags[static_cast<std::size_t>(c)] = 0;
+				--cachedColumns;
+			}
+			mask[static_cast<std::size_t>(c)] = want;
+			validOut[static_cast<std::size_t>(c)] = want;
+		}
 	}
 
 	// Lattice columns are shared by neighbouring chunks (a Nether chunk's
@@ -85,6 +117,7 @@ public:
 		if (tag == nullptr || sizeY > kCacheMaxY)
 			return;
 		ColumnCache &cache = columnCache();
+		hitFlags.assign(static_cast<std::size_t>(columns), 0);
 		for (int_t ix = 0; ix < sizeX; ++ix)
 			for (int_t iz = 0; iz < sizeZ; ++iz)
 			{
@@ -98,6 +131,9 @@ public:
 				// Nothing left to add here: the selector's mask off, so the
 				// field masks built from it are off too.
 				mask[static_cast<std::size_t>(c)] = 0;
+				hitValid[static_cast<std::size_t>(c)] = hit->valid;
+				hitFlags[static_cast<std::size_t>(c)] = 1;
+				validOut[static_cast<std::size_t>(c)] = hit->valid;
 				++cachedColumns;
 			}
 	}
@@ -170,6 +206,7 @@ public:
 				{
 					CachedColumn &slot = cache.slotFor(cacheTag, originX + ix, originZ + iz, sizeY);
 					const int_t c = ix * sizeZ + iz;
+					slot.valid = validOut[static_cast<std::size_t>(c)];
 					for (int f = 0; f < 3; ++f)
 						for (int_t y = 0; y < sizeY; ++y)
 							slot.sums[f * kCacheMaxY + y] = acc[static_cast<std::size_t>(points * f + c * sizeY + y)];
@@ -209,6 +246,15 @@ private:
 	int_t selectorSkip = DSI_DENSITY_SELECTOR_SKIP_FINE_OCTAVES;
 	std::vector<std::int32_t> acc;    // selector, low, high
 	std::vector<std::uint64_t> mask;  // per column: selector, low, high
+	// Per column: the samples whose sums are complete (cached with it), and
+	// those of a column taken from the cache.
+	std::vector<std::uint64_t> validOut, hitValid;
+	std::vector<std::uint8_t> hitFlags;
+	std::uint64_t allBits = 0;
+	bool isHitColumn(int_t c) const
+	{
+		return static_cast<std::size_t>(c) < hitFlags.size() && hitFlags[static_cast<std::size_t>(c)] != 0;
+	}
 	const void *cacheTag = nullptr;
 	int_t originX = 0, originZ = 0, cachedColumns = 0;
 
@@ -217,6 +263,7 @@ private:
 	{
 		const void *tag;
 		int_t x, z, sizeY;
+		std::uint64_t valid; // the samples whose sums are complete
 		std::int32_t sums[3 * kCacheMaxY];
 	};
 	// The most recent kCacheSlots columns finished, replaced in turn: a

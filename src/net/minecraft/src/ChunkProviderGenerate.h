@@ -151,7 +151,15 @@ private:
 #endif
 	};
 	void javaPrepareTerrain(int_t chunkX, int_t chunkZ);
-	void javaPrepareDepth(int_t chunkX, int_t chunkZ);
+	void javaPrepareDepth(int_t chunkX, int_t chunkZ, bool javaShaping = true);
+	// Per lattice column (x * 5 + z): the shaping's centre and slope (Q16),
+	// known before the 3D noise -- they decide which samples the noise is
+	// needed for (restrictDensityToNeeded()).
+	void javaComputeColumnTerms();
+	void betaComputeColumnTerms();
+	void restrictDensityToNeeded();
+	std::int32_t densityCenterQ16[25] = {};
+	std::int32_t densitySlopeQ16[25] = {};
 	bool javaDensityStep(int_t chunkX, int_t chunkZ, int_t &cursor);
 	void javaShapeDensity();
 	// javaShapeDensity()'s per-neighbour biome terms, per biome id (built on

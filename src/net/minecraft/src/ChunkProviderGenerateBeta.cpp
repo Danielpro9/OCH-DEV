@@ -177,26 +177,20 @@ void ChunkProviderGenerate::betaPrepareTerrain(int_t chunkX, int_t chunkZ, byte_
 // scale noise: 10 octaves, 1.121 x 1.121, amplitude 0.5.
 void ChunkProviderGenerate::betaPrepareDepth(int_t chunkX, int_t chunkZ)
 {
-	javaPrepareDepth(chunkX, chunkZ);
+	javaPrepareDepth(chunkX, chunkZ, false);
 	betaScale = javaNoise->scale.getBiomeGenForCoordsFloat(betaScale,
 		JavaArithmetic::intMul(chunkX, kCells), JavaArithmetic::intMul(chunkZ, kCells),
 		kNoiseWidth, kNoiseDepth, 1.121f, 1.121f, 0.5f);
+	// Beta's shaping has Java's form (offset, top fade): the same certain
+	// samples are left out of the noise (see restrictDensityToNeeded()).
+	betaComputeColumnTerms();
+	restrictDensityToNeeded();
 }
 
-// Beta's generateNoiseField() after its noise sampling, in integers: the
-// density field's sums (1/256 units) shaped straight into javaFieldQ16, the
-// Q16 lattice javaFillCells() interpolates (layout (x * 5 + z) * 17 + y). The
-// per-column terms (climate, scale and depth noise: 25 a chunk) stay in float
-// as Java computes them; the 425 lattice points are Java's formula in Q16 --
-// the same densities to within 1/65536 of a block's.
-void ChunkProviderGenerate::betaShapeDensity()
+// The shaping's per-column terms (climate, scale and depth noise): the float
+// code betaShapeDensity() ran per column, the same values.
+void ChunkProviderGenerate::betaComputeColumnTerms()
 {
-	const std::int32_t *const selector = javaDensity->rawSums();
-	const int_t points = javaDensity->pointCount();
-	const std::int32_t *const lowSums = selector + points;
-	const std::int32_t *const highSums = selector + points * 2;
-
-	int_t noiseIndex = 0;
 	int_t columnIndex = 0;
 	for (int_t localX = 0; localX < kNoiseWidth; ++localX)
 	{
@@ -241,6 +235,33 @@ void ChunkProviderGenerate::betaShapeDensity()
 			const std::int32_t centerQ16 = static_cast<std::int32_t>(
 				(static_cast<float>(kNoiseHeight) * 0.5f + depth * 4.0f) * 65536.0f);
 			const std::int32_t slopeQ16 = static_cast<std::int32_t>(12.0f / scale * 65536.0f);
+			densityCenterQ16[columnIndex] = centerQ16;
+			densitySlopeQ16[columnIndex] = slopeQ16;
+		}
+	}
+}
+
+// Beta's generateNoiseField() after its noise sampling, in integers: the
+// density field's sums (1/256 units) shaped straight into javaFieldQ16, the
+// Q16 lattice javaFillCells() interpolates (layout (x * 5 + z) * 17 + y). The
+// per-column terms (climate, scale and depth noise: 25 a chunk) stay in float
+// as Java computes them; the 425 lattice points are Java's formula in Q16 --
+// the same densities to within 1/65536 of a block's.
+void ChunkProviderGenerate::betaShapeDensity()
+{
+	const std::int32_t *const selector = javaDensity->rawSums();
+	const int_t points = javaDensity->pointCount();
+	const std::int32_t *const lowSums = selector + points;
+	const std::int32_t *const highSums = selector + points * 2;
+
+	int_t noiseIndex = 0;
+	int_t columnIndex = 0;
+	for (int_t localX = 0; localX < kNoiseWidth; ++localX)
+	{
+		for (int_t localZ = 0; localZ < kNoiseDepth; ++localZ, ++columnIndex)
+		{
+			const std::int32_t centerQ16 = densityCenterQ16[columnIndex];
+			const std::int32_t slopeQ16 = densitySlopeQ16[columnIndex];
 
 			for (int_t localY = 0; localY < kNoiseHeight; ++localY, ++noiseIndex)
 			{

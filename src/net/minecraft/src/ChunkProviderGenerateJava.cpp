@@ -74,7 +74,7 @@ void ChunkProviderGenerate::javaPrepareTerrain(int_t chunkX, int_t chunkZ)
 }
 
 // noise6 and the density setup, the step after the biome blend.
-void ChunkProviderGenerate::javaPrepareDepth(int_t chunkX, int_t chunkZ)
+void ChunkProviderGenerate::javaPrepareDepth(int_t chunkX, int_t chunkZ, bool javaShaping)
 {
 	const int_t noiseX = JavaArithmetic::intMul(chunkX, kCells);
 	const int_t noiseZ = JavaArithmetic::intMul(chunkZ, kCells);
@@ -91,6 +91,89 @@ void ChunkProviderGenerate::javaPrepareDepth(int_t chunkX, int_t chunkZ)
 	// sixth fewer field samples. The selector keeps all eight.
 	javaDensity->begin(kNoiseWidth, kNoiseHeight, kNoiseDepth, static_cast<std::uint64_t>(1) << 16, 2, 0);
 	javaDensity->useColumnCache(&javaNoise->low, noiseX, noiseZ);
+	if (javaShaping)
+	{
+		javaComputeColumnTerms();
+		restrictDensityToNeeded();
+	}
+}
+
+// Which lattice samples' noise the shaping can need. The density is
+// mix - offset (then the top layers' fade), where mix is one of the two
+// fields / 512 or a blend of them. One octave's Q16 noise is within +-1.25:
+// at a point of its cell it is the trilinear blend (fade weights) of the eight
+// corners' gradient values, each at most the sum of the two largest of the
+// point's offsets from that corner (Java's gradients are sums of two of x, y,
+// z); that bound's maximum over the cell is 1.0364 (a 201^3 grid; its
+// gradient is below 15, so between grid points it rises by under 0.07), and
+// the integer lerps and fades move it by a few 1/65536. So every field octave
+// i adds at most 81920 * 2^i / 256 to its sum, and with the octaves 2..15
+// summed |mix| < 10485760 + a few in Q16 -- whatever the noise. A sample whose density is therefore above 32 (or below -32) for any
+// noise is stone (air) for certain, and a 4x8x4 cell whose eight corners are
+// all certain the same way is filled whole by javaFillCells() without reading
+// them (its uniform-cell rule, same margin). The samples only such cells use
+// are not summed (they stay 0, so the shaping writes a value inside the same
+// bound: the same uniform fill). Exact: every block is what the full noise
+// gives.
+void ChunkProviderGenerate::restrictDensityToNeeded()
+{
+	constexpr std::int64_t kMixBound = 10485760 + 4096;
+	constexpr std::int64_t kSafe = std::int64_t(1) << 30;
+	std::int8_t certain[kNoiseWidth * kNoiseDepth][kNoiseHeight];
+	for (int_t c = 0; c < kNoiseWidth * kNoiseDepth; ++c)
+	{
+		for (int_t y = 0; y < kNoiseHeight; ++y)
+		{
+			if (y == kNoiseHeight - 1)
+			{
+				certain[c][y] = -1; // a constant -10
+				continue;
+			}
+			// The shaping's own offset, the same operations.
+			std::int32_t offset = static_cast<std::int32_t>(
+				(static_cast<std::int64_t>((y << 16) - densityCenterQ16[c]) * densitySlopeQ16[c]) >> 16);
+			if (offset < 0)
+				offset *= 4;
+			std::int64_t lo = -kMixBound - offset, hi = kMixBound - offset;
+			if (lo <= -kSafe || hi >= kSafe)
+			{
+				certain[c][y] = 0; // outside what the int32 shaping is checked for
+				continue;
+			}
+			if (y == kNoiseHeight - 3)
+			{
+				lo = lo * 2 / 3 - 655360 / 3;
+				hi = hi * 2 / 3 - 655360 / 3;
+			}
+			else if (y == kNoiseHeight - 2)
+			{
+				lo = lo / 3 - 655360 * 2 / 3;
+				hi = hi / 3 - 655360 * 2 / 3;
+			}
+			certain[c][y] = lo > 32 ? 1 : (hi < -32 ? -1 : 0);
+		}
+	}
+	std::uint64_t needed[kNoiseWidth * kNoiseDepth] = {};
+	for (int_t cx = 0; cx < kCells; ++cx)
+		for (int_t cz = 0; cz < kCells; ++cz)
+			for (int_t cy = 0; cy < kNoiseHeight - 1; ++cy)
+			{
+				const int_t c00 = cx * kNoiseDepth + cz, c01 = c00 + 1;
+				const int_t c10 = c00 + kNoiseDepth, c11 = c10 + 1;
+				const int_t s = certain[c00][cy];
+				const bool whole = s != 0 &&
+					certain[c01][cy] == s && certain[c10][cy] == s && certain[c11][cy] == s &&
+					certain[c00][cy + 1] == s && certain[c01][cy + 1] == s &&
+					certain[c10][cy + 1] == s && certain[c11][cy + 1] == s;
+				if (whole)
+					continue;
+				const std::uint64_t bits = std::uint64_t(3) << cy;
+				needed[c00] |= bits;
+				needed[c01] |= bits;
+				needed[c10] |= bits;
+				needed[c11] |= bits;
+			}
+	javaDensity->restrictToNeeded(needed);
 }
 
 bool ChunkProviderGenerate::javaDensityStep(int_t chunkX, int_t chunkZ, int_t &cursor)
@@ -126,12 +209,10 @@ const ChunkProviderGenerate::JavaBiomeTerms &ChunkProviderGenerate::javaBiomeTer
 	return table[offset * 2 + (halved ? 1 : 0)];
 }
 
-void ChunkProviderGenerate::javaShapeDensity()
+// The shaping's per-column terms (Java's biome blend and depth noise): the
+// float code javaShapeDensity() ran per column, the same values.
+void ChunkProviderGenerate::javaComputeColumnTerms()
 {
-	const std::int32_t *const selectorSums = javaDensity->rawSums();
-	const std::int32_t *const lowSums = selectorSums + javaDensity->pointCount();
-	const std::int32_t *const highSums = selectorSums + javaDensity->pointCount() * 2;
-
 	if (javaBiomeWeights.empty())
 	{
 		// Java: 10F / MathHelper.sqrt_float(i * i + j * j + 0.2F), sqrt_float
@@ -149,7 +230,6 @@ void ChunkProviderGenerate::javaShapeDensity()
 	}
 
 	const int_t height = kNoiseHeight;
-	int_t noiseIndex = 0;
 	int_t biomeNoiseIndex = 0;
 	for (int_t localX = 0; localX < kNoiseWidth; ++localX)
 	{
@@ -216,8 +296,25 @@ void ChunkProviderGenerate::javaShapeDensity()
 			minHeight = minHeight * static_cast<terrain_noise_real_t>(height) / static_cast<terrain_noise_real_t>(16.0f);
 			const terrain_noise_real_t center = static_cast<terrain_noise_real_t>(height) * static_cast<terrain_noise_real_t>(0.5f) +
 				minHeight * static_cast<terrain_noise_real_t>(4.0f);
-			const std::int32_t centerQ16 = static_cast<std::int32_t>(static_cast<float>(center) * 65536.0f);
-			const std::int32_t slopeQ16 = static_cast<std::int32_t>(12.0f / static_cast<float>(maxHeight) * 65536.0f);
+			densityCenterQ16[biomeNoiseIndex - 1] = static_cast<std::int32_t>(static_cast<float>(center) * 65536.0f);
+			densitySlopeQ16[biomeNoiseIndex - 1] = static_cast<std::int32_t>(12.0f / static_cast<float>(maxHeight) * 65536.0f);
+		}
+	}
+}
+
+void ChunkProviderGenerate::javaShapeDensity()
+{
+	const std::int32_t *const selectorSums = javaDensity->rawSums();
+	const std::int32_t *const lowSums = selectorSums + javaDensity->pointCount();
+	const std::int32_t *const highSums = selectorSums + javaDensity->pointCount() * 2;
+
+	const int_t height = kNoiseHeight;
+	int_t noiseIndex = 0;
+	for (int_t column = 0; column < kNoiseWidth * kNoiseDepth; ++column)
+	{
+		{
+			const std::int32_t centerQ16 = densityCenterQ16[column];
+			const std::int32_t slopeQ16 = densitySlopeQ16[column];
 			for (int_t localY = 0; localY < height; ++localY, ++noiseIndex)
 			{
 				std::int32_t offset = static_cast<std::int32_t>(
