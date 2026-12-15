@@ -52,6 +52,82 @@ static inline bool ravineBelowOne(RavineReal value)
     else
         return value < ravineReal(1.0);
 }
+
+// floor(f * 2^fracBits) for a finite float f >= 0 below 2^(39 - fracBits),
+// from its bits: no soft-float call.
+static inline std::uint64_t ravineFixedFloor(float f, int fracBits)
+{
+    std::uint32_t bits;
+    std::memcpy(&bits, &f, sizeof(bits));
+    const int exponent = static_cast<int>(bits >> 23);
+    if (exponent == 0)
+        return 0; // zero or below 2^-126: floors to 0 at any fracBits used here
+    const std::uint64_t mantissa = (bits & 0x7fffffu) | 0x800000u;
+    const int shift = exponent - 150 + fracBits;
+    if (shift >= 0)
+        return mantissa << shift;
+    return shift > -64 ? mantissa >> -shift : 0u;
+}
+
+// One ravine cell row's float terms in fixed point, for ravineCellBelowOne().
+struct RavineRowFixed
+{
+    std::uint32_t shapeQ28;    // shape, in [1, 4): exact (its ulp is at least 2^-23)
+    std::uint32_t verticalQ32; // floor(vertical term * 2^32)
+    std::uint8_t mode;         // 0 fixed test, 1 never below one, 2 float only
+};
+
+static inline RavineRowFixed ravineRowFixed(float shape, float verticalTerm)
+{
+    RavineRowFixed row{0u, 0u, 2u};
+    std::uint32_t shapeBits, verticalBits;
+    std::memcpy(&shapeBits, &shape, sizeof(shapeBits));
+    std::memcpy(&verticalBits, &verticalTerm, sizeof(verticalBits));
+    // Both are >= 0 and finite (a shape is (1 + a * b)^2, the vertical term
+    // a square over 6); anything else keeps the float test.
+    if ((shapeBits >> 31) != 0u || (verticalBits >> 31) != 0u || (verticalBits >> 23) == 0xffu)
+        return row;
+    if (verticalBits >= 0x3f800000u)
+    {
+        // Vertical term >= 1: the float sum of it and a product >= 0 is at
+        // least 1 (rounding is monotonic), never below one.
+        row.mode = 1u;
+        return row;
+    }
+    if (shapeBits < 0x3f800000u || shapeBits >= 0x40800000u)
+        return row; // shape outside [1, 4): keep the float test
+    row.shapeQ28 = static_cast<std::uint32_t>(ravineFixedFloor(shape, 28));
+    row.verticalQ32 = static_cast<std::uint32_t>(ravineFixedFloor(verticalTerm, 32));
+    row.mode = 0u;
+    return row;
+}
+
+// ravineBelowOne(h * shape + verticalTerm) for a column term h in [0, 1)
+// (hQ32 = floor(h * 2^32)): decided in integers where the float answer is
+// certain, else computed in float as before.
+//
+// P = h * shape + vertical (exact reals). The fixed value
+// A = floor(hQ32 * shapeQ28 / 2^28) + verticalQ32 is below P * 2^32 by less
+// than 6 units (h's truncation times shape < 4, the product's floor, the
+// vertical term's floor). The float result F = fl(fl(h * shape) + vertical)
+// is within 2^-24 * 4 + 2^-24 * 5 < 2^-20 of P (round to nearest: relative
+// error at most 2^-24 per operation, values below 4 and 5). So
+// A + 6 < 2^32 - 2^12 means F < 1, and A > 2^32 + 2^12 means F > 1.
+static inline bool ravineCellBelowOne(std::uint32_t hQ32, const RavineRowFixed &row, float h, float shape,
+                                      float verticalTerm)
+{
+    if (row.mode == 0u)
+    {
+        const std::uint64_t approx = ((static_cast<std::uint64_t>(hQ32) * row.shapeQ28) >> 28) + row.verticalQ32;
+        if (approx + 6u < 0x100000000ull - 0x1000u)
+            return true;
+        if (approx > 0x100000000ull + 0x1000u)
+            return false;
+    }
+    else if (row.mode == 1u)
+        return false;
+    return ravineBelowOne(h * shape + verticalTerm);
+}
 }
 
 MapGenRavine::MapGenRavine()
@@ -67,6 +143,7 @@ MapGenRavine::RavineStepResult MapGenRavine::carveRavineStep(int_t chunkX, int_t
     RavineReal x, RavineReal y, RavineReal z, RavineReal horizontalRadius, RavineReal verticalRadius,
     float width, int_t endStep, int_t startStep, const float *shape)
 {
+    static_assert(sizeof(RavineReal) == sizeof(float), "ravineCellBelowOne() works on float terms");
     const int_t chunkBlockX = JavaArithmetic::intMul(chunkX, 16);
     const int_t chunkBlockZ = JavaArithmetic::intMul(chunkZ, 16);
     const RavineReal centerX = ravineReal(JavaArithmetic::intAdd(chunkBlockX, 8));
@@ -130,6 +207,7 @@ MapGenRavine::RavineStepResult MapGenRavine::carveRavineStep(int_t chunkX, int_t
         // Worked out on first use per row (the rows of a step that hold
         // stone, dirt or grass in a column within reach): the same expression.
         RavineReal verticalTermValue[128];
+        RavineRowFixed rowFixed[128];
         std::uint32_t verticalTermReady[4] = {0u, 0u, 0u, 0u};
         auto verticalTermAt = [&](int_t localY) -> RavineReal
         {
@@ -139,6 +217,7 @@ MapGenRavine::RavineStepResult MapGenRavine::carveRavineStep(int_t chunkX, int_t
             {
                 const RavineReal normalizedY = (ravineReal(localY) + ravineReal(0.5) - y) / verticalRadius;
                 verticalTermValue[localY] = normalizedY * normalizedY / ravineReal(6.0);
+                rowFixed[localY] = ravineRowFixed(shape[localY], verticalTermValue[localY]);
                 ready |= bit;
             }
             return verticalTermValue[localY];
@@ -163,6 +242,8 @@ MapGenRavine::RavineStepResult MapGenRavine::carveRavineStep(int_t chunkX, int_t
 
                 if (!ravineBelowOne(horizontalDistanceSquared))
                     continue;
+                const std::uint32_t horizontalQ32 =
+                    static_cast<std::uint32_t>(ravineFixedFloor(horizontalDistanceSquared, 32));
 
                 for (int_t localY = maxY - 1; localY >= minY; --localY)
                 {
@@ -173,8 +254,13 @@ MapGenRavine::RavineStepResult MapGenRavine::carveRavineStep(int_t chunkX, int_t
                     if ((block == static_cast<byte_t>(Block::stone->blockID) ||
                          block == static_cast<byte_t>(Block::dirt->blockID) ||
                          block == static_cast<byte_t>(Block::grass->blockID)) &&
-                        ravineBelowOne(horizontalDistanceSquared * ravineReal(shape[localY]) +
-                        verticalTermAt(localY)))
+                        [&]() {
+                            // The vertical term first, as the expression did
+                            // (it also fills the row's fixed terms).
+                            const RavineReal verticalTerm = verticalTermAt(localY);
+                            return ravineCellBelowOne(horizontalQ32, rowFixed[localY], horizontalDistanceSquared,
+                                                      shape[localY], verticalTerm);
+                        }())
                     {
                         if (block == static_cast<byte_t>(Block::grass->blockID))
                             removedGrass = true;

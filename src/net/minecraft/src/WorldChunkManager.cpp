@@ -554,18 +554,48 @@ void WorldChunkManager::fillBiomeCacheBlock(BiomeNoiseBuffer &temperatures, Biom
     if (biomes.size() < static_cast<std::size_t>(kCount))
         biomes.resize(kCount);
     constexpr biome_noise_real_t inverseBiomeFixedPoint = static_cast<biome_noise_real_t>(1.0f / 65536.0f);
+    // A cell's temperature and rainfall are its biome's: worked out once per
+    // biome id met in the block (a few), not per cell -- the same float
+    // expressions on the same biome (256 cells x 8 soft-float operations).
+    struct BiomeClimate
+    {
+        BiomeGenBase *biome;
+        biome_noise_real_t temperature, rainfall;
+    };
+    BiomeClimate climate[8];
+    int_t climateCount = 0;
+    int_t lastId = -1;
+    const BiomeClimate *last = nullptr;
     for (int_t i = 0; i < kCount; ++i)
     {
-        BiomeGenBase *biome = biomeFromId(ids[i]);
-        biome_noise_real_t temp = static_cast<biome_noise_real_t>(biome->getIntTemperature()) * inverseBiomeFixedPoint;
-        if (temp > 1.0f)
-            temp = 1.0f;
-        temperatures[i] = temp;
-        biome_noise_real_t rain = static_cast<biome_noise_real_t>(biome->getIntRainfall()) * inverseBiomeFixedPoint;
-        if (rain > 1.0f)
-            rain = 1.0f;
-        rainfall[i] = rain;
-        biomes[i] = biome;
+        const int_t id = ids[i];
+        if (id != lastId || last == nullptr)
+        {
+            last = nullptr;
+            for (int_t c = 0; c < climateCount; ++c)
+                if (climate[c].biome == biomeFromId(id))
+                {
+                    last = &climate[c];
+                    break;
+                }
+            if (last == nullptr)
+            {
+                BiomeGenBase *biome = biomeFromId(id);
+                biome_noise_real_t temp = static_cast<biome_noise_real_t>(biome->getIntTemperature()) * inverseBiomeFixedPoint;
+                if (temp > 1.0f)
+                    temp = 1.0f;
+                biome_noise_real_t rain = static_cast<biome_noise_real_t>(biome->getIntRainfall()) * inverseBiomeFixedPoint;
+                if (rain > 1.0f)
+                    rain = 1.0f;
+                BiomeClimate &slot = climate[climateCount < 8 ? climateCount++ : 7];
+                slot = BiomeClimate{biome, temp, rain};
+                last = &slot;
+            }
+            lastId = id;
+        }
+        temperatures[i] = last->temperature;
+        rainfall[i] = last->rainfall;
+        biomes[i] = last->biome;
     }
 }
 

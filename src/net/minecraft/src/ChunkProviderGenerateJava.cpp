@@ -27,6 +27,7 @@
 // ravines, structures, populate) runs Java's code in Java's order.
 
 #include "ChunkProviderGenerate.h"
+#include <cstring>
 
 #if PLATFORM_RUNTIME_JAVA_TERRAIN
 
@@ -305,6 +306,18 @@ void ChunkProviderGenerate::javaComputeColumnTerms()
 
 	const int_t height = kNoiseHeight;
 	int_t biomeNoiseIndex = 0;
+	// The three sums of a column depend only on its 5x5 neighbourhood's
+	// biomes and its centre's (the terms below are a function of those): a
+	// column whose 26 biomes equal an earlier column's has that column's sums
+	// -- the same additions in the same order. Most chunks lie in one biome:
+	// 1875 soft-float additions a chunk become 75.
+	struct NeighbourhoodSums
+	{
+		BiomeGenBase *biomes[26];
+		float maxHeight, minHeight, weight;
+	};
+	NeighbourhoodSums sumsMemo[4];
+	int_t sumsMemoCount = 0, sumsMemoNext = 0;
 	for (int_t localX = 0; localX < kNoiseWidth; ++localX)
 	{
 		for (int_t localZ = 0; localZ < kNoiseDepth; ++localZ)
@@ -315,6 +328,27 @@ void ChunkProviderGenerate::javaComputeColumnTerms()
 			BiomeGenBase *centerBiome = biomesForGeneration[
 				static_cast<std::size_t>(localX + 2 + (localZ + 2) * (kNoiseWidth + 5))];
 
+			BiomeGenBase *neighbourhood[26];
+			for (int_t offsetX = -2; offsetX <= 2; ++offsetX)
+				for (int_t offsetZ = -2; offsetZ <= 2; ++offsetZ)
+					neighbourhood[offsetX + 2 + (offsetZ + 2) * 5] = biomesForGeneration[
+						static_cast<std::size_t>(localX + offsetX + 2 + (localZ + offsetZ + 2) * (kNoiseWidth + 5))];
+			neighbourhood[25] = centerBiome;
+			const NeighbourhoodSums *known = nullptr;
+			for (int_t m = 0; m < sumsMemoCount; ++m)
+				if (std::memcmp(sumsMemo[m].biomes, neighbourhood, sizeof(neighbourhood)) == 0)
+				{
+					known = &sumsMemo[m];
+					break;
+				}
+			if (known != nullptr)
+			{
+				averageMaxHeight = known->maxHeight;
+				averageMinHeight = known->minHeight;
+				totalWeight = known->weight;
+			}
+			else
+			{
 			for (int_t offsetX = -2; offsetX <= 2; ++offsetX)
 			{
 				for (int_t offsetZ = -2; offsetZ <= 2; ++offsetZ)
@@ -331,6 +365,12 @@ void ChunkProviderGenerate::javaComputeColumnTerms()
 					averageMinHeight += terms.minTimesWeight;
 					totalWeight += terms.weight;
 				}
+			}
+				NeighbourhoodSums &slot = sumsMemo[sumsMemoCount < 4 ? sumsMemoCount++ : (sumsMemoNext++ & 3)];
+				std::memcpy(slot.biomes, neighbourhood, sizeof(neighbourhood));
+				slot.maxHeight = averageMaxHeight;
+				slot.minHeight = averageMinHeight;
+				slot.weight = totalWeight;
 			}
 
 			averageMaxHeight /= totalWeight;
