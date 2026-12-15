@@ -1,3 +1,5 @@
+#include <cstring>
+#include <cstdint>
 #include "WorldProvider.h"
 #include "World.h"
 #include "WorldChunkManager.h"
@@ -94,12 +96,28 @@ bool WorldProvider::canCoordinateBeSpawn(int_t i, int_t j)
 float WorldProvider::calculateCelestialAngle(long_t l, float f)
 {
     int_t i = (int_t)(l % 24000LL);
+    // A pure function of (time of day, partial tick), asked several times a
+    // frame (sky, fog, lightmap, skylight) with the same two inputs: the last
+    // answer is kept. Its double cosine was ~1500 soft-float instructions a
+    // call on the ARM9.
+    static bool s_valid = false;
+    static int_t s_lastI = 0;
+    static std::uint32_t s_lastF = 0;
+    static float s_lastAngle = 0.0f;
+    std::uint32_t fBits;
+    std::memcpy(&fBits, &f, sizeof(fBits));
+    if (s_valid && i == s_lastI && fBits == s_lastF)
+        return s_lastAngle;
     float f1 = ((float)i + f) / 24000.0f - 0.25f;
     if (f1 < 0.0f) f1++;
     if (f1 > 1.0f) f1--;
     float f2 = f1;
     f1 = 1.0f - (float)((JavaMath::cos((double)f1 * 3.1415926535897931) + 1.0) / 2.0);
     f1 = f2 + (f1 - f2) / 3.0f;
+    s_valid = true;
+    s_lastI = i;
+    s_lastF = fBits;
+    s_lastAngle = f1;
     return f1;
 }
 
