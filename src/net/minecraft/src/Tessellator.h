@@ -168,6 +168,19 @@ public:
 		return dsiTerrainFastEmit && isDrawing && drawMode == 7 && !hasNormals && hasColor && hasBrightness &&
 			!convertQuadsToTriangles;
 	}
+	// dsiRefreshSixteenthsOffset() with its usual case inline: the offsets'
+	// bits unchanged since the last call (once per section) need no call --
+	// out of line it was a call to main RAM for every emitted face.
+	bool dsiSixteenthsOffsetReady()
+	{
+		const float offsets[3] = {(float)xOffset, (float)yOffset, (float)zOffset};
+		std::uint32_t bits[3];
+		std::memcpy(bits, offsets, sizeof(bits));
+		if (((bits[0] ^ dsiSixteenthsOffsetBits[0]) | (bits[1] ^ dsiSixteenthsOffsetBits[1]) |
+				(bits[2] ^ dsiSixteenthsOffsetBits[2])) != 0u)
+			return dsiRefreshSixteenthsOffset();
+		return dsiSixteenthsOffsetExact;
+	}
 	// The translation now, in sixteenths (false when not a whole number of
 	// them): what addAxisAlignedFaceSixteenthsDsi() adds to its corners.
 	bool dsiSixteenthsOffsetNow(std::int32_t out[3])

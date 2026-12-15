@@ -788,7 +788,7 @@ bool Tessellator::addTwoSidedQuadsDsi(const std::int32_t (*const *quads)[5], int
 	if (!dsiTerrainFastEmit || dsiFastCompileTarget == nullptr || !dsiFastCompileCullable || !isDrawing ||
 		drawMode != 7 || hasNormals || !hasColor || !hasBrightness || convertQuadsToTriangles)
 		return false;
-	if (!dsiRefreshSixteenthsOffset())
+	if (!dsiSixteenthsOffsetReady())
 		return false;
 	for (int q = 0; q < count; ++q)
 		for (int k = 0; k < 4; ++k)
@@ -829,7 +829,7 @@ PLATFORM_NTR_HOT_CODE bool Tessellator::addAxisAlignedFaceSixteenthsDsi(int_t si
 		side < 0 || side > 5 || convertQuadsToTriangles || width <= 0 || height <= 0)
 		return false;
 
-	if (!dsiRefreshSixteenthsOffset())
+	if (!dsiSixteenthsOffsetReady())
 		return false;
 
 	// Same extents addAxisAlignedFaceWithUVFast() derives from width/height.

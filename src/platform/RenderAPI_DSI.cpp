@@ -5079,7 +5079,9 @@ std::int8_t g_directSideFace[6] = {-1, -1, -1, -1, -1, -1};
 // The compiled colour of one (colour, brightness) word pair; the last pair
 // is remembered here too, ahead of dsiCompiledColorWords()'s own memo (a
 // whole run of faces shares it, and this skips the call and byte unpack).
-inline std::uint32_t dsiDirectColor(std::int32_t cw, std::int32_t bw)
+// Inlined: out of line it was a call from ITCM to main RAM per quad for
+// what is nearly always the memo's hit (~29 instructions a quad).
+__attribute__((always_inline)) inline std::uint32_t dsiDirectColor(std::int32_t cw, std::int32_t bw)
 {
 	static std::int32_t s_cw = 0, s_bw = 0;
 	static std::uint32_t s_gen = 0xFFFFFFFFu, s_side = 0xFFFFFFFFu, s_col = 0;
