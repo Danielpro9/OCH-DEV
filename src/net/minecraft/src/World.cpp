@@ -3384,23 +3384,45 @@ Vec3D* World::getFogColor(float partialTicks)
 int World::findTopSolidBlock(int x, int z)
 {
     Chunk* chunk = getChunkFromBlockCoords(x, z);
-    int y = WorldHeight::MAX_Y;
+    // Above the highest section the chunk holds there is only air: the scan
+    // starts at that section's top (the Beta snow pass asked 256 columns a
+    // chunk, each read down from y = 127 a block at a time). Whether an id's
+    // material is solid or liquid never changes: tabulated once, instead of
+    // two virtual calls a block. Same answers.
+    static bool s_solidOrLiquidReady = false;
+    static bool s_solidOrLiquid[256];
+    if (!s_solidOrLiquidReady)
+    {
+        for (int id = 0; id < 256; ++id)
+        {
+            Material *material = (id != 0 && Block::blocksList[id] != nullptr) ? Block::blocksList[id]->blockMaterial : Material::air;
+            s_solidOrLiquid[id] = material->getIsSolid() || material->getIsLiquid();
+        }
+        s_solidOrLiquidReady = true;
+    }
+    int y = chunk->getTopFilledSegment() + 15;
+    if (y > WorldHeight::MAX_Y)
+        y = WorldHeight::MAX_Y;
     x &= 0xf;
     z &= 0xf;
     
     while (y > 0)
     {
-        int blockId = chunk->getBlockID(x, y, z);
-        Material* material = (blockId != 0) ? Block::blocksList[blockId]->blockMaterial : Material::air;
-        
-        if (!material->getIsSolid() && !material->getIsLiquid())
+        const int blockId = chunk->getBlockID(x, y, z);
+        if (blockId != 0)
         {
-            y--;
+            bool stops;
+            if (static_cast<unsigned>(blockId) < 256u)
+                stops = s_solidOrLiquid[blockId];
+            else
+            {
+                Material *material = Block::blocksList[blockId]->blockMaterial;
+                stops = material->getIsSolid() || material->getIsLiquid();
+            }
+            if (stops)
+                return y + 1;
         }
-        else
-        {
-            return y + 1;
-        }
+        y--;
     }
     
     return -1;

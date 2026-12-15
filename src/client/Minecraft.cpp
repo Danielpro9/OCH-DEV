@@ -907,6 +907,27 @@ void dsiPrepareForExit()
         }
         DMA_CR(channel) = 0;
     }
+    // No loader to return to (started straight from the DSi Menu, as on
+    // hiyaCFW; TWiLight Menu leaves a bootstub and is not this path): exit()
+    // has the ARM7 warm-reboot the console, and a warm boot reads the
+    // launcher parameters ("TLNC", main RAM 0x02000300 -- this binary's
+    // unused .secure area) to choose what to start. Left as the Menu wrote
+    // them when it launched this game, they ask for this game again, and the
+    // console hung on a white screen (user report, hiyaCFW). A fresh block
+    // with no title, as TWiLight Menu and GodMode9i write before rebooting to
+    // the Menu, boots the Menu.
+    if (isDSiMode() && __system_bootstub->bootsig != BOOTSIG)
+    {
+        volatile std::uint8_t *const tlnc = reinterpret_cast<volatile std::uint8_t *>(0x02000300);
+        for (int i = 0; i < 0x20; ++i)
+            tlnc[i] = 0;
+        *reinterpret_cast<volatile std::uint32_t *>(0x02000300) = 0x434E4C54; // "TLNC"
+        *reinterpret_cast<volatile std::uint16_t *>(0x02000304) = 0x1801;     // version 1, 0x18 bytes
+        *reinterpret_cast<volatile std::uint32_t *>(0x02000318) = 0x00000013; // flags: valid, to the Menu
+        *reinterpret_cast<volatile std::uint16_t *>(0x02000306) =
+            swiCRC16(0xFFFF, reinterpret_cast<void *>(0x02000308), 0x18);
+        DC_FlushAll();
+    }
     swiWaitForVBlank();
     swiWaitForVBlank();
 }
@@ -970,6 +991,9 @@ void Minecraft::shutdownMinecraftApplet()
     if (!hasCrashed)
     {
 #if PLATFORM_DSI
+        MC_LOG_INFO("client.exit", "quit: %s\n",
+            __system_bootstub->bootsig == BOOTSIG ? "back to the loader (bootstub)"
+            : (isDSiMode() ? "no loader: rebooting to the DSi Menu" : "no loader: powering off"));
         dsiPrepareForExit();
 #endif
         exit(0);
@@ -2123,6 +2147,8 @@ void Minecraft::runTick()
 #ifdef DSI_PLATFORM
 	extern bool g_dsiButtonLook;
 	g_dsiButtonLook = gameSettings != nullptr && gameSettings->buttonLook;
+	extern bool g_dsiTouchActions;
+	g_dsiTouchActions = gameSettings == nullptr || gameSettings->touchActions;
 #endif
     DSI_PHASE(kDsiPhTick);
     MC_ACTIVITY("game: tick");

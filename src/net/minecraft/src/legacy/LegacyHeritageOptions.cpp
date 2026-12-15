@@ -37,6 +37,7 @@ constexpr int_t BUTTON_CHANGE_SKIN = 606;
 constexpr int_t BUTTON_LEGACY_CRAFTING = 607;
 constexpr int_t BUTTON_AUTO_JUMP = 608;
 constexpr int_t BUTTON_BUTTON_LOOK = 609;
+constexpr int_t BUTTON_TOUCH_ACTIONS = 610;
 constexpr int_t BUTTON_DONE = 600;
 
 }
@@ -70,6 +71,7 @@ void LegacyHeritageOptions::initGui()
 #if PLATFORM_DSI
     ++rowCount; // Change Skin -- see GuiSkinSelector.h
     ++rowCount; // Look with ABXY
+    ++rowCount; // MCPE Touch
     ++rowCount; // Legacy Crafting
 #endif
 
@@ -118,6 +120,8 @@ void LegacyHeritageOptions::initGui()
 #if PLATFORM_DSI
     controlList.push_back(new LegacyOptionCheckbox(BUTTON_BUTTON_LOOK, x, legacyLayout.rowY(row++), w, h,
         "Look with ABXY", settings->buttonLook));
+    controlList.push_back(new LegacyOptionCheckbox(BUTTON_TOUCH_ACTIONS, x, legacyLayout.rowY(row++), w, h,
+        "MCPE Touch (tap/hold)", settings->touchActions));
 #endif
 
 #ifdef WII_PLATFORM
@@ -225,6 +229,14 @@ void LegacyHeritageOptions::actionPerformed(GuiButton *button)
             mc->entityRenderer->updateWorldLightLevels();
             mc->entityRenderer->legacyLookChanged();
         }
+        return;
+    }
+
+    if (button->id == BUTTON_TOUCH_ACTIONS)
+    {
+        settings->touchActions = !settings->touchActions;
+        static_cast<LegacyOptionCheckbox *>(button)->setChecked(settings->touchActions);
+        settings->saveOptions();
         return;
     }
 

@@ -22,7 +22,7 @@
 #include "ModelRenderer.h"
 #include "MathHelper.h"
 
-RenderPlayer::RenderPlayer() : RenderLiving(new ModelBiped(0.0f), 0.5f) {
+RenderPlayer::RenderPlayer() : RenderLiving(ModelBiped::createPlayer(), 0.5f) {
     modelBipedMain = (ModelBiped*)mainModel;
     modelArmorChestplate = new ModelBiped(1.0f);
     modelArmor = new ModelBiped(0.5f);

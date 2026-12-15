@@ -81,6 +81,13 @@ public:
 		std::uint8_t *biome) const;
 	// The biome of one column.
 	Biome biomeAt(int_t x, int_t z) const;
+	// area() for the 16x16 columns from (x, z) (a chunk, or the populate
+	// snow pass's offset square), sampled exactly every 4 columns (a 5x5 grid) and interpolated
+	// between: the fields are smooth at this scale (the finest temperature
+	// and humidity octaves span ~60 and ~30 blocks; the modifier's weight is
+	// 1% and 0.2%), so values move by well under 1/100 and a biome edge by
+	// a column at most; 25 samples instead of 256. humidity/biome may be null.
+	void chunkArea(int_t x, int_t z, float *temperature, float *humidity, std::uint8_t *biome) const;
 
 private:
 	Simplex temperatureNoise[4];

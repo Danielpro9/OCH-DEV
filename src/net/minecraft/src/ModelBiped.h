@@ -12,6 +12,11 @@ public:
 	~ModelBiped() override;
 	ModelBiped(float f);
 	ModelBiped(float f, float f1);
+	// The player: a 64x64 skin sheet (RenderEngine turns old 64x32 skins into
+	// one), the left arm and leg with their own texture, and the second layer
+	// (jacket, sleeves, pants) as boxes a little larger than the limbs, as
+	// Minecraft draws 64x64 skins.
+	static ModelBiped *createPlayer();
 
 	void render(float f, float f1, float f2, float f3, float f4, float f5) override;
 	void setRotationAngles(float f, float f1, float f2, float f3, float f4, float f5) override;

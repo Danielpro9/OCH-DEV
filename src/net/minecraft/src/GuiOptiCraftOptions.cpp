@@ -53,8 +53,11 @@ void GuiOptiCraftOptions::initGui()
 		"Auto-Jump: " + std::string(settings->autoJump ? "ON" : "OFF")));
 	buttonY += 20;
 #ifdef DSI_PLATFORM
-	controlList.push_back(new GuiButton(207, width / 2 - 100, buttonY,
-		"Look with ABXY: " + std::string(settings->buttonLook ? "ON" : "OFF")));
+	// Two half-width buttons on one row: the screen has no room for another.
+	controlList.push_back(new GuiButton(207, width / 2 - 100, buttonY, 98, 20,
+		"ABXY Look: " + std::string(settings->buttonLook ? "ON" : "OFF")));
+	controlList.push_back(new GuiButton(208, width / 2 + 2, buttonY, 98, 20,
+		"MCPE Touch: " + std::string(settings->touchActions ? "ON" : "OFF")));
 	buttonY += 20;
 #endif
 #ifdef WII_PLATFORM
@@ -155,7 +158,14 @@ void GuiOptiCraftOptions::actionPerformed(GuiButton *button)
 	if (button->id == 207)
 	{
 		settings->buttonLook = !settings->buttonLook;
-		button->displayString = "Look with ABXY: " + std::string(settings->buttonLook ? "ON" : "OFF");
+		button->displayString = "ABXY Look: " + std::string(settings->buttonLook ? "ON" : "OFF");
+		settings->saveOptions();
+		return;
+	}
+	if (button->id == 208)
+	{
+		settings->touchActions = !settings->touchActions;
+		button->displayString = "MCPE Touch: " + std::string(settings->touchActions ? "ON" : "OFF");
 		settings->saveOptions();
 		return;
 	}

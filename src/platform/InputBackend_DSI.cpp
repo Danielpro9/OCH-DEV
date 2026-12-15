@@ -180,6 +180,10 @@ std::uint32_t g_latchedDown = 0;
 // OptiCraft Options "Button Look": X/B/Y/A turn the camera up/down/left/right
 // (set from GameSettings::buttonLook every tick, Minecraft.cpp).
 bool g_dsiButtonLook = false;
+// OptiCraft Options "MCPE Touch": tap to use, hold to break (set from
+// GameSettings::touchActions every tick, Minecraft.cpp). Off, the stylus only
+// turns the camera.
+bool g_dsiTouchActions = true;
 namespace {
 bool g_latchInMenu = false; // outside a menu (startup screens, loading) the plain per-frame edge is used
 // The touch panel, sampled every frame while a menu is open: the screens read
@@ -411,7 +415,7 @@ void dsiUpdateTouchCameraDelta(bool inMenu)
 		g_touchUsePending = false;
 		lwjgl::Mouse::detail::pushButton(1, false, 0, 0);
 	}
-	if (touching && !g_touchWasDown && !inMenu && !g_touchOnHotbar)
+	if (touching && !g_touchWasDown && !inMenu && !g_touchOnHotbar && g_dsiTouchActions)
 	{
 		g_touchBreakState = kTouchBreakArmed;
 		g_touchArmUs = PlatformCompat::getMonotonicMicros();

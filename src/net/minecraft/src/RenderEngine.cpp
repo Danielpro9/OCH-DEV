@@ -2,6 +2,7 @@
 #include "platform/ExtendedProfiler.h"
 #include "platform/Diagnostics.h"
 #include "RenderEngine.h"
+#include "PlayerSkinLayout.h"
 #include <cctype>
 #include <unordered_set>
 #include "platform/Log.h"
@@ -766,9 +767,10 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 
 		image = legacyPreparePanoramaForUpload(normalizedPath, std::move(image));
 
-		// Player skins (ported from upstream OptiCraft Heritage's RenderEngine):
-		// the 1.2.5 biped model reads a 64x32 sheet. Only player-skin resources
-		// are touched -- several mob models legitimately use 64x64 textures.
+		// Player skins (ported from upstream OptiCraft Heritage's RenderEngine,
+		// now Minecraft 1.8's two-layer layout): the player model reads a
+		// 64x64 sheet. Only player-skin resources are touched -- several mob
+		// models legitimately use 64x64 textures.
 		// A skin's own transparency is rarely clean: classic skins (Notch...) ship
 		// the hat layer solid black, which showed as a black helmet, and a 64x64
 		// skin's second layer has to be folded into the 64x32 sheet.
@@ -780,73 +782,18 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 			if (lowerPath.find("skin") != std::string::npos || lowerPath.find("char") != std::string::npos ||
 				lowerPath.find("player") != std::string::npos)
 			{
+				// The player model reads a 64x64 sheet with both skin layers
+				// (PlayerSkinLayout.h): a 64x64 skin keeps its second layer
+				// (it was folded into the first: jacket and pants looked
+				// painted on), a 64x32 one is laid out the same way.
 				const int_t curH = image->getHeight();
 				std::vector<unsigned char> srcRgba(BufferedImage::checkedRgbaByteCount(64, curH));
 				image->getRGB(0, 0, 64, curH, srcRgba.data());
-
-				// Hat layer (32,0 to 64,16): when no pixel in it is transparent
-				// (< 128) the whole layer is wiped to transparent. (Judging only
-				// the six 8x8 faces wiped skins that really have a solid second
-				// layer: it vanished.)
-				bool hasTransparentInHat = false;
-				for (int y = 0; y < 16 && !hasTransparentInHat; ++y)
-					for (int x = 32; x < 64; ++x)
-						if (srcRgba[(y * 64 + x) * 4 + 3] < 128)
-						{
-							hasTransparentInHat = true;
-							break;
-						}
-				if (!hasTransparentInHat)
-					for (int y = 0; y < 16; ++y)
-						for (int x = 32; x < 64; ++x)
-							srcRgba[(y * 64 + x) * 4 + 3] = 0;
-
-				if (curH == 64)
-				{
-					std::vector<unsigned char> dstRgba(BufferedImage::checkedRgbaByteCount(64, 32), 0);
-					std::memcpy(dstRgba.data(), srcRgba.data(), 64 * 32 * 4);
-					// Alpha-composite the second-layer overlays onto the first.
-					auto blendRect = [&](int sx, int sy, int rw, int rh, int dx, int dy)
-					{
-						for (int y = 0; y < rh; ++y)
-							for (int x = 0; x < rw; ++x)
-							{
-								const unsigned char *sp = &srcRgba[((sy + y) * 64 + sx + x) * 4];
-								unsigned char *dp = &dstRgba[((dy + y) * 64 + dx + x) * 4];
-								const float a = sp[3] / 255.0f;
-								if (a > 0.01f)
-								{
-									dp[0] = static_cast<unsigned char>(sp[0] * a + dp[0] * (1.0f - a));
-									dp[1] = static_cast<unsigned char>(sp[1] * a + dp[1] * (1.0f - a));
-									dp[2] = static_cast<unsigned char>(sp[2] * a + dp[2] * (1.0f - a));
-									dp[3] = 255;
-								}
-							}
-					};
-					blendRect(16, 32, 24, 16, 16, 16); // torso overlay
-					blendRect(40, 32, 16, 16, 40, 16); // right arm overlay
-					blendRect(0, 32, 16, 16, 0, 16);   // right leg overlay
-					for (int y = 0; y < 16; ++y)
-						for (int x = 0; x < 32; ++x)
-							dstRgba[(x + y * 64) * 4 + 3] = 255;
-					for (int y = 16; y < 32; ++y)
-						for (int x = 0; x < 64; ++x)
-							dstRgba[(x + y * 64) * 4 + 3] = 255;
-					std::unique_ptr<BufferedImage> retro(new BufferedImage(64, 32));
-					retro->setRGB(0, 0, 64, 32, dstRgba.data());
-					image = std::move(retro);
-				}
-				else
-				{
-					// 64x32: head, torso and limbs opaque, then write the fixed pixels back.
-					for (int y = 0; y < 16; ++y)
-						for (int x = 0; x < 32; ++x)
-							srcRgba[(x + y * 64) * 4 + 3] = 255;
-					for (int y = 16; y < 32; ++y)
-						for (int x = 0; x < 64; ++x)
-							srcRgba[(x + y * 64) * 4 + 3] = 255;
-					image->setRGB(0, 0, 64, 32, srcRgba.data());
-				}
+				std::vector<unsigned char> dstRgba(BufferedImage::checkedRgbaByteCount(64, 64), 0);
+				PlayerSkinLayout::toModern(srcRgba.data(), static_cast<int>(curH), dstRgba.data());
+				std::unique_ptr<BufferedImage> modern(new BufferedImage(64, 64));
+				modern->setRGB(0, 0, 64, 64, dstRgba.data());
+				image = std::move(modern);
 			}
 		}
 #if PLATFORM_DSI

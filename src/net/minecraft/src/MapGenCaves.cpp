@@ -6,6 +6,7 @@
 #include "MathHelper.h"
 #include "World.h"
 #include "WorldChunkManager.h"
+#include "WorldGenProfile.h"
 #include "java/Arithmetic.h"
 #include "platform/PlatformCompat.h"
 #include "platform/PlatformTuning.h"
@@ -486,15 +487,31 @@ void MapGenCaves::generateCaveNode(long_t seed, int_t chunkX, int_t chunkZ,
 void MapGenCaves::generateChunk(World *, int_t sourceChunkX, int_t sourceChunkZ,
                                 int_t targetChunkX, int_t targetChunkZ, byte_t blocks[])
 {
+#if PLATFORM_DSI && PLATFORM_RUNTIME_JAVA_TERRAIN
+    // OptiCraft worlds (the simplified generator, WorldGenProfile::kSimplified;
+    // not Java, Beta or the legacy simplified worlds) on the DSi: few of their
+    // caves reached the surface (user request: more entrances, more
+    // connections). A source column holds a cave system 1 time in 11 instead
+    // of 15, and a third of the systems start 50-71 high, near the ground, so
+    // their tunnels open up to it. Tunnel lengths are unchanged (they stay
+    // inside the source radius: no tunnel is cut at a chunk edge).
+    const bool opticraftCaves = WorldGenProfile::terrainGenerator() == WorldGenProfile::kSimplified;
+    const int_t rarity = opticraftCaves ? 11 : PLATFORM_CAVE_RARITY;
+#else
+    const bool opticraftCaves = false;
+    const int_t rarity = PLATFORM_CAVE_RARITY;
+#endif
     int_t caveCount = rand.nextInt(rand.nextInt(rand.nextInt(40) + 1) + 1);
-    if (rand.nextInt(PLATFORM_CAVE_RARITY) != 0)
+    if (rand.nextInt(rarity) != 0)
         caveCount = 0;
 
     for (int_t caveIndex = 0; caveIndex < caveCount; ++caveIndex)
     {
         const CaveReal x = caveReal(JavaArithmetic::intAdd(
             JavaArithmetic::intMul(sourceChunkX, 16), rand.nextInt(16)));
-        const CaveReal y = caveReal(rand.nextInt(rand.nextInt(120) + 8));
+        const CaveReal y = caveReal(opticraftCaves && rand.nextInt(3) == 0
+            ? 50 + rand.nextInt(22)
+            : rand.nextInt(rand.nextInt(120) + 8));
         const CaveReal z = caveReal(JavaArithmetic::intAdd(
             JavaArithmetic::intMul(sourceChunkZ, 16), rand.nextInt(16)));
 

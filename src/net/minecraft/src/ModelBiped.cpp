@@ -67,6 +67,49 @@ ModelBiped::ModelBiped(float f, float f1)
 	bipedLeftLeg->setRotationPoint(2.0f, 12.0f + f1, 0.0f);
 }
 
+ModelBiped *ModelBiped::createPlayer()
+{
+	ModelBiped *model = new ModelBiped(0.0f);
+	// The second layer in front of the limbs: 0.25 px in Minecraft; the DS
+	// depth buffer needs more to keep it visibly in front (see the hat above).
+#if defined(DSI_PLATFORM)
+	const float layer = 0.5f;
+#else
+	const float layer = 0.25f;
+#endif
+	auto rebuild = [](ModelRenderer *&part, int_t u, int_t v, float x, float y, float z, int_t w, int_t h, int_t d,
+		int_t layerU, int_t layerV, float layerInflate, float px, float py, float pz)
+	{
+		delete part;
+		part = new ModelRenderer(u, v);
+		part->setTextureSize(64, 64);
+		part->addBox(x, y, z, w, h, d, 0.0f);
+		if (layerU >= 0)
+		{
+			part->setTextureOffset(layerU, layerV);
+			part->addBox(x, y, z, w, h, d, layerInflate);
+		}
+		part->setRotationPoint(px, py, pz);
+	};
+	rebuild(model->bipedHead, 0, 0, -4.0f, -8.0f, -4.0f, 8, 8, 8, -1, 0, 0.0f, 0.0f, 0.0f, 0.0f);
+	delete model->bipedHeadwear;
+	model->bipedHeadwear = new ModelRenderer(32, 0);
+	model->bipedHeadwear->setTextureSize(64, 64);
+#if defined(DSI_PLATFORM)
+	model->bipedHeadwear->addBox(-4.0f, -8.0f, -4.0f, 8, 8, 8, 0.8f);
+#else
+	model->bipedHeadwear->addBox(-4.0f, -8.0f, -4.0f, 8, 8, 8, 0.5f);
+#endif
+	model->bipedHeadwear->setRotationPoint(0.0f, 0.0f, 0.0f);
+	rebuild(model->bipedBody, 16, 16, -4.0f, 0.0f, -2.0f, 8, 12, 4, 16, 32, layer, 0.0f, 0.0f, 0.0f);
+	rebuild(model->bipedRightArm, 40, 16, -3.0f, -2.0f, -2.0f, 4, 12, 4, 40, 32, layer, -5.0f, 2.0f, 0.0f);
+	rebuild(model->bipedLeftArm, 32, 48, -1.0f, -2.0f, -2.0f, 4, 12, 4, 48, 48, layer, 5.0f, 2.0f, 0.0f);
+	rebuild(model->bipedRightLeg, 0, 16, -2.0f, 0.0f, -2.0f, 4, 12, 4, 0, 32, layer, -2.0f, 12.0f, 0.0f);
+	rebuild(model->bipedLeftLeg, 16, 48, -2.0f, 0.0f, -2.0f, 4, 12, 4, 0, 48, layer, 2.0f, 12.0f, 0.0f);
+	// Ears and cloak keep their own 64x32 sheets (ModelBiped(float)).
+	return model;
+}
+
 void ModelBiped::render(float f, float f1, float f2, float f3, float f4, float f5)
 {
 	setRotationAngles(f, f1, f2, f3, f4, f5);

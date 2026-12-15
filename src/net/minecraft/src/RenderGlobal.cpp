@@ -4391,7 +4391,7 @@ void RenderGlobal::obtainEntitySkin(Entity *entity)
 		renderEngine->obtainImageData(entity->skinUrl, new ImageBufferDownload());
 
 	if (!entity->cloakUrl.empty())
-		renderEngine->obtainImageData(entity->cloakUrl, new ImageBufferDownload());
+		renderEngine->obtainImageData(entity->cloakUrl, new ImageBufferDownload(false));
 }
 
 void RenderGlobal::releaseEntitySkin(Entity *entity)

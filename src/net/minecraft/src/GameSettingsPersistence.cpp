@@ -185,6 +185,8 @@ DSI_BOOT_CODE void GameSettings::loadOptions()
 					dynamicLights = value == "true";
 				if (key == "buttonLook")
 					buttonLook = value == "true";
+				if (key == "touchActions")
+					touchActions = value == "true";
 				if (key == "autoJumpOn")
 					autoJump = value == "true";
 				if (key == "legacyGuiScaleRestore")
@@ -417,7 +419,7 @@ void GameSettings::saveOptions()
 		"music", "sound", "invertYMouse", "mouseSensitivity", "fov", "viewDistance",
 		"guiScale", "particles", "bobView", "anaglyph3d", "advancedOpengl", "fpsLimit",
 		"difficulty", "fancyGraphics", "ao", "skin", "selectedSkin", "lastServer", "lang", "playerName", "legacyUI",
-		"legacyLook", "legacyCrafting", "dynamicLights", "autoJump", "autoJumpOn", "buttonLook", "legacyGuiScaleRestore",
+		"legacyLook", "legacyCrafting", "dynamicLights", "autoJump", "autoJumpOn", "buttonLook", "touchActions", "legacyGuiScaleRestore",
 		"alternativeControllerLayout", "wiiAlternativeControls", "controllerDeadzone", "wiiStickDeadzone",
 		"ofFogFancy", "ofFogOff", "ofFogStart", "ofLoadFar", "ofPreloadedChunks", "ofOcclusionFancy",
 		"ofSmoothFps", "ofSmoothInput", "ofBrightness", "ofAoLevel", "ofClouds",
@@ -534,6 +536,7 @@ void GameSettings::saveOptions()
 	printwriter << "dynamicLights:" << (dynamicLights ? "true" : "false") << "\n";
 	printwriter << "autoJumpOn:" << (autoJump ? "true" : "false") << "\n";
 	printwriter << "buttonLook:" << (buttonLook ? "true" : "false") << "\n";
+	printwriter << "touchActions:" << (touchActions ? "true" : "false") << "\n";
 	printwriter << "legacyGuiScaleRestore:" << legacyGuiScaleRestore << "\n";
 	printwriter << "alternativeControllerLayout:" << (alternativeControllerLayout ? "true" : "false") << "\n";
 #if !PLATFORM_DSI // nothing on the DS/DSi reads it

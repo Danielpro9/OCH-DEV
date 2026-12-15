@@ -251,6 +251,46 @@ void Source::area(int_t x, int_t z, int_t width, int_t height, float *temperatur
 	}
 }
 
+void Source::chunkArea(int_t x, int_t z, float *temperature, float *humidity, std::uint8_t *biome) const
+{
+	// The 5x5 grid exactly (the same values area() gives there), Q16.
+	float gridT[25], gridH[25];
+	for (int gi = 0; gi < 5; ++gi)
+		for (int gj = 0; gj < 5; ++gj)
+			area(x + gi * 4, z + gj * 4, 1, 1, &gridT[gi * 5 + gj],
+				(humidity != nullptr || biome != nullptr) ? &gridH[gi * 5 + gj] : nullptr, nullptr);
+	std::int32_t qT[25], qH[25];
+	for (int n = 0; n < 25; ++n)
+	{
+		qT[n] = static_cast<std::int32_t>(gridT[n] * 65536.0f);
+		qH[n] = (humidity != nullptr || biome != nullptr) ? static_cast<std::int32_t>(gridH[n] * 65536.0f) : 0;
+	}
+	const std::uint8_t *const table = lookup().biome;
+	for (int i = 0; i < 16; ++i)
+	{
+		const int gi = i >> 2, fi = i & 3;
+		for (int j = 0; j < 16; ++j)
+		{
+			const int gj = j >> 2, fj = j & 3;
+			const int n00 = gi * 5 + gj, n10 = n00 + 5, n01 = n00 + 1, n11 = n00 + 6;
+			// Bilinear in quarters: weights (4 - f) and f, sum / 16.
+			const std::int32_t t = (qT[n00] * (4 - fi) * (4 - fj) + qT[n10] * fi * (4 - fj) +
+				qT[n01] * (4 - fi) * fj + qT[n11] * fi * fj) >> 4;
+			const int index = i * 16 + j;
+			if (temperature != nullptr)
+				temperature[index] = static_cast<float>(t) * (1.0f / 65536.0f);
+			if (humidity == nullptr && biome == nullptr)
+				continue;
+			const std::int32_t h = (qH[n00] * (4 - fi) * (4 - fj) + qH[n10] * fi * (4 - fj) +
+				qH[n01] * (4 - fi) * fj + qH[n11] * fi * fj) >> 4;
+			if (humidity != nullptr)
+				humidity[index] = static_cast<float>(h) * (1.0f / 65536.0f);
+			if (biome != nullptr)
+				biome[index] = table[((t * 63) >> 16) + ((h * 63) >> 16) * 64];
+		}
+	}
+}
+
 Biome Source::biomeAt(int_t x, int_t z) const
 {
 	std::uint8_t b = Plains;

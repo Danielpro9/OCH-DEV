@@ -165,7 +165,7 @@ void ChunkProviderGenerate::betaPrepareTerrain(int_t chunkX, int_t chunkZ, byte_
 	WorldChunkManager *manager = generationWorldChunkManager();
 	const int_t x0 = JavaArithmetic::intMul(chunkX, 16);
 	const int_t z0 = JavaArithmetic::intMul(chunkZ, 16);
-	manager->betaClimate()->area(x0, z0, 16, 16, betaTemperature, betaHumidity, betaBiome);
+	manager->betaClimate()->chunkArea(x0, z0, betaTemperature, betaHumidity, betaBiome);
 	manager->betaRememberChunk(x0, z0, betaBiome);
 	for (int_t x = 0; x < 16; ++x)
 		for (int_t z = 0; z < 16; ++z)
@@ -773,7 +773,7 @@ bool ChunkProviderGenerate::advanceBetaPopulateTask()
 		if (task.index == 0)
 		{
 			const BetaClimate::Source *climate = world->getWorldChunkManager()->betaClimate();
-			climate->area(at(k, 8), at(l, 8), 16, 16, s_snowTemperature, nullptr, nullptr);
+			climate->chunkArea(at(k, 8), at(l, 8), s_snowTemperature, nullptr, nullptr);
 		}
 		const int_t snowId = Block::snow->blockID;
 		const int_t end = std::min<int_t>(256, task.index + PLATFORM_POPULATE_SNOW_COLUMNS_PER_STEP);

@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cstddef>
 #include "java/BufferedImage.h"
+#include "PlayerSkinLayout.h"
+#include <cstring>
 
-ImageBufferDownload::ImageBufferDownload()
-    : imageWidth(0), imageHeight(0)
+ImageBufferDownload::ImageBufferDownload(bool isPlayerSkin)
+    : imageWidth(0), imageHeight(0), playerSkin(isPlayerSkin)
 {
 }
 
@@ -53,6 +55,39 @@ bool ImageBufferDownload::hasTransparentPixel(int_t i, int_t j, int_t k, int_t l
 }
 
 BufferedImage *ImageBufferDownload::parseUserSkin(BufferedImage *bufferedimage)
+{
+    if (bufferedimage == nullptr)
+        return nullptr;
+    if (!playerSkin)
+        return parseLegacy(bufferedimage);
+
+    // The player model reads a 64x64 sheet with both skin layers
+    // (PlayerSkinLayout.h, Minecraft 1.8's layout): a 64x64 skin keeps its
+    // second layer, a 64x32 one is laid out the same way.
+    imageWidth = 64;
+    imageHeight = 64;
+    const int_t srcW = std::min<int_t>(bufferedimage->getWidth(), 64);
+    const int_t srcH = bufferedimage->getHeight() >= 64 ? 64 : 32;
+    std::vector<unsigned char> source(BufferedImage::checkedRgbaByteCount(64, srcH), 0);
+    {
+        const int_t copyH = std::min<int_t>(bufferedimage->getHeight(), srcH);
+        std::vector<unsigned char> pixels(BufferedImage::checkedRgbaByteCount(srcW, copyH));
+        bufferedimage->getRGB(0, 0, srcW, copyH, pixels.data());
+        for (int_t y = 0; y < copyH; ++y)
+            std::memcpy(&source[static_cast<std::size_t>(y) * 64u * 4u],
+                &pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(srcW) * 4u],
+                static_cast<std::size_t>(srcW) * 4u);
+    }
+    imageData.assign(BufferedImage::checkedRgbaByteCount(64, 64), 0);
+    PlayerSkinLayout::toModern(source.data(), static_cast<int>(srcH), imageData.data());
+
+    BufferedImage *result = new BufferedImage(imageWidth, imageHeight);
+    result->setRGB(0, 0, imageWidth, imageHeight, imageData.data());
+    return result;
+}
+
+// A cape (and anything not a player skin): Java 1.2.5's 64x32 processing.
+BufferedImage *ImageBufferDownload::parseLegacy(BufferedImage *bufferedimage)
 {
     if (bufferedimage == nullptr)
         return nullptr;

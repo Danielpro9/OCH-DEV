@@ -143,6 +143,9 @@ public:
 	bool autoJump = true;
 	// DSi/DS: X/B/Y/A turn the camera (OptiCraft Options, user request).
 	bool buttonLook = false;
+	// DSi/DS: the stylus taps to use and holds to break, as in Minecraft PE
+	// ("MCPE Touch"); off, it only turns the camera.
+	bool touchActions = true;
 	int_t renderBackend;
 	bool alternativeControllerLayout;
 	// Platform-neutral controller settings consumed through PlatformUserSettings.

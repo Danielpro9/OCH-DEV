@@ -137,6 +137,9 @@ const std::vector<int_t> &WorldChunkManager::betaBiomeIdArea(int_t x, int_t z, i
                     memo = &m;
         if (memo != nullptr)
             std::copy(memo->biome, memo->biome + 256, betaScratch.begin());
+        else if (width == 16 && height == 16 && (x & 15) == 0 && (z & 15) == 0)
+            // A chunk: the generator's own (interpolated) climate.
+            betaSource->chunkArea(x, z, nullptr, nullptr, betaScratch.data());
         else
             betaSource->area(x, z, width, height, nullptr, nullptr, betaScratch.data());
         for (int_t i = 0; i < width; ++i)
