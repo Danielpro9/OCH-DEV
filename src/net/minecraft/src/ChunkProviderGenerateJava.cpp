@@ -299,6 +299,48 @@ void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_
 				// writes went to 16 different lines per layer (columns are
 				// 128 bytes apart), a write-buffer stall each.
 				alignas(4) byte_t cellBlocks[16][8];
+				// A cell whose eight corners are all well above zero (or all
+				// below) is stone throughout (or air and water by height):
+				// every value the steps below give lies within the corners'
+				// range widened by their rounding, which can take a value at
+				// most 16 below the lowest corner (each y step's delta at most
+				// 1.125 low over 7 steps, each x and z step's 1.25 over 3) and
+				// at most 3 above the highest. 32 either way; a host replica of
+				// the steps over 40M random cells found 7 and 0.
+				{
+					const std::int32_t c000 = density00, c010 = density01, c100 = density10, c110 = density11;
+					const std::int32_t c001 = at(cellX, cellZ, cellY + 1), c011 = at(cellX, cellZ + 1, cellY + 1);
+					const std::int32_t c101 = at(cellX + 1, cellZ, cellY + 1), c111 = at(cellX + 1, cellZ + 1, cellY + 1);
+					const std::int32_t low = std::min(std::min(std::min(c000, c010), std::min(c100, c110)),
+						std::min(std::min(c001, c011), std::min(c101, c111)));
+					const std::int32_t high = std::max(std::max(std::max(c000, c010), std::max(c100, c110)),
+						std::max(std::max(c001, c011), std::max(c101, c111)));
+					if (low > 32 || high < -32)
+					{
+						alignas(4) byte_t column[8];
+						for (int_t subY = 0; subY < 8; ++subY)
+							column[subY] = low > 32 ? stoneId
+								: (cellY * 8 + subY < seaLevel ? waterId : static_cast<byte_t>(0));
+						typedef std::uint32_t __attribute__((may_alias)) FillWord;
+						const FillWord w0 = reinterpret_cast<const FillWord *>(column)[0];
+						const FillWord w1 = reinterpret_cast<const FillWord *>(column)[1];
+						for (int_t c = 0; c < 16; ++c)
+						{
+							byte_t *const out = blocks + ((((cellX * 4) + (c >> 2)) << 11) | (((cellZ * 4) + (c & 3)) << 7) | (cellY * 8));
+							if (wordAligned)
+							{
+								reinterpret_cast<FillWord *>(out)[0] = w0;
+								reinterpret_cast<FillWord *>(out)[1] = w1;
+							}
+							else
+							{
+								for (int_t k = 0; k < 8; ++k)
+									out[k] = column[k];
+							}
+						}
+						continue;
+					}
+				}
 				for (int_t subY = 0; subY < 8; ++subY)
 				{
 					const int_t y = cellY * 8 + subY;
