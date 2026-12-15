@@ -5,6 +5,7 @@
 
 #include "Block.h"
 #include "Chunk.h"
+#include "ExtendedBlockStorage.h"
 #include "MathHelper.h"
 #include "World.h"
 #include "java/Arithmetic.h"
@@ -170,23 +171,51 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 		// several of the vein's spheres are tried again and fail on the id.
 		bool falling = false;
 		const bool direct = world->populationDirectReplace(stoneId, ore, falling);
-		Block *const oreBlock = Block::blocksList[ore];
-		if (DsiOreVein::carveAnywhere(draws, numberOfBlocks, spreadX, -spreadX, spreadZ, -spreadZ, d4Int, d5Int,
-				WorldVeinSine{},
-				[&](int x, int y, int z) {
-					const int_t wx = baseX + x, wz = baseZ + z;
-					if (direct)
+		// One cell of the vein. By value (a [&] lambda reloaded every capture
+		// through the frame for each cell) and with the footprint chunk of
+		// the last cell kept; in a footprint chunk the cell is read in place
+		// first, and only stone goes on to replaceBlockIDForPopulation() --
+		// which tests the same id and does nothing else for any other cell
+		// (it bumps the write serial, the renderer memos' "may have changed"
+		// counter, which a cell that does not change has no need to bump).
+		struct VeinCell
+		{
+			World *world;
+			Block *oreBlock;
+			int_t baseX, baseZ, stoneId, ore;
+			bool direct, falling;
+			int_t lastChunkX, lastChunkZ;
+			Chunk *lastChunk;
+			void operator()(int x, int y, int z)
+			{
+				const int_t wx = baseX + x, wz = baseZ + z;
+				if (direct)
+				{
+					if ((wx >> 4) != lastChunkX || (wz >> 4) != lastChunkZ)
 					{
-						if (Chunk *chunk = world->populationFastChunkAt(wx, wz))
-						{
-							if (chunk->replaceBlockIDForPopulation(wx & 15, y, wz & 15, stoneId, ore) && falling &&
-								oreBlock != nullptr)
-								oreBlock->onBlockAdded(world, wx, y, wz);
-							return;
-						}
+						lastChunkX = wx >> 4;
+						lastChunkZ = wz >> 4;
+						lastChunk = world->populationFastChunkAt(wx, wz);
 					}
-					world->replaceBlockForPopulation(wx, y, wz, stoneId, ore);
-				}))
+					if (Chunk *chunk = lastChunk)
+					{
+						// y is 0..127 (carveAnywhere() clamps it).
+						const ExtendedBlockStorage *section = chunk->sectionAt(y >> 4);
+						if (section == nullptr || section->getExtBlockID(wx & 15, y & 15, wz & 15) != stoneId)
+							return;
+						if (chunk->replaceBlockIDForPopulation(wx & 15, y, wz & 15, stoneId, ore) && falling &&
+							oreBlock != nullptr)
+							oreBlock->onBlockAdded(world, wx, y, wz);
+						return;
+					}
+				}
+				world->replaceBlockForPopulation(wx, y, wz, stoneId, ore);
+			}
+		};
+		const VeinCell cell{world, Block::blocksList[ore], baseX, baseZ, stoneId, ore, direct, falling,
+			INT32_MIN, INT32_MIN, nullptr};
+		if (DsiOreVein::carveAnywhere(draws, numberOfBlocks, spreadX, -spreadX, spreadZ, -spreadZ, d4Int, d5Int,
+				WorldVeinSine{}, cell))
 			return true;
 	}
 #endif
