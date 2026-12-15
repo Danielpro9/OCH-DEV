@@ -216,6 +216,15 @@ public:
 	const NibbleArray &metadataNibbles() const { return blockMetadataArray; }
 	const NibbleArray &blocklightNibbles() const { return blocklightArray; }
 	const NibbleArray &skylightNibbles() const { return skylightArray; }
+	// The light nibbles' bytes, indexed as getStorageIndex() >> 1 (low nibble
+	// even), while the array holds them (null while uniform or two-value).
+	// Writes through it are what setExt*lightValue() does to held bytes, less
+	// dsiNoteWrite(): the caller notes them. For flood fills.
+	byte_t *heldLightBytes(bool sky)
+	{
+		NibbleArray &array = sky ? skylightArray : blocklightArray;
+		return array.data.empty() ? nullptr : array.data.data();
+	}
 
 	void setBlockLSBArray(std::vector<byte_t> bytes);
 	void setBlockMSBArray(std::unique_ptr<NibbleArray> array);

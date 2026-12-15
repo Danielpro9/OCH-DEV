@@ -78,24 +78,3 @@ Chunk *PopulationRegionAccessor::getChunk(int_t x, int_t y, int_t z) const
 
     return chunks[(relativeZ >> 4) * CHUNK_AXIS + (relativeX >> 4)];
 }
-
-bool PopulationRegionAccessor::tryGetBlockId(int_t x, int_t y, int_t z, int_t &blockId)
-{
-    int_t chunkIndex = 0;
-    int_t sectionIndex = 0;
-    int_t localX = 0;
-    int_t localY = 0;
-    int_t localZ = 0;
-    if (blockIndex(x, y, z, chunkIndex, sectionIndex, localX, localY, localZ) < 0)
-        return false;
-
-    ExtendedBlockStorage *section = sections[chunkIndex][sectionIndex];
-    if (section == nullptr)
-    {
-        ExtendedBlockStorage *const *storage = chunks[chunkIndex]->getBlockStorageArray();
-        section = storage[sectionIndex];
-        sections[chunkIndex][sectionIndex] = section;
-    }
-    blockId = section != nullptr ? section->getExtBlockID(localX, localY, localZ) : 0;
-    return true;
-}

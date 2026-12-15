@@ -76,6 +76,7 @@
 #include "SpawnListEntry.h"
 #include "IProgressUpdate.h"
 #include "Chunk.h"
+#include "platform/world/PopulationRegionAccessorInline.h"
 #include "ChunkPosition.h"
 #include "ExtendedBlockStorage.h"
 #include "Material.h"
@@ -983,6 +984,20 @@ inline __attribute__((always_inline)) Chunk *dsiCachedChunk(World *world, IChunk
 
 int World::getBlockId(int x, int y, int z)
 {
+#if PLATFORM_DSI && PLATFORM_POPULATION_BLOCK_WRITER
+    // A population pass's read inside its 2x2 chunks: what the general path
+    // below returns for it (those cells pass its range checks), without
+    // walking it.
+    if (populationRegionAccessor.isActive() && !chunkLocalDecoration.isActive())
+    {
+        int_t populationBlockId = 0;
+        if (populationRegionAccessor.tryGetBlockId(x, y, z, populationBlockId))
+        {
+            platformProfilePopulationAccess(PlatformPopulationAccessKind::BlockRead, true);
+            return populationBlockId;
+        }
+    }
+#endif
 #if PLATFORM_DSI
     if (static_cast<unsigned>(y) < static_cast<unsigned>(WorldHeight::HEIGHT) && !chunkLocalDecoration.isActive() &&
 #if PLATFORM_POPULATION_BLOCK_WRITER
@@ -5786,18 +5801,16 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
     int_t minX = 0, minY = 0, minZ = 0, maxX = -1, maxY = -1, maxZ = -1;
     bool dsiBoxEmpty = true;
     int_t changed = 0;
-    auto setLight = [&](int_t bx, int_t by, int_t bz, int_t value) __attribute__((always_inline))
+    // A cell's light was raised or zeroed: counted, and the box to rebuild
+    // grown to it where a drawn face can show it.
+    // airAround(): the cell and its six neighbours are all air (idAt() 0).
+    auto noteSetWith = [&](int_t bx, int_t by, int_t bz, auto &&airAround) __attribute__((always_inline))
     {
-        if (!w.setLight(type, bx, by, bz, value))
-            return;
         ++changed;
         // Inside the box already: it cannot grow it, nothing to test.
         if (!dsiBoxEmpty && bx >= minX && bx <= maxX && by >= minY && by <= maxY && bz >= minZ && bz <= maxZ)
             return;
-        if (!dsiAnyCellShows && w.idAt(bx, by, bz) == 0 &&
-            w.idAt(bx - 1, by, bz) == 0 && w.idAt(bx + 1, by, bz) == 0 &&
-            w.idAt(bx, by - 1, bz) == 0 && w.idAt(bx, by + 1, bz) == 0 &&
-            w.idAt(bx, by, bz - 1) == 0 && w.idAt(bx, by, bz + 1) == 0)
+        if (!dsiAnyCellShows && airAround())
             return;
         if (dsiBoxEmpty)
         {
@@ -5813,6 +5826,21 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
         if (by > maxY) maxY = by;
         if (bz < minZ) minZ = bz;
         if (bz > maxZ) maxZ = bz;
+    };
+    auto noteSet = [&](int_t bx, int_t by, int_t bz) __attribute__((always_inline))
+    {
+        noteSetWith(bx, by, bz, [&]() __attribute__((always_inline))
+        {
+            return w.idAt(bx, by, bz) == 0 &&
+                w.idAt(bx - 1, by, bz) == 0 && w.idAt(bx + 1, by, bz) == 0 &&
+                w.idAt(bx, by - 1, bz) == 0 && w.idAt(bx, by + 1, bz) == 0 &&
+                w.idAt(bx, by, bz - 1) == 0 && w.idAt(bx, by, bz + 1) == 0;
+        });
+    };
+    auto setLight = [&](int_t bx, int_t by, int_t bz, int_t value) __attribute__((always_inline))
+    {
+        if (w.setLight(type, bx, by, bz, value))
+            noteSet(bx, by, bz);
     };
 
     // Level-by-level fill (the later releases' engine) instead of 1.2.5's
@@ -5966,8 +5994,82 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
         // (most of them) are read straight from it -- the same cells
         // idAt()/lightAt() would find.
         const int_t pc = w.column(px, pz);
-        const ExtendedBlockStorage *ps = pc >= 0 ? w.sections[pc * DsiFloodWindow::kSections + (py >> 4)] : nullptr;
+        ExtendedBlockStorage *const ps = pc >= 0 ? w.sections[pc * DsiFloodWindow::kSections + (py >> 4)] : nullptr;
         const int_t lx = px & 15, ly = py & 15, lz = pz & 15;
+        // The section's id bytes and held light bytes, when it has both (the
+        // usual case): the cell and its neighbours inside the section are
+        // read and raised straight through them -- the same values, writes
+        // and order as the readers/writers below, without their per-call
+        // array-mode checks (NibbleArray::get() alone was ~12% of a fill).
+        // Neither pointer moves during the fill: ids are not written, and held
+        // nibbles are written in place (only an empty array is reallocated,
+        // and then this pointer is null).
+        const byte_t *const ids = ps != nullptr ? ps->plainBlockIds() : nullptr;
+        byte_t *const lights = ids != nullptr ? ps->heldLightBytes(w.sky) : nullptr;
+        if (lights != nullptr)
+        {
+            const int_t pIndex = ly << 8 | lz << 4 | lx;
+            auto nibbleAt = [lights](int_t index) __attribute__((always_inline)) -> int_t
+            {
+                return (lights[index >> 1] >> ((index & 1) << 2)) & 15;
+            };
+            if (nibbleAt(pIndex) != level)
+                continue;
+            Chunk *const pChunk = w.chunks[pc];
+            // One neighbour inside the section, at index offset d.
+            auto inner = [&](int_t nx, int_t ny, int_t nz, int_t d) __attribute__((always_inline))
+            {
+                const int_t index = pIndex + d;
+                const int_t candidate = level - DsiFloodWindow::opacityOf(static_cast<unsigned char>(ids[index]));
+                if (candidate > nibbleAt(index))
+                {
+                    // Chunk::setLightValue()'s write to a held array.
+                    pChunk->isModified = true;
+                    byte_t &cell = lights[index >> 1];
+                    cell = (index & 1) == 0 ? static_cast<byte_t>((cell & 0xf0) | candidate)
+                                            : static_cast<byte_t>((cell & 0x0f) | (candidate << 4));
+                    ps->dsiNoteWrite(nx & 15, ny & 15, nz & 15);
+                    // A cell clear of the section's faces has its six
+                    // neighbours in the id bytes too.
+                    noteSetWith(nx, ny, nz, [&]() __attribute__((always_inline))
+                    {
+                        const unsigned ix = static_cast<unsigned>(nx & 15) - 1u;
+                        const unsigned iy = static_cast<unsigned>(ny & 15) - 1u;
+                        const unsigned iz = static_cast<unsigned>(nz & 15) - 1u;
+                        if (ix < 14u && iy < 14u && iz < 14u)
+                            return ids[index] == 0 && ids[index - 1] == 0 && ids[index + 1] == 0 &&
+                                ids[index - 256] == 0 && ids[index + 256] == 0 &&
+                                ids[index - 16] == 0 && ids[index + 16] == 0;
+                        return w.idAt(nx, ny, nz) == 0 &&
+                            w.idAt(nx - 1, ny, nz) == 0 && w.idAt(nx + 1, ny, nz) == 0 &&
+                            w.idAt(nx, ny - 1, nz) == 0 && w.idAt(nx, ny + 1, nz) == 0 &&
+                            w.idAt(nx, ny, nz - 1) == 0 && w.idAt(nx, ny, nz + 1) == 0;
+                    });
+                    if (writeIndex < listSize)
+                        list[writeIndex++] = pack(nx, ny, nz, candidate);
+                }
+            };
+            // One across the section's face: through the window.
+            auto outer = [&](int_t nx, int_t ny, int_t nz) __attribute__((always_inline))
+            {
+                if (ny < 0 || ny >= WorldHeight::HEIGHT)
+                    return;
+                const int_t candidate = level - DsiFloodWindow::opacityOf(w.idAt(nx, ny, nz));
+                if (candidate > w.lightAt(nx, ny, nz))
+                {
+                    setLight(nx, ny, nz, candidate);
+                    if (writeIndex < listSize)
+                        list[writeIndex++] = pack(nx, ny, nz, candidate);
+                }
+            };
+            if (lx != 0) inner(px - 1, py, pz, -1); else outer(px - 1, py, pz);
+            if (lx != 15) inner(px + 1, py, pz, 1); else outer(px + 1, py, pz);
+            if (ly != 0) inner(px, py - 1, pz, -256); else outer(px, py - 1, pz);
+            if (ly != 15) inner(px, py + 1, pz, 256); else outer(px, py + 1, pz);
+            if (lz != 0) inner(px, py, pz - 1, -16); else outer(px, py, pz - 1);
+            if (lz != 15) inner(px, py, pz + 1, 16); else outer(px, py, pz + 1);
+            continue;
+        }
         if ((ps != nullptr ? (w.sky ? ps->getExtSkylightValue(lx, ly, lz) : ps->getExtBlocklightValue(lx, ly, lz))
                            : w.lightAt(px, py, pz)) != level)
             continue;

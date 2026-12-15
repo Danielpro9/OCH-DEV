@@ -19,7 +19,9 @@ public:
     // Inline, so a world read outside a population pass pays one byte test
     // instead of an out-of-line call (it was 0.6% of all samples, log 3953964e).
     bool isActive() const { return active; }
-    bool tryGetBlockId(int_t x, int_t y, int_t z, int_t &blockId);
+    // Defined in PopulationRegionAccessorInline.h (World.cpp, its one
+    // caller, inlines it: ~55 instructions out of line per population read).
+    inline bool tryGetBlockId(int_t x, int_t y, int_t z, int_t &blockId);
 
 private:
     int_t blockIndex(int_t x, int_t y, int_t z, int_t &chunkIndex,
