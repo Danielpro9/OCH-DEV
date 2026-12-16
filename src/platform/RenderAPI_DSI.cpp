@@ -5081,20 +5081,33 @@ std::int8_t g_directSideFace[6] = {-1, -1, -1, -1, -1, -1};
 // whole run of faces shares it, and this skips the call and byte unpack).
 // Inlined: out of line it was a call from ITCM to main RAM per quad for
 // what is nearly always the memo's hit (~29 instructions a quad).
-__attribute__((always_inline)) inline std::uint32_t dsiDirectColor(std::int32_t cw, std::int32_t bw)
+// The memo's five words in this order (dsiFastCompileDirect()'s ARM path
+// below reads them with one ldm).
+struct DsiDirectColorMemo
 {
-	static std::int32_t s_cw = 0, s_bw = 0;
-	static std::uint32_t s_gen = 0xFFFFFFFFu, s_side = 0xFFFFFFFFu, s_col = 0;
-	if (cw == s_cw && bw == s_bw && s_gen == g_lightmapGeneration && s_side == (std::uint32_t)g_lightmapSide)
-		return s_col;
+	std::int32_t cw, bw;
+	std::uint32_t gen, side, col;
+};
+DsiDirectColorMemo g_dsiDirectColorMemo = {0, 0, 0xFFFFFFFFu, 0xFFFFFFFFu, 0};
+// A miss: compiled now and remembered.
+std::uint32_t dsiDirectColorRefresh(std::int32_t cw, std::int32_t bw)
+{
+	DsiDirectColorMemo &m = g_dsiDirectColorMemo;
 	std::uint8_t rgba[4];
 	std::memcpy(rgba, &cw, 4);
-	s_col = dsiCompiledColorWords(rgba, true, bw);
-	s_cw = cw;
-	s_bw = bw;
-	s_gen = g_lightmapGeneration;
-	s_side = (std::uint32_t)g_lightmapSide;
-	return s_col;
+	m.col = dsiCompiledColorWords(rgba, true, bw);
+	m.cw = cw;
+	m.bw = bw;
+	m.gen = g_lightmapGeneration;
+	m.side = (std::uint32_t)g_lightmapSide;
+	return m.col;
+}
+__attribute__((always_inline)) inline std::uint32_t dsiDirectColor(std::int32_t cw, std::int32_t bw)
+{
+	const DsiDirectColorMemo &m = g_dsiDirectColorMemo;
+	if (cw == m.cw && bw == m.bw && m.gen == g_lightmapGeneration && m.side == (std::uint32_t)g_lightmapSide)
+		return m.col;
+	return dsiDirectColorRefresh(cw, bw);
 }
 
 inline std::uint32_t dsiPack16(std::int32_t a, std::int32_t b)
@@ -5103,7 +5116,9 @@ inline std::uint32_t dsiPack16(std::int32_t a, std::int32_t b)
 		(static_cast<std::uint32_t>(static_cast<std::uint16_t>(b)) << 16);
 }
 
-PLATFORM_NTR_HOT_CODE void dsiFastCompileDirect(RenderCapturedMesh& acc, const DsiDirectQuad& q)
+// dsiFastCompileDirect()'s general form: the ARM routine below takes the
+// common quad itself and hands this every other one, unchanged.
+PLATFORM_NTR_ARM_CODE void dsiFastCompileDirectGeneral(RenderCapturedMesh& acc, const DsiDirectQuad& q)
 {
 	const int side = q.side;
 	const std::int32_t x0 = q.x0, x1 = q.x1, y0 = q.y0, y1 = q.y1, z0 = q.z0, z1 = q.z1;
@@ -5338,6 +5353,376 @@ PLATFORM_NTR_HOT_CODE void dsiFastCompileDirect(RenderCapturedMesh& acc, const D
 		if (hi[axis] > cmax[axis]) cmax[axis] = static_cast<std::int16_t>(hi[axis]);
 	}
 }
+
+// dsiFastCompileDirect(): the common quad -- one colour word for the whole
+// face (no per-corner colours or brightness, no dynamic light), its compiled
+// colour in the memo, room in the record and meta buffers, and its side
+// already classified -- in hand-written ARM; every other quad goes to
+// dsiFastCompileDirectGeneral() above, which also takes any quad this
+// would not (it is entered with r0/r1 untouched and nothing written).
+// It writes exactly what the general form writes for that quad: the same
+// 13 record words (dsiEmitFlatQuad()'s), the same bookkeeping, meta entry,
+// group end word and plane/cluster bounds. The compiled C was ~270
+// instructions a quad (a 196-byte frame, the corner tables spilled and
+// re-read, dsiDynCompileOn() called out of line); this is ~130.
+// Struct offsets come from the compiler (operands below), with asserts on
+// the layouts the code walks with one base register.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+static_assert(offsetof(DsiDirectQuad, x1) == offsetof(DsiDirectQuad, x0) + 4 &&
+	offsetof(DsiDirectQuad, y0) == offsetof(DsiDirectQuad, x0) + 8 &&
+	offsetof(DsiDirectQuad, y1) == offsetof(DsiDirectQuad, x0) + 12 &&
+	offsetof(DsiDirectQuad, z0) == offsetof(DsiDirectQuad, x0) + 16 &&
+	offsetof(DsiDirectQuad, z1) == offsetof(DsiDirectQuad, x0) + 20, "DsiDirectQuad corners");
+static_assert(offsetof(DsiDirectQuad, u1) == offsetof(DsiDirectQuad, u0) + 4 &&
+	offsetof(DsiDirectQuad, v0) == offsetof(DsiDirectQuad, u0) + 8 &&
+	offsetof(DsiDirectQuad, v1) == offsetof(DsiDirectQuad, u0) + 12, "DsiDirectQuad texcoords");
+static_assert(offsetof(DsiDirectQuad, brightness) == offsetof(DsiDirectQuad, color) + 4 &&
+	offsetof(DsiDirectQuad, brights) == offsetof(DsiDirectQuad, colors) + 4, "DsiDirectQuad colour words");
+static_assert(offsetof(RenderCapturedMesh, dsiPreAlphaLast) == offsetof(RenderCapturedMesh, dsiPreAlphaFirst) + 1,
+	"RenderCapturedMesh alpha bytes");
+static_assert(offsetof(RenderCapturedMesh, dsiPreAlphaLast) < 4096 && offsetof(RenderCapturedMesh, compileQuadMeta) + 8 < 4096,
+	"RenderCapturedMesh within an ldr offset");
+static_assert(sizeof(RenderWordVector) == 3 * sizeof(void*) && sizeof(std::vector<std::uint16_t>) == 3 * sizeof(void*) &&
+	sizeof(std::vector<DsiCompiledGroups>) == 3 * sizeof(void*), "vectors as begin/end/capacity");
+static_assert(offsetof(DsiCompiledGroups, endWord) == 0 && sizeof(DsiCompiledGroups::endWord[0]) == 4, "endWord");
+static_assert(offsetof(DsiCompiledGroups, planeMin) == 512 && offsetof(DsiCompiledGroups, planeMax) == 640 &&
+	offsetof(DsiCompiledGroups, clusterMin) == 768 && offsetof(DsiCompiledGroups, clusterMax) == 816 &&
+	offsetof(DsiCompiledGroups, cullable) < 4096, "DsiCompiledGroups bounds (ARM immediates below)");
+static_assert(DsiGroups::kCellCount == 64 && DsiGroups::kClusterCount == 8 && kDsiFaceOther == 6 &&
+	kDsiClusterSplitV16 == 128 && kDsiMaxQuadRecordWords == 24, "constants written into the ARM code");
+static_assert(sizeof(g_directSideFace[0]) == 1 && sizeof(g_dsiDynLightCompile) == 1 && sizeof(g_dsiDynSectionInReach) == 1,
+	"byte flags");
+// GX command words (libnds' FIFO_* are not constant expressions): COLOR
+// 0x20, TEX_COORD 0x22, VERTEX16 0x23, VTX_XY 0x25, VTX_XZ 0x26 -- header
+// 0 = 0x22232220, corner headers 0x22252226 (XZ XY) / 0x22252225 (XY XY).
+static_assert(kVtxXY == 0x25 && kVtxXZ == 0x26, "GX vertex commands");
+static_assert(kDirectVtxCmd[0][0] == kVtxXZ && kDirectVtxCmd[0][1] == kVtxXY && kDirectVtxCmd[0][2] == kVtxXZ &&
+	kDirectVtxCmd[1][2] == kVtxXZ && kDirectVtxCmd[4][2] == kVtxXZ && kDirectVtxCmd[5][2] == kVtxXZ &&
+	kDirectVtxCmd[2][0] == kVtxXY && kDirectVtxCmd[2][2] == kVtxXY && kDirectVtxCmd[3][0] == kVtxXY &&
+	kDirectVtxCmd[3][2] == kVtxXY && kDirectVtxCmd[1][0] == kVtxXZ && kDirectVtxCmd[4][0] == kVtxXZ &&
+	kDirectVtxCmd[5][0] == kVtxXZ, "corner commands per side");
+#if defined(DSI_NTR_BUILD)
+#define DSI_FCD_SECTION ".itcm.text.ntrhot.dsiFastCompileDirect"
+#else
+#define DSI_FCD_SECTION ".text.dsiFastCompileDirect"
+#endif
+asm(
+	".pushsection " DSI_FCD_SECTION ",\"ax\",%%progbits\n"
+	".syntax unified\n"
+	".arm\n"
+	".align 2\n"
+	// dst word offset, first and second 16-bit halves (a & 0xFFFF | b << 16)
+	".macro dfcpack off, a, b\n"
+	"	mov r12, \\a, lsl #16\n"
+	"	mov r12, r12, lsr #16\n"
+	"	orr r12, r12, \\b, lsl #16\n"
+	"	str r12, [r1, #\\off]\n"
+	".endm\n"
+	".macro dfclow off, a\n"
+	"	mov r12, \\a, lsl #16\n"
+	"	mov r12, r12, lsr #16\n"
+	"	str r12, [r1, #\\off]\n"
+	".endm\n"
+	".global _Z20dsiFastCompileDirectR18RenderCapturedMeshRK13DsiDirectQuad\n"
+	".type _Z20dsiFastCompileDirectR18RenderCapturedMeshRK13DsiDirectQuad, %%function\n"
+	"_Z20dsiFastCompileDirectR18RenderCapturedMeshRK13DsiDirectQuad:\n"
+	"	push {r4-r11, lr}\n"
+	// One colour word for the face, no dynamic light.
+	"	ldr r2, [r1, #%c[qcolors]]\n"
+	"	ldr r3, [r1, #%c[qcolors] + 4]\n"
+	"	orrs r2, r2, r3\n"
+	"	bne .Ldfc_general\n"
+	"	ldr r2, =%c[dyncompile]\n"
+	"	ldrb r2, [r2]\n"
+	"	cmp r2, #0\n"
+	"	ldrne r2, =%c[inreach]\n"
+	"	ldrbne r2, [r2]\n"
+	"	cmpne r2, #0\n"
+	"	bne .Ldfc_general\n"
+	// Its compiled colour: the memo, or worked out and remembered now.
+	"	ldr r12, =%c[memo]\n"
+	"	ldmia r12, {r4-r8}\n"
+	"	ldr r2, [r1, #%c[qcolor]]\n"
+	"	ldr r3, [r1, #%c[qcolor] + 4]\n"
+	"	ldr r9, =%c[lgen]\n"
+	"	ldr r9, [r9]\n"
+	"	ldr r10, =%c[lside]\n"
+	"	ldr r10, [r10]\n"
+	"	cmp r2, r4\n"
+	"	cmpeq r3, r5\n"
+	"	cmpeq r6, r9\n"
+	"	cmpeq r7, r10\n"
+	"	beq 1f\n"
+	"	mov r4, r0\n"
+	"	mov r5, r1\n"
+	"	mov r0, r2\n"
+	"	mov r1, r3\n"
+	"	ldr r12, =%c[refresh]\n"
+	"	blx r12\n"
+	"	mov r8, r0\n"
+	"	mov r0, r4\n"
+	"	mov r1, r5\n"
+	"	ldr r2, [r1, #%c[qcolor]]\n"
+	"1:\n"
+	// r8 = compiled colour, r9 = lightmap generation, r2 = colour word.
+	// Room for the record words (the general form grows the buffer).
+	"	ldr r4, [r0, #%c[accrec]]\n"
+	"	ldr r5, [r0, #%c[accrec] + 4]\n"
+	"	ldr r6, [r0, #%c[accrecend]]\n"
+	"	sub r5, r5, r4\n"
+	"	add r7, r6, #24\n"
+	"	cmp r5, r7, lsl #2\n"
+	"	blo .Ldfc_general\n"
+	// Room for the meta entry.
+	"	ldr r5, [r0, #%c[accmeta] + 4]\n"
+	"	ldr r7, [r0, #%c[accmeta] + 8]\n"
+	"	cmp r5, r7\n"
+	"	bhs .Ldfc_general\n"
+	// The side's face class known (or the table not cullable).
+	"	ldr r10, [r0, #%c[accgroups]]\n"
+	"	ldr lr, [r1, #%c[qside]]\n"
+	"	ldrb r7, [r10, #%c[gcullable]]\n"
+	"	cmp r7, #0\n"
+	"	ldrne r7, =%c[sideface]\n"
+	"	ldrsbne r7, [r7, lr]\n"
+	"	cmpne r7, #0\n"
+	"	blt .Ldfc_general\n"
+	// From here on the quad is written. dsiFastCompileQuad()'s bookkeeping:
+	"	ldr r3, [r0, #%c[accvcount]]\n"
+	"	mov r7, r2, lsr #24\n"
+	"	cmp r3, #0\n"
+	"	streq r9, [r0, #%c[acclightgen]]\n"
+	"	moveq r11, #0\n"
+	"	streq r11, [r0, #%c[accdynkey]]\n"
+	"	strbeq r11, [r0, #%c[accdynlit]]\n"
+	"	strbeq r7, [r0, #%c[accalpha]]\n"
+	"	ldrne r11, [r0, #%c[acclightgen]]\n"
+	"	cmpne r11, r9\n"
+	"	subne r11, r9, #1\n"
+	"	strne r11, [r0, #%c[acclightgen]]\n"
+	"	strb r7, [r0, #%c[accalpha] + 1]\n"
+	"	add r3, r3, #4\n"
+	"	str r3, [r0, #%c[accvcount]]\n"
+	// The record: out = begin + end, end += 13; header and colour.
+	"	add r4, r4, r6, lsl #2\n"
+	"	add r6, r6, #13\n"
+	"	str r6, [r0, #%c[accrecend]]\n"
+	"	ldr r3, =0x22232220\n"
+	"	str r3, [r4]\n"
+	"	str r8, [r4, #4]\n"
+	"	ldr r3, [r1, #%c[qtiletag]]\n"
+	"	cmp r3, #0\n"
+	"	orrne lr, lr, #256\n"
+	// r2..r7 = x0 x1 y0 y1 z0 z1; r10 = uv00, r11 = uv01, r8 = uv10, r9 = uv11.
+	"	add r8, r1, #%c[qu0]\n"
+	"	ldmia r8, {r8-r11}\n"
+	"	mov r12, r4\n"
+	"	add r3, r1, #%c[qx0]\n"
+	"	ldmia r3, {r2-r7}\n"
+	"	mov r1, r12\n"
+	"	mov r12, r8, lsl #16\n"
+	"	mov r12, r12, lsr #16\n"
+	"	mov r8, r9, lsl #16\n"
+	"	mov r8, r8, lsr #16\n"
+	"	orr r9, r8, r11, lsl #16\n"
+	"	orr r8, r8, r10, lsl #16\n"
+	"	orr r11, r12, r11, lsl #16\n"
+	"	orr r10, r12, r10, lsl #16\n"
+	"	and r12, lr, #7\n"
+	"	add pc, pc, r12, lsl #2\n"
+	"	nop\n"
+	"	b .Ldfc_s0\n"
+	"	b .Ldfc_s1\n"
+	"	b .Ldfc_s2\n"
+	"	b .Ldfc_s3\n"
+	"	b .Ldfc_s4\n"
+	"	b .Ldfc_s5\n"
+	"	b .Ldfc_s5\n"
+	"	b .Ldfc_s5\n"
+	// Words 2..12 per side (t0 v0xy v0z t1 H1 w1 t2 w2 t3 H2 w3); the
+	// plane axis collapsed to the plane (lo = hi), plane in r12.
+	".Ldfc_s0:\n" // (x0,y0,z1) (x0,y0,z0) (x1,y0,z0) (x1,y0,z1)
+	"	str r11, [r1, #8]\n"
+	"	dfcpack 12, r2, r4\n"
+	"	dfclow 16, r7\n"
+	"	str r10, [r1, #20]\n"
+	"	dfcpack 28, r2, r6\n"
+	"	str r8, [r1, #32]\n"
+	"	dfcpack 36, r3, r4\n"
+	"	str r9, [r1, #40]\n"
+	"	dfcpack 48, r3, r7\n"
+	"	mov r5, r4\n"
+	"	mov r12, r4\n"
+	"	b .Ldfc_xz\n"
+	".Ldfc_s1:\n" // (x1,y1,z1) (x1,y1,z0) (x0,y1,z0) (x0,y1,z1)
+	"	str r9, [r1, #8]\n"
+	"	dfcpack 12, r3, r5\n"
+	"	dfclow 16, r7\n"
+	"	str r8, [r1, #20]\n"
+	"	dfcpack 28, r3, r6\n"
+	"	str r10, [r1, #32]\n"
+	"	dfcpack 36, r2, r5\n"
+	"	str r11, [r1, #40]\n"
+	"	dfcpack 48, r2, r7\n"
+	"	mov r4, r5\n"
+	"	mov r12, r5\n"
+	"	b .Ldfc_xz\n"
+	".Ldfc_s2:\n" // (x0,y1,z0) (x1,y1,z0) (x1,y0,z0) (x0,y0,z0)
+	"	str r8, [r1, #8]\n"
+	"	dfcpack 12, r2, r5\n"
+	"	dfclow 16, r6\n"
+	"	str r10, [r1, #20]\n"
+	"	dfcpack 28, r3, r5\n"
+	"	str r11, [r1, #32]\n"
+	"	dfcpack 36, r3, r4\n"
+	"	str r9, [r1, #40]\n"
+	"	dfcpack 48, r2, r4\n"
+	"	mov r7, r6\n"
+	"	mov r12, r6\n"
+	"	b .Ldfc_xy\n"
+	".Ldfc_s3:\n" // (x0,y1,z1) (x0,y0,z1) (x1,y0,z1) (x1,y1,z1)
+	"	str r10, [r1, #8]\n"
+	"	dfcpack 12, r2, r5\n"
+	"	dfclow 16, r7\n"
+	"	str r11, [r1, #20]\n"
+	"	dfcpack 28, r2, r4\n"
+	"	str r9, [r1, #32]\n"
+	"	dfcpack 36, r3, r4\n"
+	"	str r8, [r1, #40]\n"
+	"	dfcpack 48, r3, r5\n"
+	"	mov r6, r7\n"
+	"	mov r12, r7\n"
+	"	b .Ldfc_xy\n"
+	".Ldfc_s4:\n" // (x0,y1,z1) (x0,y1,z0) (x0,y0,z0) (x0,y0,z1)
+	"	str r8, [r1, #8]\n"
+	"	dfcpack 12, r2, r5\n"
+	"	dfclow 16, r7\n"
+	"	str r10, [r1, #20]\n"
+	"	dfcpack 28, r2, r6\n"
+	"	str r11, [r1, #32]\n"
+	"	dfcpack 36, r2, r4\n"
+	"	str r9, [r1, #40]\n"
+	"	dfcpack 48, r2, r7\n"
+	"	mov r3, r2\n"
+	"	mov r12, r2\n"
+	"	b .Ldfc_xz\n"
+	".Ldfc_s5:\n" // (x1,y0,z1) (x1,y0,z0) (x1,y1,z0) (x1,y1,z1)
+	"	str r11, [r1, #8]\n"
+	"	dfcpack 12, r3, r4\n"
+	"	dfclow 16, r7\n"
+	"	str r9, [r1, #20]\n"
+	"	dfcpack 28, r3, r6\n"
+	"	str r8, [r1, #32]\n"
+	"	dfcpack 36, r3, r5\n"
+	"	str r10, [r1, #40]\n"
+	"	dfcpack 48, r3, r7\n"
+	"	mov r2, r3\n"
+	"	mov r12, r3\n"
+	".Ldfc_xz:\n" // corner commands XZ XY XZ
+	"	ldr r8, =0x22252226\n"
+	"	mov r9, #0x26\n"
+	"	b .Ldfc_tail\n"
+	".Ldfc_xy:\n" // XY XY XY
+	"	ldr r8, =0x22252225\n"
+	"	mov r9, #0x25\n"
+	".Ldfc_tail:\n"
+	"	str r8, [r1, #24]\n"
+	"	str r9, [r1, #44]\n"
+	// Face and cluster (dsiInspectQuad()'s), cell, group.
+	"	ldr r10, [r0, #%c[accgroups]]\n"
+	"	ldrb r8, [r10, #%c[gcullable]]\n"
+	"	mov r11, #0\n"
+	"	mov r9, #6\n"
+	"	cmp r8, #0\n"
+	"	beq 2f\n"
+	"	and r8, lr, #7\n"
+	"	ldr r9, =%c[sideface]\n"
+	"	ldrsb r9, [r9, r8]\n"
+	"	cmp r2, #128\n"
+	"	orrge r11, r11, #1\n"
+	"	cmp r4, #128\n"
+	"	orrge r11, r11, #2\n"
+	"	cmp r6, #128\n"
+	"	orrge r11, r11, #4\n"
+	"2:\n"
+	"	add r8, r11, r9, lsl #3\n"
+	"	mov r1, r8\n"
+	"	tst lr, #256\n"
+	"	addne r1, r1, #64\n"
+	"	ldr lr, [r10, r1, lsl #2]\n"
+	"	add lr, lr, #13\n"
+	"	str lr, [r10, r1, lsl #2]\n"
+	"	mov r1, r1, lsl #8\n"
+	"	orr r1, r1, #13\n"
+	"	ldr lr, [r0, #%c[accmeta] + 4]\n"
+	"	strh r1, [lr], #2\n"
+	"	str lr, [r0, #%c[accmeta] + 4]\n"
+	// The cell's plane extent (axis-aligned faces).
+	"	cmp r9, #6\n"
+	"	bge 3f\n"
+	"	add r1, r10, #512\n"
+	"	add r1, r1, r8, lsl #1\n"
+	"	ldrsh lr, [r1]\n"
+	"	cmp r12, lr\n"
+	"	strhlt r12, [r1]\n"
+	"	ldrsh lr, [r1, #128]\n"
+	"	cmp r12, lr\n"
+	"	strhgt r12, [r1, #128]\n"
+	"3:\n"
+	// The cluster's bounds.
+	"	add r11, r11, r11, lsl #1\n"
+	"	add r1, r10, r11, lsl #1\n"
+	"	add r1, r1, #768\n"
+	"	ldrsh lr, [r1]\n"
+	"	cmp r2, lr\n"
+	"	strhlt r2, [r1]\n"
+	"	ldrsh lr, [r1, #2]\n"
+	"	cmp r4, lr\n"
+	"	strhlt r4, [r1, #2]\n"
+	"	ldrsh lr, [r1, #4]\n"
+	"	cmp r6, lr\n"
+	"	strhlt r6, [r1, #4]\n"
+	"	ldrsh lr, [r1, #48]\n"
+	"	cmp r3, lr\n"
+	"	strhgt r3, [r1, #48]\n"
+	"	ldrsh lr, [r1, #50]\n"
+	"	cmp r5, lr\n"
+	"	strhgt r5, [r1, #50]\n"
+	"	ldrsh lr, [r1, #52]\n"
+	"	cmp r7, lr\n"
+	"	strhgt r7, [r1, #52]\n"
+	"	pop {r4-r11, pc}\n"
+	".Ldfc_general:\n"
+	"	pop {r4-r11, lr}\n"
+	"	ldr r12, =%c[general]\n"
+	"	bx r12\n"
+	".ltorg\n"
+	".size _Z20dsiFastCompileDirectR18RenderCapturedMeshRK13DsiDirectQuad, . - _Z20dsiFastCompileDirectR18RenderCapturedMeshRK13DsiDirectQuad\n"
+	".purgem dfcpack\n"
+	".purgem dfclow\n"
+	".syntax divided\n"
+	".popsection\n"
+	:
+	: [qside] "i"(offsetof(DsiDirectQuad, side)), [qx0] "i"(offsetof(DsiDirectQuad, x0)),
+	  [qu0] "i"(offsetof(DsiDirectQuad, u0)), [qcolor] "i"(offsetof(DsiDirectQuad, color)),
+	  [qcolors] "i"(offsetof(DsiDirectQuad, colors)), [qtiletag] "i"(offsetof(DsiDirectQuad, tileTag)),
+	  [accvcount] "i"(offsetof(RenderCapturedMesh, vertexCount)),
+	  [accgroups] "i"(offsetof(RenderCapturedMesh, dsiGroups)),
+	  [accrec] "i"(offsetof(RenderCapturedMesh, compileRecords)),
+	  [accmeta] "i"(offsetof(RenderCapturedMesh, compileQuadMeta)),
+	  [accrecend] "i"(offsetof(RenderCapturedMesh, compileRecordEnd)),
+	  [acclightgen] "i"(offsetof(RenderCapturedMesh, dsiLightGen)),
+	  [accdynkey] "i"(offsetof(RenderCapturedMesh, dsiDynKey)),
+	  [accdynlit] "i"(offsetof(RenderCapturedMesh, dsiDynLitClusters)),
+	  [accalpha] "i"(offsetof(RenderCapturedMesh, dsiPreAlphaFirst)),
+	  [gcullable] "i"(offsetof(DsiCompiledGroups, cullable)),
+	  [memo] "s"(&g_dsiDirectColorMemo), [lgen] "s"(&g_lightmapGeneration), [lside] "s"(&g_lightmapSide),
+	  [dyncompile] "s"(&g_dsiDynLightCompile), [inreach] "s"(&g_dsiDynSectionInReach),
+	  [sideface] "s"(g_directSideFace), [refresh] "s"(dsiDirectColorRefresh),
+	  [general] "s"(dsiFastCompileDirectGeneral));
+#pragma GCC diagnostic pop
+#undef DSI_FCD_SECTION
 
 bool dsiFastCompileDirectTiledReady(RenderCapturedMesh& acc, int side, std::int32_t x0, std::int32_t x1,
 	std::int32_t y0, std::int32_t y1, std::int32_t z0, std::int32_t z1, std::uint32_t tag)

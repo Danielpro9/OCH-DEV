@@ -1215,34 +1215,62 @@ static inline const ExtendedBlockStorage *faceSectionAt(const SectionSlab &slab,
 }
 #endif
 
-__attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
+// What makeFaceKey() needs of a slice that is the same for every cell of
+// it, worked out once per slice (faceSliceContext()): the step from a cell's
+// slab index to its neighbour on the face's side, that neighbour's offset,
+// and the sections holding the cells (always the section being built) and
+// their neighbours (one section for the whole slice: the neighbour differs
+// from the cell only along the face's axis). Per cell these were the slab
+// index from x/y/z, a switch on the face and two section lookups -- ~50 of
+// the ~110 instructions a visible face took to key.
+struct FaceSliceContext
+{
+	int_t neighbourStep;
+	int_t dx, dy, dz;
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+	const ExtendedBlockStorage *cellSection;
+	const ExtendedBlockStorage *neighbourSection;
+#endif
+};
+// (x, y, z): any cell of the slice.
+static inline FaceSliceContext faceSliceContext(const SectionSlab &slab, int_t face, int_t x, int_t y, int_t z)
+{
+	FaceSliceContext ctx;
+	ctx.dx = face == 4 ? -1 : (face == 5 ? 1 : 0);
+	ctx.dy = face == 0 ? -1 : (face == 1 ? 1 : 0);
+	ctx.dz = face == 2 ? -1 : (face == 3 ? 1 : 0);
+	ctx.neighbourStep = (ctx.dy * kSlabSide + ctx.dz) * kSlabSide + ctx.dx;
+#if PLATFORM_FAST_CHUNK_BLOCK_READS
+	ctx.cellSection = faceSectionAt(slab, x, y, z);
+	ctx.neighbourSection = faceSectionAt(slab, x + ctx.dx, y + ctx.dy, z + ctx.dz);
+#else
+	(void)slab; (void)x; (void)y; (void)z;
+#endif
+	return ctx;
+}
+// The slab index of (x, y, z).
+static inline int_t slabCellIndex(const SectionSlab &slab, int_t x, int_t y, int_t z)
+{
+	return ((y - slab.oy + 1) * kSlabSide + (z - slab.oz + 1)) * kSlabSide + (x - slab.ox + 1);
+}
+
+__attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc, const SectionSlab &slab, int_t face,
+	int_t x, int_t y, int_t z, int_t cellIndex, const FaceSliceContext &ctx)
 {
 	FaceKey key = { 0, 0, 0, 0, 0, false };
 	// Only called for the slab's exposed cells (SectionSlab::exposed, built
 	// from the same greedy and opaque tables): a greedy cube whose neighbour on
 	// this side is not opaque, so neither test is repeated here.
-	// The cell's slab index once; its neighbour on this side is a fixed
-	// step from it (x 1, z kSlabSide, y kSlabSide^2) -- read below for the
-	// face's light, which used to recompute the whole index.
-	const int_t cellIndex = ((y - slab.oy + 1) * kSlabSide + (z - slab.oz + 1)) * kSlabSide + (x - slab.ox + 1);
+	// cellIndex: slabCellIndex(slab, x, y, z), stepped along the row by the
+	// caller; the neighbour on this side is ctx.neighbourStep from it.
 	const int_t id = slab.ids[cellIndex];
 
 	Block *block = Block::blocksList[id];
 
-	int_t nx = x;
-	int_t ny = y;
-	int_t nz = z;
-	int_t neighbourStep;
-	switch (face)
-	{
-		case 0: --ny; neighbourStep = -kSlabSide * kSlabSide; break;
-		case 1: ++ny; neighbourStep = kSlabSide * kSlabSide; break;
-		case 2: --nz; neighbourStep = -kSlabSide; break;
-		case 3: ++nz; neighbourStep = kSlabSide; break;
-		case 4: --nx; neighbourStep = -1; break;
-		case 5: ++nx; neighbourStep = 1; break;
-		default: return key;
-	}
+	const int_t nx = x + ctx.dx;
+	const int_t ny = y + ctx.dy;
+	const int_t nz = z + ctx.dz;
+	const int_t neighbourStep = ctx.neighbourStep;
 
 	const DsiBlockRenderInfo &renderInfo = dsiGetBlockRenderInfo(id);
 	// The cell's metadata, read once (the texture and the leaves' tint both
@@ -1253,7 +1281,7 @@ __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc,
 		if (meta < 0)
 		{
 #if PLATFORM_FAST_CHUNK_BLOCK_READS
-			const ExtendedBlockStorage *section = faceSectionAt(slab, x, y, z);
+			const ExtendedBlockStorage *section = ctx.cellSection;
 			meta = section != nullptr ? section->getExtBlockMetadata(x & 15, y & 15, z & 15) : cc.getBlockMetadata(x, y, z);
 #else
 			meta = cc.getBlockMetadata(x, y, z);
@@ -1355,7 +1383,7 @@ __attribute__((always_inline)) static inline FaceKey makeFaceKey(ChunkCache &cc,
 		key.brightness = -1;
 #if PLATFORM_FAST_CHUNK_BLOCK_READS
 		const int_t neighbourId = slab.ids[cellIndex + neighbourStep];
-		const ExtendedBlockStorage *section = Block::useNeighborBrightness[neighbourId] ? nullptr : faceSectionAt(slab, nx, ny, nz);
+		const ExtendedBlockStorage *section = Block::useNeighborBrightness[neighbourId] ? nullptr : ctx.neighbourSection;
 		if (section != nullptr)
 		{
 			const int_t sx = nx & 15, sy = ny & 15, sz = nz & 15;
@@ -3063,16 +3091,24 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 			usedRows[v] = 0;
 		if (st.stage == 0)
 		{
+			int_t sx, sy, sz;
+			faceCellCoordinates(face, slice, 0, 0, x0, y0, z0, sx, sy, sz);
+			const FaceSliceContext sliceCtx = faceSliceContext(slab, face, sx, sy, sz);
+			// Slab index steps along u and v (see faceCellCoordinates()).
+			const int_t indexStepU = face <= 3 ? 1 : kSlabSide;
+			const int_t indexStepV = face <= 1 ? kSlabSide : kSlabSide * kSlabSide;
+			const int_t sliceIndex = slabCellIndex(slab, sx, sy, sz);
 			for (int_t v = st.nextV; v < vCount; ++v)
 			{
 				std::uint32_t bits = rows[v];
+				const int_t rowIndex = sliceIndex + v * indexStepV;
 				while (bits != 0)
 				{
 					const int_t u = __builtin_ctz(bits);
 					bits &= bits - 1u;
 					int_t x, y, z;
 					faceCellCoordinates(face, slice, u, v, x0, y0, z0, x, y, z);
-					mask[v * 16 + u] = makeFaceKey(cc, slab, face, x, y, z);
+					mask[v * 16 + u] = makeFaceKey(cc, slab, face, x, y, z, rowIndex + u * indexStepU, sliceCtx);
 					if (mask[v * 16 + u].valid)
 						validRows[v] |= 1u << u;
 					++cellsSinceClock;
