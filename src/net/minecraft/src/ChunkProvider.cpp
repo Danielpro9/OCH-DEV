@@ -2488,6 +2488,11 @@ void ChunkProvider::drainPendingPopulate(int_t budget)
 }
 #endif
 
+#if PLATFORM_DSI
+// The pause menu's save steps lower the batch to one chunk (GuiIngameMenu).
+int dsiSaveChunkLimit = 0;
+#endif
+
 bool ChunkProvider::saveChunks(bool flag, IProgressUpdate *iprogressupdate)
 {
 	// Chunk persistence is region-file backed. Runtime autosaves call this with
@@ -2542,8 +2547,13 @@ bool ChunkProvider::saveChunks(bool flag, IProgressUpdate *iprogressupdate)
 
 		// Release 1.2.5 uses 24 here. Platform tuning may lower the batch on
 		// storage-constrained consoles without changing desktop/parity behavior.
+#if PLATFORM_DSI
+		if (saved == (dsiSaveChunkLimit > 0 ? dsiSaveChunkLimit : PLATFORM_INCREMENTAL_CHUNK_SAVE_LIMIT) && !flag)
+			return false;
+#else
 		if (saved == PLATFORM_INCREMENTAL_CHUNK_SAVE_LIMIT && !flag)
 			return false;
+#endif
 		if (iprogressupdate != nullptr && totalToSave > 0 &&
 		    ++progress % PLATFORM_SAVE_PROGRESS_UPDATE_INTERVAL == 0)
 			iprogressupdate->setLoadingProgress((progress * 100) / totalToSave);

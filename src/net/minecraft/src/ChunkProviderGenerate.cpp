@@ -560,8 +560,10 @@ void ChunkProviderGenerate::generateCaves(int_t chunkX, int_t chunkZ, byte_t *bl
 }
 
 #if PLATFORM_DSI
-// Simplified worlds whose caves are the integer ones (every world on the plain
-// DS, new ones on the DSi) get OptiCraft's integer ravines (DsiRavines).
+// New simplified worlds on the DSi get OptiCraft's integer ravines
+// (DsiRavines). Not on the plain DS: there their open cuts cost too much --
+// a section's mesh of a cut grew to ~50 KB (OOM with 157 KB left, log
+// 5e55bda2) and exploring dropped from 30 to 25-26 FPS.
 bool ChunkProviderGenerate::optiRavinesOn() const
 {
 	if (useJavaTerrain)
@@ -576,7 +578,7 @@ bool ChunkProviderGenerate::optiRavinesOn() const
 
 void ChunkProviderGenerate::generateRavines(int_t chunkX, int_t chunkZ, byte_t *blocks)
 {
-#if PLATFORM_DSI
+#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
 	if (optiRavinesOn())
 	{
 		if (!optiRavines)
@@ -631,7 +633,7 @@ bool ChunkProviderGenerate::generateCavesStep(int_t chunkX, int_t chunkZ, byte_t
 
 bool ChunkProviderGenerate::generateRavinesStep(int_t chunkX, int_t chunkZ, byte_t *blocks, int_t &cursor)
 {
-#if PLATFORM_DSI
+#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
 	if (optiRavinesOn())
 	{
 		if (!optiRavines)
@@ -677,6 +679,21 @@ bool ChunkProviderGenerate::generateStructuresStep(int_t chunkX, int_t chunkZ, b
 	for (int_t index = 0; index < count; ++index)
 		generators[index] = structureMapGenerators[index];
 	WorldLoadTrace::step("structures");
+#if PLATFORM_DSI
+	// The three stronghold positions are first needed ~20 chunks from the
+	// origin, and finding them is a 0.4-1.1 s biome search (log 51b262f6: a
+	// 1.1 s frame in a Java world). From 12 chunks out it goes ahead in 2 ms
+	// slices, one a step, until done: the same positions.
+	if (strongholdGenerator != nullptr && !strongholdGenerator->structureCoordsReady() && cursor == 0)
+	{
+		const long_t dx = chunkX, dz = chunkZ;
+		if (dx * dx + dz * dz >= 12LL * 12LL)
+		{
+			strongholdGenerator->stepStructureCoords(2000);
+			return false;
+		}
+	}
+#endif
 	return MapGenBase::generateRangeShared(worldObj, chunkX, chunkZ, blocks, cursor,
 		PLATFORM_STRUCTURE_SOURCE_COLUMNS_PER_STEP, generators, count);
 }

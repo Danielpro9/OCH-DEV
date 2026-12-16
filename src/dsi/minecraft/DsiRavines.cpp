@@ -267,7 +267,8 @@ const DsiRavines::Path *DsiRavines::pathFor(int_t sourceX, int_t sourceZ)
 // generateRavine()'s carve for one chunk, over the stored steps: the stop and
 // reach tests against the chunk's centre, the water scan of the box, then the
 // cells whose (dx^2 + dz^2) * shape + dy^2 / 6 is below 1 (all in Q16).
-void DsiRavines::carve(const Path &path, WorldChunkManager *biomes, int_t chunkX, int_t chunkZ, byte_t *blocks) const
+int_t DsiRavines::carve(const Path &path, WorldChunkManager *biomes, int_t chunkX, int_t chunkZ, byte_t *blocks,
+                        int_t firstStep, unsigned long long deadlineUs) const
 {
 	const byte_t stoneId = static_cast<byte_t>(Block::stone->blockID);
 	const byte_t dirtId = static_cast<byte_t>(Block::dirt->blockID);
@@ -282,13 +283,19 @@ void DsiRavines::carve(const Path &path, WorldChunkManager *biomes, int_t chunkX
 	const std::int64_t centreZ = static_cast<std::int64_t>(relZ + 8) << 16;
 	const std::int64_t maxReachSq = static_cast<std::int64_t>(path.maxReachQ16) * path.maxReachQ16;
 
-	for (const Step &s : path.steps)
+	const int_t stepCount = static_cast<int_t>(path.steps.size());
+	for (int_t stepIndex = firstStep; stepIndex < stepCount; ++stepIndex)
 	{
+		// Resumable between two steps: a ravine across the chunk is tens of
+		// thousands of cells (20-32 ms in one go on the plain DS, log 5e55bda2).
+		if (deadlineUs != 0 && stepIndex > firstStep && PlatformCompat::getMonotonicMicros() >= deadlineUs)
+			return stepIndex;
+		const Step &s = path.steps[static_cast<std::size_t>(stepIndex)];
 		const std::int64_t dx = s.x - centreX;
 		const std::int64_t dz = s.z - centreZ;
 		const std::int64_t remaining = static_cast<std::int64_t>(s.remaining) << 16;
 		if (dx * dx + dz * dz - remaining * remaining > maxReachSq)
-			return; // out of reach for good: Java ends the walk here
+			return -1; // out of reach for good: Java ends the walk here
 		const std::int64_t reach = (16LL << 16) + 2LL * s.hr;
 		if (dx < -reach || dz < -reach || dx > reach || dz > reach)
 			continue;
@@ -340,13 +347,24 @@ void DsiRavines::carve(const Path &path, WorldChunkManager *biomes, int_t chunkX
 			zTerm[lz] = static_cast<std::int32_t>((static_cast<std::int64_t>(nz) * nz) >> 16);
 		}
 		// Static: the ARM9 stack is the small DTCM (carve() is never re-entered).
-		static std::int32_t yTerm[128];
+		static std::int32_t limit[128];
 		for (int_t ly = minY; ly < maxY; ++ly)
 		{
 			const std::int32_t ny = static_cast<std::int32_t>(
 				(static_cast<std::int64_t>((ly << 16) + 32768 - s.y) * inverseVr) >> 16);
 			const std::int64_t square = (static_cast<std::int64_t>(ny) * ny) >> 16;
-			yTerm[ly] = static_cast<std::int32_t>((square * 10923) >> 16); // / 6
+			const std::int32_t yTerm = static_cast<std::int32_t>((square * 10923) >> 16); // / 6
+			// The cell test (h * shape >> 16) + yTerm < 1 as h <= limit: with
+			// T = 1 - yTerm (Q16), h * shape < T << 16 <=> h < ceil((T << 16) / shape).
+			// The same cells, one compare each instead of a multiply.
+			const std::int64_t t = 65536 - static_cast<std::int64_t>(yTerm);
+			if (t <= 0)
+				limit[ly] = -1;
+			else
+			{
+				const std::uint64_t shape = path.shapeQ16[ly];
+				limit[ly] = static_cast<std::int32_t>(((static_cast<std::uint64_t>(t) << 16) + shape - 1) / shape) - 1;
+			}
 		}
 		for (int_t lx = minX; lx < maxX; ++lx)
 		{
@@ -365,9 +383,7 @@ void DsiRavines::carve(const Path &path, WorldChunkManager *biomes, int_t chunkX
 				bool removedGrass = false;
 				for (int_t ly = maxY - 1; ly >= minY; --ly, --index)
 				{
-					const std::int32_t cell = static_cast<std::int32_t>(
-						(static_cast<std::uint64_t>(horizontal) * path.shapeQ16[ly]) >> 16) + yTerm[ly];
-					if (cell >= 65536)
+					if (horizontal > limit[ly])
 						continue;
 					const byte_t block = blocks[index];
 					if (block == grassId)
@@ -390,6 +406,7 @@ void DsiRavines::carve(const Path &path, WorldChunkManager *biomes, int_t chunkX
 			}
 		}
 	}
+	return -1;
 }
 
 bool DsiRavines::generateStep(World *world, WorldChunkManager *biomes, int_t chunkX, int_t chunkZ, byte_t *blocks,
@@ -402,25 +419,37 @@ bool DsiRavines::generateStep(World *world, WorldChunkManager *biomes, int_t chu
 	const int_t columns = axis * axis;
 	if (cursor < 0)
 		cursor = 0;
+	// cursor: the source column (low 12 bits) and, while a ravine is being
+	// carved across several calls, the next step of its walk + 1 (above).
 	const unsigned long long startUs = PlatformCompat::getMonotonicMicros();
+	const unsigned long long deadlineUs = budgetUs > 0 ? startUs + static_cast<unsigned long long>(budgetUs) : 0;
 	const int_t chunkMinX = chunkX * 16, chunkMaxX = chunkMinX + 15;
 	const int_t chunkMinZ = chunkZ * 16, chunkMaxZ = chunkMinZ + 15;
-	while (cursor < columns)
+	while ((cursor & 0xfff) < columns)
 	{
-		const int_t sourceX = chunkX - kSourceRadius + cursor / axis;
-		const int_t sourceZ = chunkZ - kSourceRadius + cursor % axis;
-		++cursor;
+		const int_t column = cursor & 0xfff;
+		const int_t resumeStep = cursor >> 12; // 0: the column is not started
+		const int_t sourceX = chunkX - kSourceRadius + column / axis;
+		const int_t sourceZ = chunkZ - kSourceRadius + column % axis;
 		const Bounds *b = boundsFor(sourceX, sourceZ);
 		if (b != nullptr && b->minX <= b->maxX && b->maxX >= chunkMinX && b->minX <= chunkMaxX &&
 			b->maxZ >= chunkMinZ && b->minZ <= chunkMaxZ)
 		{
 			if (const Path *path = pathFor(sourceX, sourceZ))
-				carve(*path, biomes, chunkX, chunkZ, blocks);
+			{
+				const int_t next = carve(*path, biomes, chunkX, chunkZ, blocks,
+					resumeStep > 0 ? resumeStep - 1 : 0, deadlineUs);
+				if (next >= 0)
+				{
+					cursor = column | ((next + 1) << 12);
+					return false;
+				}
+			}
 		}
+		cursor = column + 1;
 		// The clock every 8 columns: one column with no ravine is ~100 instructions.
-		if (budgetUs > 0 && (cursor & 7) == 0 &&
-			static_cast<long long>(PlatformCompat::getMonotonicMicros() - startUs) >= budgetUs)
+		if (deadlineUs != 0 && (cursor & 7) == 0 && PlatformCompat::getMonotonicMicros() >= deadlineUs)
 			break;
 	}
-	return cursor >= columns;
+	return (cursor & 0xfff) >= columns;
 }

@@ -165,10 +165,8 @@ int_t platformGameSettingsClampFineRenderDistance(int_t value)
 	if (value > kDsiViewStops[DSI_VIEW_STOP_COUNT - 1])
 		value = kDsiViewStops[DSI_VIEW_STOP_COUNT - 1];
 #endif
-#if defined(DSI_NTR_BUILD)
 	if (value >= 20 && value < 28)
-		return 24;
-#endif
+		return 24; // "1.5" (both consoles)
 	const int radius = clampViewRadius((int)((value + 8) / 16));
 	return radius * 16;
 }
@@ -191,9 +189,9 @@ void platformGameSettingsUpdateRenderDistanceFromFine(int_t fine, int_t&)
 		g_dsiViewRadius = 1, g_dsiViewHalf = false;
 	return;
 #endif
-	// DSi: no "1.5" stop (user request); a saved 24 rounds up to 2 chunks.
-	g_dsiViewHalf = false;
-	g_dsiViewRadius = clampViewRadius((int)((fine + 8) / 16));
+	// DSi: "1.5" is back (user request): radius 2 loaded, drawn to 24 blocks.
+	g_dsiViewHalf = fine >= 20 && fine < 28;
+	g_dsiViewRadius = g_dsiViewHalf ? 2 : clampViewRadius((int)((fine + 8) / 16));
 }
 
 #if defined(DSI_NTR_BUILD)

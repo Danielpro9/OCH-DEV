@@ -1675,11 +1675,19 @@ void Minecraft::displayGuiScreen(GuiScreen *guiscreen)
     // game is still under it, so this is where the region offset tables that
     // chunk saves left pending go to the SD card (RegionFile.cpp,
     // kDsiHeaderFlushEvery) instead of in the middle of a walk.
-    if (guiscreen != nullptr && theWorld != nullptr)
+    // Not for the pause menu: it does this in its first save step, 1.5 s in
+    // (GuiIngameMenu::updateScreen()), so Start opens it at once (it took
+    // 0.5-0.7 s, log 51b262f6).
+    if (guiscreen != nullptr && theWorld != nullptr && dynamic_cast<GuiIngameMenu *>(guiscreen) == nullptr)
         RegionFileCache::flushPendingHeaders();
 #endif
     if (currentScreen != nullptr)
         currentScreen->onGuiClosed();
+#if PLATFORM_DSI
+    // Back to the game (or out of the world): the pause flow's textures go.
+    if (guiscreen == nullptr || dynamic_cast<GuiMainMenu *>(guiscreen) != nullptr)
+        GuiIngameMenu::dsiReleasePauseTextures(this);
+#endif
 #if PLATFORM_DSI
     // Options changed on the screen just left go to the SD card once, here,
     // not on each click (GameSettingsPersistence.cpp).

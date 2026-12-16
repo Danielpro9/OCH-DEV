@@ -526,6 +526,55 @@ ChunkPosition *WorldChunkManager::findBiomePosition(int_t x, int_t z, int_t radi
     return position;
 }
 
+bool WorldChunkManager::biomeSearchSliceable() const
+{
+    return typeid(*this) == typeid(WorldChunkManager);
+}
+
+void WorldChunkManager::beginBiomeSearch(BiomeSearch &search, int_t x, int_t z, int_t radius)
+{
+    search = BiomeSearch{};
+    search.minX = JavaArithmetic::intShr(JavaArithmetic::intSub(x, radius), 2);
+    search.minZ = JavaArithmetic::intShr(JavaArithmetic::intSub(z, radius), 2);
+    const int_t maxX = JavaArithmetic::intShr(JavaArithmetic::intAdd(x, radius), 2);
+    const int_t maxZ = JavaArithmetic::intShr(JavaArithmetic::intAdd(z, radius), 2);
+    search.width = JavaArithmetic::intAdd(JavaArithmetic::intSub(maxX, search.minX), 1);
+    search.height = JavaArithmetic::intAdd(JavaArithmetic::intSub(maxZ, search.minZ), 1);
+    checkedBiomeAreaCount(search.width, search.height);
+}
+
+bool WorldChunkManager::continueBiomeSearch(BiomeSearch &search, const std::vector<BiomeGenBase *> &allowedBiomes,
+                                            Random &random, int_t rows)
+{
+    if (search.row >= search.height)
+        return true;
+    if (rows > search.height - search.row)
+        rows = search.height - search.row;
+    IntCache::resetIntCache();
+    const int_t count = search.width * rows;
+    const std::vector<int_t> &ids = coarseBiomeIdArea(search.minX, search.minZ + search.row, search.width, rows);
+    requireLayerArea(ids, count);
+    const AllowedBiomeIds allowed(allowedBiomes);
+    int_t column = 0, row = search.row;
+    for (int_t index = 0; index < count; ++index)
+    {
+        if (allowed.has(ids[index]) && (!search.found || random.nextInt(JavaArithmetic::intAdd(search.matches, 1)) == 0))
+        {
+            search.blockX = JavaArithmetic::intShl(JavaArithmetic::intAdd(search.minX, column), 2);
+            search.blockZ = JavaArithmetic::intShl(JavaArithmetic::intAdd(search.minZ, row), 2);
+            search.found = true;
+            search.matches = JavaArithmetic::intAdd(search.matches, 1);
+        }
+        if (++column == search.width)
+        {
+            column = 0;
+            ++row;
+        }
+    }
+    search.row += rows;
+    return search.row >= search.height;
+}
+
 void WorldChunkManager::fillBiomeCacheBlock(BiomeNoiseBuffer &temperatures, BiomeNoiseBuffer &rainfall,
                                             std::vector<BiomeGenBase *> &biomes, int_t x, int_t z)
 {

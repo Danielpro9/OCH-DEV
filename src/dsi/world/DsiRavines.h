@@ -64,7 +64,10 @@ private:
 	const Path *pathFor(int_t sourceX, int_t sourceZ);
 	const Bounds *boundsFor(int_t sourceX, int_t sourceZ);
 	bool walk(int_t sourceX, int_t sourceZ, Path &path);
-	void carve(const Path &path, WorldChunkManager *biomes, int_t chunkX, int_t chunkZ, byte_t *blocks) const;
+	// Carves the path's steps from firstStep on into the chunk; past deadlineUs
+	// (0: none) it stops between two steps and returns the next one, else -1.
+	int_t carve(const Path &path, WorldChunkManager *biomes, int_t chunkX, int_t chunkZ, byte_t *blocks,
+	            int_t firstStep, unsigned long long deadlineUs) const;
 
 	bool seedsValid = false;
 	long_t worldSeed = 0, xMultiplier = 0, zMultiplier = 0;

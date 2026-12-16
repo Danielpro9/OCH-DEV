@@ -1,5 +1,6 @@
 #if defined(DSI_PLATFORM)
 #include "dsi/DsiEarlyInit.h"
+extern "C" int dsiJavaTerrain(void);
 #include "dsi/net/DsiLanHooks.h"
 #include "platform/BootCode.h"
 #endif
@@ -223,6 +224,13 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
     spawnPeaceful = spawnPeaceful && attemptPeaceful && dsiDay;
     if (!spawnHostiles && !spawnPeaceful)
         return 0;
+    // Java 1.2.5 and Beta 1.7.3 worlds: 10 mobs at most in all (user request;
+    // their chunks already cost much more than the simplified ones).
+    if (dsiJavaTerrain() != 0 &&
+        world->countEntities(EnumCreatureTypeTag::monster_tag) +
+        world->countEntities(EnumCreatureTypeTag::creature_tag) +
+        world->countEntities(EnumCreatureTypeTag::waterCreature_tag) >= DSI_JAVA_MAX_LIVE_MOBS)
+        return 0;
     // The global cap only gates the hostile pass here: the per-type caps below
     // already bound each kind, and a night full of zombies must not stop the
     // animals from spawning.
@@ -367,6 +375,8 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
             // where 15 live at 30 FPS), so the frame keeps its 16.6 ms.
             if (dsiGetFrameUnlock60())
                 typeCap = typeCap * 2 / 3;
+            if (dsiJavaTerrain() != 0 && typeCap > DSI_JAVA_MAX_LIVE_MOBS)
+                typeCap = DSI_JAVA_MAX_LIVE_MOBS;
         }
 #endif
 #if PLATFORM_DSI

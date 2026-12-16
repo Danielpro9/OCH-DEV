@@ -624,7 +624,6 @@ NTR_ARM_CPP += ../net/minecraft/src/Chunk.cpp \
 		   ../net/minecraft/src/ChunkProviderGenerateDecorateLocal.cpp \
 		   ../net/minecraft/src/ChunkProviderGeneratePopulateIncremental.cpp \
 		   ../net/minecraft/src/MapGenCaves.cpp \
-		   minecraft/DsiRavines.cpp \
 		   ../net/minecraft/src/MapGenBase.cpp \
 		   ../net/minecraft/src/World.cpp \
 		   ../net/minecraft/src/ChunkCache.cpp \

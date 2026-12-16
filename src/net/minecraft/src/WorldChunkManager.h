@@ -55,6 +55,23 @@ public:
     virtual ChunkPosition *findBiomePosition(int_t x, int_t z, int_t radius,
                                               const std::vector<BiomeGenBase *> &allowedBiomes,
                                               Random &random);
+    // findBiomePosition() a few rows at a time (MapGenStronghold: the search
+    // over a 225x225-block area took 0.4-1.1 s in one go). The layers are
+    // deterministic per position, so the same ids come out row by row and the
+    // same draws are made in the same order: the same position. Only for this
+    // class itself (a subclass's findBiomePosition() may differ): sliceable()
+    // says so.
+    struct BiomeSearch
+    {
+        int_t minX = 0, minZ = 0, width = 0, height = 0, row = 0, matches = 0;
+        bool found = false;
+        int_t blockX = 0, blockZ = 0;
+    };
+    bool biomeSearchSliceable() const;
+    void beginBiomeSearch(BiomeSearch &search, int_t x, int_t z, int_t radius);
+    // True once every row is done (search.found / blockX / blockZ hold the result).
+    bool continueBiomeSearch(BiomeSearch &search, const std::vector<BiomeGenBase *> &allowedBiomes,
+                             Random &random, int_t rows);
     virtual void cleanupCache();
     std::size_t biomeCacheBlockCount() const;
 

@@ -496,10 +496,11 @@ void MapGenCaves::generateChunk(World *, int_t sourceChunkX, int_t sourceChunkZ,
     // their tunnels open up to it. Tunnel lengths are unchanged (they stay
     // inside the source radius: no tunnel is cut at a chunk edge).
 #if defined(DSI_NTR_BUILD)
-    // Plain DS: its caves are new (all worlds there are simplified ones):
-    // the surface entrances, at the normal 1-in-15 rarity (light on 67 MHz).
+    // Plain DS: its caves are new (all worlds there are simplified ones): the
+    // same ones as the DSi's OptiCraft worlds, 1 in 11 (user request: as many
+    // caves reaching the surface on both).
     const bool opticraftCaves = true;
-    const int_t rarity = PLATFORM_CAVE_RARITY;
+    const int_t rarity = 11;
 #else
     const bool opticraftCaves = WorldGenProfile::terrainGenerator() == WorldGenProfile::kSimplified;
     const int_t rarity = opticraftCaves ? 11 : PLATFORM_CAVE_RARITY;

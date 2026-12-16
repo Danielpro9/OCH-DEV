@@ -1418,6 +1418,20 @@ void dsiBottomCanvasTexScaled(int texId, int x, int y, int w, int h, int u, int 
 	record(cmd);
 }
 
+bool dsiBottomCanvasSheetSize(int texId, int *w, int *h)
+{
+	Canvas *c = g_c;
+	if (c == nullptr || !c->active || texId <= 0)
+		return false;
+	ensureSheet(*c, texId);
+	SheetView view;
+	if (!sheetView(*c, texId, view) || view.w <= 0 || view.h <= 0)
+		return false;
+	*w = view.w;
+	*h = view.h;
+	return true;
+}
+
 void dsiBottomCanvasTexScaledBound(int x, int y, int w, int h, int u, int v, int srcW, int srcH)
 {
 	Canvas *c = g_c;

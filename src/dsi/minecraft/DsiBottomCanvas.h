@@ -55,6 +55,9 @@ void dsiBottomCanvasTexRect(int x, int y, int u, int v, int w, int h);
 // the sheet (any texture size), nearest neighbour, transparent texels skipped,
 // optionally mirrored left to right.
 void dsiBottomCanvasTexScaled(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH, bool mirror);
+// The size of the sheet the canvas samples for `texId` (as decoded: a skin file
+// keeps its own 64x32 or 64x64 layout). False if it cannot be read.
+bool dsiBottomCanvasSheetSize(int texId, int *w, int *h);
 // The same with whatever texture is bound (a GUI sheet drawn as a stretched quad).
 void dsiBottomCanvasTexScaledBound(int x, int y, int w, int h, int u, int v, int srcW, int srcH);
 // One 8x8 cell of the font sheet `textureId` at (x, y), tinted.
@@ -74,6 +77,7 @@ inline void dsiBottomCanvasFill(int, int, int, int, unsigned int) {}
 inline void dsiBottomCanvasGradient(int, int, int, int, unsigned int, unsigned int) {}
 inline void dsiBottomCanvasTexRect(int, int, int, int, int, int) {}
 inline void dsiBottomCanvasTexScaled(int, int, int, int, int, int, int, int, int, bool) {}
+inline bool dsiBottomCanvasSheetSize(int, int *, int *) { return false; }
 inline void dsiBottomCanvasTexScaledBound(int, int, int, int, int, int, int, int) {}
 inline void dsiBottomCanvasGlyph(int, int, int, int, unsigned int) {}
 inline void dsiBottomCanvasItem(ItemStack *, int, int) {}

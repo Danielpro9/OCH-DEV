@@ -294,7 +294,7 @@ private:
 	MapGenBase *caveGenerator;
 	MapGenBase *ravineGenerator;
 #if PLATFORM_DSI
-	// OptiCraft's integer ravines (new simplified worlds; DS and DSi alike).
+	// OptiCraft's integer ravines (new simplified worlds on the DSi).
 	std::unique_ptr<DsiRavines> optiRavines;
 	bool optiRavinesOn() const;
 #endif

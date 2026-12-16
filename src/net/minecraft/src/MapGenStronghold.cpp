@@ -1,4 +1,5 @@
 #include "MapGenStronghold.h"
+#include "platform/PlatformCompat.h"
 
 #include <cmath>
 
@@ -49,36 +50,76 @@ MapGenStronghold::~MapGenStronghold()
 
 void MapGenStronghold::ensureStructureCoords()
 {
-	if (ranBiomeCheck || worldObj == nullptr)
-		return;
+	stepStructureCoords(0);
+}
 
-	Random strongholdRandom;
-	strongholdRandom.setSeed(worldObj->getRandomSeed());
-	double angle = strongholdRandom.nextDouble() * 3.14159265358979323846 * 2.0;
-
-	for (std::size_t index = 0; index < structureCoords.size(); ++index)
+bool MapGenStronghold::stepStructureCoords(long long budgetUs)
+{
+	if (ranBiomeCheck)
+		return true;
+	if (worldObj == nullptr)
+		return false;
+	const unsigned long long startUs = PlatformCompat::getMonotonicMicros();
+	if (!locateStarted)
 	{
-		const double distance = (1.25 + strongholdRandom.nextDouble()) * 32.0;
-		int_t chunkX = javaRoundToInt(JavaMath::cos(angle) * distance);
-		int_t chunkZ = javaRoundToInt(JavaMath::sin(angle) * distance);
-
-		ChunkPosition *position = worldObj->getWorldChunkManager()->findBiomePosition(
-			JavaArithmetic::intAdd(JavaArithmetic::intMul(chunkX, 16), 8),
-			JavaArithmetic::intAdd(JavaArithmetic::intMul(chunkZ, 16), 8), 112,
-			allowedBiomeGenBases, strongholdRandom);
-		if (position != nullptr)
-		{
-			chunkX = JavaArithmetic::intShr(position->x, 4);
-			chunkZ = JavaArithmetic::intShr(position->z, 4);
-			delete position;
-		}
-
-		delete structureCoords[index];
-		structureCoords[index] = new ChunkCoordIntPair(chunkX, chunkZ);
-		angle += 3.14159265358979323846 * 2.0 / static_cast<double>(structureCoords.size());
+		locateRandom.setSeed(worldObj->getRandomSeed());
+		locateAngle = locateRandom.nextDouble() * 3.14159265358979323846 * 2.0;
+		locateIndex = 0;
+		searchActive = false;
+		locateStarted = true;
 	}
-
+	WorldChunkManager *manager = worldObj->getWorldChunkManager();
+	while (locateIndex < structureCoords.size())
+	{
+		if (!searchActive)
+		{
+			const double distance = (1.25 + locateRandom.nextDouble()) * 32.0;
+			locateChunkX = javaRoundToInt(JavaMath::cos(locateAngle) * distance);
+			locateChunkZ = javaRoundToInt(JavaMath::sin(locateAngle) * distance);
+			const int_t x = JavaArithmetic::intAdd(JavaArithmetic::intMul(locateChunkX, 16), 8);
+			const int_t z = JavaArithmetic::intAdd(JavaArithmetic::intMul(locateChunkZ, 16), 8);
+			if (!manager->biomeSearchSliceable())
+			{
+				// A biome source of its own: its findBiomePosition() in one go.
+				ChunkPosition *position = manager->findBiomePosition(x, z, 112, allowedBiomeGenBases, locateRandom);
+				locateSearch = WorldChunkManager::BiomeSearch{};
+				if (position != nullptr)
+				{
+					locateSearch.found = true;
+					locateSearch.blockX = position->x;
+					locateSearch.blockZ = position->z;
+					delete position;
+				}
+				locateSearch.row = locateSearch.height = 0;
+			}
+			else
+				manager->beginBiomeSearch(locateSearch, x, z, 112);
+			searchActive = true;
+		}
+		// Four rows of the 57-row area a slice (~20 ms of layers each on the DSi
+		// would be too much; 4 rows is a few ms).
+		while (!manager->continueBiomeSearch(locateSearch, allowedBiomeGenBases, locateRandom, 4))
+		{
+			if (budgetUs > 0 && static_cast<long long>(PlatformCompat::getMonotonicMicros() - startUs) >= budgetUs)
+				return false;
+		}
+		int_t chunkX = locateChunkX, chunkZ = locateChunkZ;
+		if (locateSearch.found)
+		{
+			chunkX = JavaArithmetic::intShr(locateSearch.blockX, 4);
+			chunkZ = JavaArithmetic::intShr(locateSearch.blockZ, 4);
+		}
+		delete structureCoords[locateIndex];
+		structureCoords[locateIndex] = new ChunkCoordIntPair(chunkX, chunkZ);
+		locateAngle += 3.14159265358979323846 * 2.0 / static_cast<double>(structureCoords.size());
+		++locateIndex;
+		searchActive = false;
+		if (budgetUs > 0 && locateIndex < structureCoords.size() &&
+			static_cast<long long>(PlatformCompat::getMonotonicMicros() - startUs) >= budgetUs)
+			return false;
+	}
 	ranBiomeCheck = true;
+	return true;
 }
 
 bool MapGenStronghold::sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChunkZ)

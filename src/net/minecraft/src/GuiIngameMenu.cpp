@@ -30,6 +30,8 @@
 #include "platform/Input.h"
 #include "platform/PlatformConfig.h"
 #if PLATFORM_DSI
+extern int dsiSaveChunkLimit; // ChunkProvider.cpp
+#include "RegionFileCache.h"
 #include "dsi/net/DsiLocalLink.h"
 #include "dsi/net/GuiDsiLan.h"
 #endif
@@ -82,8 +84,17 @@ std::string GuiIngameMenu::dsiLanButtonLabel() const { return std::string(); }
 
 void GuiIngameMenu::initGui()
 {
+#if PLATFORM_DSI
+	// One save round per pause: coming back from an option screen re-runs
+	// initGui(), and restarting the round rewrote level.dat each time. The
+	// first step waits 1.5 s, so a quick pause/resume writes nothing and the
+	// menu opens without a save in the same frames.
+	if (dsiNextSaveMillis == 0)
+		dsiNextSaveMillis = System::currentTimeMillis() + 1500;
+#else
 	updateCounter2 = 0;
 	savePending = true;
+#endif
 	controlList.clear();
 
 	const bool legacyPause = mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->legacyUI;
@@ -150,45 +161,33 @@ void GuiIngameMenu::initGui()
 void GuiIngameMenu::onGuiClosed()
 {
 #if PLATFORM_DSI
-	// Real-hardware evidence (a debug.log's resident-texture dump, taken
-	// mid-gameplay with the achievements screen open): legacy/title.png
-	// (16KB) showed up still resident well after the pause menu that drew it
-	// (drawScreen()'s legacyPause branch above, legacyDrawTitleTexture())
-	// had closed -- nothing here ever released it, unlike world entry
-	// (ClientPlatformPolicy_DSI.cpp's releaseWorldEntryAssets(), which drops
-	// this exact texture once for the same reason) and unlike GuiMainMenu's
-	// own mode-switch release. Every later re-pause reloads it fresh
-	// regardless (legacyDrawTitleTexture() always re-fetches by path), so
-	// nothing is cached by keeping it -- it was just sitting there eating
-	// into the 512KB budget gameplay's own terrain/items/icons/mob-skin
-	// textures compete for, and into whatever screen gets opened from this
-	// one (achievement/bg.png failed to upload in that same log, immediately
-	// after this menu's "Achievements" button). Same pattern as
-	// GuiAchievements::onGuiClosed()'s own release of achievement/bg.png.
-	//
-	// A second, follow-up log (taken after the fix above alone) still showed
-	// the same class of flicker, this time via a different leak: this
-	// screen's "Help & Options" button opens LegacyOptionsScreen, whose
-	// checkbox controls (LegacyOptionCheckbox.cpp's module-level g_tickBox/
-	// g_tickBoxHovered/g_tick) load legacy/tick.png, tickbox.png and
-	// tickbox_hovered.png -- and LegacyOptionsScreen has no onGuiClosed() of
-	// its own, so those three stayed resident too, the exact same way
-	// title.png did before this function existed. returnToParent() always
-	// routes back through this screen before gameplay resumes (confirmed:
-	// LegacyOptionsScreen's parentScreen in the pause flow is this
-	// GuiIngameMenu, never straight to the 3D world), so releasing all four
-	// textures here, in the one place every mid-game legacy menu detour
-	// funnels back through, covers the whole group instead of chasing each
-	// sub-screen individually.
-	if (mc != nullptr && mc->renderEngine != nullptr)
-	{
-		mc->renderEngine->releaseTexture(legacyUiTitleResourcePath());
-		mc->renderEngine->releaseTexture("/legacy/tick.png");
-		mc->renderEngine->releaseTexture("/legacy/tickbox.png");
-		mc->renderEngine->releaseTexture("/legacy/tickbox_hovered.png");
-	}
+	// legacy/title.png and the option screens' tick boxes stay resident only
+	// while the pause flow is open: released once the game resumes or the world
+	// is left (dsiReleasePauseTextures(), from Minecraft::displayGuiScreen()),
+	// not on every switch between the pause menu and its option screens -- each
+	// of those re-decoded title.png, a 1.5 s frame (log 51b262f6), and then
+	// released it again on the way back.
+	s_pauseTexturesHeld = true;
 #endif
 }
+
+#if PLATFORM_DSI
+bool GuiIngameMenu::s_pauseTexturesHeld = false;
+
+// Releasing them still matters: they took 16 KB+ of the 512 KB texture budget
+// gameplay's own terrain/items/icons/mob-skin textures compete for (an
+// achievement screen's background once failed to upload behind them).
+void GuiIngameMenu::dsiReleasePauseTextures(Minecraft *mc)
+{
+	if (!s_pauseTexturesHeld || mc == nullptr || mc->renderEngine == nullptr)
+		return;
+	s_pauseTexturesHeld = false;
+	mc->renderEngine->releaseTexture(legacyUiTitleResourcePath());
+	mc->renderEngine->releaseTexture("/legacy/tick.png");
+	mc->renderEngine->releaseTexture("/legacy/tickbox.png");
+	mc->renderEngine->releaseTexture("/legacy/tickbox_hovered.png");
+}
+#endif
 
 void GuiIngameMenu::syncLegacySelection()
 {
@@ -353,8 +352,20 @@ void GuiIngameMenu::updateScreen()
 	// chunk takes 20-450 ms, and a save step per drawn frame made the pause
 	// screen hang for seconds (log 5c9b2e0b: a 1.3 s screen switch, a 2.4 s
 	// frame). The world is paused meanwhile, so nothing waits for it.
-	if (savePending && mc != nullptr && mc->theWorld != nullptr)
+	//
+	// One chunk a step and a step every half second at most (log 51b262f6: a
+	// step a tick, two chunks each, ~200 ms apiece, left the menu stuck): a
+	// button pressed meanwhile waits for one chunk at worst.
+	if (savePending && mc != nullptr && mc->theWorld != nullptr &&
+		System::currentTimeMillis() >= dsiNextSaveMillis)
+	{
+		if (updateCounter2 == 0)
+			RegionFileCache::flushPendingHeaders();
+		dsiSaveChunkLimit = 1;
 		savePending = !mc->theWorld->isSafeToSave(updateCounter2++);
+		dsiSaveChunkLimit = 0;
+		dsiNextSaveMillis = System::currentTimeMillis() + 500;
+	}
 #endif
 	const bool legacyPause = mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->legacyUI;
 	if (!legacyPause)

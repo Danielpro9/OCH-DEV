@@ -570,13 +570,18 @@ void GuiMainMenu::dsiDrawSkinCard(int_t x, int_t y, int_t w, int_t h)
         dsiBottomCanvasTexScaled(static_cast<int>(texId), x, y, w, h, 0, 0, 256, 256, false);
         return;
     }
-    // Every player skin is uploaded as Minecraft 1.8's 64x64 sheet
-    // (PlayerSkinLayout::toModern() in RenderEngine, 64x32 skins converted):
-    // the rectangles below are in that sheet's units whatever size the source
-    // file had (its 64x32 size was reported here and put every part a sheet
-    // row off).
-    const int_t tw = 64, th = 64;
-    const bool tall = true;
+    // The rectangles are in the units of the sheet the bottom screen samples,
+    // which is the skin file as decoded: 64x32 (one arm and leg, mirrored for
+    // the other side) or 64x64 (both, at their own places). Not the uploaded
+    // texture's size: that one is always converted to 64x64.
+    int sw = 0, sh = 0;
+    if (!dsiBottomCanvasSheetSize(static_cast<int>(texId), &sw, &sh))
+    {
+        sw = 64;
+        sh = 64;
+    }
+    const bool tall = sh >= sw;
+    const int_t tw = 64, th = tall ? 64 : 32;
     // (dx, dy, dw, dh) in the 16x32 front picture's units.
     auto part = [&](int_t dx, int_t dy, int_t dw, int_t dh, int_t tx, int_t ty, int_t tpw, int_t tph, bool mirror)
     {
@@ -740,7 +745,8 @@ static bool dsiPauseSplitWanted(Minecraft *mc, GuiScreen *screen)
         return true;
     if (mc->gameSettings->legacyUI)
         return std::strstr(name, "Legacy") != nullptr &&
-            (std::strstr(name, "Options") != nullptr || std::strstr(name, "Controls") != nullptr);
+            (std::strstr(name, "Options") != nullptr || std::strstr(name, "Controls") != nullptr ||
+             std::strstr(name, "Warning") != nullptr);
     static const char *const kVanilla[] = {"GuiOptions", "GuiVideoSettings", "GuiControls", "GuiOptiCraftOptions", "GuiBetaOptions"};
     for (const char *needle : kVanilla)
         if (std::strstr(name, needle) != nullptr)
@@ -825,19 +831,26 @@ void GuiMainMenu::dsiDrawSubMenuTop(Minecraft *mc, int_t width, int_t height, fl
 {
     if (mc->theWorld != nullptr)
     {
-        // Paused: the logo in the middle of a gray screen, "Game Paused" near the
-        // bottom (the world is not drawn meanwhile).
+        // Paused: the world stays on the top screen (user request), under a
+        // translucent gray, with the logo in the middle and "Game Paused" near
+        // the bottom. The debug menu (Select) shows just the world.
+        const char *const name = mc->currentScreen != nullptr ? typeid(*mc->currentScreen).name() : "";
+        if (std::strstr(name, "Debug") != nullptr)
+            return;
         Tessellator *tess = &Tessellator::instance;
         renderDisable(RenderCapability::Lighting);
         renderDisable(RenderCapability::Fog);
         renderDisable(RenderCapability::Texture2D);
+        renderEnable(RenderCapability::Blend);
+        renderBlendFunc(RenderBlendFactor::SrcAlpha, RenderBlendFactor::OneMinusSrcAlpha);
         tess->startDrawingQuads();
-        tess->setColorRGBA_F(0.36f, 0.36f, 0.36f, 1.0f);
+        tess->setColorRGBA_F(0.30f, 0.30f, 0.30f, 0.55f);
         tess->addVertex(0, height, 0.0);
         tess->addVertex(width, height, 0.0);
         tess->addVertex(width, 0, 0.0);
         tess->addVertex(0, 0, 0.0);
         tess->draw();
+        renderDisable(RenderCapability::Blend);
         renderEnable(RenderCapability::Texture2D);
         const LegacySceneLayout scene = legacySceneLayout(width, height);
         LegacyMainMenuLayout titleLayout{};
@@ -847,8 +860,8 @@ void GuiMainMenu::dsiDrawSubMenuTop(Minecraft *mc, int_t width, int_t height, fl
         FontRenderer *font = mc->fontRenderer;
         if (!legacyDrawTitleTexture(mc, titleLayout, width, 0.0f, nullptr))
         {
-            const std::string name = "OptiCraft";
-            font->drawStringWithShadow(name, (width - font->getStringWidth(name)) / 2, height / 2 - 16, 0xffffff);
+            const std::string title = "OptiCraft";
+            font->drawStringWithShadow(title, (width - font->getStringWidth(title)) / 2, height / 2 - 4, 0xffffff);
         }
         const std::string paused = "Game Paused";
         font->drawStringWithShadow(paused, (width - font->getStringWidth(paused)) / 2, height - height / 6, 0xffffff);

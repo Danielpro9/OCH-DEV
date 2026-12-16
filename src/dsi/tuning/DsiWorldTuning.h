@@ -120,9 +120,9 @@ extern "C"
 #endif
 int dsiNtrFull(void); // 0 only in the one-chunk out-of-memory fallback
 #else
-// DSi: 1, 2 and 3 chunks (user request: "1.5" left the DSi menu).
-#define DSI_VIEW_STOP_COUNT                      3
-static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 32, 48};
+// DSi: 1, 1.5, 2 and 3 chunks ("1.5" back in the menu, user request).
+#define DSI_VIEW_STOP_COUNT                      4
+static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48};
 #endif
 #undef  PLATFORM_VISIBLE_CHUNK_RADIUS
 #define PLATFORM_VISIBLE_CHUNK_RADIUS            (dsiViewRadius())
@@ -1899,6 +1899,8 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 32, 48};
 // player, all of them under open sky, is not updated until one goes down
 // (World.cpp; user request). Its sections are not drawn from the surface.
 #define DSI_CAVE_MOB_FREEZE_DEPTH                 5
+// Java 1.2.5 / Beta 1.7.3 worlds: the most mobs alive at once (user request).
+#define DSI_JAVA_MAX_LIVE_MOBS                    10
 // Near mobs updated per tick, at most. More than this near the player and they
 // take turns (each one tick in ceil(count / this)); fewer, and nothing changes.
 // A mob taking turns now walks its whole turn's distance and is drawn moving
