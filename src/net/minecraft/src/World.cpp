@@ -6126,6 +6126,16 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
     // constant to its entry, and nothing in the loop rebuilds coordinates but
     // a raise's box test. Same cells listed, in the same order.
     int_t readIndex = 0;
+    // The last section popped whose id and held light bytes were both there:
+    // consecutive entries are mostly in one section, and looking it up again
+    // (window column, chunk, section, its two arrays) was a good part of each
+    // pop. Those pointers do not move during the fill (see below); a section
+    // without them is looked up every time, as before.
+    int_t cachedSection = -1;
+    Chunk *cachedChunk = nullptr;
+    ExtendedBlockStorage *cachedStorage = nullptr;
+    const byte_t *cachedIds = nullptr;
+    byte_t *cachedLights = nullptr;
     while (readIndex < writeIndex)
     {
         const int_t packed = list[readIndex++];
@@ -6133,11 +6143,36 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
         if (level <= 1)
             continue;
         const int_t wx = packed & 127, wz = (packed >> 7) & 127, py = (packed >> 14) & 255;
-        // Every listed cell is inside the window (see pack() above): only a
-        // missing chunk makes column() -1 here.
-        const int_t pc = static_cast<int_t>((static_cast<unsigned>(wx) >> 4) * 5u + (static_cast<unsigned>(wz) >> 4));
-        Chunk *const pChunk = w.chunks[pc];
-        ExtendedBlockStorage *const ps = pChunk != nullptr ? w.sections[pc * DsiFloodWindow::kSections + (py >> 4)] : nullptr;
+        const int_t sectionKey = (wx >> 4) | ((wz >> 4) << 3) | ((py >> 4) << 6);
+        Chunk *pChunk;
+        ExtendedBlockStorage *ps;
+        const byte_t *ids;
+        byte_t *lights;
+        if (sectionKey == cachedSection)
+        {
+            pChunk = cachedChunk;
+            ps = cachedStorage;
+            ids = cachedIds;
+            lights = cachedLights;
+        }
+        else
+        {
+            // Every listed cell is inside the window (see pack() above): only a
+            // missing chunk makes column() -1 here.
+            const int_t pc = static_cast<int_t>((static_cast<unsigned>(wx) >> 4) * 5u + (static_cast<unsigned>(wz) >> 4));
+            pChunk = w.chunks[pc];
+            ps = pChunk != nullptr ? w.sections[pc * DsiFloodWindow::kSections + (py >> 4)] : nullptr;
+            ids = ps != nullptr ? ps->plainBlockIds() : nullptr;
+            lights = ids != nullptr ? ps->heldLightBytes(w.sky) : nullptr;
+            if (lights != nullptr)
+            {
+                cachedSection = sectionKey;
+                cachedChunk = pChunk;
+                cachedStorage = ps;
+                cachedIds = ids;
+                cachedLights = lights;
+            }
+        }
         const int_t lx = wx & 15, ly = py & 15, lz = wz & 15;
         // The section's id bytes and held light bytes, when it has both (the
         // usual case): the cell and its neighbours inside the section are
@@ -6147,8 +6182,6 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
         // Neither pointer moves during the fill: ids are not written, and held
         // nibbles are written in place (only an empty array is reallocated,
         // and then this pointer is null).
-        const byte_t *const ids = ps != nullptr ? ps->plainBlockIds() : nullptr;
-        byte_t *const lights = ids != nullptr ? ps->heldLightBytes(w.sky) : nullptr;
         if (lights != nullptr)
         {
             const int_t pIndex = ly << 8 | lz << 4 | lx;
