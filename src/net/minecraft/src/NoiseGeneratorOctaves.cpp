@@ -102,6 +102,32 @@ void NoiseGeneratorOctaves::dsiAddDensityOctaves(std::int32_t *acc, int_t x0, in
 #endif
 
 #if PLATFORM_FLOAT_TERRAIN_NOISE
+#if defined(DSI_PLATFORM) && PLATFORM_FLOAT_TERRAIN_NOISE && !defined(DSI_FLOAT_PERLIN) && !defined(DSI_BENCH_NO_QSUM)
+namespace
+{
+// static_cast<float>(q) * (1.0f / 65536.0f), bit for bit, without the two
+// soft-float calls (int->float, multiply; ~45 instructions a sample on the
+// FPU-less ARM9): below 2^24 in magnitude q is exact in a float, and the
+// power-of-two scale only lowers the exponent (the result stays normal), so
+// the value is q's bits under an exponent 16 lower. Larger magnitudes (none
+// come from the octave sums) take the float path.
+inline float q16ToFloatExact(std::int32_t q)
+{
+    const std::uint32_t sign = static_cast<std::uint32_t>(q) & 0x80000000u;
+    const std::uint32_t magnitude = sign != 0u ? 0u - static_cast<std::uint32_t>(q) : static_cast<std::uint32_t>(q);
+    if (magnitude == 0u || magnitude >= (1u << 24))
+        return static_cast<float>(q) * (1.0f / 65536.0f);
+    const int top = 31 - __builtin_clz(magnitude); // the leading bit, 0..23
+    // The 23 bits below the leading one, as the float's mantissa field.
+    const std::uint32_t mantissa = (magnitude << (23 - top)) & 0x7FFFFFu;
+    const std::uint32_t bits = sign | static_cast<std::uint32_t>(top + 127 - 16) << 23 | mantissa;
+    float value;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+}
+#endif
+
 TerrainNoiseBuffer &NoiseGeneratorOctaves::generateNoiseOctavesFloat(
     TerrainNoiseBuffer &noise, terrain_coord_real_t x, terrain_coord_real_t y, terrain_coord_real_t z,
     int_t sizeX, int_t sizeY, int_t sizeZ,
@@ -145,7 +171,7 @@ TerrainNoiseBuffer &NoiseGeneratorOctaves::generateNoiseOctavesFloat(
         }
         terrain_noise_real_t *out = noise.data();
         for (std::size_t n = 0; n < requiredSize; ++n)
-            out[n] = static_cast<terrain_noise_real_t>(static_cast<float>(acc[n]) * (1.0f / 65536.0f));
+            out[n] = static_cast<terrain_noise_real_t>(q16ToFloatExact(acc[n]));
         return noise;
     }
 #endif
