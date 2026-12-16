@@ -742,6 +742,8 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 				}
 				// Not handled (interlaced, 16-bit...) or the upload could not start:
 				// the stream is back where it was, so the general path takes over.
+				MC_LOG_WARN("render", "%s: row upload %s (%dx%d); decoding whole\n", normalizedPath.c_str(),
+					ready ? "failed" : "could not start", rowW, rowH);
 			}
 		}
 #endif
@@ -910,6 +912,9 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 #endif
 		loaded = (bool)image;
 #if PLATFORM_DSI
+		if (!image)
+			MC_LOG_ERROR("render", "texture path='%s' id=%d did not decode; using missing texture\n",
+				s.c_str(), (int)texture);
 		// Captured so getTexture()'s upload-failure warning below can name the
 		// actual pixel dimensions, not just the resource path -- this now
 		// reflects terrain.png's post-downscale size (128x128), the size that
@@ -988,9 +993,12 @@ bool RenderEngine::loadTextureStreamInto(const std::string &s, int_t texture, st
 	}
 	catch (...)
 	{
-#ifdef WII_PLATFORM
-		MC_LOG_ERROR("render", "texture path='%s' exception; using missing texture\n",
-		       s.c_str());
+#if defined(WII_PLATFORM) || PLATFORM_DSI
+		// DSi/DS too: a texture that falls back to the checkerboard said
+		// nothing in the log (a DS build showed checkerboard GUI sheets with
+		// no line to tell which load failed, or why).
+		MC_LOG_ERROR("render", "texture path='%s' id=%d load failed (exception); using missing texture\n",
+		       s.c_str(), (int)texture);
 #endif
 		setupTexture(missingTextureImage.get(), texture, isTileAtlasResource(s), isTerrainAlphaFixResource(s));
 		loaded = false;

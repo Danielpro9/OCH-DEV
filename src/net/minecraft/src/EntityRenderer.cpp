@@ -1682,7 +1682,16 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         }
     }
 #endif
-    if (mc->theWorld != nullptr)
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+    // Paused with the menu on the bottom screen: the top screen shows the logo
+    // on gray, not the world (GuiMainMenu::dsiDrawSubMenuTop), so neither the
+    // world nor the HUD is drawn meanwhile.
+    const bool dsiPausedSplit = mc->theWorld != nullptr && mc->currentScreen != nullptr &&
+        !VirtualKeyboard::instance().isActive() && GuiMainMenu::dsiSplitMenuWanted(mc, mc->currentScreen);
+#else
+    const bool dsiPausedSplit = false;
+#endif
+    if (mc->theWorld != nullptr && !dsiPausedSplit)
     {
 #if PLATFORM_PS2
         renderSetLegacyPresentationGamma(mc->gameSettings != nullptr && mc->gameSettings->legacyLook);

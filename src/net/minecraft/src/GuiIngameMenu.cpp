@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 #include "GuiIngameMenu.h"
 #include "GuiButton.h"
@@ -9,6 +10,7 @@
 #include "legacy/LegacyMenuHints.h"
 #include "legacy/LegacyMenuNavigation.h"
 #include "legacy/LegacyPauseStyle.h"
+#include "legacy/LegacySceneLayout.h"
 #include "legacy/LegacyUiAssets.h"
 #include "legacy/LegacyUiPolicy.h"
 #include "RenderEngine.h"
@@ -87,9 +89,27 @@ void GuiIngameMenu::initGui()
 	const bool legacyPause = mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->legacyUI;
 	if (legacyPause)
 	{
-		const LegacyMainMenuLayout layout = legacyMainMenuLayout(width, height, legacyPauseButtonCount() + (dsiLanButtonShown() ? 1 : 0));
+		const int_t buttonCount = legacyPauseButtonCount() + (dsiLanButtonShown() ? 1 : 0);
+		LegacyMainMenuLayout layout = legacyMainMenuLayout(width, height, buttonCount);
+		if (legacySplitMenuLayoutActive())
+		{
+			// On the bottom screen (the logo is on the top one): the column grows
+			// 30% as the title's does and sits in the middle, smaller only if it
+			// would not fit.
+			layout.buttonWidth = std::min<int_t>(layout.buttonWidth * 13 / 10, width * 80 / 100);
+			layout.buttonHeight = layout.buttonHeight * 13 / 10;
+			layout.buttonSpacing = std::max<int_t>(2, layout.buttonHeight / 5);
+			while (layout.buttonHeight > 12 &&
+				buttonCount * layout.buttonHeight + (buttonCount - 1) * layout.buttonSpacing > height - 24)
+			{
+				--layout.buttonHeight;
+				layout.buttonSpacing = std::max<int_t>(2, layout.buttonHeight / 5);
+			}
+			layout.buttonX = (width - layout.buttonWidth) / 2;
+			layout.firstButtonY = (height - 12 - (buttonCount * layout.buttonHeight + (buttonCount - 1) * layout.buttonSpacing)) / 2;
+		}
 		const int_t stride = layout.buttonHeight + layout.buttonSpacing;
-		const float_t alpha = legacyPauseButtonOpacity();
+		const float_t alpha = legacySplitMenuLayoutActive() ? 1.0f : legacyPauseButtonOpacity();
 		int_t row = 0;
 
 		auto addLegacyButton = [&](int_t id, const std::string &label)

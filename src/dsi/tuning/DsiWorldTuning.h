@@ -1895,6 +1895,10 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 32, 48};
 // Beyond this they are not updated at all (between FAR and FREEZE: one tick in
 // DSI_MOB_FAR_TICK_DIVISOR).
 #define DSI_MOB_FREEZE_BLOCKS                     28.0f
+// A mob covered by blocks (in a cave) more than this many blocks below every
+// player, all of them under open sky, is not updated until one goes down
+// (World.cpp; user request). Its sections are not drawn from the surface.
+#define DSI_CAVE_MOB_FREEZE_DEPTH                 5
 // Near mobs updated per tick, at most. More than this near the player and they
 // take turns (each one tick in ceil(count / this)); fewer, and nothing changes.
 // A mob taking turns now walks its whole turn's distance and is drawn moving

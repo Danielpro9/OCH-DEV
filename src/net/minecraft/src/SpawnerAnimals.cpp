@@ -1,4 +1,5 @@
 #if defined(DSI_PLATFORM)
+#include "dsi/DsiEarlyInit.h"
 #include "dsi/net/DsiLanHooks.h"
 #include "platform/BootCode.h"
 #endif
@@ -228,7 +229,8 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
     if (spawnHostiles && !spawnPeaceful && world->isDaytime() &&
         world->countEntities(EnumCreatureTypeTag::monster_tag) +
         world->countEntities(EnumCreatureTypeTag::creature_tag) +
-        world->countEntities(EnumCreatureTypeTag::waterCreature_tag) >= PLATFORM_MAX_LIVE_MOBS)
+        world->countEntities(EnumCreatureTypeTag::waterCreature_tag) >=
+            (dsiGetFrameUnlock60() ? PLATFORM_MAX_LIVE_MOBS * 2 / 3 : PLATFORM_MAX_LIVE_MOBS))
         return 0;
 #elif PLATFORM_MOB_SPAWN_INTERVAL_TICKS > 1 || PLATFORM_MAX_LIVE_MOBS < 0x7fffffff
     int_t liveMobs = world->countEntities(EnumCreatureTypeTag::monster_tag)
@@ -361,6 +363,10 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                 else if (&creatureType == &EnumCreatureType::monster)
                     typeCap = DSI_NIGHT_CAP_MONSTER;
             }
+            // 60 FPS unlocked: two thirds of each cap (user request: about 10
+            // where 15 live at 30 FPS), so the frame keeps its 16.6 ms.
+            if (dsiGetFrameUnlock60())
+                typeCap = typeCap * 2 / 3;
         }
 #endif
 #if PLATFORM_DSI

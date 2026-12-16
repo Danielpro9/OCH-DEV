@@ -224,6 +224,25 @@ bool dsiEnsureStorage()
 		g_nitroTried = true;
 		g_nitroReady = mountRomData();
 	}
+	if (!g_storageReady && !g_nitroTried)
+	{
+		// No card at all -- an emulator with no SD/DLDI image is the usual
+		// case (a flashcart always has its own FAT): the data a ROM carries
+		// (pack_ds_rom) is read through the cartridge itself, which is the
+		// ROM file there. (mountRomData() never does this with a card up: on
+		// a flashcart a cartridge command can wait forever.)
+		g_nitroTried = true;
+		g_nitroReady = false;
+		if (nitroFSInit(nullptr))
+		{
+			if (std::FILE *f = std::fopen("nitro:/assets.pak", "rb"))
+			{
+				std::fclose(f);
+				g_nitroReady = true;
+			}
+		}
+		MC_LOG_INFO("dsi", "no card: game data in the ROM (cartridge): %s\n", g_nitroReady ? "yes" : "no");
+	}
 	if (!g_storageReady)
 	{
 		MC_LOG_WARN("dsi", "*** fatInitDefault() FAILED -- no SD card ***\n");

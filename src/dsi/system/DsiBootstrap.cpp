@@ -190,10 +190,31 @@ bool initialize()
 		}
 	}
 #else
-	if (!storageOk)
+	if (!storageOk && !nitroOk)
 	{
 		MC_LOG_ERROR("dsi", "*** no SD card -- cannot continue ***\n");
 		return false;
+	}
+	if (!storageOk)
+	{
+		// No card, but the ROM carries the game data (an emulator with no SD
+		// image, a ROM packed with pack_ds_rom): playable, nothing saved.
+		MC_LOG_ERROR("dsi", "storage: card=0 rom-data=1\n");
+		videoSetMode(MODE_0_2D);
+		vramSetBankA(VRAM_A_MAIN_BG);
+		consoleDemoInit();
+		std::printf("OptiCraft DSi\n\n");
+		std::printf("No SD card: you can play, but\n");
+		std::printf("worlds and the log are not\n");
+		std::printf("saved.\n\n");
+		std::printf("Press any button.\n");
+		for (;;)
+		{
+			swiWaitForVBlank();
+			scanKeys();
+			if (keysDown() != 0)
+				break;
+		}
 	}
 	// The DSi build reads its textures and sounds from the card: either
 	// <save dir>/assets.pak or the loose <save dir>/data/ tree. Starting

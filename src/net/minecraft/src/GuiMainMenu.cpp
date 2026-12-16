@@ -570,11 +570,13 @@ void GuiMainMenu::dsiDrawSkinCard(int_t x, int_t y, int_t w, int_t h)
         dsiBottomCanvasTexScaled(static_cast<int>(texId), x, y, w, h, 0, 0, 256, 256, false);
         return;
     }
-    int_t tw = 64, th = 32;
-    mc->renderEngine->getTextureDimensions(texId, &tw, &th);
-    if (tw <= 0) tw = 64;
-    if (th <= 0) th = 32;
-    const bool tall = th >= 64;
+    // Every player skin is uploaded as Minecraft 1.8's 64x64 sheet
+    // (PlayerSkinLayout::toModern() in RenderEngine, 64x32 skins converted):
+    // the rectangles below are in that sheet's units whatever size the source
+    // file had (its 64x32 size was reported here and put every part a sheet
+    // row off).
+    const int_t tw = 64, th = 64;
+    const bool tall = true;
     // (dx, dy, dw, dh) in the 16x32 front picture's units.
     auto part = [&](int_t dx, int_t dy, int_t dw, int_t dh, int_t tx, int_t ty, int_t tpw, int_t tph, bool mirror)
     {
@@ -724,8 +726,32 @@ bool GuiMainMenu::dsiSubMenuBackdropAvailable(Minecraft *mc)
     return !mc->gameSettings->legacyUI || mc->renderEngine->hasResource(legacyPanoramaResourcePath());
 }
 
+// In a world: the pause menu and the option screens it opens go on the bottom
+// screen, on a gray backdrop; the top one shows the logo on gray and "Game
+// Paused" instead of the world (user request). Achievements and statistics
+// (lists and a map drawn straight to the 3D engine) stay on the top screen.
+static bool dsiPauseSplitWanted(Minecraft *mc, GuiScreen *screen)
+{
+    if (mc->gameSettings == nullptr || mc->renderEngine == nullptr || mc->fontRenderer == nullptr ||
+        !screen->doesGuiPauseGame())
+        return false;
+    const char *const name = typeid(*screen).name();
+    if (std::strstr(name, "GuiIngameMenu") != nullptr)
+        return true;
+    if (mc->gameSettings->legacyUI)
+        return std::strstr(name, "Legacy") != nullptr &&
+            (std::strstr(name, "Options") != nullptr || std::strstr(name, "Controls") != nullptr);
+    static const char *const kVanilla[] = {"GuiOptions", "GuiVideoSettings", "GuiControls", "GuiOptiCraftOptions", "GuiBetaOptions"};
+    for (const char *needle : kVanilla)
+        if (std::strstr(name, needle) != nullptr)
+            return true;
+    return false;
+}
+
 bool GuiMainMenu::dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen)
 {
+    if (screen != nullptr && mc->theWorld != nullptr)
+        return dsiPauseSplitWanted(mc, screen);
     if (screen == nullptr || mc->theWorld != nullptr || dynamic_cast<GuiMainMenu *>(screen) != nullptr ||
         !dsiSubMenuBackdropAvailable(mc))
         return false;
@@ -754,6 +780,12 @@ bool GuiMainMenu::dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen)
 // The still panorama behind a menu on the bottom screen (what the title shows).
 void GuiMainMenu::dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t height)
 {
+    if (mc->theWorld != nullptr)
+    {
+        // The paused world's menus: plain gray (the screen's own overlay goes over it).
+        dsiBottomCanvasFill(0, 0, width, height, 0xff5b5b5bu);
+        return;
+    }
     if (!mc->gameSettings->legacyUI)
     {
         // Vanilla's dirt background, tiled and darkened as the 3D engine draws it.
@@ -791,6 +823,38 @@ void GuiMainMenu::dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t
 // over whatever the screen itself put there.
 void GuiMainMenu::dsiDrawSubMenuTop(Minecraft *mc, int_t width, int_t height, float_t partialTick)
 {
+    if (mc->theWorld != nullptr)
+    {
+        // Paused: the logo in the middle of a gray screen, "Game Paused" near the
+        // bottom (the world is not drawn meanwhile).
+        Tessellator *tess = &Tessellator::instance;
+        renderDisable(RenderCapability::Lighting);
+        renderDisable(RenderCapability::Fog);
+        renderDisable(RenderCapability::Texture2D);
+        tess->startDrawingQuads();
+        tess->setColorRGBA_F(0.36f, 0.36f, 0.36f, 1.0f);
+        tess->addVertex(0, height, 0.0);
+        tess->addVertex(width, height, 0.0);
+        tess->addVertex(width, 0, 0.0);
+        tess->addVertex(0, 0, 0.0);
+        tess->draw();
+        renderEnable(RenderCapability::Texture2D);
+        const LegacySceneLayout scene = legacySceneLayout(width, height);
+        LegacyMainMenuLayout titleLayout{};
+        titleLayout.titleMaxWidth = scene.titleMaxWidth * 11 / 10;
+        titleLayout.titleMaxHeight = scene.titleMaxHeight * 11 / 10;
+        titleLayout.titleY = (height - titleLayout.titleMaxHeight) / 2;
+        FontRenderer *font = mc->fontRenderer;
+        if (!legacyDrawTitleTexture(mc, titleLayout, width, 0.0f, nullptr))
+        {
+            const std::string name = "OptiCraft";
+            font->drawStringWithShadow(name, (width - font->getStringWidth(name)) / 2, height / 2 - 16, 0xffffff);
+        }
+        const std::string paused = "Game Paused";
+        font->drawStringWithShadow(paused, (width - font->getStringWidth(paused)) / 2, height - height / 6, 0xffffff);
+        (void)partialTick;
+        return;
+    }
     if (!mc->gameSettings->legacyUI)
     {
         // Vanilla: a still panorama face and the Minecraft logo, no buttons.
