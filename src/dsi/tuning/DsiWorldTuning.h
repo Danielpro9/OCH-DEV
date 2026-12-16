@@ -2073,17 +2073,11 @@ int dsiJavaTerrain(void);
 #undef  PLATFORM_CAVE_SOURCE_RADIUS
 #define PLATFORM_CAVE_SOURCE_RADIUS               DSI_WORLDGEN(8, PS2_CAVE_SOURCE_RADIUS)
 #undef  PLATFORM_POPULATE_WATER_SPRINGS
-#if defined(DSI_NTR_BUILD)
-// Plain DS (user choice): half the simplified profile's wall springs, 2 water
-// and 1 lava a chunk -- each opens a flow of block updates during decoration.
-#define PLATFORM_POPULATE_WATER_SPRINGS           DSI_WORLDGEN(50, 2)
-#undef  PLATFORM_POPULATE_LAVA_SPRINGS
-#define PLATFORM_POPULATE_LAVA_SPRINGS            DSI_WORLDGEN(20, 1)
-#else
+// The same wall springs on the plain DS and the DSi (user request: one world
+// generator for both; the DS had half of them).
 #define PLATFORM_POPULATE_WATER_SPRINGS           DSI_WORLDGEN(50, PS2_POPULATE_WATER_SPRINGS)
 #undef  PLATFORM_POPULATE_LAVA_SPRINGS
 #define PLATFORM_POPULATE_LAVA_SPRINGS            DSI_WORLDGEN(20, PS2_POPULATE_LAVA_SPRINGS)
-#endif
 #undef  PLATFORM_POPULATE_DUNGEONS
 #define PLATFORM_POPULATE_DUNGEONS                DSI_WORLDGEN(8, PS2_POPULATE_DUNGEONS)
 #undef  PLATFORM_FLOWER_PLACEMENT_ATTEMPTS
@@ -2219,8 +2213,8 @@ int dsiJavaTerrain(void);
 #define DSI_NIGHT_MAX_PER_PASS_MONSTER            2
 #undef  PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX
 #define PLATFORM_WORLDGEN_ANIMAL_LIVE_MAX         4
-// 67 MHz: no ravines, structures, dungeons or lakes in new terrain
-// (heightmap, caves, trees, ores and the rest of the decoration stay). Caves
+// 67 MHz: no ravines or lakes in new terrain (as the DSi's simplified worlds).
+// Caves
 // are back (user request): integer (fixed-point) tunnels, the simplified
 // profile's 3-chunk source radius, a small record cache (MapGenCaves.h).
 #undef  PLATFORM_SKIP_CAVE_GENERATION
@@ -2229,8 +2223,8 @@ int dsiJavaTerrain(void);
 #define PLATFORM_SKIP_RAVINE_GENERATION           1
 #undef  PLATFORM_GENERATE_MAP_FEATURES
 #define PLATFORM_GENERATE_MAP_FEATURES            0
-// Plain DS: strongholds only (user request, Eye of Ender). Mineshafts and
-// villages stay out. ~25-45 KB of code and ~9 KB + a few KB per stronghold in heap.
+// Plain DS: structures on (strongholds, and mineshafts and villages since
+// 399c065: ChunkProviderGenerate.cpp's DSI_MINE_VILLAGE_ON), as on the DSi.
 #define DSI_NTR_STRONGHOLD                        1
 // Structure starts further than this from the player are dropped and found
 // again from the seed when needed (the Wii keeps 320 too). Without it the
@@ -2239,12 +2233,9 @@ int dsiJavaTerrain(void);
 #define PLATFORM_STRUCTURE_START_RETENTION_BLOCKS 320
 #undef  PLATFORM_BIOME_CACHE_MAX_BLOCKS
 #define PLATFORM_BIOME_CACHE_MAX_BLOCKS           24
-#undef  PLATFORM_POPULATE_DUNGEONS
-#define PLATFORM_POPULATE_DUNGEONS                0
-#undef  PLATFORM_POPULATE_LAKES
-#define PLATFORM_POPULATE_LAKES                   0
-#undef  PLATFORM_POPULATE_WORLDGEN_ANIMALS
-#define PLATFORM_POPULATE_WORLDGEN_ANIMALS        0
+// Dungeons and the animals placed with new terrain: as on the DSi (user
+// request: both consoles generate the same worlds). Lakes are off on both
+// for simplified worlds (the simplified profile, PS2_POPULATE_LAKES).
 #endif // DSI_NTR_BUILD
 
 #endif // PLATFORM_DSI

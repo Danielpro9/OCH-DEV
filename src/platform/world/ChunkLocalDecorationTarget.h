@@ -87,6 +87,13 @@ public:
         out.baseZ = baseZ;
         return true;
     }
+    // A block other than air written straight into rawWindow()'s buffer at
+    // height y: keeps highestNonAirY() what setBlock() would leave.
+    void noteRawBlockAt(int_t y) const
+    {
+        if (cachedHighestY != -2 && y > cachedHighestY)
+            cachedHighestY = y;
+    }
     // True when structure avoidance is on and a reserved box overlaps the
     // inclusive world-space box given.
     bool reservationMayIntersect(int_t minX, int_t minY, int_t minZ, int_t maxX, int_t maxY, int_t maxZ) const;

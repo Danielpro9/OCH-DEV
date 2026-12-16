@@ -135,7 +135,46 @@ struct LeafCircleLimits
 	int_t radius = -1;
 	int_t limit[kLeafCircleCacheRadius + 1];
 };
-LeafCircleLimits g_leafCircle;
+// A few circles kept: a leaf node alternates sizes 2 and 3 layer by layer,
+// and keeping one made every layer work its circle out again (square roots
+// in soft float: most of a leaf layer's cost once its cells were direct).
+constexpr int kLeafCircleEntries = 4;
+LeafCircleLimits g_leafCircles[kLeafCircleEntries];
+unsigned g_leafCircleNext = 0;
+
+#if PLATFORM_DSI
+// The trunk, branch and base lines (placeBlockLine, checkBlockLine) on the
+// same direct path as the leaf circles: when the tree decorates into the
+// generator's own chunk buffer and no reserved structure box meets the
+// line's bounding box (one block of slack each way for the rounding), its
+// cells are read and written in the buffer -- what World::getBlockId() and
+// setBlockAndMetadata() do there for each cell (outside the chunk: air read,
+// write dropped; metadata 0).
+const ChunkLocalDecorationTarget *bigTreeRawLine(World *world, const std::array<int_t, 3> &a,
+                                                 const std::array<int_t, 3> &b,
+                                                 ChunkLocalDecorationTarget::RawWindow &window)
+{
+	const ChunkLocalDecorationTarget *target = world->chunkLocalDecorationTarget();
+	if (target == nullptr || !target->rawWindow(window))
+		return nullptr;
+	const int_t minX = (a[0] < b[0] ? a[0] : b[0]) - 1, maxX = (a[0] < b[0] ? b[0] : a[0]) + 1;
+	const int_t minY = (a[1] < b[1] ? a[1] : b[1]) - 1, maxY = (a[1] < b[1] ? b[1] : a[1]) + 1;
+	const int_t minZ = (a[2] < b[2] ? a[2] : b[2]) - 1, maxZ = (a[2] < b[2] ? b[2] : a[2]) + 1;
+	if (target->reservationMayIntersect(minX, minY, minZ, maxX, maxY, maxZ))
+		return nullptr;
+	return target;
+}
+
+// The buffer index of a cell, or -1 outside it.
+inline int bigTreeRawIndex(const ChunkLocalDecorationTarget::RawWindow &window, int_t x, int_t y, int_t z)
+{
+	const std::uint32_t lx = static_cast<std::uint32_t>(x - window.baseX);
+	const std::uint32_t lz = static_cast<std::uint32_t>(z - window.baseZ);
+	if ((lx | lz) >= 16u || static_cast<std::uint32_t>(y) >= static_cast<std::uint32_t>(ChunkLocalDecorationTarget::BUFFER_HEIGHT))
+		return -1;
+	return static_cast<int>(lx << 11 | lz << 7 | static_cast<std::uint32_t>(y));
+}
+#endif
 }
 
 void WorldGenBigTree::placeLeafCircle(int_t i, int_t j, int_t k, float f, byte_t byte0, int_t l)
@@ -155,8 +194,17 @@ void WorldGenBigTree::placeLeafCircle(int_t i, int_t j, int_t k, float f, byte_t
 	int_t localLimit[kLeafCircleCacheRadius + 1];
 	if (i1 <= kLeafCircleCacheRadius)
 	{
-		if (g_leafCircle.fBits != fBits || g_leafCircle.radius != i1)
+		LeafCircleLimits *entry = nullptr;
+		for (LeafCircleLimits &e : g_leafCircles)
+			if (e.fBits == fBits && e.radius == i1)
+			{
+				entry = &e;
+				break;
+			}
+		if (entry == nullptr)
 		{
+			entry = &g_leafCircles[g_leafCircleNext];
+			g_leafCircleNext = (g_leafCircleNext + 1) % kLeafCircleEntries;
 			for (int_t a = 0; a <= i1; ++a)
 			{
 				const BigTreeGenReal dx = static_cast<BigTreeGenReal>(a) + TREE_R(0.5);
@@ -171,12 +219,66 @@ void WorldGenBigTree::placeLeafCircle(int_t i, int_t j, int_t k, float f, byte_t
 				}
 				localLimit[a] = last;
 			}
-			std::memcpy(g_leafCircle.limit, localLimit, sizeof(int_t) * static_cast<std::size_t>(i1 + 1));
-			g_leafCircle.fBits = fBits;
-			g_leafCircle.radius = i1;
+			std::memcpy(entry->limit, localLimit, sizeof(int_t) * static_cast<std::size_t>(i1 + 1));
+			entry->fBits = fBits;
+			entry->radius = i1;
 		}
-		limit = g_leafCircle.limit;
+		limit = entry->limit;
 	}
+#if PLATFORM_DSI
+	// Decorating into the generator's own chunk buffer (the simplified worlds'
+	// trees, both consoles): the circle's cells read and written in the buffer
+	// directly when no reserved structure box meets the circle -- what
+	// World::getBlockId() and setBlockAndMetadata() do for each cell there
+	// (a cell outside the chunk reads air and its write is dropped; leaves
+	// carry metadata 0), without the ~120 instructions of calls a cell. The
+	// leaf circles were ~70% of a big tree's ~340k instructions.
+	if (limit != nullptr && !notifiesBlocks())
+	{
+		const ChunkLocalDecorationTarget *target = worldObj->chunkLocalDecorationTarget();
+		ChunkLocalDecorationTarget::RawWindow window;
+		if (target != nullptr && target->rawWindow(window) && l > 0 && l < Block::BLOCK_REGISTRY_SIZE)
+		{
+			std::array<int_t, 3> boxMin = ai, boxMax = ai;
+			boxMin[byte1] -= i1; boxMax[byte1] += i1;
+			boxMin[byte2] -= i1; boxMax[byte2] += i1;
+			if (!target->reservationMayIntersect(boxMin[0], boxMin[1], boxMin[2], boxMax[0], boxMax[1], boxMax[2]))
+			{
+				byte_t *const blocks = window.blocks;
+				byte_t *const metadata = window.metadata;
+				int_t highest = -1;
+				for (; j1 <= i1; j1++)
+				{
+					ai1[byte1] = JavaArithmetic::intAdd(ai[byte1], j1);
+					const int_t rowLimit = limit[JavaArithmetic::intAbs(j1)];
+					for (int_t l1 = -rowLimit; l1 <= rowLimit; ++l1)
+					{
+						ai1[byte2] = JavaArithmetic::intAdd(ai[byte2], l1);
+						const std::uint32_t lx = static_cast<std::uint32_t>(ai1[0] - window.baseX);
+						const std::uint32_t lz = static_cast<std::uint32_t>(ai1[2] - window.baseZ);
+						const std::uint32_t y = static_cast<std::uint32_t>(ai1[1]);
+						if ((lx | lz) >= 16u || y >= static_cast<std::uint32_t>(ChunkLocalDecorationTarget::BUFFER_HEIGHT))
+						{
+							// Air outside the buffer: replaceable, but the write is dropped.
+							continue;
+						}
+						const std::size_t at = static_cast<std::size_t>(lx << 11 | lz << 7 | y);
+						if (Block::treeReplaceableLookup[blocks[at] & 0xff])
+						{
+							blocks[at] = static_cast<byte_t>(l);
+							metadata[at] = 0;
+							if (static_cast<int_t>(y) > highest)
+								highest = static_cast<int_t>(y);
+						}
+					}
+				}
+				if (highest >= 0)
+					target->noteRawBlockAt(highest);
+				return;
+			}
+		}
+	}
+#endif
 	for (; j1 <= i1; j1++)
 	{
 		ai1[byte1] = JavaArithmetic::intAdd(ai[byte1], j1);
@@ -274,6 +376,32 @@ void WorldGenBigTree::placeBlockLine(std::array<int_t, 3> ai, std::array<int_t, 
 	BigTreeGenReal d1 = static_cast<BigTreeGenReal>(ai2[byte2]) / static_cast<BigTreeGenReal>(ai2[j]);
 	std::array<int_t, 3> ai3 = { 0, 0, 0 };
 	int_t k = 0;
+#if PLATFORM_DSI
+	if (!notifiesBlocks() && i > 0 && i < Block::BLOCK_REGISTRY_SIZE)
+	{
+		ChunkLocalDecorationTarget::RawWindow window;
+		if (const ChunkLocalDecorationTarget *target = bigTreeRawLine(worldObj, ai, ai1, window))
+		{
+			int_t highest = -1;
+			for (int_t l = JavaArithmetic::intAdd(ai2[j], byte3); k != l; k += byte3)
+			{
+				ai3[j] = treeFloor(static_cast<BigTreeGenReal>(JavaArithmetic::intAdd(ai[j], k)) + TREE_R(0.5));
+				ai3[byte1] = treeFloor(static_cast<BigTreeGenReal>(ai[byte1]) + static_cast<BigTreeGenReal>(k) * d + TREE_R(0.5));
+				ai3[byte2] = treeFloor(static_cast<BigTreeGenReal>(ai[byte2]) + static_cast<BigTreeGenReal>(k) * d1 + TREE_R(0.5));
+				const int at = bigTreeRawIndex(window, ai3[0], ai3[1], ai3[2]);
+				if (at < 0)
+					continue;
+				window.blocks[at] = static_cast<byte_t>(i);
+				window.metadata[at] = 0;
+				if (ai3[1] > highest)
+					highest = ai3[1];
+			}
+			if (highest >= 0)
+				target->noteRawBlockAt(highest);
+			return;
+		}
+	}
+#endif
 	for (int_t l = JavaArithmetic::intAdd(ai2[j], byte3); k != l; k += byte3)
 	{
 		ai3[j] = treeFloor(static_cast<BigTreeGenReal>(JavaArithmetic::intAdd(ai[j], k)) + TREE_R(0.5));
@@ -352,6 +480,26 @@ int_t WorldGenBigTree::checkBlockLine(std::array<int_t, 3> ai, std::array<int_t,
 	std::array<int_t, 3> ai3 = { 0, 0, 0 };
 	int_t j = 0;
 	int_t k = JavaArithmetic::intAdd(ai2[i], byte3);
+#if PLATFORM_DSI
+	{
+		ChunkLocalDecorationTarget::RawWindow window;
+		if (bigTreeRawLine(worldObj, ai, ai1, window) != nullptr)
+		{
+			for (; j != k; j = JavaArithmetic::intAdd(j, byte3))
+			{
+				ai3[i] = JavaArithmetic::intAdd(ai[i], j);
+				ai3[byte1] = treeFloor(static_cast<BigTreeGenReal>(ai[byte1]) + static_cast<BigTreeGenReal>(j) * d);
+				ai3[byte2] = treeFloor(static_cast<BigTreeGenReal>(ai[byte2]) + static_cast<BigTreeGenReal>(j) * d1);
+				const int at = bigTreeRawIndex(window, ai3[0], ai3[1], ai3[2]);
+				if (at >= 0 && !Block::treeReplaceableLookup[window.blocks[at] & 0xff])
+					break;
+			}
+			if (j == k)
+				return -1;
+			return JavaArithmetic::intAbs(j);
+		}
+	}
+#endif
 	do
 	{
 		if (j == k)
@@ -396,19 +544,6 @@ void WorldGenBigTree::setScale(double d, double d1, double d2)
 
 bool WorldGenBigTree::generate(World *world, Random &random, int_t i, int_t j, int_t k)
 {
-#if defined(DSI_NTR_BUILD)
-	// Plain DS terrain generation: a regular oak instead of the big one
-	// (~330k instructions each, against ~24k: ~3% of a chunk's generation).
-	// It takes the same single draw from the decoration's random as the big
-	// tree, and grows from its own, so the rest of the chunk's decoration is
-	// unchanged. Saplings the player grows keep the big tree.
-	if (world->chunkLocalDecorationTarget() != nullptr)
-	{
-		static WorldGenTrees s_regularOak(false);
-		Random own(random.nextLong());
-		return s_regularOak.generate(world, own, i, j, k);
-	}
-#endif
 	worldObj = world;
 	long_t l = random.nextLong();
 	field_881_b.setSeed(l);

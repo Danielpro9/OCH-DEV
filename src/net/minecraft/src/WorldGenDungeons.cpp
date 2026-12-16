@@ -15,21 +15,34 @@ bool WorldGenDungeons::generate(World *world, Random &random, int_t i, int_t j, 
 	int_t l = JavaArithmetic::intAdd(random.nextInt(2), 2);
 	int_t i1 = JavaArithmetic::intAdd(random.nextInt(2), 2);
 	int_t j1 = 0;
-	for (int_t k1 = JavaArithmetic::intSub(JavaArithmetic::intSub(i, l), 1); k1 <= JavaArithmetic::intAdd(JavaArithmetic::intAdd(i, l), 1); k1++)
+	// The site test reads only the floor (y = j - 1), the ceiling
+	// (y = j + 4) and the wall ring at y = j: Java walks every cell of the
+	// box in between too, but those reads change nothing (no side effects,
+	// all inside the population area), and any non-solid floor or ceiling
+	// cell gives false whatever the order it is met in. So the floor and
+	// ceiling are checked first, then the ring counted -- the same answer
+	// with ~100 material reads instead of ~300 for a buried site (the usual
+	// failure: all stone, no opening).
 	{
-		for (int_t j2 = JavaArithmetic::intSub(j, 1); j2 <= JavaArithmetic::intAdd(JavaArithmetic::intAdd(j, byte0), 1); j2++)
-		{
-			for (int_t i3 = JavaArithmetic::intSub(JavaArithmetic::intSub(k, i1), 1); i3 <= JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, i1), 1); i3++)
-			{
-				Material *material = world->getBlockMaterial(k1, j2, i3);
-				if (j2 == JavaArithmetic::intSub(j, 1) && !material->isSolid())
+		const int_t x0 = JavaArithmetic::intSub(JavaArithmetic::intSub(i, l), 1);
+		const int_t x1 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(i, l), 1);
+		const int_t z0 = JavaArithmetic::intSub(JavaArithmetic::intSub(k, i1), 1);
+		const int_t z1 = JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, i1), 1);
+		const int_t floorY = JavaArithmetic::intSub(j, 1);
+		const int_t ceilY = JavaArithmetic::intAdd(JavaArithmetic::intAdd(j, byte0), 1);
+		for (int_t k1 = x0; k1 <= x1; k1++)
+			for (int_t i3 = z0; i3 <= z1; i3++)
+				if (!world->getBlockMaterial(k1, floorY, i3)->isSolid())
 					return false;
-				if (j2 == JavaArithmetic::intAdd(JavaArithmetic::intAdd(j, byte0), 1) && !material->isSolid())
+		for (int_t k1 = x0; k1 <= x1; k1++)
+			for (int_t i3 = z0; i3 <= z1; i3++)
+				if (!world->getBlockMaterial(k1, ceilY, i3)->isSolid())
 					return false;
-				if ((k1 == JavaArithmetic::intSub(JavaArithmetic::intSub(i, l), 1) || k1 == JavaArithmetic::intAdd(JavaArithmetic::intAdd(i, l), 1) || i3 == JavaArithmetic::intSub(JavaArithmetic::intSub(k, i1), 1) || i3 == JavaArithmetic::intAdd(JavaArithmetic::intAdd(k, i1), 1)) && j2 == j && world->isAirBlock(k1, j2, i3) && world->isAirBlock(k1, JavaArithmetic::intAdd(j2, 1), i3))
+		for (int_t k1 = x0; k1 <= x1; k1++)
+			for (int_t i3 = z0; i3 <= z1; i3++)
+				if ((k1 == x0 || k1 == x1 || i3 == z0 || i3 == z1) && world->isAirBlock(k1, j, i3) &&
+				    world->isAirBlock(k1, JavaArithmetic::intAdd(j, 1), i3))
 					j1++;
-			}
-		}
 	}
 	if (j1 < 1 || j1 > 5)
 		return false;

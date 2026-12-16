@@ -22,6 +22,9 @@ protected:
     void setBlock(World *world, int_t x, int_t y, int_t z, int_t blockId);
     void setBlockAndMetadata(World *world, int_t x, int_t y, int_t z,
                              int_t blockId, int_t metadata);
+    // Whether setBlock()/setBlockAndMetadata() notify (a generator writing
+    // cells itself takes the per-block path when they do).
+    bool notifiesBlocks() const { return doBlockNotify; }
 
 private:
     bool doBlockNotify;
