@@ -91,6 +91,12 @@ public:
 	virtual void initBlockLight();
 	virtual void generateHeightMap();
 	virtual void generateSkylightMap();
+	// The first light of a generated chunk for the masked columns only:
+	// trustInitialHeights keeps the height map the import worked out (not a
+	// relight), keepInitialHeights says more columns of that same first light
+	// follow (ChunkProviderGenerate's two Skylight steps).
+	void generateSkylightMap(const std::uint32_t *columnMask, bool trustInitialHeights,
+	                         bool keepInitialHeights);
 	virtual void onChunkLoadData();
 
 	virtual int_t getBlockLightOpacity(int_t i, int_t j, int_t k);

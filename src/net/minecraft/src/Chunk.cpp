@@ -634,7 +634,13 @@ void Chunk::generateSkylightMap()
 	generateSkylightMap(nullptr);
 }
 
-PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *columnMask)
+void Chunk::generateSkylightMap(const std::uint32_t *columnMask)
+{
+	generateSkylightMap(columnMask, false, false);
+}
+
+PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *columnMask, bool trustInitialHeights,
+                                                   bool keepInitialHeights)
 {
 	WORLD_LOAD_STAGE("generateSkylightMap");
 	WorldLoadTrace::step("columns");
@@ -669,7 +675,7 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 				continue;
 			precipitationHeightMap[x + (z << 4)] = -999;
 
-			if (columnMask != nullptr || !initialHeightMapReady)
+			if ((columnMask != nullptr && !trustInitialHeights) || !initialHeightMapReady)
 			{
 				heightMap[columnIndex] = 0;
 				for (int_t y = scanTop; y > 0; --y)
@@ -1040,7 +1046,8 @@ PLATFORM_NTR_ARM_CODE void Chunk::generateSkylightMap(const std::uint32_t *colum
 		}
 	}
 
-	initialHeightMapReady = false;
+	if (!keepInitialHeights)
+		initialHeightMapReady = false;
 #else
 	for (int_t x = 0; x < 16; ++x)
 	{

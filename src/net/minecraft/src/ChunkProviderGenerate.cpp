@@ -585,8 +585,16 @@ bool ChunkProviderGenerate::generateCavesStep(int_t chunkX, int_t chunkZ, byte_t
 	// Carve for about 3ms at a time instead -- the same blocks come out. (6ms
 	// steps ran to 7-9ms, past what the time before a vblank usually is: they
 	// waited for a rare long gap or overran it, log 9926f7dd.)
+	// The plain DS: 1.5 ms -- a 3 ms budget made 3-4 ms steps (the last unit
+	// overruns it), which no 60 FPS frame on a 67 MHz ARM9 has room for next
+	// to its own drawing (emulated lab: 24 of 41 cave steps past 4 ms).
+#if defined(DSI_NTR_BUILD)
+	constexpr long long kCaveStepUs = 1500;
+#else
+	constexpr long long kCaveStepUs = 3000;
+#endif
 	return caveGenerator->generateRangeTimed(worldObj, chunkX, chunkZ, blocks, cursor,
-		PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP, 3000);
+		PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP, kCaveStepUs);
 #else
 	return caveGenerator->generateRange(worldObj, chunkX, chunkZ, blocks, cursor,
 		PLATFORM_GENERATION_SOURCE_COLUMNS_PER_STEP);
@@ -1238,9 +1246,32 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		break;
 #endif
 	case GenerationStage::Skylight:
+#if PLATFORM_DSI
+	{
+		// Half the columns (z 0-7, then 8-15) per step: the whole chunk was
+		// one ~2.5 ms step on the plain DS (4.2 ms the worst, emulated lab),
+		// more than a 60 FPS frame leaves. Columns are lit independently, so
+		// the two halves write exactly what the single call did.
+		static const std::uint32_t kHalfColumns[2][8] = {
+			{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u, 0u, 0u},
+			{0u, 0u, 0u, 0u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu}};
+		const int_t half = generationTask.sourceCursor;
+		if (generationTask.chunk != nullptr)
+			generationTask.chunk->generateSkylightMap(kHalfColumns[half & 1], true, half == 0);
+		if (half == 0)
+		{
+			generationTask.sourceCursor = 1;
+			break;
+		}
+		generationTask.sourceCursor = 0;
+		generationTask.stage = GenerationStage::Done;
+		break;
+	}
+#else
 		finishGeneratedChunkLighting(generationTask.chunk);
 		generationTask.stage = GenerationStage::Done;
 		break;
+#endif
 	case GenerationStage::Done:
 		return false;
 	}

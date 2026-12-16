@@ -1280,6 +1280,23 @@ void Minecraft::run()
                     }
 #endif
                 }
+#if defined(DSI_NTR_BUILD)
+                if (clientTicksThisFrame == 0)
+                {
+                    try
+                    {
+                        dsiRunPendingWorldTick();
+                    }
+                    catch (const MinecraftException &)
+                    {
+                        World *leakedWorld = theWorld;
+                        theWorld = nullptr;
+                        changeWorld1(nullptr);
+                        delete leakedWorld;
+                        displayGuiScreen(new GuiConflictWarning());
+                    }
+                }
+#endif
                 long_t l2 = System::nanoTime() - l1;
                 ClientProfiler::ticks(l2, clientTicksThisFrame);
 #if PLATFORM_DSI
@@ -2150,6 +2167,38 @@ extern volatile bool g_dsiNtrOutOfMemory;
 extern "C" int dsiNtrFull(void);
 #endif
 
+#if defined(DSI_NTR_BUILD)
+// The plain DS at 60 FPS: a 20 Hz tick lands on one frame in three, and
+// World::updateEntities() plus World::tick() together were ~12 ms of that one
+// frame (real-hardware log 5e55bda2: world 4.6 + ents 2.5 + tick 1.1 ms a
+// frame on average at ~0.67 ticks a frame), so the tick frames could never
+// make the vblank. World::tick() of tick N now runs on the next frame that
+// has no tick of its own -- or at the very top of tick N + 1 when that comes
+// first -- so the order of everything stays: tick N's entities, tick N's
+// world tick, then tick N + 1. Rendering in between only reads the world.
+// Not over LAN (its after-tick sync sends the tick's edits).
+namespace
+{
+World *g_dsiPendingWorldTick = nullptr;
+bool dsiDeferWorldTick(World *world)
+{
+	return dsiGetFrameUnlock60() && world != nullptr && !world->multiplayerWorld && !DsiLocalLink::active();
+}
+}
+
+void Minecraft::dsiRunPendingWorldTick()
+{
+	World *world = g_dsiPendingWorldTick;
+	if (world == nullptr)
+		return;
+	g_dsiPendingWorldTick = nullptr;
+	if (world != theWorld)
+		return; // the world changed since (its tick went with it)
+	DSI_PHASE(kDsiPhTickWorld);
+	world->tick();
+}
+#endif
+
 void Minecraft::runTick()
 {
 #ifdef DSI_PLATFORM
@@ -2160,6 +2209,9 @@ void Minecraft::runTick()
 #endif
     DSI_PHASE(kDsiPhTick);
     MC_ACTIVITY("game: tick");
+#if defined(DSI_NTR_BUILD)
+    dsiRunPendingWorldTick();
+#endif
 #if defined(DSI_NTR_BUILD)
     {
         // The 3x3 window is the default on the plain DS now; if the heap ran
@@ -2579,6 +2631,11 @@ void Minecraft::runTick()
         {
             theWorld->setAllowedMobSpawns(theWorld->difficultySetting > 0, true);
             clientPhaseStartNs = System::nanoTime();
+#if defined(DSI_NTR_BUILD)
+            if (dsiDeferWorldTick(theWorld))
+                g_dsiPendingWorldTick = theWorld;
+            else
+#endif
             { DSI_PHASE(kDsiPhTickWorld); theWorld->tick(); }
             ClientProfiler::tickPhase("worldTick", System::nanoTime() - clientPhaseStartNs);
 #if PLATFORM_DSI
@@ -3110,6 +3167,9 @@ void Minecraft::changeWorld2(World *world, const std::string &s)
 
 void Minecraft::changeWorld(World *world, const std::string &s, EntityPlayerSP *entityplayer)
 {
+#if defined(DSI_NTR_BUILD)
+    g_dsiPendingWorldTick = nullptr;
+#endif
     World *oldWorld = theWorld;
     EntityPlayerSP *transferredPlayer = entityplayer;
     if (transferredPlayer == nullptr && world != nullptr && world->multiplayerWorld)

@@ -85,7 +85,7 @@ inline void charge(std::uint64_t t)
 }
 
 const char *const kNames[kDsiPhCount] = {"other", "tick", "world", "ents", "render", "sky", "mesh", "terrain0",
-	"entities", "particles", "terrain1", "weather", "clouds", "hand", "hud", "bottom", "swap", "world3d", "visibility", "screen", "pick", "framegen", "frustum", "window", "camera", "select"};
+	"entities", "particles", "terrain1", "weather", "clouds", "hand", "hud", "bottom", "swap", "world3d", "visibility", "screen", "pick", "framegen", "frustum", "window", "camera", "select", "rpre", "rpost"};
 
 inline unsigned toUs(std::uint64_t ticks, int frames)
 {

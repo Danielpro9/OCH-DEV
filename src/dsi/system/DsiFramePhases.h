@@ -41,6 +41,8 @@ enum DsiFramePhase
 	kDsiPhWindow,      // chunk window, async streaming, prefetch (renderWorld)
 	kDsiPhCamera,      // fog colour, camera transform, fog setup
 	kDsiPhSelect,      // block breaking overlay and selection box
+	kDsiPhRenderPre,   // updateCameraAndRender() before renderWorld() (inputs, camera turn, lightmap, setup)
+	kDsiPhRenderPost,  // updateCameraAndRender() after renderWorld(), the HUD call around its own phases
 	kDsiPhCount
 };
 

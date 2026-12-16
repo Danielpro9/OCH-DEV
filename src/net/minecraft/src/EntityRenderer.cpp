@@ -1401,6 +1401,11 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
 void EntityRenderer::updateCameraAndRender(float partialTicks)
 {
     DSI_PHASE(kDsiPhRender);
+#if PLATFORM_DSI
+    // The render phase's own time was 6 ms a frame on the plain DS (0.2 on
+    // the DSi, log 5e55bda2) with no sub-phase to say where: split in two.
+    DsiPhaseScopeOpt dsiRenderPrePhase(kDsiPhRenderPre);
+#endif
     Profiler::profilingEnabled = Config::isProfilerEnabled();
     PlatformCompat::setSmoothInputThreadPriority(Config::isSmoothInput());
 
@@ -1687,6 +1692,9 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
 #if PLATFORM_PS2
         renderSetLegacyPresentationGamma(mc->gameSettings != nullptr && mc->gameSettings->legacyLook);
 #endif
+#if PLATFORM_DSI
+        dsiRenderPrePhase.leave();
+#endif
         if (mc->gameSettings->limitFramerate == 0)
         {
             renderWorld(partialTicks, 0);
@@ -1698,6 +1706,9 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
             renderWorld(partialTicks, targetTime);
         }
 
+#if PLATFORM_DSI
+        DsiPhaseScopeOpt dsiRenderPostPhase(kDsiPhRenderPost);
+#endif
 #if PLATFORM_PS2
         renderSetLegacyPresentationGamma(false);
 #endif

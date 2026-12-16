@@ -72,6 +72,9 @@ public:
     void run();
     void startGame();
     void runTick();
+#if defined(DSI_NTR_BUILD)
+    void dsiRunPendingWorldTick();
+#endif
 #if PLATFORM_DSI
     // The mobs' part of the next game tick, run in the vblank slack when that
     // tick is certain to run at the start of the next frame (World::

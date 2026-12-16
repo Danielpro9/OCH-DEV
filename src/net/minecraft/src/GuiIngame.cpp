@@ -58,6 +58,7 @@
 #endif
 #ifdef DSI_PLATFORM
 #include "dsi/minecraft/DsiBottomHotbar.h"
+#include "dsi/DsiEarlyInit.h"
 #include "dsi/minecraft/DsiCapturedMeshRepack.h"
 #include "dsi/minecraft/DsiGuiItemIconCache.h"
 #endif
@@ -1273,7 +1274,22 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	platformProfileRenderPhaseEnd(cycHudFx, PlatformRenderPhase::HudFx);
 	const std::uint32_t cycHudHotbar = platformProfileRenderPhaseBegin();
 #endif
+#if defined(DSI_NTR_BUILD)
+	// The bottom screen is a 2D layer that stays in VRAM between updates:
+	// at 60 FPS the plain DS refreshes it (hotbar, minimap scan and compose)
+	// every other frame -- 30 times a second, what it had at 30 FPS -- and
+	// keeps ~1.2 ms (log 5e55bda2) off the frames in between.
+	{
+		static unsigned s_bottomFrame = 0;
+		if (!dsiGetFrameUnlock60() || (++s_bottomFrame & 1u) == 0u)
+		{
+			DSI_PHASE(kDsiPhBottom);
+			dsiBottomHotbarFrame(mc);
+		}
+	}
+#else
 	{ DSI_PHASE(kDsiPhBottom); dsiBottomHotbarFrame(mc); }
+#endif
 #if PLATFORM_PROFILE_RENDER_PHASES
 	platformProfileRenderPhaseEnd(cycHudHotbar, PlatformRenderPhase::HudHotbar);
 	const std::uint32_t cycHudStatus = platformProfileRenderPhaseBegin();
