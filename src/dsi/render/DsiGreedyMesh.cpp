@@ -1458,6 +1458,21 @@ int g_tileUvHeight = 0;
 
 static void tileAtlasUv(int_t texture, tess_coord_t &u0, tess_coord_t &u1, tess_coord_t &v0, tess_coord_t &v1);
 
+// ConnectedTextures::peekTerrainTextureId() once per build step for the
+// per-face callers below (it is an out-of-line call with its own epoch test,
+// and the atlas does not change inside a step).
+static inline int stepTerrainAtlas()
+{
+	static unsigned s_serial = 0;
+	static int s_atlas = 0;
+	if (s_serial != g_greedyStepSerial)
+	{
+		s_atlas = ConnectedTextures::peekTerrainTextureId();
+		s_serial = g_greedyStepSerial;
+	}
+	return s_atlas;
+}
+
 PLATFORM_NTR_HOT_CODE static bool tileUvT16(int textureId, int_t texture, TileUvT16 &out)
 {
 	// The atlas's residency and size, once per build step (they hold still
@@ -1576,7 +1591,7 @@ PLATFORM_NTR_HOT_CODE static void emitQuad(int_t face, const FaceKey &key,
 	// float operations per face (an ARM-emulated profile of section builds:
 	// dsiPackFastTerrainVertex()'s multiplies and conversions were ~8% of it).
 	TileUvT16 tileUv;
-	if (tileUvT16(ConnectedTextures::peekTerrainTextureId(), key.texture, tileUv))
+	if (tileUvT16(stepTerrainAtlas(), key.texture, tileUv))
 	{
 		if (t.addAxisAlignedFaceSixteenthsDsi(face, x * 16 - overlap[0], y * 16, z * 16 - overlap[2],
 				width * 16 + overlap[0] + overlap[1], height * 16 + overlap[2] + overlap[3],
@@ -1922,7 +1937,7 @@ void emitSmoothQuad(int_t face, const FaceKey &key, const SmoothCorners &sc, int
 	// brightness word per vertex too.
 	{
 		TileUvT16 tileUv;
-		if (tileUvT16(ConnectedTextures::peekTerrainTextureId(), key.texture, tileUv))
+		if (tileUvT16(stepTerrainAtlas(), key.texture, tileUv))
 		{
 			std::int32_t colors[4];
 			std::int32_t lights[4];
@@ -2010,7 +2025,7 @@ bool emitAoRun(int_t face, const FaceKey &key, int_t x, int_t y, int_t z, int_t 
 		return t.addAxisAlignedFaceTiledSixteenthsDsi(face, x * 16 - o0, y * 16, z * 16 - o2,
 			width * 16 + o0 + o1, height * 16 + o2 + o3, key.texture, colors);
 	TileUvT16 tileUv;
-	if (!tileUvT16(ConnectedTextures::peekTerrainTextureId(), key.texture, tileUv))
+	if (!tileUvT16(stepTerrainAtlas(), key.texture, tileUv))
 		return false;
 	return t.addAxisAlignedFaceSixteenthsDsi(face, x * 16 - o0, y * 16, z * 16 - o2,
 		width * 16 + o0 + o1, height * 16 + o2 + o3, tileUv.u0, tileUv.u1, tileUv.v0, tileUv.v1, 0, colors);
@@ -2579,7 +2594,7 @@ bool dsi_fast_snow_layer(ChunkCache &cc, int x, int y, int z, const DsiGreedySec
 	Block *snow = Block::snow;
 	const int_t texture = snow->getBlockTextureFromSideAndMetadata(1, 0);
 	TileUvT16 uv;
-	if (!tileUvT16(ConnectedTextures::peekTerrainTextureId(), texture, uv))
+	if (!tileUvT16(stepTerrainAtlas(), texture, uv))
 		return false;
 	const int_t ownLayers = cc.getBlockMetadata(x, y, z) & 7;
 	const int_t h = (ownLayers + 1) * 2;
