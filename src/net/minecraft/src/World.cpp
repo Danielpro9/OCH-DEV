@@ -5949,6 +5949,20 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
         // Inside the box already: it cannot grow it, nothing to test.
         if (!dsiBoxEmpty && bx >= minX && bx <= maxX && by >= minY && by <= maxY && bz >= minZ && bz <= maxZ)
             return;
+        // Air with air all round, clear of its section's faces (sky light
+        // spreading through the open air: most of the cells that reach here,
+        // 107k in 16 Java chunks' population): growBox()'s own first test,
+        // without the call (~111 instructions with it, ~20 here).
+        if (ids != nullptr && !dsiAnyCellShows)
+        {
+            const unsigned ix = static_cast<unsigned>(bx & 15) - 1u;
+            const unsigned iy = static_cast<unsigned>(by & 15) - 1u;
+            const unsigned iz = static_cast<unsigned>(bz & 15) - 1u;
+            if (ix < 14u && iy < 14u && iz < 14u &&
+                (ids[index] | ids[index - 1] | ids[index + 1] | ids[index - 256] | ids[index + 256] |
+                 ids[index - 16] | ids[index + 16]) == 0)
+                return;
+        }
         growBox(bx, by, bz, ids, index);
     };
     auto noteSet = [&](int_t bx, int_t by, int_t bz) __attribute__((always_inline))

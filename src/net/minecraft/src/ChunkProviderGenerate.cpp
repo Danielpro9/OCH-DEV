@@ -35,10 +35,6 @@
 #include "WorldGenProfile.h"
 #if PLATFORM_RUNTIME_JAVA_TERRAIN
 #include "dsi/world/DsiDensityField.h"
-#if PLATFORM_DSI
-#include "dsi/world/DsiRavines.h"
-extern "C" int dsiFixedCaves(void);
-#endif
 #endif
 
 #if PLATFORM_PS2 && defined(PS2_RENDER_STATS)
@@ -559,35 +555,8 @@ void ChunkProviderGenerate::generateCaves(int_t chunkX, int_t chunkZ, byte_t *bl
 #endif
 }
 
-#if PLATFORM_DSI
-// New simplified worlds on the DSi get OptiCraft's integer ravines
-// (DsiRavines). Not on the plain DS: there their open cuts cost too much --
-// a section's mesh of a cut grew to ~50 KB (OOM with 157 KB left, log
-// 5e55bda2) and exploring dropped from 30 to 25-26 FPS.
-bool ChunkProviderGenerate::optiRavinesOn() const
-{
-	if (useJavaTerrain)
-		return false;
-#if defined(DSI_BETA_TERRAIN)
-	if (useBetaTerrain)
-		return false;
-#endif
-	return dsiFixedCaves() != 0;
-}
-#endif
-
 void ChunkProviderGenerate::generateRavines(int_t chunkX, int_t chunkZ, byte_t *blocks)
 {
-#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
-	if (optiRavinesOn())
-	{
-		if (!optiRavines)
-			optiRavines.reset(new DsiRavines());
-		int_t cursor = 0;
-		optiRavines->generateStep(worldObj, generationWorldChunkManager(), chunkX, chunkZ, blocks, cursor, 0);
-		return;
-	}
-#endif
 #if !PLATFORM_SKIP_RAVINE_GENERATION || defined(DSI_JAVA_RAVINES)
 	// Simplified worlds on a build that skips ravines; Java worlds have them.
 	if ((PLATFORM_SKIP_RAVINE_GENERATION || PLATFORM_DSI) && !useJavaTerrain) // ravines off on DS and DSi (user request)
@@ -633,15 +602,6 @@ bool ChunkProviderGenerate::generateCavesStep(int_t chunkX, int_t chunkZ, byte_t
 
 bool ChunkProviderGenerate::generateRavinesStep(int_t chunkX, int_t chunkZ, byte_t *blocks, int_t &cursor)
 {
-#if PLATFORM_DSI && !defined(DSI_NTR_BUILD)
-	if (optiRavinesOn())
-	{
-		if (!optiRavines)
-			optiRavines.reset(new DsiRavines());
-		// About 3 ms a call, like the caves; the same blocks come out.
-		return optiRavines->generateStep(worldObj, generationWorldChunkManager(), chunkX, chunkZ, blocks, cursor, 3000);
-	}
-#endif
 #if !PLATFORM_SKIP_RAVINE_GENERATION || defined(DSI_JAVA_RAVINES)
 	if ((PLATFORM_SKIP_RAVINE_GENERATION || PLATFORM_DSI) && !useJavaTerrain) // ravines off on DS and DSi (user request)
 		return true;

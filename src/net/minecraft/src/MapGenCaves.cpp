@@ -730,7 +730,7 @@ void prepareCaveSine()
     g_caveSineReady = true;
 }
 
-inline std::int32_t caveSinQ16(int_t index)
+__attribute__((always_inline)) inline std::int32_t caveSinQ16(int_t index)
 {
     index &= 0xffff;
     const int_t quadrant = index >> 14;
@@ -1284,7 +1284,8 @@ bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudge
 // The plain DS keeps only a few walks (its 4 MB); the DSi keeps the dozens a
 // cave system spread over the loaded area has.
 #if defined(DSI_NTR_BUILD)
-#define DSI_CAVE_WALK_CACHE 8
+// 16, not 8: ~30k instructions a chunk fewer re-walks for ~7 KB (NTR lab).
+#define DSI_CAVE_WALK_CACHE 16
 #elif defined(DSI_PLATFORM)
 #define DSI_CAVE_WALK_CACHE 256
 #else

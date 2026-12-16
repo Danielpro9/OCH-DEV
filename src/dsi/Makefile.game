@@ -463,7 +463,6 @@ $(OBJDIR)/%.s.o : %.s
 # only caller, so no copy of it is in ITCM either way.
 DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/MapGenCaves.cpp \
-		   minecraft/DsiRavines.cpp \
 		   ../net/minecraft/src/MapGenBase.cpp \
 		   ../net/minecraft/src/MapGenStructure.cpp \
 		   ../net/minecraft/src/WorldGenMinable.cpp \

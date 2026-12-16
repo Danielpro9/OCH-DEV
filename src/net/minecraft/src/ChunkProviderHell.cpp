@@ -250,6 +250,43 @@ void ChunkProviderHell::replaceHellNoise(int_t i, int_t j, int_t which, int_t ha
 
 // The block-replacement sweep over rows rowBegin..rowEnd-1 (of 16). Consumes
 // hellRNG in the stock order, so the rows must be done in order.
+#if PLATFORM_DSI && PLATFORM_FLOAT_TERRAIN_NOISE
+namespace
+{
+// From k1 down: the first layer at 5 or above that is air (solid == true:
+// skipping a run of blocks) or a block (solid == false: skipping air), else 4.
+// Four layers a word where the column is aligned; the same layer as the byte
+// loop it replaces. `column` is 128-aligned (the generator's buffer).
+inline int_t dsiSkipDown(const byte_t *column, int_t k1, bool solid)
+{
+	auto stops = [solid](byte_t id) { return solid ? id == 0 : id != 0; };
+	while (k1 >= 5 && (k1 & 3) != 3)
+	{
+		if (stops(column[k1]))
+			return k1;
+		--k1;
+	}
+	while (k1 - 3 >= 5)
+	{
+		std::uint32_t w;
+		std::memcpy(&w, __builtin_assume_aligned(column + (k1 - 3), 4), 4);
+		// solid: stop on a word with a zero byte; air: on any non-zero word.
+		const bool anyStop = solid ? ((w - 0x01010101u) & ~w & 0x80808080u) != 0u : w != 0u;
+		if (anyStop)
+			break;
+		k1 -= 4;
+	}
+	while (k1 >= 5)
+	{
+		if (stops(column[k1]))
+			return k1;
+		--k1;
+	}
+	return k1;
+}
+} // namespace
+#endif
+
 void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int_t rowBegin, int_t rowEnd)
 {
 	(void)i; (void)j;
@@ -341,7 +378,7 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 				if (id == 0)
 				{
 					j1 = -1;
-					do { --k1; } while (k1 >= 5 && column[k1] == 0);
+					k1 = dsiSkipDown(column, k1 - 1, false);
 				}
 				else if (id != rock)
 					--k1;
@@ -350,7 +387,7 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 				else
 				{
 					// Nothing under the surface layers changes before the next opening.
-					do { --k1; } while (k1 >= 5 && column[k1] != 0);
+					k1 = dsiSkipDown(column, k1 - 1, true);
 				}
 			}
 			for (k1 = 4; k1 >= 0; k1--)
