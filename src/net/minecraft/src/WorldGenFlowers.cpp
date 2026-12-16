@@ -32,12 +32,12 @@ bool WorldGenFlowers::generate(World *world, Random &random, int_t i, int_t j, i
 		: (localTarget->readsReservedCells() ? WorldHeight::MAX_Y : localTarget->highestNonAirY());
 	if (JavaArithmetic::intSub(j, 4) > terrainTop)
 	{
-		for (int_t l = 0; l < PLATFORM_FLOWER_PLACEMENT_ATTEMPTS; l++)
-		{
-			random.nextIntOffset(i, 8);
-			random.nextIntOffset(j, 4);
-			random.nextIntOffset(k, 8);
-		}
+		// The tries' draws as one LCG jump: each nextIntOffset() with a
+		// power-of-two bound is exactly two steps, three a try.
+		static ulong_t s_jumpMul = 0, s_jumpAdd = 0;
+		if (s_jumpMul == 0)
+			Random::lcgJump(PLATFORM_FLOWER_PLACEMENT_ATTEMPTS * 6, s_jumpMul, s_jumpAdd);
+		random.advance(s_jumpMul, s_jumpAdd);
 		return true;
 	}
 #endif

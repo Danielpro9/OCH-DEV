@@ -17,6 +17,8 @@ void ChunkLocalDecorationTarget::bind(int_t chunkX, int_t chunkZ, byte_t *blockI
     structureBounds = reservedStructureBounds;
     structureAvoidanceEnabled = false;
     cachedHighestY = -2;
+    unionKeyData = nullptr; // the generator refills the same vector each chunk
+    unionKeySize = 0;
     // Decoration starts from all-zero metadata. The buffer bound last time
     // (the generator reuses one) only needs the columns that were written
     // non-zero cleared again, not all 32 KB: almost every column stays 0.
@@ -52,6 +54,8 @@ void ChunkLocalDecorationTarget::reset()
     structureBounds = nullptr;
     structureAvoidanceEnabled = false;
     cachedHighestY = -2;
+    unionKeyData = nullptr;
+    unionKeySize = 0;
 }
 
 int_t ChunkLocalDecorationTarget::highestNonAirY() const
@@ -68,15 +72,27 @@ int_t ChunkLocalDecorationTarget::highestNonAirY() const
     static_assert(BUFFER_HEIGHT % 16 == 0, "16-byte column groups");
     if (aligned)
     {
-        // Four words (one LDM) per test instead of one: the air above the
-        // terrain, which is most of what this walks, goes 16 bytes at a time.
-        // Same answer: a group is only skipped when all 16 bytes are air or it
-        // lies wholly at or below the best y already found.
-        for (int_t column = 0; column < 256; ++column)
+        // The highest 16-row band any column has a block in, found with the
+        // whole band ORed across the 256 columns (four words, one LDM, a
+        // column), then the highest block inside that band: the highest
+        // block of the buffer, as the column-by-column walk found it, for
+        // about a third of the loads (the bands above the terrain are read
+        // once each, not once per column down to the best y found so far).
+        const std::uint8_t *const base = reinterpret_cast<const std::uint8_t *>(blocks);
+        for (int_t y = BUFFER_HEIGHT - 16; y >= 0; y -= 16)
         {
-            const std::uint8_t *col = reinterpret_cast<const std::uint8_t *>(blocks) + (static_cast<std::size_t>(column) << 7);
-            for (int_t y = BUFFER_HEIGHT - 16; y + 15 > best; y -= 16)
+            std::uint32_t any = 0;
+            for (int_t column = 0; column < 256; ++column)
             {
+                const std::uint32_t *q = static_cast<const std::uint32_t *>(
+                    __builtin_assume_aligned(base + ((static_cast<std::size_t>(column) << 7) + y), 4));
+                any |= q[0] | q[1] | q[2] | q[3];
+            }
+            if (any == 0u)
+                continue;
+            for (int_t column = 0; column < 256 && best < y + 15; ++column)
+            {
+                const std::uint8_t *col = base + (static_cast<std::size_t>(column) << 7);
                 const std::uint32_t *q = static_cast<const std::uint32_t *>(__builtin_assume_aligned(col + y, 4));
                 if ((q[0] | q[1] | q[2] | q[3]) == 0u)
                     continue;
@@ -85,8 +101,8 @@ int_t ChunkLocalDecorationTarget::highestNonAirY() const
                     --top;
                 if (top > best)
                     best = top;
-                break;
             }
+            break;
         }
         cachedHighestY = best;
         return best;
@@ -124,8 +140,30 @@ bool ChunkLocalDecorationTarget::contains(int_t x, int_t z) const
 
 bool ChunkLocalDecorationTarget::isStructureReserved(int_t x, int_t y, int_t z) const
 {
-    return structureAvoidanceEnabled && structureBounds != nullptr &&
-           StructureReservation::contains(*structureBounds, x, y, z);
+    if (!structureAvoidanceEnabled || structureBounds == nullptr)
+        return false;
+    const std::vector<StructureBoundingBox> &bounds = *structureBounds;
+    if (bounds.data() != unionKeyData || bounds.size() != unionKeySize)
+    {
+        unionKeyData = bounds.data();
+        unionKeySize = bounds.size();
+        unionMinX = unionMinY = unionMinZ = 0;
+        unionMaxX = unionMaxY = unionMaxZ = -1; // empty: rejects every cell
+        bool first = true;
+        for (const StructureBoundingBox &box : bounds)
+        {
+            if (first || box.minX < unionMinX) unionMinX = box.minX;
+            if (first || box.minY < unionMinY) unionMinY = box.minY;
+            if (first || box.minZ < unionMinZ) unionMinZ = box.minZ;
+            if (first || box.maxX > unionMaxX) unionMaxX = box.maxX;
+            if (first || box.maxY > unionMaxY) unionMaxY = box.maxY;
+            if (first || box.maxZ > unionMaxZ) unionMaxZ = box.maxZ;
+            first = false;
+        }
+    }
+    if (y < unionMinY || y > unionMaxY || x < unionMinX || x > unionMaxX || z < unionMinZ || z > unionMaxZ)
+        return false;
+    return StructureReservation::contains(bounds, x, y, z);
 }
 
 bool ChunkLocalDecorationTarget::reservationMayIntersect(int_t minX, int_t minY, int_t minZ,
@@ -142,19 +180,9 @@ bool ChunkLocalDecorationTarget::reservationMayIntersect(int_t minX, int_t minY,
     return false;
 }
 
-int_t ChunkLocalDecorationTarget::getBlockId(int_t x, int_t y, int_t z) const
+int_t ChunkLocalDecorationTarget::reservedBlockId()
 {
-    // One unsigned compare per axis replaces the four signed ones of
-    // contains() plus the y test; the structure-reservation walk only runs
-    // when avoidance is on (same results as before).
-    const std::uint32_t lx = static_cast<std::uint32_t>(x - baseX);
-    const std::uint32_t lz = static_cast<std::uint32_t>(z - baseZ);
-    if (blocks == nullptr || static_cast<std::uint32_t>(y) >= static_cast<std::uint32_t>(BUFFER_HEIGHT) ||
-        (lx | lz) >= 16u)
-        return 0;
-    if (structureAvoidanceEnabled && isStructureReserved(x, y, z))
-        return Block::stone->blockID;
-    return blocks[index(static_cast<int_t>(lx), y, static_cast<int_t>(lz))] & 0xff;
+    return Block::stone->blockID;
 }
 
 int_t ChunkLocalDecorationTarget::getBlockMetadata(int_t x, int_t y, int_t z) const

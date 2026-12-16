@@ -107,13 +107,6 @@ void StructureBoundingBox::offset(int_t x, int_t y, int_t z)
 	maxZ = JavaArithmetic::intAdd(maxZ, z);
 }
 
-bool StructureBoundingBox::isVecInside(int_t x, int_t y, int_t z) const
-{
-	return x >= minX && x <= maxX &&
-	       z >= minZ && z <= maxZ &&
-	       y >= minY && y <= maxY;
-}
-
 int_t StructureBoundingBox::getXSize() const { return JavaArithmetic::intAdd(JavaArithmetic::intSub(maxX, minX), 1); }
 int_t StructureBoundingBox::getYSize() const { return JavaArithmetic::intAdd(JavaArithmetic::intSub(maxY, minY), 1); }
 int_t StructureBoundingBox::getZSize() const { return JavaArithmetic::intAdd(JavaArithmetic::intSub(maxZ, minZ), 1); }

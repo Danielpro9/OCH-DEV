@@ -68,7 +68,22 @@ public:
 	// C++ does not preserve Java's left-to-right evaluation order for every
 	// expression. These helpers sequence common multi-draw Java expressions.
 	int_t nextIntDifference(int_t bound);
-	int_t nextIntOffset(int_t base, int_t bound);
+	// base + nextInt(bound) - nextInt(bound). Inline for a power-of-two
+	// bound (the decorators' 4, 8 and 16: ~14k calls a 25-chunk generation),
+	// the same (bound * next(31)) >> 31 as nextInt(), twice.
+	__attribute__((always_inline)) inline int_t nextIntOffset(int_t base, int_t bound)
+	{
+		if (bound > 0 && (bound & (bound - 1)) == 0)
+		{
+			const unsigned long long b = static_cast<unsigned int>(bound);
+			const int_t first = static_cast<int_t>((b * static_cast<unsigned int>(nextInline(31))) >> 31);
+			const int_t second = static_cast<int_t>((b * static_cast<unsigned int>(nextInline(31))) >> 31);
+			return static_cast<int_t>(static_cast<unsigned int>(base) + static_cast<unsigned int>(first) -
+				static_cast<unsigned int>(second));
+		}
+		return nextIntOffsetGeneral(base, bound);
+	}
+	int_t nextIntOffsetGeneral(int_t base, int_t bound);
 	int_t nextIntSum(int_t bound);
 	float nextFloatDifference();
 	float nextFloatProduct();

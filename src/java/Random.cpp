@@ -408,17 +408,8 @@ int_t Random::nextIntDifference(int_t bound)
 	return JavaArithmetic::intSub(first, second);
 }
 
-int_t Random::nextIntOffset(int_t base, int_t bound)
+int_t Random::nextIntOffsetGeneral(int_t base, int_t bound)
 {
-	if (bound > 0 && (bound & (bound - 1)) == 0)
-	{
-		// nextInt(bound) for a power of two, twice, without the calls: the
-		// same (bound * next(31)) >> 31 as nextInt().
-		const std::uint64_t b = static_cast<std::uint32_t>(bound);
-		const int_t first = static_cast<int_t>((b * static_cast<std::uint32_t>(nextInline(31))) >> 31);
-		const int_t second = static_cast<int_t>((b * static_cast<std::uint32_t>(nextInline(31))) >> 31);
-		return JavaArithmetic::intSub(JavaArithmetic::intAdd(base, first), second);
-	}
 	const int_t first = nextInt(bound);
 	const int_t second = nextInt(bound);
 	return JavaArithmetic::intSub(JavaArithmetic::intAdd(base, first), second);

@@ -984,6 +984,17 @@ inline __attribute__((always_inline)) Chunk *dsiCachedChunk(World *world, IChunk
 
 int World::getBlockId(int x, int y, int z)
 {
+#if PLATFORM_DSI
+    // A decorator writing into a chunk's own buffer: every read goes there,
+    // as the general path below does after its range tests (the buffer's own
+    // y test lies within the world's height).
+    if (chunkLocalDecoration.isActive())
+    {
+        if (x < -30000000 || z < -30000000 || x >= 30000000 || z >= 30000000)
+            return 0;
+        return chunkLocalDecoration.getBlockId(x, y, z);
+    }
+#endif
 #if PLATFORM_DSI && PLATFORM_POPULATION_BLOCK_WRITER
     // A population pass's read inside its 2x2 chunks: what the general path
     // below returns for it (those cells pass its range checks), without

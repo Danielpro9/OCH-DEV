@@ -7,6 +7,21 @@
 #include "java/Arithmetic.h"
 #include "platform/PlatformTuning.h"
 
+#if PLATFORM_DSI
+namespace
+{
+// The 20 tries' draws when none can place anything: nextIntOffset(.., 4) is
+// two nextInt(4), one LCG step each -- 80 steps, one jump.
+void skipReedTries(Random &random)
+{
+	static ulong_t s_mul = 0, s_add = 0;
+	if (s_mul == 0)
+		Random::lcgJump(80, s_mul, s_add);
+	random.advance(s_mul, s_add);
+}
+}
+#endif
+
 bool WorldGenReed::generate(World *world, Random &random, int_t i, int_t j, int_t k)
 {
 #if PLATFORM_DSI
@@ -20,10 +35,7 @@ bool WorldGenReed::generate(World *world, Random &random, int_t i, int_t j, int_
 	{
 		if (JavaArithmetic::intSub(j, 1) > target->highestNonAirY())
 		{
-			static ulong_t s_jumpMul = 0, s_jumpAdd = 0;
-			if (s_jumpMul == 0)
-				Random::lcgJump(80, s_jumpMul, s_jumpAdd);
-			random.advance(s_jumpMul, s_jumpAdd);
+			skipReedTries(random);
 			return true;
 		}
 	}
@@ -34,11 +46,7 @@ bool WorldGenReed::generate(World *world, Random &random, int_t i, int_t j, int_
 	// decoration's tries pick such a height; each paid five block lookups).
 	if (JavaArithmetic::intSub(j, 1) > world->populationFootprintTopY())
 	{
-		for (int_t l = 0; l < 20; l++)
-		{
-			random.nextIntOffset(i, 4);
-			random.nextIntOffset(k, 4);
-		}
+		skipReedTries(random);
 		return true;
 	}
 #endif

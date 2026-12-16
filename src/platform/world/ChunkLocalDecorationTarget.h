@@ -59,7 +59,19 @@ public:
 
     bool contains(int_t x, int_t z) const;
 
-    int_t getBlockId(int_t x, int_t y, int_t z) const;
+    // Inline (World::getBlockId() answers every decorator read from it): one
+    // unsigned compare per axis, the reservation walk only with avoidance on.
+    int_t getBlockId(int_t x, int_t y, int_t z) const
+    {
+        const std::uint32_t lx = static_cast<std::uint32_t>(x - baseX);
+        const std::uint32_t lz = static_cast<std::uint32_t>(z - baseZ);
+        if (blocks == nullptr || static_cast<std::uint32_t>(y) >= static_cast<std::uint32_t>(BUFFER_HEIGHT) ||
+            (lx | lz) >= 16u)
+            return 0;
+        if (structureAvoidanceEnabled && isStructureReserved(x, y, z))
+            return reservedBlockId();
+        return blocks[index(static_cast<int_t>(lx), y, static_cast<int_t>(lz))] & 0xff;
+    }
     int_t getBlockMetadata(int_t x, int_t y, int_t z) const;
     // False when the position lies outside the chunk (write dropped).
     bool setBlock(int_t x, int_t y, int_t z, int_t blockId, int_t metadata);
@@ -141,11 +153,20 @@ private:
     byte_t *blocks = nullptr;
     byte_t *suspendedBlocks = nullptr;
     bool isStructureReserved(int_t x, int_t y, int_t z) const;
+    static int_t reservedBlockId(); // what a reserved cell reads as (stone)
 
     mutable int_t cachedHighestY = -2;
     byte_t *metadata = nullptr;
     const std::vector<StructureBoundingBox> *structureBounds = nullptr;
     bool structureAvoidanceEnabled = false;
+    // The box around all of structureBounds, for the vector (data, size) it
+    // was taken from: a cell outside it is in none of them -- one test
+    // instead of one per box for most reads and writes (mineshafts lie below
+    // the trees and plants that decorate the surface).
+    mutable const StructureBoundingBox *unionKeyData = nullptr;
+    mutable std::size_t unionKeySize = 0;
+    mutable int_t unionMinX = 0, unionMinY = 0, unionMinZ = 0;
+    mutable int_t unionMaxX = -1, unionMaxY = -1, unionMaxZ = -1;
     std::uint32_t metadataColumnBits[8] = {};
     const byte_t *metadataTracked = nullptr;
 };

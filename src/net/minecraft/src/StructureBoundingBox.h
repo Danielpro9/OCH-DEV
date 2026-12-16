@@ -25,7 +25,14 @@ public:
 	bool intersectsWith(int_t minX, int_t minZ, int_t maxX, int_t maxZ) const;
 	void expandTo(const StructureBoundingBox &other);
 	void offset(int_t x, int_t y, int_t z);
-	bool isVecInside(int_t x, int_t y, int_t z) const;
+	// Inline: the structure pieces test every block they place against the
+	// chunk's bounds (~90k calls a 25-chunk generation, out of line).
+	bool isVecInside(int_t x, int_t y, int_t z) const
+	{
+		return x >= minX && x <= maxX &&
+		       z >= minZ && z <= maxZ &&
+		       y >= minY && y <= maxY;
+	}
 
 	int_t getXSize() const;
 	int_t getYSize() const;
