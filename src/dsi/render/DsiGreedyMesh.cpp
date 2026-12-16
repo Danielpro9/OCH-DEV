@@ -1460,10 +1460,24 @@ static void tileAtlasUv(int_t texture, tess_coord_t &u0, tess_coord_t &u1, tess_
 
 PLATFORM_NTR_HOT_CODE static bool tileUvT16(int textureId, int_t texture, TileUvT16 &out)
 {
-	int width = 0;
-	int height = 0;
-	if (textureId <= 0 || !dsiResidentTextureSize(textureId, width, height))
+	// The atlas's residency and size, once per build step (they hold still
+	// inside one, as the other memos keyed on g_greedyStepSerial assume):
+	// asked per quad it was a call into the render backend and its texture
+	// table, ~60 instructions of every emitted face.
+	static int s_sizeId = 0;
+	static unsigned s_sizeSerial = 0;
+	static int s_width = 0, s_height = 0;
+	static bool s_resident = false;
+	if (textureId != s_sizeId || s_sizeSerial != g_greedyStepSerial)
+	{
+		s_resident = textureId > 0 && dsiResidentTextureSize(textureId, s_width, s_height);
+		s_sizeId = textureId;
+		s_sizeSerial = g_greedyStepSerial;
+	}
+	if (!s_resident)
 		return false;
+	const int width = s_width;
+	const int height = s_height;
 	if (textureId != g_tileUvTexture || width != g_tileUvWidth || height != g_tileUvHeight)
 	{
 		for (bool &ready : g_tileUvReady)
