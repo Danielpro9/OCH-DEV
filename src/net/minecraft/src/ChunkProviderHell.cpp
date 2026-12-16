@@ -701,10 +701,27 @@ void ChunkProviderHell::shapeNoiseField(TerrainNoiseBuffer &ad, int_t i1, int_t 
 				terrain_noise_real_t d7 = ad1[l2];
 				terrain_noise_real_t d8 = field_4174_d[k1] / static_cast<terrain_noise_real_t>(512.0);
 				terrain_noise_real_t d9 = field_4173_e[k1] / static_cast<terrain_noise_real_t>(512.0);
+#if PLATFORM_DSI && PLATFORM_FLOAT_TERRAIN_NOISE
+				// The selector's (c / 10 + 1) / 2 only matters between 0 and 1:
+				// past +-10.5 (c / 10 rounds beyond +-1.05) its side is known
+				// without the division (~100 instructions of soft float each,
+				// 425 a chunk). Inside, the same expression as below.
+				const terrain_noise_real_t c10 = field_4175_c[k1];
+				if (c10 < static_cast<terrain_noise_real_t>(-10.5f))      d6 = d8;
+				else if (c10 > static_cast<terrain_noise_real_t>(10.5f))  d6 = d9;
+				else
+				{
+					const terrain_noise_real_t d10 = (c10 / static_cast<terrain_noise_real_t>(10.0) + static_cast<terrain_noise_real_t>(1.0)) / static_cast<terrain_noise_real_t>(2.0);
+					if (d10 < static_cast<terrain_noise_real_t>(0.0))       d6 = d8;
+					else if (d10 > static_cast<terrain_noise_real_t>(1.0))  d6 = d9;
+					else                  d6 = d8 + (d9 - d8) * d10;
+				}
+#else
 				terrain_noise_real_t d10 = (field_4175_c[k1] / static_cast<terrain_noise_real_t>(10.0) + static_cast<terrain_noise_real_t>(1.0)) / static_cast<terrain_noise_real_t>(2.0);
 				if (d10 < static_cast<terrain_noise_real_t>(0.0))       d6 = d8;
 				else if (d10 > static_cast<terrain_noise_real_t>(1.0))  d6 = d9;
 				else                  d6 = d8 + (d9 - d8) * d10;
+#endif
 				d6 -= d7;
 				if (l2 > i1 - 4)
 				{
