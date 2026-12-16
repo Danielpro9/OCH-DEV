@@ -291,6 +291,47 @@ __attribute__((always_inline)) inline void NoiseGeneratorPerlin::fixedOctaveLoop
         if (j == 1)
         {
             int_t idx = 0;
+            // What a sample takes from its z alone -- the same for every x row
+            // (qz restarts from qz0 each row): worked out once per z, not per
+            // sample. The lerps are lerpSmullQ16 (one smull, the same value).
+            constexpr int_t kMaxZ = 32;
+            if (k <= kMaxZ)
+            {
+                int_t zCell[kMaxZ];
+                std::int32_t zFrac[kMaxZ], zFade[kMaxZ];
+                {
+                    std::int64_t qz = qz0 - sz;
+                    for (int_t l4 = 0; l4 < k; l4++)
+                    {
+                        qz += sz;
+                        zCell[l4] = static_cast<int_t>(qz >> 16) & 0xff;
+                        zFrac[l4] = static_cast<std::int32_t>(qz & 0xFFFF);
+                        zFade[l4] = fadeQ16(zFrac[l4]);
+                    }
+                }
+                std::int64_t qx = qx0 - sx;
+                for (int_t i4 = 0; i4 < i; i4++)
+                {
+                    qx += sx;
+                    const int_t k4 = static_cast<int_t>(qx >> 16) & 0xff;
+                    const std::int32_t fx = static_cast<std::int32_t>(qx & 0xFFFF);
+                    const std::int32_t ux = fadeQ16(fx);
+                    const int_t rowA = perm[perm[k4]];
+                    const int_t rowB = perm[perm[k4 + 1]];
+                    for (int_t l4 = 0; l4 < k; l4++)
+                    {
+                        const int_t l5 = zCell[l4];
+                        const std::int32_t fz = zFrac[l4];
+                        const int_t j1 = rowA + l5;
+                        const int_t l1 = rowB + l5;
+                        const std::int32_t a = lerpSmullQ16(ux, grad2Q16(perm[j1], fx, fz), gradQ16(perm[l1], fx - 65536, 0, fz));
+                        const std::int32_t b = lerpSmullQ16(ux, gradQ16(perm[j1 + 1], fx, 0, fz - 65536),
+                            gradQ16(perm[l1 + 1], fx - 65536, 0, fz - 65536));
+                        sink(idx++, lerpSmullQ16(zFade[l4], a, b));
+                    }
+                }
+                return;
+            }
             std::int64_t qx = qx0 - sx;
             for (int_t i4 = 0; i4 < i; i4++)
             {
