@@ -236,7 +236,13 @@ private:
     // Java and new simplified worlds: the walk, the replay tests and the carve
     // all in Q16 integers (no soft-float at all); legacy simplified worlds
     // keep the float path so their old and new chunks still meet.
+#if defined(DSI_NTR_BUILD)
+    // The plain DS has only integer caves (dsiFixedCaves()): the float walk,
+    // tests and carve compile away (~5 KB of its 4 MB).
+    static constexpr bool fixedNodes = true;
+#else
     bool fixedNodes = false;
+#endif
     // carveCaveNode() in Q16: x/z relative to the target chunk's block origin.
     bool carveCaveNodeQ16(int_t chunkX, int_t chunkZ, byte_t blocks[], std::int32_t x, std::int32_t y,
                           std::int32_t z, std::int32_t horizontalRadius, std::int32_t verticalScale);

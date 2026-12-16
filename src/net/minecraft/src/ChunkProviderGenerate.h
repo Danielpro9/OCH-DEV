@@ -26,6 +26,7 @@
 class World;
 class Chunk;
 class DsiDensityField;
+class DsiRavines;
 class BiomeGenBase;
 class MapGenBase;
 class MapGenMineshaft;
@@ -292,6 +293,11 @@ private:
 
 	MapGenBase *caveGenerator;
 	MapGenBase *ravineGenerator;
+#if PLATFORM_DSI
+	// OptiCraft's integer ravines (new simplified worlds; DS and DSi alike).
+	std::unique_ptr<DsiRavines> optiRavines;
+	bool optiRavinesOn() const;
+#endif
 	MapGenMineshaft *mineshaftGenerator;
 	MapGenVillage *villageGenerator;
 	MapGenStronghold *strongholdGenerator;

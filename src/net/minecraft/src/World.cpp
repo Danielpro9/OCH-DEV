@@ -4313,7 +4313,34 @@ void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
                 }
                 const std::uint32_t phase = static_cast<std::uint32_t>(worldInfo->getWorldTime()) +
                     static_cast<std::uint32_t>(entity->entityId);
-                if (nearestSq > DSI_MOB_FREEZE_BLOCKS * DSI_MOB_FREEZE_BLOCKS)
+                // A mob in a cave more than DSI_CAVE_MOB_FREEZE_DEPTH blocks
+                // below every player, each of them standing under open sky:
+                // the sections it is in are not even drawn from up there
+                // (RenderGlobal dsiUndergroundBeyondNear()). It holds still
+                // until a player goes down (user request: cave mobs cost the
+                // 60 FPS frame from the surface).
+                bool dsiCaveFrozen = !dsiMobNeedsEveryTick(entity);
+                if (dsiCaveFrozen)
+                {
+                    const int_t mobX = MathHelper::floor_double(entity->posX);
+                    const int_t mobY = MathHelper::floor_double(entity->posY);
+                    const int_t mobZ = MathHelper::floor_double(entity->posZ);
+                    // Covered: blocks above it in its column.
+                    dsiCaveFrozen = mobY + 1 < getHeightValue(mobX, mobZ);
+                    for (EntityPlayer *player : playerEntities)
+                    {
+                        if (!dsiCaveFrozen)
+                            break;
+                        if (player == nullptr)
+                            continue;
+                        const int_t playerX = MathHelper::floor_double(player->posX);
+                        const int_t playerY = MathHelper::floor_double(player->posY);
+                        const int_t playerZ = MathHelper::floor_double(player->posZ);
+                        dsiCaveFrozen = mobY < playerY - DSI_CAVE_MOB_FREEZE_DEPTH &&
+                            playerY + 1 >= getHeightValue(playerX, playerZ);
+                    }
+                }
+                if (dsiCaveFrozen || nearestSq > DSI_MOB_FREEZE_BLOCKS * DSI_MOB_FREEZE_BLOCKS)
                 {
                     // Well out of sight: not updated at all until the player
                     // comes back within range.
@@ -5677,7 +5704,7 @@ struct DsiFloodWindow
     // one value of a uniform array); targetAt() itself otherwise. Its early
     // returns only stop once nothing can change the result, so the answer is
     // max(own, max over neighbours of their light - opacity), as here.
-    DSI_FLOOD_INLINE int_t targetAtDirect(int_t bx, int_t by, int_t bz) const
+    __attribute__((noinline)) int_t targetAtDirect(int_t bx, int_t by, int_t bz) const
     {
         const int_t lx = bx & 15, ly = by & 15, lz = bz & 15;
         const int_t c = column(bx, bz);
@@ -5875,16 +5902,32 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
     bool dsiBoxEmpty = true;
     int_t changed = 0;
     // A cell's light was raised or zeroed: counted, and the box to rebuild
-    // grown to it where a drawn face can show it.
-    // airAround(): the cell and its six neighbours are all air (idAt() 0).
-    auto noteSetWith = [&](int_t bx, int_t by, int_t bz, auto &&airAround) __attribute__((always_inline))
+    // grown to it where a drawn face can show it. The test against the box is
+    // inline; growing it (rare once the box covers the fill) is out of line,
+    // with the air test: ids/index are the cell's section's id bytes and its
+    // index there when the caller has them (null: read through the window).
+    auto growBox = [&](int_t bx, int_t by, int_t bz, const byte_t *ids, int_t index) __attribute__((noinline))
     {
-        ++changed;
-        // Inside the box already: it cannot grow it, nothing to test.
-        if (!dsiBoxEmpty && bx >= minX && bx <= maxX && by >= minY && by <= maxY && bz >= minZ && bz <= maxZ)
-            return;
-        if (!dsiAnyCellShows && airAround())
-            return;
+        if (!dsiAnyCellShows)
+        {
+            const unsigned ix = static_cast<unsigned>(bx & 15) - 1u;
+            const unsigned iy = static_cast<unsigned>(by & 15) - 1u;
+            const unsigned iz = static_cast<unsigned>(bz & 15) - 1u;
+            bool air;
+            if (ids != nullptr && ix < 14u && iy < 14u && iz < 14u)
+                // A cell clear of the section's faces has its six neighbours
+                // in the id bytes too.
+                air = ids[index] == 0 && ids[index - 1] == 0 && ids[index + 1] == 0 &&
+                    ids[index - 256] == 0 && ids[index + 256] == 0 &&
+                    ids[index - 16] == 0 && ids[index + 16] == 0;
+            else
+                air = w.idAt(bx, by, bz) == 0 &&
+                    w.idAt(bx - 1, by, bz) == 0 && w.idAt(bx + 1, by, bz) == 0 &&
+                    w.idAt(bx, by - 1, bz) == 0 && w.idAt(bx, by + 1, bz) == 0 &&
+                    w.idAt(bx, by, bz - 1) == 0 && w.idAt(bx, by, bz + 1) == 0;
+            if (air)
+                return;
+        }
         if (dsiBoxEmpty)
         {
             dsiBoxEmpty = false;
@@ -5900,15 +5943,17 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
         if (bz < minZ) minZ = bz;
         if (bz > maxZ) maxZ = bz;
     };
+    auto noteSetAt = [&](int_t bx, int_t by, int_t bz, const byte_t *ids, int_t index) __attribute__((always_inline))
+    {
+        ++changed;
+        // Inside the box already: it cannot grow it, nothing to test.
+        if (!dsiBoxEmpty && bx >= minX && bx <= maxX && by >= minY && by <= maxY && bz >= minZ && bz <= maxZ)
+            return;
+        growBox(bx, by, bz, ids, index);
+    };
     auto noteSet = [&](int_t bx, int_t by, int_t bz) __attribute__((always_inline))
     {
-        noteSetWith(bx, by, bz, [&]() __attribute__((always_inline))
-        {
-            return w.idAt(bx, by, bz) == 0 &&
-                w.idAt(bx - 1, by, bz) == 0 && w.idAt(bx + 1, by, bz) == 0 &&
-                w.idAt(bx, by - 1, bz) == 0 && w.idAt(bx, by + 1, bz) == 0 &&
-                w.idAt(bx, by, bz - 1) == 0 && w.idAt(bx, by, bz + 1) == 0;
-        });
+        noteSetAt(bx, by, bz, nullptr, 0);
     };
     auto setLight = [&](int_t bx, int_t by, int_t bz, int_t value) __attribute__((always_inline))
     {
@@ -6118,22 +6163,7 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
                     const int_t nx = w.baseX + (neighbour & 127);
                     const int_t ny = (neighbour >> 14) & 255;
                     const int_t nz = w.baseZ + ((neighbour >> 7) & 127);
-                    // A cell clear of the section's faces has its six
-                    // neighbours in the id bytes too.
-                    noteSetWith(nx, ny, nz, [&]() __attribute__((always_inline))
-                    {
-                        const unsigned ix = static_cast<unsigned>(nx & 15) - 1u;
-                        const unsigned iy = static_cast<unsigned>(ny & 15) - 1u;
-                        const unsigned iz = static_cast<unsigned>(nz & 15) - 1u;
-                        if (ix < 14u && iy < 14u && iz < 14u)
-                            return ids[index] == 0 && ids[index - 1] == 0 && ids[index + 1] == 0 &&
-                                ids[index - 256] == 0 && ids[index + 256] == 0 &&
-                                ids[index - 16] == 0 && ids[index + 16] == 0;
-                        return w.idAt(nx, ny, nz) == 0 &&
-                            w.idAt(nx - 1, ny, nz) == 0 && w.idAt(nx + 1, ny, nz) == 0 &&
-                            w.idAt(nx, ny - 1, nz) == 0 && w.idAt(nx, ny + 1, nz) == 0 &&
-                            w.idAt(nx, ny, nz - 1) == 0 && w.idAt(nx, ny, nz + 1) == 0;
-                    });
+                    noteSetAt(nx, ny, nz, ids, index);
                     if (writeIndex < listSize)
                         list[writeIndex++] = neighbour | (candidate << 22);
                 }

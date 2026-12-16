@@ -282,6 +282,11 @@ ifeq ($(NTR_COMPAT),1)
 SPECS		:= $(BLOCKSDS)/sys/crts/ds_arm9.specs
 else
 SPECS		:= $(BLOCKSDS)/sys/crts/dsi_arm9.specs
+# The DSi ROM carries the Beta 1.7.3 generator too (a world type next to
+# Java 1.2.5 and the simplified one; it was a separate ROM -- user request).
+ifeq ($(findstring DSI_BETA_TERRAIN,$(EXTRA_DEFINES)),)
+DEFINES		+= -DDSI_BETA_TERRAIN=1
+endif
 endif
 
 WARNFLAGS	:= -Wall
@@ -458,6 +463,7 @@ $(OBJDIR)/%.s.o : %.s
 # only caller, so no copy of it is in ITCM either way.
 DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/MapGenCaves.cpp \
+		   minecraft/DsiRavines.cpp \
 		   ../net/minecraft/src/MapGenBase.cpp \
 		   ../net/minecraft/src/MapGenStructure.cpp \
 		   ../net/minecraft/src/WorldGenMinable.cpp \
@@ -618,6 +624,7 @@ NTR_ARM_CPP += ../net/minecraft/src/Chunk.cpp \
 		   ../net/minecraft/src/ChunkProviderGenerateDecorateLocal.cpp \
 		   ../net/minecraft/src/ChunkProviderGeneratePopulateIncremental.cpp \
 		   ../net/minecraft/src/MapGenCaves.cpp \
+		   minecraft/DsiRavines.cpp \
 		   ../net/minecraft/src/MapGenBase.cpp \
 		   ../net/minecraft/src/World.cpp \
 		   ../net/minecraft/src/ChunkCache.cpp \

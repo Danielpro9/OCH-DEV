@@ -1490,7 +1490,9 @@ bool MapGenCaves::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, b
     const bool fixed = dsiFixedCaves() != 0;
     if (!recordsSeedValid || recordsSeed != worldSeed || fixed != fixedNodes)
     {
+#if !defined(DSI_NTR_BUILD)
         fixedNodes = fixed;
+#endif
         for (CaveSourceRecord &record : sourceRecords)
             freeRecord(record);
         cachedNodes = 0;
