@@ -7309,9 +7309,11 @@ void World::updateBlocksAndPlayCaveSounds()
     static int s_profTicksSeen = 0;
 #endif
 
-    for (size_t visited = 0; visited < visitCount; visited++)
+    // (s_tickCursor + visited) % totalChunks as a running index (s_tickCursor
+    // < totalChunks, so it wraps at most once): no library division a chunk.
+    size_t tickIndex = s_tickCursor;
+    for (size_t visited = 0; visited < visitCount; visited++, tickIndex = tickIndex + 1 == totalChunks ? 0 : tickIndex + 1)
     {
-        const size_t tickIndex = (s_tickCursor + visited) % totalChunks;
 #if PLATFORM_CACHE_RANDOM_TICK_CHUNKS
         const ChunkCoordIntPair &pair = positionsToUpdateOrder[tickIndex];
         const int_t pairChunkX = pair.chunkXPos;
@@ -7337,7 +7339,22 @@ void World::updateBlocksAndPlayCaveSounds()
         func_48458_a(chunkX, chunkZ, chunk);
 
 
-        if (rand.nextInt(0x186a0) == 0 && isRaining() && isThundering())
+        // rand.nextInt(100000) == 0 and rand.nextInt(16) == 0 below, inline:
+        // the same draws (rejection included) and values -- the constant
+        // divisor is a multiply, and 16 a shift -- where the calls were a
+        // library division and ~40 instructions each, twice a chunk a tick.
+        bool lightningRoll;
+        for (;;)
+        {
+            const std::uint32_t u = static_cast<std::uint32_t>(rand.nextInline(31));
+            const std::uint32_t r = u % 100000u;
+            if (((u - r + 99999u) & 0x80000000u) == 0u)
+            {
+                lightningRoll = r == 0u;
+                break;
+            }
+        }
+        if (lightningRoll && isRaining() && isThundering())
         {
             updateLCG = JavaArithmetic::intFromBits(static_cast<uint_t>(updateLCG) * 3u + static_cast<uint_t>(UPDATE_LCG_INCREMENT));
             int randValue = JavaArithmetic::intShr(updateLCG, 2);
@@ -7352,7 +7369,7 @@ void World::updateBlocksAndPlayCaveSounds()
             }
         }
         
-        if (rand.nextInt(16) == 0)
+        if ((rand.nextInline(31) >> 27) == 0)
         {
 #if PLATFORM_RANDOM_TICK_PROFILE_INTERVAL > 0
             profMark = System::nanoTime();
@@ -7427,11 +7444,16 @@ void World::updateBlocksAndPlayCaveSounds()
 #else
             const int_t attempts = (int_t)(PLATFORM_RANDOM_BLOCK_TICKS_PER_CHUNK * randomTickScale);
 #endif
-            const int_t sectionStart = (int_t)((s_tickCursor + visited) % (size_t)tickableSectionCount);
+            // (sectionStart + attempt % count) % count is a running index
+            // that wraps at count: the same sections in the same order,
+            // without two library divisions an attempt (~9% of a world tick
+            // in the emulated lab).
+            int_t section = (int_t)((s_tickCursor + visited) % (size_t)tickableSectionCount);
             for (int_t attempt = 0; attempt < attempts; ++attempt)
             {
-                const int_t sectionOffset = attempt % tickableSectionCount;
-                tickRandomBlock(tickableSections[(sectionStart + sectionOffset) % tickableSectionCount]);
+                tickRandomBlock(tickableSections[section]);
+                if (++section == tickableSectionCount)
+                    section = 0;
             }
         }
 #else
