@@ -75,14 +75,13 @@ std::uint32_t g_classBytes[kSizeClasses];
 std::uint32_t g_classCount[kSizeClasses];
 inline int sizeClassOf(std::size_t usable)
 {
-	int c = 0;
-	std::size_t limit = 16;
-	while (c < kSizeClasses - 1 && usable > limit)
-	{
-		limit <<= 1;
-		++c;
-	}
-	return c;
+	// The smallest c with usable <= 16 << c (capped at the last class), from
+	// the bit length instead of a loop of up to 11 doublings: this runs on
+	// every operator new and delete.
+	if (usable <= 16u)
+		return 0;
+	const int c = 32 - __builtin_clz(static_cast<unsigned>(usable - 1u)) - 4;
+	return c < kSizeClasses - 1 ? c : kSizeClasses - 1;
 }
 inline void classAdd(void *p)
 {

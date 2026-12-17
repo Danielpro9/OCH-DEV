@@ -989,9 +989,25 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
     std::uint32_t nodeCount = 0;
     bool isLargeNode = false;
     CaveFixedBranch branch{};
+    int_t carveMinX = std::numeric_limits<int_t>::max();
+    int_t carveMaxX = std::numeric_limits<int_t>::min();
+    int_t carveMinZ = std::numeric_limits<int_t>::max();
+    int_t carveMaxZ = std::numeric_limits<int_t>::min();
     const bool branched = walkCaveSegmentFixed(seed, x, y, z, width, yaw, pitch, startStep, endStep, isLargeNode,
         branch, [&](const CaveNodeRecord &node) {
             ++nodeCount;
+            {
+                // carveCaveNodeQ16() writes within [floor(x - r) - 1, floor(x + r) + 1]
+                // and r <= (twiceRadius + 1) / 2: blockX +- (twiceRadius / 2 + 4)
+                // holds it with a block to spare.
+                const int_t carveReach = node.twiceRadius / 2 + 4;
+                const int_t bx = originX + node.relBlockX;
+                const int_t bz = originZ + node.relBlockZ;
+                if (bx - carveReach < carveMinX) carveMinX = bx - carveReach;
+                if (bx + carveReach > carveMaxX) carveMaxX = bx + carveReach;
+                if (bz - carveReach < carveMinZ) carveMinZ = bz - carveReach;
+                if (bz + carveReach > carveMaxZ) carveMaxZ = bz + carveReach;
+            }
             const int_t reach = node.twiceRadius + 1 + 8;
             const int_t blockX = originX + node.relBlockX;
             const int_t blockZ = originZ + node.relBlockZ;
@@ -1006,6 +1022,10 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
     segment.ownMaxX = maxX;
     segment.ownMinZ = minZ;
     segment.ownMaxZ = maxZ;
+    segment.carveMinX = carveMinX; // own nodes; the children are added in continueSourceRecord()
+    segment.carveMaxX = carveMaxX;
+    segment.carveMinZ = carveMinZ;
+    segment.carveMaxZ = carveMaxZ;
     record.segments.push_back(segment);
 
     if (branched)
@@ -1261,6 +1281,14 @@ bool MapGenCaves::continueSourceRecord(CaveSourceRecord &record, const OverBudge
                 if (c.maxX > maxX) maxX = c.maxX;
                 if (c.minZ < minZ) minZ = c.minZ;
                 if (c.maxZ > maxZ) maxZ = c.maxZ;
+                if (fixedNodes)
+                {
+                    // Children come after their parent: already final here.
+                    if (c.carveMinX < segment.carveMinX) segment.carveMinX = c.carveMinX;
+                    if (c.carveMaxX > segment.carveMaxX) segment.carveMaxX = c.carveMaxX;
+                    if (c.carveMinZ < segment.carveMinZ) segment.carveMinZ = c.carveMinZ;
+                    if (c.carveMaxZ > segment.carveMaxZ) segment.carveMaxZ = c.carveMaxZ;
+                }
             }
         }
         segment.minX = minX;
@@ -1364,6 +1392,13 @@ MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
     const int_t centerX = JavaArithmetic::intAdd(chunkBlockX, 8);
     const int_t centerZ = JavaArithmetic::intAdd(chunkBlockZ, 8);
 
+    // No node of this subtree writes a block of this chunk: whatever its
+    // replay would stop or skip here, nothing changes (a node's only effect
+    // is its own carve; the water test only reads).
+    if (fixedNodes &&
+        (segment.carveMaxX < chunkBlockX || segment.carveMinX > chunkBlockX + 15 ||
+         segment.carveMaxZ < chunkBlockZ || segment.carveMinZ > chunkBlockZ + 15))
+        return CaveSegmentReplay::Stopped;
     // No node of this subtree can pass the box test below for this target, so
     // none carves; what it would stop or skip does not matter.
     if (segment.maxX < centerX - 16 || segment.minX > centerX + 16 ||

@@ -102,6 +102,10 @@ private:
         // The same for this segment's own nodes only (fixedNodes: a target
         // outside it skips the node loop and goes on to the children).
         int_t ownMinX, ownMaxX, ownMinZ, ownMaxZ;
+        // fixedNodes: the blocks any node of the subtree can write (its own
+        // carve boxes, no box-test margin). A target chunk outside them gets
+        // nothing from the subtree, so its replay there is skipped whole.
+        int_t carveMinX, carveMaxX, carveMinZ, carveMaxZ;
         // fixedNodes: the walk's inputs. Its nodes are not stored but walked
         // again from these when a target reaches the segment (the walk is
         // integer and reads only its own Random, so it repeats exactly).

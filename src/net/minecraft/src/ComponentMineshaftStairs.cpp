@@ -17,32 +17,34 @@ std::unique_ptr<StructureBoundingBox> ComponentMineshaftStairs::findValidPlaceme
 	const std::vector<StructureComponent *> &components, Random &,
 	int_t x, int_t y, int_t z, int_t direction)
 {
-	auto bounds = std::make_unique<StructureBoundingBox>(x, y - 5, z, x, y + 2, z);
+	// On the stack: most candidates are refused (findIntersecting()),
+	// and each heap box was a new/delete pair for nothing.
+	StructureBoundingBox bounds(x, y - 5, z, x, y + 2, z);
 	switch (direction)
 	{
 	case 0:
-		bounds->maxX = x + 2;
-		bounds->maxZ = z + 8;
+		bounds.maxX = x + 2;
+		bounds.maxZ = z + 8;
 		break;
 	case 1:
-		bounds->minX = x - 8;
-		bounds->maxZ = z + 2;
+		bounds.minX = x - 8;
+		bounds.maxZ = z + 2;
 		break;
 	case 2:
-		bounds->maxX = x + 2;
-		bounds->minZ = z - 8;
+		bounds.maxX = x + 2;
+		bounds.minZ = z - 8;
 		break;
 	case 3:
-		bounds->maxX = x + 8;
-		bounds->maxZ = z + 2;
+		bounds.maxX = x + 8;
+		bounds.maxZ = z + 2;
 		break;
 	default:
 		break;
 	}
 
-	return StructureComponent::findIntersecting(components, *bounds) != nullptr
+	return StructureComponent::findIntersecting(components, bounds) != nullptr
 		? nullptr
-		: std::move(bounds);
+		: std::make_unique<StructureBoundingBox>(bounds);
 }
 
 void ComponentMineshaftStairs::buildComponent(

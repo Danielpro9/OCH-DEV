@@ -26,7 +26,9 @@ std::unique_ptr<StructureBoundingBox> ComponentMineshaftCorridor::findValidPlace
 	const std::vector<StructureComponent *> &components, Random &random,
 	int_t x, int_t y, int_t z, int_t direction)
 {
-	auto bounds = std::make_unique<StructureBoundingBox>(x, y, z, x, y + 2, z);
+	// On the stack: most candidates are refused (findIntersecting()),
+	// and each heap box was a new/delete pair for nothing.
+	StructureBoundingBox bounds(x, y, z, x, y + 2, z);
 	int_t sections;
 	for (sections = random.nextInt(3) + 2; sections > 0; --sections)
 	{
@@ -34,28 +36,28 @@ std::unique_ptr<StructureBoundingBox> ComponentMineshaftCorridor::findValidPlace
 		switch (direction)
 		{
 		case 0:
-			bounds->maxX = x + 2;
-			bounds->maxZ = z + length - 1;
+			bounds.maxX = x + 2;
+			bounds.maxZ = z + length - 1;
 			break;
 		case 1:
-			bounds->minX = x - (length - 1);
-			bounds->maxZ = z + 2;
+			bounds.minX = x - (length - 1);
+			bounds.maxZ = z + 2;
 			break;
 		case 2:
-			bounds->maxX = x + 2;
-			bounds->minZ = z - (length - 1);
+			bounds.maxX = x + 2;
+			bounds.minZ = z - (length - 1);
 			break;
 		case 3:
-			bounds->maxX = x + length - 1;
-			bounds->maxZ = z + 2;
+			bounds.maxX = x + length - 1;
+			bounds.maxZ = z + 2;
 			break;
 		default:
 			break;
 		}
-		if (StructureComponent::findIntersecting(components, *bounds) == nullptr)
+		if (StructureComponent::findIntersecting(components, bounds) == nullptr)
 			break;
 	}
-	return sections > 0 ? std::move(bounds) : nullptr;
+	return sections > 0 ? std::make_unique<StructureBoundingBox>(bounds) : nullptr;
 }
 
 void ComponentMineshaftCorridor::buildComponent(
