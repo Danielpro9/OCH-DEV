@@ -1,4 +1,5 @@
 #include "WorldGenMinable.h"
+#include "WorldGenProfile.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -64,8 +65,93 @@ typedef double gen_real_t;
 // arithmetic this is trying to avoid.
 #define GEN_R(lit) ((gen_real_t)(lit))
 
+#if PLATFORM_DSI && PLATFORM_FLOAT_ORE_VEINS
+namespace
+{
+// Breeze worlds' vein, all integer: the angle a 15-bit draw on the integer
+// sine, the end points straight in Q16, both end heights from one draw, and
+// every stride-th sphere (DsiOreVein::veinStride()). About a third of a
+// classic vein's cost was its soft-float set-up (sin, cos, products and
+// conversions). The same on both consoles. False only for sizes the fixed-
+// point carve does not take (none of the game's veins).
+bool breezeVein(World *world, Random &random, int_t i, int_t j, int_t k, int n, int ore, int stoneId)
+{
+	const DsiOreVein::SizeTables *tables = DsiOreVein::tablesFor(n, LocalVeinSine{});
+	if (tables == nullptr || ore <= 0 || ore >= 256 || ore == stoneId)
+		return false;
+	const int stride = DsiOreVein::veinStride(n);
+	const std::uint32_t angle = static_cast<std::uint32_t>(random.nextInline(15)); // [0, pi)
+	const std::int32_t spreadX = static_cast<std::int32_t>((static_cast<std::int64_t>(DsiOreVein::veinSinQ16(angle)) * n) >> 3);
+	const std::int32_t spreadZ = static_cast<std::int32_t>((static_cast<std::int64_t>(DsiOreVein::veinSinQ16(angle + 16384u)) * n) >> 3);
+	const std::uint32_t heights = static_cast<std::uint32_t>(random.nextInline(30));
+	const int d4 = j + static_cast<int>(((heights & 0x7fffu) * 3u) >> 15) - 2;
+	const int d5 = j + static_cast<int>((((heights >> 15) & 0x7fffu) * 3u) >> 15) - 2;
+	struct Draws
+	{
+		Random &random;
+		uint32_t next26() { return static_cast<uint32_t>(random.nextInline(26)); }
+		uint32_t next27() { return static_cast<uint32_t>(random.nextInline(27)); }
+	} draws{random};
+	auto skip = [&random, n, stride]()
+	{
+		// Two draws a carved sphere; per vein size, built once.
+		static ulong_t s_mul[DsiOreVein::kMaxBlocks + 1], s_add[DsiOreVein::kMaxBlocks + 1];
+		static bool s_ready[DsiOreVein::kMaxBlocks + 1];
+		if (!s_ready[n])
+		{
+			Random::lcgJump(static_cast<unsigned>(2 * DsiOreVein::veinSteps(n, stride)), s_mul[n], s_add[n]);
+			s_ready[n] = true;
+		}
+		random.advance(s_mul[n], s_add[n]);
+	};
+	const int lowY = (d4 < d5 ? d4 : d5) - 3; // a sphere's radius stays under 3
+	if (const ChunkLocalDecorationTarget *target = world->chunkLocalDecorationTarget())
+	{
+		ChunkLocalDecorationTarget::RawWindow window;
+		if (target->rawWindow(window))
+		{
+			if (lowY > target->highestNonAirY())
+			{
+				skip();
+				return true;
+			}
+			const std::int32_t cx = (i + 8 - window.baseX) * 65536, cz = (k + 8 - window.baseZ) * 65536;
+			const std::int32_t x0 = cx + spreadX, x1 = cx - spreadX, z0 = cz + spreadZ, z1 = cz - spreadZ;
+			const int boxMinX = ((x0 < x1 ? x0 : x1) >> 16) - 3 + window.baseX;
+			const int boxMaxX = ((x0 < x1 ? x1 : x0) >> 16) + 3 + window.baseX;
+			const int boxMinZ = ((z0 < z1 ? z0 : z1) >> 16) - 3 + window.baseZ;
+			const int boxMaxZ = ((z0 < z1 ? z1 : z0) >> 16) + 3 + window.baseZ;
+			const int boxMaxY = (d4 < d5 ? d5 : d4) + 3;
+			if (!target->reservationMayIntersect(boxMinX, lowY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ))
+				return DsiOreVein::carveQ16(draws, reinterpret_cast<uint8_t *>(window.blocks),
+					reinterpret_cast<uint8_t *>(window.metadata), n, static_cast<uint8_t>(stoneId),
+					static_cast<uint8_t>(ore), x0, x1, z0, z1, d4, d5, LocalVeinSine{},
+					target->highestNonAirY() < 127 ? target->highestNonAirY() : 127, stride);
+		}
+	}
+	// Into the world, a cell at a time (near a reserved structure).
+	if (lowY > world->populationFootprintTopY())
+	{
+		skip();
+		return true;
+	}
+	const int_t baseX = i + 8, baseZ = k + 8;
+	return DsiOreVein::carveAnywhereQ16(draws, n, spreadX, -spreadX, spreadZ, -spreadZ, d4, d5, WorldVeinSine{},
+		[world, baseX, baseZ, stoneId, ore](int x, int y, int z)
+		{
+			world->replaceBlockForPopulation(baseX + x, y, baseZ + z, stoneId, ore);
+		}, stride);
+}
+} // namespace
+#endif
+
 bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, int_t k)
 {
+#if PLATFORM_DSI && PLATFORM_FLOAT_ORE_VEINS
+	if (WorldGenProfile::breezeTerrain() && breezeVein(world, random, i, j, k, numberOfBlocks, minableBlockId,
+			Block::stone->blockID))
+		return true;
+#endif
 	float f = random.nextFloat() * 3.1415927f;
 	// The vein's half extent along x and z: the one expression the end points
 	// below all repeated (three sines, three cosines and six products before),
@@ -80,6 +166,27 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 	// every voxel test.
 	const int_t stoneId = Block::stone->blockID;
 #if PLATFORM_DSI && PLATFORM_FLOAT_ORE_VEINS
+	// Breeze worlds: every stride-th sphere (DsiOreVein::veinStride()), the
+	// same on both consoles; the skips below jump over that many draws.
+	const int stride = WorldGenProfile::breezeTerrain() ? DsiOreVein::veinStride(numberOfBlocks) : 1;
+	auto skipVein = [&random, stride, this](const DsiOreVein::SizeTables *tables)
+	{
+		if (stride == 1)
+		{
+			random.advance(tables->jumpMul, tables->jumpAdd);
+			return;
+		}
+		// Two draws a carved sphere; per vein size, built once.
+		static ulong_t s_mul[DsiOreVein::kMaxBlocks + 1], s_add[DsiOreVein::kMaxBlocks + 1];
+		static bool s_ready[DsiOreVein::kMaxBlocks + 1];
+		const int n = numberOfBlocks;
+		if (!s_ready[n])
+		{
+			Random::lcgJump(static_cast<unsigned>(2 * DsiOreVein::veinSteps(n, stride)), s_mul[n], s_add[n]);
+			s_ready[n] = true;
+		}
+		random.advance(s_mul[n], s_add[n]);
+	};
 	// DSi, decorating into the generator's own buffer (always, in game): the
 	// whole vein in 16.16 fixed point straight into that buffer -- see
 	// dsi/world/DsiOreVein.h for the why and the host check against the float
@@ -115,7 +222,7 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 				if (const DsiOreVein::SizeTables *tables = DsiOreVein::tablesFor(numberOfBlocks,
 						LocalVeinSine{}))
 				{
-					random.advance(tables->jumpMul, tables->jumpAdd);
+					skipVein(tables);
 					return true;
 				}
 			}
@@ -132,7 +239,7 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 						static_cast<uint8_t>(stoneId), static_cast<uint8_t>(minableBlockId),
 						x0, x1, z0, z1, d4Int, d5Int, LocalVeinSine{},
 						// Nothing above the highest block can be stone.
-						target->highestNonAirY() < 127 ? target->highestNonAirY() : 127))
+						target->highestNonAirY() < 127 ? target->highestNonAirY() : 127, stride))
 					return true;
 			}
 		}
@@ -160,7 +267,7 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 			if (const DsiOreVein::SizeTables *tables = DsiOreVein::tablesFor(numberOfBlocks,
 					WorldVeinSine{}))
 			{
-				random.advance(tables->jumpMul, tables->jumpAdd);
+				skipVein(tables);
 				return true;
 			}
 		}
@@ -215,7 +322,7 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 		const VeinCell cell{world, Block::blocksList[ore], baseX, baseZ, stoneId, ore, direct, falling,
 			INT32_MIN, INT32_MIN, nullptr};
 		if (DsiOreVein::carveAnywhere(draws, numberOfBlocks, spreadX, -spreadX, spreadZ, -spreadZ, d4Int, d5Int,
-				WorldVeinSine{}, cell))
+				WorldVeinSine{}, cell, stride))
 			return true;
 	}
 #endif

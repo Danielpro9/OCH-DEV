@@ -51,6 +51,8 @@ protected:
     // "Terrain generation": WorldGenProfile::kSimplified or kJava. Offered where
     // the build has both generators (offersTerrainChoice()).
     GuiButton *terrainGeneratorButton;
+    // The generator after `current` on the "Terrain" button.
+    static int_t nextTerrainGenerator(int_t current);
     int_t terrainGenerator;
     static bool offersTerrainChoice();
     std::string gameModeDescriptionLine1;

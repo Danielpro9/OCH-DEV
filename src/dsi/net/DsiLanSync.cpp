@@ -50,7 +50,7 @@ using namespace dsilan;
 namespace
 {
 
-constexpr std::uint8_t kVersion = 5;
+constexpr std::uint8_t kVersion = 6; // 6: Breeze worlds (welcome bit 32)
 constexpr const char *kGuestSave = "LAN_Guest";
 constexpr int kPeers = DsiLocalLink::kMaxPeers; // peer index = the guest's AID on the host; 0 on a guest
 constexpr int kMaxPlayers = kPeers;             // player id: 0 = host, 1.. = the guest's AID
@@ -677,7 +677,8 @@ void sendWelcome(Minecraft *mc, int peer)
     // simplified generator as it was.
     const int terrainGen = info->getTerrainGenerator();
     w.u8((info->isMapFeaturesEnabled() ? 1 : 0) | (info->isHardcoreModeEnabled() ? 2 : 0) | (info->isLimitedWorld() ? 4 : 0) |
-         (terrainGen == 1 ? 8 : 0) | (terrainGen == 2 ? 16 : 0) | (terrainGen == 3 ? 24 : 0));
+         (terrainGen == 1 ? 8 : 0) | (terrainGen == 2 ? 16 : 0) | (terrainGen == 3 ? 24 : 0) |
+         (terrainGen == 4 ? 32 : 0)); // 32: Breeze
     w.u8(static_cast<std::uint32_t>(typeIndex));
     w.u8(static_cast<std::uint32_t>(dimensionOf(world) + 128));
     w.i64(world->getWorldTime());
@@ -1005,7 +1006,9 @@ void handleMessage(Minecraft *mc, int peer, std::uint8_t type, Reader &r)
             s_welcome.hardcore = (bits & 2) != 0;
             s_welcome.limited = (bits & 4) != 0;
             // 8 + 16 together: Beta 1.7.3 (3).
-            s_welcome.terrainGenerator = (bits & 24) == 24 ? 3 : ((bits & 8) != 0 ? 1 : ((bits & 16) != 0 ? 2 : 0));
+            // 32: Breeze (4), on both consoles.
+            s_welcome.terrainGenerator = (bits & 32) != 0 ? 4
+                : ((bits & 24) == 24 ? 3 : ((bits & 8) != 0 ? 1 : ((bits & 16) != 0 ? 2 : 0)));
             s_welcome.worldTypeIndex = static_cast<int>(r.u8());
             s_welcome.dim = static_cast<int>(r.u8()) - 128;
             s_welcome.time = r.i64();

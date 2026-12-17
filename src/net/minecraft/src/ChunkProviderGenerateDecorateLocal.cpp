@@ -108,6 +108,10 @@ bool ChunkProviderGenerate::decorateChunkLocalStep(int_t chunkX, int_t chunkZ, b
 		}
 
 		worldObj->beginChunkLocalDecoration(chunkX, chunkZ, blocks, metadata, &structureBounds);
+		// The heightmap's highest column: highestNonAirY() without scanning
+		// the 32 KB buffer (~85k cycles a chunk on the DS, mostly cache misses).
+		if (decorationTopBound >= 0)
+			worldObj->seedChunkLocalHighest(decorationTopBound);
 
 		if (biome->biomeDecorator == nullptr)
 		{

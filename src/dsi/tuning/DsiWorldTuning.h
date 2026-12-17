@@ -2066,12 +2066,18 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48};
 extern "C"
 #endif
 int dsiJavaTerrain(void);
+#ifdef __cplusplus
+extern "C"
+#endif
+int dsiBreezeTerrain(void);
 #define DSI_WORLDGEN(javaValue, simplifiedValue) (dsiJavaTerrain() ? (javaValue) : (simplifiedValue))
 // The source sweep is fixed when the cave/ravine generators are built, which
 // happens after the world's generator is known (World's constructors).
 #define PLATFORM_CAVE_SOURCE_RADIUS_RUNTIME       1
 #undef  PLATFORM_CAVE_SOURCE_RADIUS
-#define PLATFORM_CAVE_SOURCE_RADIUS               DSI_WORLDGEN(8, PS2_CAVE_SOURCE_RADIUS)
+// Breeze worlds: a 2-chunk source radius (tunnels of up to 32 steps instead
+// of 48, from 25 source columns instead of 49): about half the cave cost.
+#define PLATFORM_CAVE_SOURCE_RADIUS               DSI_WORLDGEN(8, dsiBreezeTerrain() ? 2 : PS2_CAVE_SOURCE_RADIUS)
 #undef  PLATFORM_POPULATE_WATER_SPRINGS
 // The same wall springs on the plain DS and the DSi (user request: one world
 // generator for both; the DS had half of them).

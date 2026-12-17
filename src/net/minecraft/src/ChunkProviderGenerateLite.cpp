@@ -553,7 +553,7 @@ void ChunkProviderGenerate::heightmapPrepareBlend(int_t i, int_t j)
 #endif
 #if PLATFORM_DSI
 	noise->prepareChunkQ16(chunkBlockX, chunkBlockZ);
-	if (WorldGenProfile::terrainGenerator() == WorldGenProfile::kSimplified)
+	if (WorldGenProfile::opticraftLightTerrain())
 		noise->prepareLatticeQ16(chunkBlockX, chunkBlockZ);
 #else
 	noise->prepareChunk(chunkBlockX, chunkBlockZ);
@@ -596,7 +596,7 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 	// Worlds made with the option take the lighter column noise (the coarse
 	// continental octaves interpolated from the lattice); older worlds keep the
 	// per-column one they were generated with.
-	const bool lightNoise = WorldGenProfile::terrainGenerator() == WorldGenProfile::kSimplified;
+	const bool lightNoise = WorldGenProfile::opticraftLightTerrain();
 #if Q16_PERLIN_PARTS
 	static_assert(latticeShift == 2, "columnShapeLatticeQ16() takes quarter fractions");
 	bool latticeFits = true;
@@ -758,6 +758,15 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, Biome
 	const byte_t sandId = static_cast<byte_t>(Block::sand->blockID);
 	const byte_t sandstoneId = static_cast<byte_t>(Block::sandStone->blockID);
 
+#if defined(DSI_PLATFORM)
+	// Breeze worlds: one 32-bit draw a column instead of seven (the depth's
+	// double and five bedrock rolls): the depth in integers from its top 16
+	// bits, the bedrock layers 1-4 from four 4-bit rolls (each layer present
+	// with 12/16, 9/16, 6/16, 3/16 against 4/5 ... 1/5). The same on both consoles.
+	const bool breeze = WorldGenProfile::breezeTerrain();
+#else
+	constexpr bool breeze = false;
+#endif
 	for (int_t localX = 0; localX < 16; ++localX)
 	{
 		for (int_t localZ = 0; localZ < 16; ++localZ)
@@ -768,9 +777,24 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, Biome
 			const int_t base = columnIndex * 128;
 			const int_t surfaceY = liteTerrainHeight[columnIndex] & 0xff;
 
-			const terrain_noise_real_t depthRandom =
-				static_cast<terrain_noise_real_t>(rand.nextDoubleFloat());
+			std::uint32_t breezeBits = 0;
+			terrain_noise_real_t depthRandom = static_cast<terrain_noise_real_t>(0.0f);
 			int_t depth;
+#if defined(DSI_PLATFORM)
+			if (breeze)
+			{
+				breezeBits = static_cast<std::uint32_t>(rand.nextInt());
+				// stoneNoise / 3 + 3 = (d + 98304) / 32768; + r / 4 with r = top16 / 65536.
+				const std::int32_t b = liteDetailQ16[columnIndex] + 98304;
+				depth = static_cast<int_t>((static_cast<std::int64_t>(b) * 8 + (breezeBits >> 16)) >> 18);
+			}
+			else
+#endif
+			depthRandom = static_cast<terrain_noise_real_t>(rand.nextDoubleFloat());
+#if defined(DSI_PLATFORM)
+			if (!breeze)
+			{
+#endif
 #if defined(DSI_PLATFORM)
 			// stoneNoise is exactly 3d / 32768 (d: liteDetailQ16, 3d within 24
 			// bits), so the float path's / 3 and + 3 are exact: b = (d + 98304)
@@ -814,6 +838,9 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, Biome
 				stoneNoise[columnIndex] / static_cast<terrain_noise_real_t>(3.0f)
 				+ static_cast<terrain_noise_real_t>(3.0f)
 				+ depthRandom * static_cast<terrain_noise_real_t>(0.25f));
+#if defined(DSI_PLATFORM)
+			}
+#endif
 
 			byte_t topBlock = biome->topBlock;
 			byte_t fillerBlock = biome->fillerBlock;
@@ -849,6 +876,14 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, Biome
 				}
 			}
 
+			if (breeze)
+			{
+				blocks[base] = bedrockId;
+				for (int_t y = 1; y <= 4; ++y)
+					if (y <= static_cast<int_t>((((breezeBits >> ((y - 1) * 4)) & 15u) * 5u) >> 4))
+						blocks[base + y] = bedrockId;
+			}
+			else
 			for (int_t y = 4; y >= 0; --y)
 			{
 				if (y <= rand.nextInt5Inline())

@@ -547,6 +547,18 @@ void ChunkProviderGenerate::generateCaves(int_t chunkX, int_t chunkZ, byte_t *bl
 {
 #if !PLATFORM_SKIP_CAVE_GENERATION
 	WorldLoadTrace::step("caves");
+#if PLATFORM_DSI
+	if (WorldGenProfile::breezeTerrain())
+	{
+		// Breeze: the same integer walk as the stepped task (generate() takes
+		// the float one), so a chunk is the same whichever path builds it.
+		int_t cursor = 0;
+		while (!caveGenerator->generateRangeTimed(worldObj, chunkX, chunkZ, blocks, cursor, 0, 1LL << 60))
+		{
+		}
+		return;
+	}
+#endif
 	caveGenerator->generate(this, worldObj, chunkX, chunkZ, blocks);
 #else
 	(void)chunkX;
@@ -809,6 +821,9 @@ Chunk *ChunkProviderGenerate::finishAsyncChunkData(int_t chunkX, int_t chunkZ, s
 		Random decorateRandom(0);
 		std::vector<StructureBoundingBox> decorateStructureBounds;
 		bool decorateVegetationActive = false;
+#if PLATFORM_USE_HEIGHTMAP_TERRAIN
+		decorationTopBound = liteColumnTopMax();
+#endif
 		while (!decorateChunkLocalStep(chunkX, chunkZ, blocks, asyncMeta, biomeIds,
 				decorateRandom, decorateStructureBounds, decorateVegetationActive, INT32_MAX))
 		{
@@ -929,6 +944,9 @@ Chunk *ChunkProviderGenerate::provideChunk(int_t chunkX, int_t chunkZ)
 		Random decorateRandom(0);
 		std::vector<StructureBoundingBox> decorateStructureBounds;
 		bool decorateVegetationActive = false;
+#if PLATFORM_USE_HEIGHTMAP_TERRAIN
+		decorationTopBound = liteColumnTopMax();
+#endif
 		while (!decorateChunkLocalStep(chunkX, chunkZ, scratchBlocks, scratchMeta,
 				biomeIds, decorateRandom, decorateStructureBounds, decorateVegetationActive, INT32_MAX))
 		{
@@ -971,6 +989,7 @@ bool ChunkProviderGenerate::beginGenerationTask(int_t chunkX, int_t chunkZ)
 	generationTask.chunkZ = chunkZ;
 	generationTask.stage = GenerationStage::BaseTerrain;
 	generationTask.sourceCursor = 0;
+	generationTask.columnTopBound = -2;
 	generationTask.active = true;
 	return true;
 }
@@ -992,7 +1011,16 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 	if (generationSharedStateClobbered)
 	{
 		generationSharedStateClobbered = false;
-		if (generationTask.stage == GenerationStage::BiomeReplace
+		// Breeze: the synchronous chunk's caves ran through the cave
+		// generator's stepped state (generateCaves()): a task caught in its
+		// Caves stage starts over from its terrain.
+		const bool cavesClobbered =
+#if PLATFORM_DSI
+			WorldGenProfile::breezeTerrain() && generationTask.stage == GenerationStage::Caves;
+#else
+			false;
+#endif
+		if (cavesClobbered || generationTask.stage == GenerationStage::BiomeReplace
 #if PLATFORM_USE_HEIGHTMAP_TERRAIN
 			|| generationTask.stage == GenerationStage::TerrainBlend
 			|| generationTask.stage == GenerationStage::TerrainColumns
@@ -1063,6 +1091,7 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		generationTask.sourceCursor = first + 4;
 		if (generationTask.sourceCursor >= 16)
 		{
+			generationTask.columnTopBound = liteColumnTopMax();
 			generationTask.sourceCursor = 0;
 			generationTask.stage = GenerationStage::BiomeReplace;
 		}
@@ -1236,6 +1265,7 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		// batches of advanceDecoration() calls instead of running the
 		// whole chunk in one tick. See decorateChunkLocalStep()'s own
 		// comment for the cross-task concurrency guard this depends on.
+		decorationTopBound = generationTask.columnTopBound;
 		if (decorateChunkLocalStep(generationTask.chunkX, generationTask.chunkZ, blocks,
 				generationTask.metadata.data(), generationTask.biomeIds, generationTask.decorateRandom,
 				generationTask.decorateStructureBounds, generationTask.decorateVegetationActive,

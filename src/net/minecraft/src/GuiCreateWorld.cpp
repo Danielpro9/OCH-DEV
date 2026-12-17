@@ -153,17 +153,36 @@ void GuiCreateWorld::updateButtonText()
         else if (terrainGenerator == WorldGenProfile::kBeta)
             terrainGeneratorButton->displayString = isEs ? "Terreno: Beta 1.7.3 (Experimental)" : "Terrain: Beta 1.7.3 (Experimental)";
 #endif
+        else if (terrainGenerator == WorldGenProfile::kBreeze)
+            terrainGeneratorButton->displayString = isEs ? "Terreno: Brisa" : "Terrain: Breeze";
         else
             terrainGeneratorButton->displayString = isEs ? "Terreno: OptiCraft" : "Terrain: OptiCraft";
     }
 }
 
+int_t GuiCreateWorld::nextTerrainGenerator(int_t current)
+{
+#if defined(DSI_NTR_BUILD)
+    // Plain DS: OptiCraft <-> Breeze (no Java or Beta generator here).
+    return current == WorldGenProfile::kBreeze ? WorldGenProfile::kSimplified : WorldGenProfile::kBreeze;
+#elif defined(DSI_BETA_TERRAIN)
+    // OptiCraft -> Breeze -> Java 1.2.5 -> Beta 1.7.3 -> OptiCraft.
+    return current == WorldGenProfile::kBreeze ? WorldGenProfile::kJava
+        : (current == WorldGenProfile::kJava ? WorldGenProfile::kBeta
+        : (current == WorldGenProfile::kBeta ? WorldGenProfile::kSimplified : WorldGenProfile::kBreeze));
+#else
+    return current == WorldGenProfile::kBreeze ? WorldGenProfile::kJava
+        : (current == WorldGenProfile::kJava ? WorldGenProfile::kSimplified : WorldGenProfile::kBreeze);
+#endif
+}
+
 bool GuiCreateWorld::offersTerrainChoice()
 {
-#if PLATFORM_RUNTIME_JAVA_TERRAIN && !defined(DSI_NTR_BUILD)
+#if PLATFORM_RUNTIME_JAVA_TERRAIN
+    // DSi: OptiCraft, Breeze, Java, Beta; plain DS: OptiCraft or Breeze.
     return true;
 #else
-    // Only Java's generator here (or, on the plain-DS build, only the light one).
+    // Only Java's generator here.
     return false;
 #endif
 }
@@ -292,14 +311,7 @@ void GuiCreateWorld::actionPerformed(GuiButton *button)
     }
     else if (button->id == 8)
     {
-#if defined(DSI_BETA_TERRAIN)
-        // OptiCraft -> Java 1.2.5 -> Beta 1.7.3 -> OptiCraft.
-        terrainGenerator = terrainGenerator == WorldGenProfile::kJava ? WorldGenProfile::kBeta
-            : (terrainGenerator == WorldGenProfile::kBeta ? WorldGenProfile::kSimplified : WorldGenProfile::kJava);
-#else
-        terrainGenerator = terrainGenerator == WorldGenProfile::kJava
-            ? WorldGenProfile::kSimplified : WorldGenProfile::kJava;
-#endif
+        terrainGenerator = nextTerrainGenerator(terrainGenerator);
         updateButtonText();
     }
     else if (button->id == 2)

@@ -123,6 +123,15 @@ public:
     // only ever replace stone, so one lying entirely above this changes
     // nothing.
     int_t highestNonAirY() const;
+    // A y no block of the buffer lies above (the generator's highest column
+    // top): highestNonAirY() answers it instead of scanning the buffer. Every
+    // caller only skips work above the answer -- what lies above it is air --
+    // so any bound at or above the real highest block gives the same blocks.
+    void seedHighestBound(int_t y)
+    {
+        if (blocks != nullptr && cachedHighestY == -2)
+            cachedHighestY = y;
+    }
     // Whether a read can answer "stone" for air (a reserved structure cell,
     // see setStructureAvoidanceEnabled()): highestNonAirY() is then not the
     // highest block a read can see.

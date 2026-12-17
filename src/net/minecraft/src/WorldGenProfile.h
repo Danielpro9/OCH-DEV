@@ -32,7 +32,12 @@ enum : int
 	// Beta 1.7.3's own generator (DSI_BETA_TERRAIN builds only): climate
 	// biomes, 3D density terrain, caves, Beta's populate. Runs on the Java
 	// pipeline (javaTerrain() is true for it too); betaTerrain() tells it apart.
-	kBeta = 3
+	kBeta = 3,
+	// "Breeze" ("Brisa"): the simplified generator rebuilt for load speed, the
+	// same on the DS and the DSi -- the light column noise, caves from a
+	// 2-chunk source radius (shorter tunnels) and ore veins carved from a
+	// quarter of the spheres (the same envelope, sizes and counts).
+	kBreeze = 4
 };
 
 #if PLATFORM_DSI && PLATFORM_USE_HEIGHTMAP_TERRAIN
@@ -48,9 +53,11 @@ inline int defaultForNewWorlds()
 }
 
 #if defined(DSI_NTR_BUILD)
-// Plain DS: always the simplified generator, so every `if (javaTerrain())`
-// branch is dead code the compiler drops from the image.
-inline int terrainGenerator() { return kSimplifiedLegacy; }
+// Plain DS: the simplified generator as it always was there (whatever a save
+// says) or Breeze, so every `if (javaTerrain())` branch is dead code the
+// compiler drops from the image.
+extern bool g_ntrBreezeTerrain;
+inline int terrainGenerator() { return g_ntrBreezeTerrain ? kBreeze : kSimplifiedLegacy; }
 inline constexpr bool javaTerrain() { return false; }
 inline constexpr bool betaTerrain() { return false; }
 #else
@@ -62,6 +69,15 @@ bool betaTerrain();
 inline constexpr bool betaTerrain() { return false; }
 #endif
 #endif
+// Breeze worlds (identical on both consoles).
+inline bool breezeTerrain() { return terrainGenerator() == kBreeze; }
+// The generators made with the option on the DSi (kSimplified) and Breeze:
+// the light column noise and the OptiCraft caves.
+inline bool opticraftLightTerrain()
+{
+	const int generator = terrainGenerator();
+	return generator == kSimplified || generator == kBreeze;
+}
 // Set from the world's level.dat before its biome source and chunk provider
 // are built (World's constructors).
 void setTerrainGenerator(int generator);

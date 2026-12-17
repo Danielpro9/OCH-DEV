@@ -301,6 +301,18 @@ private:
 	std::vector<BiomeGenBase *> liteBiomeHalo;
 	std::vector<LiteTerrain::BiomeBlendSample> liteBiomeSamples;
 	byte_t liteColumnTop[256] = {};
+	// max(liteColumnTop): no block of the freshly generated buffer lies above.
+	int_t liteColumnTopMax() const
+	{
+		int_t top = 0;
+		for (int_t i = 0; i < 256; ++i)
+			if (liteColumnTop[i] > top)
+				top = liteColumnTop[i];
+		return top;
+	}
+	// Set before decorateChunkLocalStep(): the bound its decoration target is
+	// seeded with (ChunkLocalDecorationTarget::seedHighestBound()); -2: none.
+	int_t decorationTopBound = -2;
 	byte_t liteTerrainHeight[256] = {};
 #if defined(DSI_PLATFORM)
 	// The column's surface-detail noise in 16.16 (heightmapColumns()):
@@ -384,6 +396,10 @@ private:
 #endif
 		byte_t biomeIds[256] = {};
 		Chunk *chunk = nullptr;
+		// The highest column top of this chunk's heightmap (liteColumnTopMax()),
+		// taken when its columns are done: the shared arrays can be overwritten
+		// by a synchronous generation before the decoration runs. -2: none.
+		int_t columnTopBound = -2;
 	};
 
 	GenerationTask generationTask;

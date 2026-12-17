@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #if defined(__NDS__) && defined(ARM9)
 #include <nds/arm9/math.h>
@@ -178,6 +179,19 @@ __attribute__((always_inline)) inline bool squaresRange(int32_t *out, int &from,
     return from <= to;
 }
 
+// Breeze worlds carve every stride-th sphere of a vein: consecutive spheres
+// of the big veins overlap almost wholly (dirt: 33 spheres of radius up to 2.5
+// along at most 8 blocks), so a quarter of them make nearly the same blob.
+inline int veinStride(int numberOfBlocks)
+{
+    return numberOfBlocks >= 32 ? 8 : (numberOfBlocks >= 16 ? 4 : (numberOfBlocks >= 8 ? 2 : 1));
+}
+// The spheres a vein of numberOfBlocks carves at that stride.
+inline int veinSteps(int numberOfBlocks, int stride)
+{
+    return numberOfBlocks / stride + 1;
+}
+
 // Rng must provide next26() and next27(): the two draws Random::nextDoubleFloat()
 // makes (26 then 27 bits), so the stream is consumed exactly as before.
 //
@@ -186,19 +200,20 @@ __attribute__((always_inline)) inline bool squaresRange(int32_t *out, int &from,
 // the generic loop's own names, already relative to the buffer's origin in x/z.
 // Replaces `from` with `ore` where the buffer holds `from`; metadata cleared.
 template <class Rng, class SineFn>
-bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uint8_t from, uint8_t ore,
-           float d, float d1, float d2, float d3, int d4, int d5, SineFn sineOf, int yLimit = 127)
+bool carveQ16(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uint8_t from, uint8_t ore,
+              int32_t X0, int32_t X1, int32_t Z0, int32_t Z1, int d4, int d5, SineFn sineOf, int yLimit = 127,
+              int stride = 1)
 {
     const SizeTables *tables = tablesFor(numberOfBlocks, sineOf);
     if (tables == nullptr)
         return false;
 
-    const int32_t X0 = toQ16(d), X1 = toQ16(d1);
-    const int32_t Z0 = toQ16(d2), Z1 = toQ16(d3);
     const int32_t Y0 = d4 * 65536, Y1 = d5 * 65536;
     const int32_t dX = X1 - X0, dY = Y1 - Y0, dZ = Z1 - Z0;
 
-    for (int l = 0; l <= numberOfBlocks; ++l)
+    // stride > 1 (Breeze worlds, veinStride()): every stride-th sphere of the
+    // vein, two draws each -- the same line and radius envelope.
+    for (int l = 0; l <= numberOfBlocks; l += stride)
     {
         const int32_t fraction = tables->fraction[l];
         const int32_t c6 = X0 + static_cast<int32_t>((static_cast<int64_t>(dX) * fraction) >> 16);
@@ -260,21 +275,29 @@ bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uin
     }
     return true;
 }
+// carveQ16() with the end points as the float loop's own values.
+template <class Rng, class SineFn>
+bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uint8_t from, uint8_t ore,
+           float d, float d1, float d2, float d3, int d4, int d5, SineFn sineOf, int yLimit = 127,
+           int stride = 1)
+{
+    return carveQ16(rng, blocks, metadata, numberOfBlocks, from, ore, toQ16(d), toQ16(d1), toQ16(d2), toQ16(d3),
+                    d4, d5, sineOf, yLimit, stride);
+}
+
 // carve() for a vein written into the world instead of one chunk buffer (Java
 // worlds decorate at populate, across chunk edges). The same fixed-point steps,
 // draws and cell test; every cell inside the ellipsoid (y 0..127) is handed to
 // put(x, y, z) with x/z relative to the same origin as d..d3. put does the
 // "replace stone" check itself.
 template <class Rng, class SineFn, class Put>
-bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, float d3, int d4, int d5,
-                   SineFn sineOf, Put put)
+bool carveAnywhereQ16(Rng &rng, int numberOfBlocks, int32_t X0, int32_t X1, int32_t Z0, int32_t Z1, int d4, int d5,
+                      SineFn sineOf, Put put, int stride = 1)
 {
     const SizeTables *tables = tablesFor(numberOfBlocks, sineOf);
     if (tables == nullptr)
         return false;
 
-    const int32_t X0 = toQ16(d), X1 = toQ16(d1);
-    const int32_t Z0 = toQ16(d2), Z1 = toQ16(d3);
     const int32_t Y0 = d4 * 65536, Y1 = d5 * 65536;
     const int32_t dX = X1 - X0, dY = Y1 - Y0, dZ = Z1 - Z0;
 
@@ -290,7 +313,7 @@ bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, fl
         seen[i] = 0;
     const int yBase = (d4 < d5 ? d4 : d5) - 4;
 
-    for (int l = 0; l <= numberOfBlocks; ++l)
+    for (int l = 0; l <= numberOfBlocks; l += stride)
     {
         const int32_t fraction = tables->fraction[l];
         const int32_t c6 = X0 + static_cast<int32_t>((static_cast<int64_t>(dX) * fraction) >> 16);
@@ -347,5 +370,35 @@ bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, fl
         }
     }
     return true;
+}
+
+template <class Rng, class SineFn, class Put>
+bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, float d3, int d4, int d5,
+                   SineFn sineOf, Put put, int stride = 1)
+{
+    return carveAnywhereQ16(rng, numberOfBlocks, toQ16(d), toQ16(d1), toQ16(d2), toQ16(d3), d4, d5, sineOf, put, stride);
+}
+
+// sin(index * 2pi / 65536) in Q16, all integer (Breeze veins' angle): a
+// quarter-wave table of 257 entries built once, linearly interpolated.
+inline int32_t veinSinQ16(uint32_t index)
+{
+    static int32_t table[257];
+    static bool ready = false;
+    if (!ready)
+    {
+        for (int i = 0; i <= 256; ++i)
+            table[i] = static_cast<int32_t>(std::sin(i * (3.14159265358979323846 / 512.0)) * 65536.0 + 0.5);
+        ready = true;
+    }
+    index &= 0xffffu;
+    const uint32_t quadrant = index >> 14;
+    uint32_t j = index & 0x3fffu;
+    if (quadrant & 1u)
+        j = 0x4000u - j;
+    const uint32_t k = j >> 6;
+    const int32_t a = table[k];
+    const int32_t v = a + (((table[k + 1] - a) * static_cast<int32_t>(j & 63u)) >> 6);
+    return quadrant >= 2u ? -v : v;
 }
 } // namespace DsiOreVein

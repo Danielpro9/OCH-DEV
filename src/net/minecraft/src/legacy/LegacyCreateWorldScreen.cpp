@@ -279,14 +279,7 @@ bool LegacyCreateWorldScreen::adjustSelection(int_t direction)
         return false;
     if (selectedControlIndex == 3 && !moreOptions && terrainGeneratorButton != nullptr)
     {
-#if defined(DSI_BETA_TERRAIN)
-        // OptiCraft -> Java 1.2.5 -> Beta 1.7.3 -> OptiCraft, as GuiCreateWorld.
-        terrainGenerator = terrainGenerator == WorldGenProfile::kJava ? WorldGenProfile::kBeta
-            : (terrainGenerator == WorldGenProfile::kBeta ? WorldGenProfile::kSimplified : WorldGenProfile::kJava);
-#else
-        terrainGenerator = terrainGenerator == WorldGenProfile::kJava
-            ? WorldGenProfile::kSimplified : WorldGenProfile::kJava;
-#endif
+        terrainGenerator = nextTerrainGenerator(terrainGenerator); // as GuiCreateWorld
         updateButtonText();
         mc->sndManager->playSoundFX("random.focus", 1.0f, 1.0f);
         return true;

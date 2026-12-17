@@ -14,6 +14,9 @@ int g_scopeDepth = 0;
 
 namespace WorldGenProfile
 {
+#if defined(DSI_NTR_BUILD)
+bool g_ntrBreezeTerrain = false;
+#endif
 #if !defined(DSI_NTR_BUILD)
 int terrainGenerator()
 {
@@ -45,11 +48,15 @@ bool betaTerrain()
 void setTerrainGenerator(int generator)
 {
 #if defined(DSI_NTR_BUILD)
-	// Plain DS: always the simplified generator, whatever a save says (a Java world
-	// would otherwise build Java's 256 KB sine table); see WorldGenProfile.h.
-	(void)generator;
+	// Plain DS: Breeze, or the simplified generator as it always was there
+	// whatever else a save says (a Java world would otherwise build Java's
+	// 256 KB sine table); see WorldGenProfile.h.
+	const bool breeze = generator == kBreeze;
+	if (breeze != g_ntrBreezeTerrain)
+		MC_LOG_INFO("worldgen", "overworld generator: %s\n", breeze ? "Breeze" : "simplified");
+	g_ntrBreezeTerrain = breeze;
 #elif PLATFORM_RUNTIME_JAVA_TERRAIN
-	if (generator != kJava && generator != kSimplified
+	if (generator != kJava && generator != kSimplified && generator != kBreeze
 #if defined(DSI_BETA_TERRAIN)
 		&& generator != kBeta
 #endif
@@ -58,12 +65,12 @@ void setTerrainGenerator(int generator)
 	if (generator != g_terrainGenerator)
 		MC_LOG_INFO("worldgen", "overworld generator: %s\n",
 			generator == kJava ? "Java 1.2.5" : (generator == kSimplified ? "simplified" :
-			(generator == kSimplifiedLegacy ? "simplified (legacy)" : "Beta 1.7.3")));
+			(generator == kSimplifiedLegacy ? "simplified (legacy)" : (generator == kBreeze ? "Breeze" : "Beta 1.7.3"))));
 	g_terrainGenerator = generator;
 	// Java and Beta worlds steer caves, ravines and ore veins by Java's sine
 	// table; build it now, on the loading screen, rather than in the first
 	// generation step.
-	if (generator != kSimplified && generator != kSimplifiedLegacy)
+	if (generator == kJava || generator == kBeta)
 		MathHelper::prepareJavaSinTable();
 #else
 	(void)generator;
@@ -108,6 +115,12 @@ extern "C" int dsiJavaTerrain(void)
 
 // MapGenCaves: every world but the legacy simplified ones carves its caves in
 // fixed point (faster, a block off Java's float shapes here and there).
+// Breeze worlds: the cave source radius (DsiWorldTuning.h) and the ore veins.
+extern "C" int dsiBreezeTerrain(void)
+{
+	return WorldGenProfile::breezeTerrain() ? 1 : 0;
+}
+
 extern "C" int dsiFixedCaves(void)
 {
 #if defined(DSI_NTR_BUILD)

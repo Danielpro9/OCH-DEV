@@ -189,6 +189,8 @@ public:
 	void beginChunkLocalDecoration(int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t *metadata,
 	                               const std::vector<StructureBoundingBox> *structureBounds = nullptr);
 	void endChunkLocalDecoration();
+	// See ChunkLocalDecorationTarget::seedHighestBound().
+	void seedChunkLocalHighest(int_t y) { chunkLocalDecoration.seedHighestBound(y); }
 	// Between the slices of one decoration pass (see ChunkLocalDecorationTarget::suspend()).
 	void suspendChunkLocalDecoration() { chunkLocalDecoration.suspend(); }
 	void resumeChunkLocalDecoration() { chunkLocalDecoration.resume(); }

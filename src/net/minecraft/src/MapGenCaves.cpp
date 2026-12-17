@@ -502,7 +502,7 @@ void MapGenCaves::generateChunk(World *, int_t sourceChunkX, int_t sourceChunkZ,
     const bool opticraftCaves = true;
     const int_t rarity = 11;
 #else
-    const bool opticraftCaves = WorldGenProfile::terrainGenerator() == WorldGenProfile::kSimplified;
+    const bool opticraftCaves = WorldGenProfile::opticraftLightTerrain();
     const int_t rarity = opticraftCaves ? 11 : PLATFORM_CAVE_RARITY;
 #endif
 #else
@@ -861,10 +861,16 @@ bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t
     std::int32_t yawVelocity = 0;
     std::int32_t pitchVelocity = 0;
     Random nodeRandom(seed);
+    // Breeze worlds: tunnels walked two blocks a step -- half the steps for the
+    // same length, every node carved (the smallest sphere, radius 1.5, still
+    // overlaps the next one), the turn of a step doubled so a tunnel bends
+    // about as much per block. Half the walk, record, replay and carve work.
+    const bool breeze = WorldGenProfile::breezeTerrain();
+    const int_t stepShift = breeze ? 1 : 0;
 
     if (endStep <= 0)
     {
-        const int_t maxSteps = JavaArithmetic::intSub(JavaArithmetic::intMul(range, 16), 16);
+        const int_t maxSteps = JavaArithmetic::intSub(JavaArithmetic::intMul(range, 16), 16) >> stepShift;
         endStep = JavaArithmetic::intSub(maxSteps, nodeRandom.nextInt(maxSteps / 4));
     }
 
@@ -892,13 +898,13 @@ bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t
         const std::int32_t cosPitch = caveSinQ16(pitchIndex + 16384);
         const std::int32_t sinYaw = caveSinQ16(yawIndex);
         const std::int32_t cosYaw = caveSinQ16(yawIndex + 16384);
-        x += mulQ16(cosYaw, cosPitch);
-        y += sinPitch;
-        z += mulQ16(sinYaw, cosPitch);
+        x += mulQ16(cosYaw, cosPitch) << stepShift;
+        y += sinPitch << stepShift;
+        z += mulQ16(sinYaw, cosPitch) << stepShift;
 
         pitch = mulQ16(pitch, pitchDecay);
-        pitch += mulQ16(pitchVelocity, 6554); // * 0.1
-        yaw += mulQ16(yawVelocity, 6554);
+        pitch += mulQ16(pitchVelocity, 6554) << stepShift; // * 0.1 (Breeze: a step is two blocks)
+        yaw += mulQ16(yawVelocity, 6554) << stepShift;
         pitchVelocity = mulQ16(pitchVelocity, 58982); // * 0.9
         yawVelocity = mulQ16(yawVelocity, 49152);     // * 0.75
         {
@@ -933,7 +939,8 @@ bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t
         }
 
         // nextInt(4): a power of two, (4 * next(31)) >> 31 = next(31) >> 29.
-        if (!isLargeNode && (nodeRandom.nextInline(31) >> 29) == 0)
+        // (Breeze carves every node: a skipped one would leave a 4-block gap.)
+        if (!breeze && !isLargeNode && (nodeRandom.nextInline(31) >> 29) == 0)
             continue;
 
         // 1.5 + sin(step * pi / endStep) * width; pi is index 32768.
@@ -945,7 +952,8 @@ bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t
         node.yq = y;
         node.zq = z;
         node.radiusQ = radiusQ16;
-        node.remaining = static_cast<std::int16_t>(JavaArithmetic::intSub(endStep, startStep));
+        // In blocks (the reach test compares it with a distance).
+        node.remaining = static_cast<std::int16_t>(JavaArithmetic::intSub(endStep, startStep) << stepShift);
         node.relBlockX = static_cast<std::int16_t>(x >> 16);
         node.relBlockZ = static_cast<std::int16_t>(z >> 16);
         node.twiceRadius = static_cast<std::int16_t>(radiusQ16 >> 15);
