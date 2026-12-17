@@ -1023,12 +1023,15 @@ void handleMessage(Minecraft *mc, int peer, std::uint8_t type, Reader &r)
                 return;
             }
 #if defined(DSI_NTR_BUILD)
+            // The plain DS has neither the Java nor the Beta 1.7.3 generator:
+            // it could not build the host's terrain.
             if (s_welcome.terrainGenerator == 1 || s_welcome.terrainGenerator == 3)
             {
-                MC_LOG_WARN("lan", "sync: '%s' hosts a Java terrain world; this DS cannot build it\n",
-                    s_welcome.hostName.c_str());
+                const bool beta = s_welcome.terrainGenerator == 3;
+                MC_LOG_WARN("lan", "sync: '%s' hosts a %s terrain world; this DS cannot build it\n",
+                    s_welcome.hostName.c_str(), beta ? "Beta 1.7.3" : "Java");
                 l.bye = true;
-                l.reason = "Java world: a DS can't join (DSi only)";
+                l.reason = beta ? "Beta world: a DS can't join (DSi only)" : "Java world: a DS can't join (DSi only)";
                 return;
             }
 #endif

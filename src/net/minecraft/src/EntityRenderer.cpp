@@ -70,6 +70,8 @@
 #include "platform/PlatformCompat.h"
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/minecraft/DsiTopText.h"
+#include <cstring>
 #include "net/minecraft/src/ItemStack.h"
 #endif
 #include "platform/Profiler.h"
@@ -123,6 +125,27 @@ void dsiDrawRamCounter(Minecraft *mc)
     // ten lines or so): the counter takes the bottom-left of the top screen, which the
     // hotbar no longer uses on this build.
     ScaledResolution sr(mc->gameSettings, mc->displayWidth, mc->displayHeight);
+    // On the 2D text layer (DsiTopText.h) when the chat and the debug screen leave
+    // it free: as 3D glyphs the line (~60 quads with its shadow, soft-float vertex
+    // math) cost ~6 ms of every frame on this CPU (log 7a056c5f, render= phase).
+    // Written again only when the text changes (every 15 frames at most).
+    static unsigned s_layerWrites = ~0u;
+    static char s_layerText[48] = "";
+    if (!dsiTopTextInUse())
+    {
+        if (s_layerWrites == dsiTopTextWrites() && std::strcmp(s_layerText, text) == 0)
+        {
+            dsiTopTextKeep();
+            return;
+        }
+        const int pixelScale = sr.getScaledWidth() > 0 ? mc->displayWidth / sr.getScaledWidth() : 1;
+        dsiTopTextBegin(pixelScale);
+        mc->fontRenderer->drawStringWithShadow(text, 2, sr.getScaledHeight() - 10, 0xFFFF55);
+        dsiTopTextEnd();
+        s_layerWrites = dsiTopTextWrites();
+        std::strcpy(s_layerText, text);
+        return;
+    }
     mc->fontRenderer->drawStringWithShadow(text, 2, sr.getScaledHeight() - 10, 0xFFFF55);
 }
 }

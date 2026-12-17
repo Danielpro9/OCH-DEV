@@ -25,6 +25,11 @@ void dsiTopTextEnd();
 // The text stays shown this frame (call every frame it should be visible;
 // a frame without the call hides the layer).
 void dsiTopTextKeep();
+// Whether something already showed the layer this frame (chat, debug screen).
+bool dsiTopTextInUse();
+// Bumped by every dsiTopTextBegin(): a caller that wrote the layer can tell
+// whether its text is still the one on it.
+unsigned dsiTopTextWrites();
 // Once a frame, after the frame (ClientProfilerBackend_DSI.cpp).
 void dsiTopTextAfterFrame();
 

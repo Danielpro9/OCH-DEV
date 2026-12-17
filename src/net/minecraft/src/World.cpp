@@ -1499,6 +1499,41 @@ bool World::batchPopulationLightingUpdate(EnumSkyBlock *type, int_t minX, int_t 
     minY = std::max<int_t>(minY, WorldHeight::MIN_Y);
     maxY = std::min<int_t>(maxY, WorldHeight::MAX_Y);
 
+    // The usual box (one block's change, a few cells wide) inside one chunk
+    // and one section: its batch grows by it, with none of the clipping loop
+    // below (which gives exactly this for such a box). Structure pieces and
+    // springs pay this twice a block (sky and block light).
+    if (((minX ^ maxX) | (minZ ^ maxZ)) >> 4 == 0 && (minY >> 4) == (maxY >> 4))
+    {
+        const int_t dx = JavaArithmetic::intShr(minX, 4) - populationFastBaseX;
+        const int_t dz = JavaArithmetic::intShr(minZ, 4) - populationFastBaseZ;
+        if (static_cast<std::uint32_t>(dx) > 1u || static_cast<std::uint32_t>(dz) > 1u)
+            return false;
+        PopulationLightingBatch &batch = populationLightingBatches[
+            (typeIndex * POPULATION_LIGHTING_CHUNK_COUNT + dz * 2 + dx) * WorldHeight::SECTION_COUNT + (minY >> 4)];
+        if (!batch.valid)
+        {
+            batch.valid = true;
+            ++populationLightingBatches[0].pending;
+            batch.minX = minX;
+            batch.minY = minY;
+            batch.minZ = minZ;
+            batch.maxX = maxX;
+            batch.maxY = maxY;
+            batch.maxZ = maxZ;
+        }
+        else
+        {
+            if (minX < batch.minX) batch.minX = minX;
+            if (minY < batch.minY) batch.minY = minY;
+            if (minZ < batch.minZ) batch.minZ = minZ;
+            if (maxX > batch.maxX) batch.maxX = maxX;
+            if (maxY > batch.maxY) batch.maxY = maxY;
+            if (maxZ > batch.maxZ) batch.maxZ = maxZ;
+        }
+        return true;
+    }
+
     const int_t minChunkX = JavaArithmetic::intShr(minX, 4);
     const int_t maxChunkX = JavaArithmetic::intShr(maxX, 4);
     const int_t minChunkZ = JavaArithmetic::intShr(minZ, 4);

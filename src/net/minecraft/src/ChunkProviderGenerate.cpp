@@ -767,9 +767,30 @@ Chunk *ChunkProviderGenerate::finishAsyncChunkData(int_t chunkX, int_t chunkZ, s
 	byte_t *blocks = data.data();
 	const byte_t *biomeIds = data.data() + blockCount;
 	WorldGenProfile::GenerationScope generationScope;
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+	byte_t *asyncMeta = nullptr;
+#endif
 #if PLATFORM_DSI && PLATFORM_INCREMENTAL_CHUNK_GENERATION && PLATFORM_CHUNK_LOCAL_DECORATION
 	if (metadataScratch.size() != 32768)
-		metadataScratch.assign(32768, 0);
+	{
+		try
+		{
+			metadataScratch.assign(32768, 0);
+		}
+		catch (const std::bad_alloc &)
+		{
+			// Full heap: the stepped task's buffer, the task started again later.
+			cancelGenerationTask();
+			if (generationTask.metadata.size() != 32768)
+				return nullptr;
+			std::memset(generationTask.metadata.data(), 0, 32768);
+			asyncMeta = generationTask.metadata.data();
+		}
+	}
+#endif
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+	if (asyncMeta == nullptr)
+		asyncMeta = metadataScratch.data();
 #endif
 	generateStructures(chunkX, chunkZ, blocks);
 	trimStructureStarts(chunkX, chunkZ);
@@ -788,13 +809,13 @@ Chunk *ChunkProviderGenerate::finishAsyncChunkData(int_t chunkX, int_t chunkZ, s
 		Random decorateRandom(0);
 		std::vector<StructureBoundingBox> decorateStructureBounds;
 		bool decorateVegetationActive = false;
-		while (!decorateChunkLocalStep(chunkX, chunkZ, blocks, metadataScratch.data(), biomeIds,
+		while (!decorateChunkLocalStep(chunkX, chunkZ, blocks, asyncMeta, biomeIds,
 				decorateRandom, decorateStructureBounds, decorateVegetationActive, INT32_MAX))
 		{
 		}
 	}
 	Chunk *chunk = buildGeneratedChunk(chunkX, chunkZ, biomeIds, blocks, blockCount,
-		metadataScratch.data());
+		asyncMeta);
 #else
 	Chunk *chunk = buildGeneratedChunk(chunkX, chunkZ, biomeIds, blocks, blockCount);
 #endif
@@ -809,6 +830,28 @@ Chunk *ChunkProviderGenerate::finishAsyncChunkData(int_t chunkX, int_t chunkZ, s
 // Before, both sets were resident all the time: 64 KB of the 2 MB heap (log 8b287ddc).
 void ChunkProviderGenerate::ntrSyncScratch(byte_t *&blocks, byte_t *&metadata)
 {
+	if (generationTask.active)
+	{
+		// A chunk wanted now while the stepped task is mid-chunk: its own
+		// 2 x 32 KB, if the heap has them. On a full heap (log 7a056c5f:
+		// "operator new(32768) failed" -> terminate()) the task is dropped
+		// instead and this borrows its buffers; the provider starts that
+		// chunk again later.
+		try
+		{
+			if (blocksScratch.size() != 32768)
+				blocksScratch.assign(32768, 0);
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+			if (!useJavaTerrain && metadataScratch.size() != 32768)
+				metadataScratch.resize(32768);
+#endif
+		}
+		catch (const std::bad_alloc &)
+		{
+			ntrReleaseSyncScratch();
+			cancelGenerationTask();
+		}
+	}
 	std::vector<byte_t> &b = generationTask.active ? blocksScratch : generationTask.blocks;
 	if (b.size() != 32768)
 		b.assign(32768, 0);

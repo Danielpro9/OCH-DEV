@@ -71,6 +71,13 @@ struct PieceBoxCache
 	std::int32_t firstBox[6] = {};
 	std::int32_t lastBox[6] = {};
 	std::vector<std::int32_t> boxes; // minX maxX minY maxY minZ maxZ, or an empty box for no piece
+	// The union of each run of kGroup consecutive boxes (same layout): a query
+	// tests a run's union first and skips its boxes when it misses. A
+	// mineshaft's pieces lie next to their neighbours in the list, so most
+	// runs are skipped whole; the array of boxes (24 bytes a piece, hundreds
+	// of pieces, past the 4 KB data cache) was read through on every query.
+	static constexpr std::size_t kGroup = 8;
+	std::vector<std::int32_t> groups;
 	std::size_t count = 0;
 };
 PieceBoxCache g_pieceBoxes;
@@ -122,12 +129,34 @@ StructureComponent *StructureComponent::findIntersecting(
 		c.data = components.data();
 		c.count = 0;
 		c.boxes.clear();
+		c.groups.clear();
 	}
 	if (c.count < n)
 	{
 		c.boxes.resize(n * 6);
+		c.groups.resize(((n + PieceBoxCache::kGroup - 1) / PieceBoxCache::kGroup) * 6);
+		// The first box of a run starts its union; the others widen it.
+		// minX maxX minY maxY minZ maxZ: mins at even words, maxes at odd.
+		auto widen = [](std::int32_t *u, const std::int32_t *box, bool start)
+		{
+			if (start)
+			{
+				for (int w = 0; w < 6; ++w)
+					u[w] = box[w];
+				return;
+			}
+			for (int w = 0; w < 6; w += 2)
+			{
+				if (box[w] < u[w]) u[w] = box[w];
+				if (box[w + 1] > u[w + 1]) u[w + 1] = box[w + 1];
+			}
+		};
 		for (std::size_t i = c.count; i < n; ++i)
-			boxWords(components[i], &c.boxes[i * 6]);
+		{
+			std::int32_t *box = &c.boxes[i * 6];
+			boxWords(components[i], box);
+			widen(&c.groups[(i / PieceBoxCache::kGroup) * 6], box, i % PieceBoxCache::kGroup == 0);
+		}
 		c.count = n;
 		c.first = components[0];
 		c.last = components[n - 1];
@@ -136,12 +165,24 @@ StructureComponent *StructureComponent::findIntersecting(
 	}
 	const std::int32_t bMinX = bounds.minX, bMaxX = bounds.maxX, bMinY = bounds.minY, bMaxY = bounds.maxY;
 	const std::int32_t bMinZ = bounds.minZ, bMaxZ = bounds.maxZ;
-	const std::int32_t *b = c.boxes.data();
-	for (std::size_t i = 0; i < n; ++i, b += 6)
+	// A box intersecting the query lies inside its run's union, so the union
+	// intersects it too: a run whose union misses has no hit in it. Runs are
+	// walked in order, so the first piece found is still the first in the list.
+	auto hits = [&](const std::int32_t *b)
 	{
 		// StructureBoundingBox::intersectsWith(), same order of tests.
-		if (b[1] >= bMinX && b[0] <= bMaxX && b[5] >= bMinZ && b[4] <= bMaxZ && b[3] >= bMinY && b[2] <= bMaxY)
-			return components[i];
+		return b[1] >= bMinX && b[0] <= bMaxX && b[5] >= bMinZ && b[4] <= bMaxZ && b[3] >= bMinY && b[2] <= bMaxY;
+	};
+	const std::int32_t *g = c.groups.data();
+	for (std::size_t first = 0; first < n; first += PieceBoxCache::kGroup, g += 6)
+	{
+		if (!hits(g))
+			continue;
+		const std::size_t end = first + PieceBoxCache::kGroup < n ? first + PieceBoxCache::kGroup : n;
+		const std::int32_t *b = c.boxes.data() + first * 6;
+		for (std::size_t i = first; i < end; ++i, b += 6)
+			if (hits(b))
+				return components[i];
 	}
 	return nullptr;
 #else
@@ -175,12 +216,26 @@ bool StructureComponent::isLiquidInStructureBoundingBox(
 	const int_t maxY = std::min(JavaArithmetic::intAdd(boundingBox->maxY, 1), chunkBounds.maxY);
 	const int_t maxZ = std::min(JavaArithmetic::intAdd(boundingBox->maxZ, 1), chunkBounds.maxZ);
 
+	// One bit an id instead of blocksList + the virtual Material::getIsLiquid()
+	// per read: ~5300 reads for a 59-corridor mineshaft (lab_mineTest). The
+	// registry is fixed once the blocks exist, so the table is built once.
+	static std::uint8_t s_liquidBits[(Block::BLOCK_REGISTRY_SIZE + 7) / 8];
+	static bool s_liquidBitsReady = false;
+	if (!s_liquidBitsReady)
+	{
+		for (int_t id = 1; id < Block::BLOCK_REGISTRY_SIZE; ++id)
+		{
+			const Block *block = Block::blocksList[id];
+			if (block != nullptr && block->blockMaterial->getIsLiquid())
+				s_liquidBits[id >> 3] |= static_cast<std::uint8_t>(1u << (id & 7));
+		}
+		s_liquidBitsReady = true;
+	}
 	auto isLiquid = [world](int_t x, int_t y, int_t z)
 	{
-		const int_t blockId = world->getBlockId(x, y, z);
-		return blockId > 0 && blockId < Block::BLOCK_REGISTRY_SIZE &&
-		       Block::blocksList[blockId] != nullptr &&
-		       Block::blocksList[blockId]->blockMaterial->getIsLiquid();
+		const std::uint32_t blockId = static_cast<std::uint32_t>(world->getBlockId(x, y, z));
+		return blockId < static_cast<std::uint32_t>(Block::BLOCK_REGISTRY_SIZE) &&
+		       (s_liquidBits[blockId >> 3] >> (blockId & 7) & 1u) != 0;
 	};
 
 	for (int_t x = minX; x <= maxX; ++x)

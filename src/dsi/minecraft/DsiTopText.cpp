@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <new>
 
 #include "client/Minecraft.h"
 #include "dsi/DsiEarlyInit.h"
@@ -110,6 +111,74 @@ void plot(int x, int y, int index)
 	*h = static_cast<std::uint16_t>((*h & ~(0xF << shift)) | (index << shift));
 }
 
+struct MaskRowsState
+{
+	int cell = 0;
+	bool ok = false;
+};
+
+bool maskRow(void *user, int y, const unsigned char *rgba, int width, int height)
+{
+	MaskRowsState &st = *static_cast<MaskRowsState *>(user);
+	if (st.cell == 0)
+	{
+		if (width < 16 || height < 16)
+			return false;
+		st.cell = width / 16;
+		std::memset(g_mask, 0, sizeof(g_mask));
+	}
+	const int cell = st.cell;
+	const int gy = y / cell;
+	if (gy >= 16)
+		return true;
+	const int r = y - gy * cell;
+	for (int yy = 0; yy < 8; ++yy)
+	{
+		if (((2 * yy + 1) * cell) / 16 != r)
+			continue;
+		for (int gx = 0; gx < 16; ++gx)
+		{
+			std::uint8_t row = 0;
+			for (int x = 0; x < 8; ++x)
+			{
+				const int sx = gx * cell + ((2 * x + 1) * cell) / 16;
+				if (rgba[sx * 4 + 3] >= 128)
+					row |= static_cast<std::uint8_t>(0x80u >> x);
+			}
+			g_mask[gy * 16 + gx][yy] = row;
+		}
+	}
+	if (y == height - 1)
+		st.ok = true;
+	return true;
+}
+
+bool decodeAllMasksByRows(int textureId)
+{
+	Minecraft *mc = Minecraft::getMinecraft();
+	if (mc == nullptr || mc->renderEngine == nullptr)
+		return false;
+	MaskRowsState st;
+	bool done = false;
+	try
+	{
+		done = mc->renderEngine->dsiDecodeTextureRowsById(textureId, maskRow, &st) && st.ok;
+	}
+	catch (const std::bad_alloc &)
+	{
+		done = false;
+	}
+	if (!done)
+	{
+		// A pass that started cleared every mask: none of them is ready now.
+		if (st.cell != 0)
+			std::memset(g_maskReady, 0, sizeof(g_maskReady));
+		return false;
+	}
+	std::memset(g_maskReady, 0xFF, sizeof(g_maskReady));
+	return true;
+}
+
 const std::uint8_t *glyphMask(int textureId, int glyph)
 {
 	const unsigned epoch = RenderEngine::textureEpoch();
@@ -129,9 +198,18 @@ const std::uint8_t *glyphMask(int textureId, int glyph)
 	const bool cpu = dsiGetTexturePixels(textureId, &px) && px.width >= 16;
 	if (!cpu && g_decoded == nullptr)
 	{
+		// All 256 masks from one scanline pass (the same samples as below):
+		// never holds the decoded sheet, which was 64 KB of RGBA for the
+		// default font -- on the plain DS, with the heap full, the first chat
+		// line (a bed's "can only sleep at night") could not get it.
+		if (decodeAllMasksByRows(textureId))
+			return mask;
 		Minecraft *mc = Minecraft::getMinecraft();
 		if (mc != nullptr && mc->renderEngine != nullptr)
-			g_decoded = mc->renderEngine->dsiDecodeTextureById(textureId);
+		{
+			try { g_decoded = mc->renderEngine->dsiDecodeTextureById(textureId); }
+			catch (const std::bad_alloc &) { g_decoded.reset(); }
+		}
 	}
 	const int w = cpu ? px.width : (g_decoded != nullptr ? g_decoded->getWidth() : 0);
 	if (w >= 16)
@@ -195,9 +273,22 @@ bool dsiTopTextAvailable()
 	return true;
 }
 
+static unsigned g_writes = 0;
+
+bool dsiTopTextInUse()
+{
+	return g_kept;
+}
+
+unsigned dsiTopTextWrites()
+{
+	return g_writes;
+}
+
 void dsiTopTextBegin(int scale)
 {
 	initOnce();
+	++g_writes;
 	g_scale = scale < 1 ? 1 : scale;
 	g_writing = true;
 	g_colourCount = 0;
