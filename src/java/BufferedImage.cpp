@@ -6,6 +6,12 @@
 #include <stdexcept>
 
 #include "stb_image.h"
+#if defined(DSI_NTR_BUILD)
+#include <istream>
+#include <new>
+#include "platform/Log.h"
+#include "dsi/system/DsiHeapProfile.h"
+#endif
 
 std::size_t BufferedImage::checkedPixelCount(int_t width, int_t height)
 {
@@ -164,7 +170,45 @@ BufferedImage BufferedImage::ImageIO_read(std::istream &in)
 	// change (same output bytes for the same input image), just skips
 	// redoing in this C++ loop what stb_image already did internally.
 	int w = 0, h = 0, comp = 0;
+#if defined(DSI_NTR_BUILD)
+	const std::streampos start = in.tellg();
+#endif
 	stbi_uc *raw_data = stbi_load_from_callbacks(&stbi_io_callbacks_istream, &in, &w, &h, &comp, STBI_rgb_alpha);
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: the throw below cannot be caught there (no unwind tables in
+	// most of the game) and ends in terminate() -- a menu opened on a full
+	// heap (V94 log 6ec55aff, LegacyDebugOptions, 161 KB free in pieces). Once
+	// more with the heap reserve given back; then a blank 1x1 image: the
+	// texture is missing until the next reload instead of the console
+	// switching off.
+	// Only for a real image (its header reads fine) that could not be
+	// decoded: anything else (a download that is no image) still throws.
+	bool decodableImage = false;
+	if (raw_data == nullptr && start != std::streampos(-1))
+	{
+		in.clear();
+		in.seekg(start);
+		int infoW = 0, infoH = 0, infoComp = 0;
+		decodableImage = stbi_info_from_callbacks(&stbi_io_callbacks_istream, &in, &infoW, &infoH, &infoComp) != 0;
+		if (decodableImage && dsiNtrReleaseHeapReserve())
+		{
+			in.clear();
+			in.seekg(start);
+			raw_data = stbi_load_from_callbacks(&stbi_io_callbacks_istream, &in, &w, &h, &comp, STBI_rgb_alpha);
+		}
+	}
+	if (raw_data == nullptr && decodableImage)
+	{
+		MC_LOG_WARN("dsi", "ImageIO_read: decode failed (%s): blank 1x1 image\n",
+			stbi_failure_reason() ? stbi_failure_reason() : "unknown");
+		std::unique_ptr<unsigned char[]> blank(new (std::nothrow) unsigned char[4]);
+		if (blank != nullptr)
+		{
+			std::memset(blank.get(), 0, 4);
+			return BufferedImage(1, 1, std::move(blank));
+		}
+	}
+#endif
 	// Must throw (not assert): assert is a no-op in release, so an undecodable
 	// download (e.g. an HTTP error page) would read uninitialized w/h and the
 	// null raw_data -> UB. Throwing lets the caller fall back to the default skin.

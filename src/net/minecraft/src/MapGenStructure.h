@@ -86,7 +86,8 @@ private:
 		NEGATIVE_SOURCE_CACHE_SIZE / NEGATIVE_SOURCE_CACHE_WAYS;
 	static constexpr std::size_t NEGATIVE_SOURCE_CACHE_VALID_WORDS = NEGATIVE_SOURCE_CACHE_SIZE / 32;
 
-	// Known negatives of a 64x64-chunk window around the chunks being
+	// Known negatives (and, see settledSourceRow(), sources with a start) of a
+	// 64x64-chunk window around the chunks being
 	// generated, one bit each: a sweep asks about 17x17 sources for each of
 	// three generators per chunk, and the set-associative lookup below was
 	// ~180 cycles a question (an emulated-ARM9 profile: 12% of a chunk's
@@ -97,7 +98,13 @@ private:
 	bool sourceWindowValid = false;
 public:
 	void focusSourceWindow(int_t chunkX, int_t chunkZ) override;
+protected:
+	// sourceWindowBits (x-major: bit wx * SOURCE_WINDOW + wz) hold every source
+	// of the window known to need nothing: a cached negative, or a start in
+	// coordMap (cleared again when trimStructureStarts() frees it).
+	std::uint32_t settledSourceRow(int_t sourceX, int_t minSourceZ, int_t count) override;
 private:
+	void markSourceSettled(ulong_t key, bool settled);
 	std::size_t negativeSourceCacheSet(ulong_t key) const;
 	bool isNegativeSourceCached(ulong_t key) const;
 	bool isNegativeSourceCachedSlow(ulong_t key) const;

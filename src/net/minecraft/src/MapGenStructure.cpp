@@ -78,7 +78,7 @@ bool MapGenStructure::isNegativeSourceCached(ulong_t key) const
 	const int_t wz = static_cast<int_t>(static_cast<std::uint32_t>(key >> 32)) - sourceWindowZ;
 	const bool inWindow = sourceWindowValid && static_cast<std::uint32_t>(wx) < static_cast<std::uint32_t>(SOURCE_WINDOW) &&
 		static_cast<std::uint32_t>(wz) < static_cast<std::uint32_t>(SOURCE_WINDOW);
-	const std::uint32_t bit = inWindow ? static_cast<std::uint32_t>(wz * SOURCE_WINDOW + wx) : 0u;
+	const std::uint32_t bit = inWindow ? static_cast<std::uint32_t>(wx * SOURCE_WINDOW + wz) : 0u;
 	if (inWindow && ((sourceWindowBits[bit >> 5] >> (bit & 31)) & 1u))
 		return true;
 	if (!isNegativeSourceCachedSlow(key))
@@ -105,18 +105,41 @@ bool MapGenStructure::isNegativeSourceCachedSlow(ulong_t key) const
 	return false;
 }
 
+void MapGenStructure::markSourceSettled(ulong_t key, bool settled)
+{
+	const int_t wx = static_cast<int_t>(static_cast<std::uint32_t>(key)) - sourceWindowX;
+	const int_t wz = static_cast<int_t>(static_cast<std::uint32_t>(key >> 32)) - sourceWindowZ;
+	if (sourceWindowValid && static_cast<std::uint32_t>(wx) < static_cast<std::uint32_t>(SOURCE_WINDOW) &&
+		static_cast<std::uint32_t>(wz) < static_cast<std::uint32_t>(SOURCE_WINDOW))
+	{
+		const std::uint32_t bit = static_cast<std::uint32_t>(wx * SOURCE_WINDOW + wz);
+		if (settled)
+			sourceWindowBits[bit >> 5] |= 1u << (bit & 31);
+		else
+			sourceWindowBits[bit >> 5] &= ~(1u << (bit & 31));
+	}
+}
+
+std::uint32_t MapGenStructure::settledSourceRow(int_t sourceX, int_t minSourceZ, int_t count)
+{
+	const int_t wx = sourceX - sourceWindowX;
+	const int_t wz = minSourceZ - sourceWindowZ;
+	if (!sourceWindowValid || count <= 0 || count > 32 ||
+		static_cast<std::uint32_t>(wx) >= static_cast<std::uint32_t>(SOURCE_WINDOW) ||
+		wz < 0 || wz + count > SOURCE_WINDOW)
+		return 0u;
+	// The 64 sources of column wx are two words, z ascending from bit 0.
+	const std::uint32_t *row = &sourceWindowBits[static_cast<std::size_t>(wx) * (SOURCE_WINDOW / 32)];
+	// Bits wz.. of the 64: two 32-bit shifts (a 64-bit one is a library call in Thumb).
+	const std::uint32_t bits = wz >= 32 ? row[1] >> (wz - 32)
+		: wz == 0 ? row[0] : (row[0] >> wz) | (row[1] << (32 - wz));
+	const std::uint32_t mask = count == 32 ? 0xffffffffu : ((1u << count) - 1u);
+	return bits & mask;
+}
+
 void MapGenStructure::cacheNegativeSource(ulong_t key)
 {
-	{
-		const int_t wx = static_cast<int_t>(static_cast<std::uint32_t>(key)) - sourceWindowX;
-		const int_t wz = static_cast<int_t>(static_cast<std::uint32_t>(key >> 32)) - sourceWindowZ;
-		if (sourceWindowValid && static_cast<std::uint32_t>(wx) < static_cast<std::uint32_t>(SOURCE_WINDOW) &&
-			static_cast<std::uint32_t>(wz) < static_cast<std::uint32_t>(SOURCE_WINDOW))
-		{
-			const std::uint32_t bit = static_cast<std::uint32_t>(wz * SOURCE_WINDOW + wx);
-			sourceWindowBits[bit >> 5] |= 1u << (bit & 31);
-		}
-	}
+	markSourceSettled(key, true);
 	const std::size_t set = negativeSourceCacheSet(key);
 	const std::size_t firstSlot = set * NEGATIVE_SOURCE_CACHE_WAYS;
 	std::size_t slot = firstSlot;
@@ -149,7 +172,11 @@ bool MapGenStructure::sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChun
 	// (a library division on the ARM9). A shared sweep asks this for all three
 	// generators of 17x17 source columns per generated chunk.
 	// An empty map answers without hashing (a 64-bit modulo, a library call).
-	const bool needs = !isNegativeSourceCached(key) && (coordMap.empty() || coordMap.find(key) == coordMap.end());
+	const bool cachedNegative = isNegativeSourceCached(key);
+	const bool started = !cachedNegative && !coordMap.empty() && coordMap.find(key) != coordMap.end();
+	if (started)
+		markSourceSettled(key, true); // a start there: nothing to do until it is trimmed
+	const bool needs = !cachedNegative && !started;
 	// generateChunk() follows at once for this key (MapGenBase's shared
 	// sweep): it need not ask the two caches again.
 	confirmedSourceKey = key;
@@ -171,6 +198,7 @@ void MapGenStructure::generateChunk(World *world, int_t sourceChunkX, int_t sour
 	{
 		coordMap.emplace(key, getStructureStart(sourceChunkX, sourceChunkZ));
 		coordOrder.add(key);
+		markSourceSettled(key, true);
 	}
 	else
 	{
@@ -334,6 +362,7 @@ void MapGenStructure::trimStructureStarts(int_t minBlockX, int_t minBlockZ, int_
 		}
 
 		coordOrder.remove(it->first);
+		markSourceSettled(it->first, false); // found again by the next sweep that reaches it
 		delete start;
 		it = coordMap.erase(it);
 	}

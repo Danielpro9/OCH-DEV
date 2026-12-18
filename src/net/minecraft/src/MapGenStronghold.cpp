@@ -131,6 +131,44 @@ bool MapGenStronghold::sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChu
 	return MapGenStructure::sourceNeedsGeneration(sourceChunkX, sourceChunkZ);
 }
 
+std::uint32_t MapGenStronghold::settledSourceRow(int_t sourceX, int_t minSourceZ, int_t count)
+{
+	// What sourceNeedsGeneration() answers for each source of the row, without
+	// asking per source: canSpawnStructureAtCoords() is false except at the
+	// three stronghold columns, and those fall back to the start cache.
+	if (count <= 0 || count > 32)
+		return 0u;
+	const std::uint32_t full = count == 32 ? 0xffffffffu : ((1u << count) - 1u);
+	if (!ranBiomeCheck)
+	{
+		// Before the biome search, canSpawnStructureAtCoords() refuses every
+		// source within 28 chunks of the origin without starting it.
+		bool beyond = false;
+		for (int_t i = 0; i < count && !beyond; ++i)
+		{
+			const long_t dx = sourceX, dz = JavaArithmetic::intAdd(minSourceZ, i);
+			beyond = dx * dx + dz * dz >= 28LL * 28LL;
+		}
+		if (!beyond)
+			return full;
+	}
+	// The three columns (never within 28 chunks of the origin, so the test
+	// above refuses none of them).
+	ensureStructureCoords();
+	std::uint32_t candidates = 0u;
+	for (ChunkCoordIntPair *coord : structureCoords)
+	{
+		if (coord == nullptr || coord->chunkXPos != sourceX)
+			continue;
+		const int_t offset = coord->chunkZPos - minSourceZ;
+		if (offset >= 0 && offset < count)
+			candidates |= 1u << offset;
+	}
+	if (candidates == 0u)
+		return full;
+	return (full & ~candidates) | (MapGenStructure::settledSourceRow(sourceX, minSourceZ, count) & candidates);
+}
+
 bool MapGenStronghold::canSpawnStructureAtCoords(int_t chunkX, int_t chunkZ)
 {
 	// Every stronghold lands at least ~29 chunks from the origin: the ring

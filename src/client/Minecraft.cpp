@@ -2219,6 +2219,9 @@ void Minecraft::runTick()
         // one chunk for the rest of the session -- its renderers and the
         // chunks around go -- instead of waiting for the next failure to be
         // the one that cannot be caught. Not saved: next boot is 3x3 again.
+        // The heap reserve (DsiHeapProfile.cpp): taken (back) once a 48 KB
+        // block is free; one malloc attempt a second while it is out.
+        dsiNtrHeapReserveTick();
         if (g_dsiNtrOutOfMemory)
         {
             g_dsiNtrOutOfMemory = false;

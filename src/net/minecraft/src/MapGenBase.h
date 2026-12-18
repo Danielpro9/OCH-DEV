@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "java/Random.h"
 #include "java/Type.h"
 
@@ -63,6 +65,11 @@ protected:
     // The chunk a source sweep is for (generateRangeShared()), so a generator
     // can keep per-source memos around it.
     virtual void focusSourceWindow(int_t, int_t) {}
+    // Bit i set: source (sourceX, minSourceZ + i) is known to need nothing --
+    // sourceNeedsGeneration() would answer false. count <= 32. A shared sweep
+    // asks once per row instead of once per source and generator (17 x 17 x 3
+    // virtual calls a generated chunk otherwise). Default: nothing known.
+    virtual std::uint32_t settledSourceRow(int_t, int_t, int_t) { return 0u; }
     WorldChunkManager *getWorldChunkManager() const;
 
     // Refreshes the cached seed multipliers for world's seed and returns that seed.

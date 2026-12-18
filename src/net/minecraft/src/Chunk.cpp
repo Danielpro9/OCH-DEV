@@ -256,6 +256,37 @@ void Chunk::importGeneratedSections(const byte_t *blocks, std::size_t blockCount
 		// Freshly allocated sections (ensureBlockStorage()) keep their metadata
 		// as NIBBLE_DEPTH_BITS = 4 nibbles, index y << 8 | z << 4 | x.
 		static_assert(ExtendedBlockStorage::NIBBLE_DEPTH_BITS == 4, "metadata row layout");
+		auto allocatorFor = [&](int_t index)
+		{
+			return [this, index](std::uint8_t *&ids, std::uint8_t *&nibbles)
+			{
+				const unsigned long long allocStartUs = PlatformCompat::getMonotonicMicros();
+				ExtendedBlockStorage *storage = ensureBlockStorage(index);
+				ids = reinterpret_cast<std::uint8_t *>(storage->func_48692_g().data());
+				nibbles = reinterpret_cast<std::uint8_t *>(storage->func_48697_j().data.data());
+				g_dsiBuildChunkAllocUs += PlatformCompat::getMonotonicMicros() - allocStartUs;
+				++g_dsiBuildChunkAllocs;
+				return true;
+			};
+		};
+		if (wordAligned && sectionRows == 16 && (sectionIndex & 1) == 0 && sectionIndex + 1 < endSection &&
+			sectionBaseY + 32 <= sourceHeight)
+		{
+			// Both sections of a 32-byte source line in one pass (see
+			// DsiChunkImport::importSectionPair()).
+			std::uint32_t pairAcc[2];
+			DsiChunkImport::importSectionPair(
+				reinterpret_cast<const std::uint8_t *>(blocks), wordMetadata, sectionBaseY, s_importCounts,
+				allocatorFor(sectionIndex), allocatorFor(sectionIndex + 1), metaColumns, pairAcc);
+#if PLATFORM_BULK_GENERATED_CHUNK_IMPORT
+			importedBlockCounts[sectionIndex] = static_cast<int_t>(pairAcc[0] & 0xffffu);
+			importedRandomTickCounts[sectionIndex] = static_cast<int_t>(pairAcc[0] >> 16);
+			importedBlockCounts[sectionIndex + 1] = static_cast<int_t>(pairAcc[1] & 0xffffu);
+			importedRandomTickCounts[sectionIndex + 1] = static_cast<int_t>(pairAcc[1] >> 16);
+#endif
+			++sectionIndex;
+			continue;
+		}
 		if (wordAligned && sectionRows == 16)
 		{
 			// See dsi/world/DsiChunkImport.h.

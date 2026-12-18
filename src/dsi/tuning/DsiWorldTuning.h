@@ -224,9 +224,14 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48};
 // Structure starts further than this from the chunk being generated are freed
 // and found again from the seed when needed (as on the plain DS and the Wii):
 // without it every village, mine and stronghold seen in a Java world stayed
-// in the heap for the session.
+// in the heap for the session. 144 blocks covers every source a chunk's
+// structure sweep can reach (8 chunks + half a chunk = 136 blocks), so no
+// start is freed and rebuilt by the next chunk's sweep; 320 kept a 40x40-chunk
+// window of starts (~10 KB each, mostly 24-byte piece boxes), which is what
+// grew the plain DS's heap the longer a session explored (V94 logs: the
+// 17-32 byte class 89 KB -> 243 KB, then out of memory in a village).
 #undef  PLATFORM_STRUCTURE_START_RETENTION_BLOCKS
-#define PLATFORM_STRUCTURE_START_RETENTION_BLOCKS 320
+#define PLATFORM_STRUCTURE_START_RETENTION_BLOCKS 144
 // The 1.2.5 biome cache (BiomeCache): at most this many 16x16 blocks (~3 KB
 // each), least recently used freed first; it was only aged out by time.
 #define PLATFORM_BIOME_CACHE_MAX_BLOCKS          64
@@ -2233,10 +2238,10 @@ int dsiBreezeTerrain(void);
 // 399c065: ChunkProviderGenerate.cpp's DSI_MINE_VILLAGE_ON), as on the DSi.
 #define DSI_NTR_STRONGHOLD                        1
 // Structure starts further than this from the player are dropped and found
-// again from the seed when needed (the Wii keeps 320 too). Without it the
-// starts of every village, mine and stronghold seen stayed in the heap.
+// again from the seed when needed. Without it the starts of every village,
+// mine and stronghold seen stayed in the heap. 144 as on the DSi (see there).
 #undef  PLATFORM_STRUCTURE_START_RETENTION_BLOCKS
-#define PLATFORM_STRUCTURE_START_RETENTION_BLOCKS 320
+#define PLATFORM_STRUCTURE_START_RETENTION_BLOCKS 144
 #undef  PLATFORM_BIOME_CACHE_MAX_BLOCKS
 #define PLATFORM_BIOME_CACHE_MAX_BLOCKS           24
 // Dungeons and the animals placed with new terrain: as on the DSi (user

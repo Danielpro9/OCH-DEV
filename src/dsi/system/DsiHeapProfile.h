@@ -44,8 +44,16 @@ inline void dsiHeapProfileReport() {}
 // last time, turns its memory into a pool of 4 KB pages that 2-4 KB allocations (chunk
 // section block ids) take first. Logs what it got. Call once, after startGame().
 void dsiReclaimBootCode();
+// Plain DS: a 48 KB block held back for the one operator new that would
+// otherwise fail (uncaught there: the console powers off). Once a tick: takes
+// it again after it was spent; false while it could not be.
+bool dsiNtrHeapReserveTick();
+// A failed malloc() elsewhere: gives the reserve back (true) for one more try.
+bool dsiNtrReleaseHeapReserve();
 #else
 inline void dsiReclaimBootCode() {}
+inline bool dsiNtrHeapReserveTick() { return true; }
+inline bool dsiNtrReleaseHeapReserve() { return false; }
 #endif
 
 #endif // DSI_PLATFORM

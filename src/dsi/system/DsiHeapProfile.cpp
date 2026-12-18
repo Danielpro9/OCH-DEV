@@ -405,6 +405,16 @@ void forget(void *p)
 	--g_tableUsed;
 }
 
+#if defined(DSI_NTR_BUILD)
+// A block held back from the game so that one failed operator new (a menu's
+// 32 KB colour table on a fragmented heap: V94 logs f535d4ac / f6477034, 116-138
+// KB free but no 32 KB in one piece) is not the end of the session: on the
+// plain DS that throw is uncaught and powers the console off.
+constexpr std::size_t kReserveBytes = 48u * 1024u;
+void *g_reserve = nullptr;
+unsigned g_reserveSpent = 0;
+#endif
+
 inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std::uint32_t *frame)
 {
 #if defined(DSI_NTR_BUILD)
@@ -425,6 +435,18 @@ inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std:
 		}
 #endif
 	void *p = std::malloc(n != 0 ? n : 1);
+#if defined(DSI_NTR_BUILD)
+	// Out of memory where the failure cannot be caught (see below): give the
+	// reserve back to the heap and try once more. dsiNtrHeapReserveTick()
+	// takes it again once a block that size is free.
+	if (p == nullptr && mayThrow && g_reserve != nullptr)
+	{
+		std::free(g_reserve);
+		g_reserve = nullptr;
+		++g_reserveSpent;
+		p = std::malloc(n != 0 ? n : 1);
+	}
+#endif
 	if (p != nullptr)
 		classAdd(p);
 	if (p == nullptr)
@@ -482,6 +504,45 @@ inline void *allocate(std::size_t n, bool mayThrow, std::uint32_t lr, const std:
 // Set by a failed operator new; the next tick drops the 3x3 window to one
 // chunk (Minecraft::runTick()) to give the memory back before the next one.
 volatile bool g_dsiNtrOutOfMemory = false;
+
+// For a malloc() that failed outside operator new (stb_image's decode buffers):
+// gives the reserve back so the caller can try once more. False if it was out.
+bool dsiNtrReleaseHeapReserve()
+{
+	if (g_reserve == nullptr)
+		return false;
+	std::free(g_reserve);
+	g_reserve = nullptr;
+	++g_reserveSpent;
+	return true;
+}
+
+// Once a tick: takes the reserve (again) when the heap has a free block of its
+// size. Returns false while it is spent and could not be taken back.
+bool dsiNtrHeapReserveTick()
+{
+	if (g_reserve != nullptr)
+		return true;
+	static unsigned reported = 0;
+	static unsigned wait = 0;
+	if (wait != 0u)
+	{
+		--wait; // a failed 48 KB malloc walks the whole free list: once a second
+		return false;
+	}
+	g_reserve = std::malloc(kReserveBytes);
+	if (g_reserve == nullptr)
+		wait = 19u;
+	if (g_reserve == nullptr)
+		return false;
+	if (reported != g_reserveSpent)
+	{
+		reported = g_reserveSpent;
+		MC_LOG_WARN("dsi", "heap reserve taken back (%u KB, used %u times)\n",
+			(unsigned)(kReserveBytes / 1024u), g_reserveSpent);
+	}
+	return true;
+}
 #endif
 
 void *operator new(std::size_t n)

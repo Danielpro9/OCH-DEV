@@ -22,6 +22,7 @@ public:
 	// sweep (17x17 columns a generated chunk) skips the rest without asking
 	// the structure caches. Same structures (each source is seeded on its own).
 	bool sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChunkZ) override;
+	std::uint32_t settledSourceRow(int_t sourceX, int_t minSourceZ, int_t count) override;
 	// The three positions, a time slice at a time (budgetUs 0: to the end).
 	// True once they are known. MapGenStronghold computes them ahead of need
 	// this way (ChunkProviderGenerate's Structures stage), as they cost

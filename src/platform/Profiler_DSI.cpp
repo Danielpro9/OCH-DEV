@@ -219,14 +219,15 @@ void platformProfileDecorWork(std::uint32_t start, const char *stage)
 	const std::uint32_t elapsed = platformProfileRenderPhaseBegin() - start;
 	if (stage == nullptr)
 		return;
-	DecorSlot *slot = nullptr;
-	for (int i = 0; i < s_decorSlotCount; ++i)
+	// Consecutive calls are nearly always the same stage (one vein, one tree
+	// a call): the slot found last time first, then the search (~200
+	// instructions a call over ~30 slots, 40 calls a chunk).
+	static DecorSlot *s_lastSlot = nullptr;
+	DecorSlot *slot = s_lastSlot != nullptr && s_lastSlot->stage == stage ? s_lastSlot : nullptr;
+	for (int i = 0; slot == nullptr && i < s_decorSlotCount; ++i)
 	{
 		if (s_decorSlots[i].stage == stage)
-		{
 			slot = &s_decorSlots[i];
-			break;
-		}
 	}
 	if (slot == nullptr)
 	{
@@ -235,6 +236,7 @@ void platformProfileDecorWork(std::uint32_t start, const char *stage)
 		slot = &s_decorSlots[s_decorSlotCount++];
 		slot->stage = stage;
 	}
+	s_lastSlot = slot;
 	slot->us += elapsed;
 	++slot->calls;
 	if (elapsed > slot->maxUs)

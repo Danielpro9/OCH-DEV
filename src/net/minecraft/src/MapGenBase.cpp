@@ -147,8 +147,45 @@ bool MapGenBase::generateRangeShared(World *world, int_t chunkX, int_t chunkZ, b
     // each, for the 17 x 17 columns of every generated chunk).
     int_t cursorRow = cursor / axis;
     int_t cursorColumn = cursor - cursorRow * axis;
+    // Per row, what each generator already knows needs nothing
+    // (settledSourceRow()): a row all three have settled -- nearly every row
+    // once the area has been swept -- is skipped whole, and in the others only
+    // the unsettled (generator, source) pairs are asked. The answers skipped
+    // are exactly the ones sourceNeedsGeneration() would have given as false.
+    constexpr int_t kMaskedGenerators = 4;
+    const bool rowMasks = axis <= 32 && generatorCount <= kMaskedGenerators;
+    const std::uint32_t fullRow = axis >= 32 ? 0xffffffffu : ((1u << axis) - 1u);
+    std::uint32_t settled[kMaskedGenerators] = {0u, 0u, 0u, 0u};
+    int_t maskRow = -1;
     while (cursor < columnCount && (sourceBudget <= 0 || generated < sourceBudget))
     {
+        if (rowMasks && maskRow != cursorRow)
+        {
+            maskRow = cursorRow;
+            const int_t rowX = JavaArithmetic::intAdd(minSourceX, cursorRow);
+            std::uint32_t all = fullRow;
+            for (int_t index = 0; index < generatorCount; ++index)
+            {
+                settled[index] = generators[index]->settledSourceRow(rowX, minSourceZ, axis) & fullRow;
+                all &= settled[index];
+            }
+            if (all == fullRow)
+            {
+                int_t skip = axis - cursorColumn;
+                if (sourceBudget > 0 && skip > sourceBudget - generated)
+                    skip = sourceBudget - generated;
+                cursor = JavaArithmetic::intAdd(cursor, skip);
+                generated = JavaArithmetic::intAdd(generated, skip);
+                cursorColumn += skip;
+                if (cursorColumn == axis)
+                {
+                    cursorColumn = 0;
+                    ++cursorRow;
+                }
+                continue;
+            }
+        }
+        const int_t column = cursorColumn;
         const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursorRow);
         const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursorColumn);
         if (++cursorColumn == axis)
@@ -162,6 +199,8 @@ bool MapGenBase::generateRangeShared(World *world, int_t chunkX, int_t chunkZ, b
         for (int_t index = 0; index < generatorCount; ++index)
         {
             MapGenBase *generator = generators[index];
+            if (rowMasks && ((settled[index] >> column) & 1u) != 0u)
+                continue;
             if (!generator->sourceNeedsGeneration(sourceX, sourceZ))
                 continue;
             if (!seeded)
