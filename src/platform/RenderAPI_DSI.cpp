@@ -1956,8 +1956,10 @@ void dsiApplyFogTableIfDirty()
 	// held item's (EntityRenderer::renderHand(): far 2F) -- so the table was
 	// worked out twice a frame from scratch: 32 entries of soft-float
 	// divisions, ~30k instructions (~0.5 ms on the plain DS) each time, most
-	// of the "hand" phase. The last few tables are kept with the exact
-	// register values they produced and written back as they were.
+	// of the "hand" phase. setupFog() also moves start and end in two calls,
+	// each applied at once. The last eight tables (a frame's sequence of
+	// combinations repeats) are kept with the exact register values they
+	// produced and written back as they were.
 	struct FogTableMemo
 	{
 		float start, end, nearPlane, farPlane;
@@ -1965,7 +1967,7 @@ void dsiApplyFogTableIfDirty()
 		std::uint8_t density[32];
 		bool valid;
 	};
-	static FogTableMemo s_fogMemo[4] = {};
+	static FogTableMemo s_fogMemo[8] = {};
 	static int s_fogMemoNext = 0;
 	for (FogTableMemo &memo : s_fogMemo)
 	{
@@ -1985,7 +1987,7 @@ void dsiApplyFogTableIfDirty()
 		}
 	}
 	FogTableMemo &memo = s_fogMemo[s_fogMemoNext];
-	s_fogMemoNext = (s_fogMemoNext + 1) & 3;
+	s_fogMemoNext = (s_fogMemoNext + 1) & 7;
 
 	const float windowStart = dsiEyeDistanceToWindowDepth(g_fogStart, g_fogFrustumNear, g_fogFrustumFar);
 	const float windowEnd = dsiEyeDistanceToWindowDepth(g_fogEnd, g_fogFrustumNear, g_fogFrustumFar);
