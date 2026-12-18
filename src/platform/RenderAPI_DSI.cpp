@@ -1952,6 +1952,41 @@ void dsiApplyFogTableIfDirty()
 		return;
 	}
 
+	// Every frame sets two projections -- the world's (far F) and the
+	// held item's (EntityRenderer::renderHand(): far 2F) -- so the table was
+	// worked out twice a frame from scratch: 32 entries of soft-float
+	// divisions, ~30k instructions (~0.5 ms on the plain DS) each time, most
+	// of the "hand" phase. The last few tables are kept with the exact
+	// register values they produced and written back as they were.
+	struct FogTableMemo
+	{
+		float start, end, nearPlane, farPlane;
+		int shift, offset;
+		std::uint8_t density[32];
+		bool valid;
+	};
+	static FogTableMemo s_fogMemo[4] = {};
+	static int s_fogMemoNext = 0;
+	for (FogTableMemo &memo : s_fogMemo)
+	{
+		if (memo.valid && memo.start == g_fogStart && memo.end == g_fogEnd &&
+		    memo.nearPlane == g_fogFrustumNear && memo.farPlane == g_fogFrustumFar)
+		{
+			glFogShift(memo.shift);
+			glFogOffset(memo.offset);
+			for (int i = 0; i < 32; ++i)
+				glFogDensity(i, memo.density[i]);
+			g_fogTableAppliedStart = g_fogStart;
+			g_fogTableAppliedEnd = g_fogEnd;
+			g_fogTableAppliedNear = g_fogFrustumNear;
+			g_fogTableAppliedFar = g_fogFrustumFar;
+			g_fogTableDirty = false;
+			return;
+		}
+	}
+	FogTableMemo &memo = s_fogMemo[s_fogMemoNext];
+	s_fogMemoNext = (s_fogMemoNext + 1) & 3;
+
 	const float windowStart = dsiEyeDistanceToWindowDepth(g_fogStart, g_fogFrustumNear, g_fogFrustumFar);
 	const float windowEnd = dsiEyeDistanceToWindowDepth(g_fogEnd, g_fogFrustumNear, g_fogFrustumFar);
 
@@ -2001,8 +2036,17 @@ void dsiApplyFogTableIfDirty()
 			factor = 0.0f;
 		if (factor > 1.0f)
 			factor = 1.0f;
-		glFogDensity(i, (int)(factor * 127.0f + 0.5f));
+		const int density = (int)(factor * 127.0f + 0.5f);
+		glFogDensity(i, density);
+		memo.density[i] = static_cast<std::uint8_t>(density);
 	}
+	memo.start = g_fogStart;
+	memo.end = g_fogEnd;
+	memo.nearPlane = g_fogFrustumNear;
+	memo.farPlane = g_fogFrustumFar;
+	memo.shift = shift;
+	memo.offset = offset;
+	memo.valid = true;
 
 	g_fogTableAppliedStart = g_fogStart;
 	g_fogTableAppliedEnd = g_fogEnd;
