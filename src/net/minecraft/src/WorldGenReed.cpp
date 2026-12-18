@@ -3,6 +3,7 @@
 #include "Block.h"
 #include "Material.h"
 #include "World.h"
+#include "WorldGenProfile.h"
 #include "platform/world/ChunkLocalDecorationTarget.h"
 #include "java/Arithmetic.h"
 #include "platform/PlatformTuning.h"
@@ -34,6 +35,17 @@ bool WorldGenReed::generate(World *world, Random &random, int_t i, int_t j, int_
 	if (const ChunkLocalDecorationTarget *target = world->chunkLocalDecorationTarget())
 	{
 		if (JavaArithmetic::intSub(j, 1) > target->highestNonAirY())
+		{
+			skipReedTries(random);
+			return true;
+		}
+		// Breeze: the buffer's only water while it is decorated is the sea
+		// the heightmap filled (up to PLATFORM_HEIGHTMAP_SEA_LEVEL - 1; the
+		// springs come later in the decoration, lakes at populate, caves do
+		// not open into water, and outside the buffer reads as air). Water
+		// with air above it is then only at the sea level's top: a try at any
+		// other height cannot place reed.
+		if (WorldGenProfile::breezeTerrain() && j != PLATFORM_HEIGHTMAP_SEA_LEVEL)
 		{
 			skipReedTries(random);
 			return true;

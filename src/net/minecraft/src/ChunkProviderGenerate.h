@@ -318,6 +318,9 @@ private:
 	// The column's surface-detail noise in 16.16 (heightmapColumns()):
 	// replaceBlocksForBiomeHeightmap() works its dirt depth from it in integers.
 	std::int32_t liteDetailQ16[256] = {};
+	// Per column: the biome's temperature is below PLATFORM_HEIGHTMAP_FREEZE_TEMP
+	// (heightmapPrepareBiomes(): the float compare once per biome, not per column).
+	byte_t liteColdColumn[256] = {};
 #endif
 	// The blended biome shape at the 5x5 lattice points of the chunk being
 	// generated: written by heightmapPrepareBlend(), read by heightmapColumns().

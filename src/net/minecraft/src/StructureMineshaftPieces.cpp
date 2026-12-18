@@ -9,6 +9,7 @@
 #include "ComponentMineshaftStairs.h"
 #include "Item.h"
 #include "StructureBoundingBox.h"
+#include "WorldGenProfile.h"
 #include "StructureComponent.h"
 #include "StructurePieceTreasure.h"
 #include "java/Arithmetic.h"
@@ -45,10 +46,18 @@ StructureComponent *StructureMineshaftPieces::getNextMineShaftComponent(
 	StructureComponent *parent, std::vector<StructureComponent *> &components,
 	Random &random, int x, int y, int z, int direction, int depth)
 {
-	if (depth > 8 || parent == nullptr || parent->getBoundingBox() == nullptr)
+	// Breeze worlds: a mineshaft branches 6 deep and 64 blocks out instead of
+	// 8 and 80 -- the same rooms, corridors, crossings and stairs, a more
+	// compact network. A full one was ~330k instructions to lay out (every
+	// new piece is tested against all the others) and its corridors are the
+	// populate steps that cost the plain DS 6-22 ms each.
+	const bool breeze = WorldGenProfile::breezeTerrain();
+	const int maxDepth = breeze ? 6 : 8;
+	const int maxReach = breeze ? 64 : 80;
+	if (depth > maxDepth || parent == nullptr || parent->getBoundingBox() == nullptr)
 		return nullptr;
-	if (JavaArithmetic::intAbs(JavaArithmetic::intSub(x, parent->getBoundingBox()->minX)) > 80 ||
-	    JavaArithmetic::intAbs(JavaArithmetic::intSub(z, parent->getBoundingBox()->minZ)) > 80)
+	if (JavaArithmetic::intAbs(JavaArithmetic::intSub(x, parent->getBoundingBox()->minX)) > maxReach ||
+	    JavaArithmetic::intAbs(JavaArithmetic::intSub(z, parent->getBoundingBox()->minZ)) > maxReach)
 		return nullptr;
 
 	StructureComponent *component = getRandomComponent(components, random, x, y, z, direction, depth + 1);

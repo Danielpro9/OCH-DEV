@@ -137,20 +137,38 @@ namespace
 		// coarse continental octaves at the chunk's 5x5 points, every 4 blocks
 		// (the last row/column is the next chunk's first: shared, so the
 		// interpolated terrain meets across chunk edges).
-		void prepareLatticeQ16(int_t chunkBlockX, int_t chunkBlockZ)
+		// full (Breeze): the whole surface noise at the lattice -- the finest
+		// continental octave and both detail octaves too (q16BreezeContinental/
+		// Detail, normalised), so a column is a bilinear blend of four points
+		// and needs no noise of its own (see heightmapColumns()).
+		void prepareLatticeQ16(int_t chunkBlockX, int_t chunkBlockZ, bool full = false)
 		{
 			DsiHeightmap::Axis latticeX[5][4], latticeZ[5][4];
-			DsiHeightmap::Axis unusedDetail[2];
+			DsiHeightmap::Axis detailX[5][2], detailZ[5][2];
 			for (int_t point = 0; point < 5; ++point)
 			{
 				DsiHeightmap::prepareAxis(static_cast<std::int32_t>(JavaArithmetic::intAdd(chunkBlockX, point * 4) + offXInt),
-					latticeX[point], unusedDetail);
+					latticeX[point], detailX[point]);
 				DsiHeightmap::prepareAxis(static_cast<std::int32_t>(JavaArithmetic::intAdd(chunkBlockZ, point * 4) + offZInt),
-					latticeZ[point], unusedDetail);
+					latticeZ[point], detailZ[point]);
 			}
 			for (int_t a = 0; a < 5; ++a)
 				for (int_t b = 0; b < 5; ++b)
+				{
 					q16CoarseLattice[a][b] = DsiHeightmap::continentalCoarseQ16(perm, latticeX[a], latticeZ[b]);
+					if (!full)
+						continue;
+					const std::int32_t c3 = DsiHeightmap::perlin2Q16(perm, latticeX[a][3], latticeZ[b][3]);
+					q16BreezeContinental[a][b] = DsiHeightmap::mulQ16(q16CoarseLattice[a][b] + (c3 >> 3), 34953); // / 1.875
+					q16BreezeDetail[a][b] = DsiHeightmap::detailQ16(perm, detailX[a], detailZ[b]);
+				}
+		}
+
+		// Breeze: the lattice point's continental and detail sums.
+		void breezeLattice(int_t a, int_t b, std::int32_t &continental, std::int32_t &detail) const
+		{
+			continental = q16BreezeContinental[a][b];
+			detail = q16BreezeDetail[a][b];
 		}
 
 		std::int32_t surfaceYLightQ16(int_t localX, int_t localZ, const DsiHeightmap::Shape &s00, const DsiHeightmap::Shape &s10,
@@ -295,6 +313,8 @@ namespace
 		DsiHeightmap::Axis q16DetailX[16][2];
 		DsiHeightmap::Axis q16DetailZ[16][2];
 		std::int32_t q16CoarseLattice[5][5] = {};
+		std::int32_t q16BreezeContinental[5][5] = {};
+		std::int32_t q16BreezeDetail[5][5] = {};
 #if Q16_PERLIN_PARTS
 		// Octave o: 0..3 continental, 4..5 detail.
 		const DsiHeightmap::Axis &axisX(int_t x, int_t octave) const
@@ -461,6 +481,7 @@ void ChunkProviderGenerate::heightmapPrepareBiomes(int_t i, int_t j)
 	{
 		BiomeGenBase *biome;
 		biome_noise_real_t temperature;
+		bool cold;
 		LiteTerrain::BiomeBlendSample sample;
 	};
 	BiomeMemo memo[6];
@@ -479,6 +500,7 @@ void ChunkProviderGenerate::heightmapPrepareBiomes(int_t i, int_t j)
 		if (temperature > static_cast<biome_noise_real_t>(1.0f))
 			temperature = static_cast<biome_noise_real_t>(1.0f);
 		fresh.temperature = temperature;
+		fresh.cold = temperature < PLATFORM_HEIGHTMAP_FREEZE_TEMP;
 		const LiteTerrain::BiomeShape shape{biome->minHeight, biome->maxHeight};
 		fresh.sample = LiteTerrain::makeBiomeBlendSample(shape);
 		if (memoCount < 6)
@@ -500,7 +522,9 @@ void ChunkProviderGenerate::heightmapPrepareBiomes(int_t i, int_t j)
 				(localZ + biomeMargin) * biomeStride + localX + biomeMargin);
 			BiomeGenBase *biome = liteBiomeHalo[haloIndex];
 			biomesForGeneration[chunkIndex] = biome;
-			generatedTemperatures[chunkIndex] = memoFor(biome).temperature;
+			const BiomeMemo &biomeMemo = memoFor(biome);
+			generatedTemperatures[chunkIndex] = biomeMemo.temperature;
+			liteColdColumn[chunkIndex] = biomeMemo.cold ? 1 : 0;
 		}
 	}
 
@@ -552,6 +576,13 @@ void ChunkProviderGenerate::heightmapPrepareBlend(int_t i, int_t j)
 		}
 #endif
 #if PLATFORM_DSI
+	if (WorldGenProfile::breezeTerrain())
+	{
+		// Breeze: every octave at the 25 lattice points, no per-column axes
+		// (heightmapColumns() blends the lattice).
+		noise->prepareLatticeQ16(chunkBlockX, chunkBlockZ, true);
+		return;
+	}
 	noise->prepareChunkQ16(chunkBlockX, chunkBlockZ);
 	if (WorldGenProfile::opticraftLightTerrain())
 		noise->prepareLatticeQ16(chunkBlockX, chunkBlockZ);
@@ -604,13 +635,36 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 		for (int_t b = 0; b < 5; ++b)
 			latticeFits = latticeFits && DsiHeightmap::shapeFitsLattice(latticeQ16[a][b]);
 #endif
+	const bool breeze = WorldGenProfile::breezeTerrain();
+	// Breeze: the surface height and detail at the 25 lattice points, from the
+	// point's own biome shape; a column blends its cell's four (weights
+	// (4 - a)(4 - b), a(4 - b), (4 - a)b, ab over 16). No noise and no biome
+	// shape per column.
+	std::int32_t breezeHeight[5][5], breezeDetail[5][5];
+	if (breeze)
+	{
+		for (int_t a = 0; a < 5; ++a)
+			for (int_t b = 0; b < 5; ++b)
+			{
+				std::int32_t continental, detail;
+				noise->breezeLattice(a, b, continental, detail);
+				const DsiHeightmap::ColumnShape shape = DsiHeightmap::columnShapeFromBiomeQ16(
+					latticeQ16[a][b].baseHeight, latticeQ16[a][b].heightVariation,
+					PLATFORM_HEIGHTMAP_BASE_HEIGHT, PLATFORM_HEIGHTMAP_AMPLITUDE);
+				breezeHeight[a][b] = DsiHeightmap::surfaceFromShapeQ16(continental, detail, shape, PLATFORM_HEIGHTMAP_AMPLITUDE);
+				breezeDetail[a][b] = detail;
+			}
+	}
 	for (int_t l = l0; l < l1; l++)
 	{
 		const int_t latticeX = l >> latticeShift;
 		const std::int32_t fractionXQ16 = (l & ((1 << latticeShift) - 1)) * 16384;
 #if Q16_PERLIN_PARTS
 		std::int32_t columnContinental[16], columnDetail[16];
-		if (latticeFits)
+		if (breeze)
+		{
+		}
+		else if (latticeFits)
 			noise->surfaceNoiseColumnQ16(l, lightNoise, columnContinental, columnDetail);
 #endif
 		for (int_t k = 0; k < 16; k++)
@@ -620,7 +674,16 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 			std::int32_t detailQ16 = 0;
 			std::int32_t heightQ16;
 #if Q16_PERLIN_PARTS
-			if (latticeFits)
+			if (breeze)
+			{
+				const int_t a = l & 3, b = k & 3;
+				const std::int32_t c00 = (4 - a) * (4 - b), c10 = a * (4 - b), c01 = (4 - a) * b, c11 = a * b;
+				heightQ16 = (breezeHeight[latticeX][latticeZ] * c00 + breezeHeight[latticeX + 1][latticeZ] * c10 +
+					breezeHeight[latticeX][latticeZ + 1] * c01 + breezeHeight[latticeX + 1][latticeZ + 1] * c11) >> 4;
+				detailQ16 = (breezeDetail[latticeX][latticeZ] * c00 + breezeDetail[latticeX + 1][latticeZ] * c10 +
+					breezeDetail[latticeX][latticeZ + 1] * c01 + breezeDetail[latticeX + 1][latticeZ + 1] * c11) >> 4;
+			}
+			else if (latticeFits)
 			{
 				// The same height as below: the lattice part of the surface
 				// formula in 32-bit products, the noise from gradient parts.
@@ -655,7 +718,7 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 			// it works it out from liteDetailQ16 there.
 			liteDetailQ16[col] = detailQ16;
 
-			const bool cold = generatedTemperatures[col] < PLATFORM_HEIGHTMAP_FREEZE_TEMP;
+			const bool cold = liteColdColumn[col] != 0;
 
 			std::memset(abyte0 + base + 1, stoneId, static_cast<std::size_t>(h));
 
