@@ -123,6 +123,10 @@ public:
 	bool getAnimationFrame(int_t i);
 	bool saveAllChunks(int_t progressStage);
 	int_t getBlockId(int_t i, int_t j, int_t k) override;
+#if PLATFORM_DSI
+	int_t getBlockIdNear(int_t i, int_t j, int_t k);    // getBlockId() outside a population pass
+	int_t getBlockIdGeneral(int_t i, int_t j, int_t k); // and in every other case
+#endif
 	bool isAirBlock(int_t i, int_t j, int_t k) override;
 	bool blockExists(int_t i, int_t j, int_t k);
 	bool doChunksNearChunkExist(int_t i, int_t j, int_t k, int_t l);

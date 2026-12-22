@@ -152,41 +152,6 @@ protected:
     std::shared_ptr<GenLayer> genBiomes;
     std::shared_ptr<GenLayer> biomeIndexLayer;
 
-#if defined(DSI_PLATFORM)
-    // The GenLayer chain's output at a position does not depend on the area it
-    // is asked for (Java's own biome cache relies on it), so on the DSi the
-    // chain is walked for aligned tiles, kept, and areas are cut out of them:
-    // neighbouring chunks' windows overlap, and every walk pays the chain's
-    // margins again. Same ids, bit for bit.
-    struct BiomeTile
-    {
-        int_t tileX = 0, tileZ = 0;
-        unsigned lastUse = 0;
-        bool valid = false;
-        std::vector<std::uint8_t> ids;
-    };
-    // 8x8 coarse cells (2x2 chunks) a tile: one tile is about one chunk's
-    // old 10x10 walk, and a chunk now needs a quarter of a new one on average.
-    // A village start asks areBiomesViable() once per road and house, at
-    // random places up to 112 blocks from its centre (StructureVillagePieces
-    // picks the next pending piece at random): 7x7 tiles and more. With 12
-    // slots every call missed and walked the whole GenLayer chain again --
-    // one Java village start took 1.97 s on the DSi (log 70b4d074). 81 slots
-    // hold a whole village's area; the plain DS has no GenLayer terrain and
-    // never fills one (only the slot headers cost memory there).
-#ifdef DSI_NTR_BUILD
-    static constexpr int kBiomeTileSlots = 4;
-#else
-    static constexpr int kBiomeTileSlots = 81;
-#endif
-    static constexpr int_t kCoarseTileSize = 8;
-    BiomeTile coarseTiles[kBiomeTileSlots];
-    unsigned biomeTileClock = 0;
-    std::vector<int_t> coarseTileArea;
-    const std::vector<int_t> &tiledBiomeIdArea(GenLayer &layer, BiomeTile *tiles, int_t tileSize,
-                                               std::vector<int_t> &out,
-                                               int_t x, int_t z, int_t width, int_t height);
-#endif
     std::unique_ptr<BiomeCache> biomeCache125;
     std::vector<BiomeGenBase *> biomesToSpawnIn;
     std::vector<BiomeGenBase *> biomeBuffer;

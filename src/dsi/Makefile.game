@@ -539,6 +539,7 @@ DSI_ARM_MODE_CPP := ../java/Random.cpp \
 		   ../net/minecraft/src/GenLayerRiver.cpp \
 		   ../net/minecraft/src/GenLayerRiverInit.cpp \
 		   ../net/minecraft/src/GenLayerRiverMix.cpp \
+		   ../net/minecraft/src/GenLayerTiled.cpp \
 		   ../net/minecraft/src/GenLayerShore.cpp \
 		   ../net/minecraft/src/GenLayerSmooth.cpp \
 		   ../net/minecraft/src/GenLayerSwampRivers.cpp \

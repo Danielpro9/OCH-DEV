@@ -22,6 +22,9 @@ public:
     // Defined in PopulationRegionAccessorInline.h (World.cpp, its one
     // caller, inlines it: ~55 instructions out of line per population read).
     inline bool tryGetBlockId(int_t x, int_t y, int_t z, int_t &blockId);
+    // The same, only for a cell of a section already known whose ids are
+    // plain bytes; -1 for any other (ask tryGetBlockId()). While active.
+    inline int_t plainBlockIdAt(int_t x, int_t y, int_t z) const;
 
 private:
     int_t blockIndex(int_t x, int_t y, int_t z, int_t &chunkIndex,

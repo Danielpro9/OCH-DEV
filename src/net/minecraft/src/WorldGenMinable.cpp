@@ -283,48 +283,95 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 			}
 		}
 		const int_t ore = minableBlockId;
+		auto each = [world, stoneId, ore, baseX, baseZ](int x, int y, int z, std::uint32_t cells) __attribute__((noinline))
+		{
+			for (; cells != 0u; ++z, cells >>= 1)
+				if ((cells & 1u) != 0u)
+					world->replaceBlockForPopulation(baseX + x, y, baseZ + z, stoneId, ore);
+		};
+#if defined(DSI_NTR_BUILD)
+		// Only near a reserved structure (the rest goes into the generator's
+		// buffer above): a cell at a time.
+		auto &cells = each;
+#else
 		// The direct-write test is the same for every cell of the vein: taken
 		// once here instead of per cell (the per-cell call was a fifth of
-		// populating a Java chunk, ARM-emulated profile). Cells carved by
-		// several of the vein's spheres are tried again and fail on the id.
+		// populating a Java chunk, ARM-emulated profile).
 		bool falling = false;
-		const bool direct = world->populationDirectReplace(stoneId, ore, falling);
+		const bool direct = world->populationDirectReplace(stoneId, ore, falling) && stoneId == 1;
 		// The sections of the footprint the vein can reach, looked up once: at
-		// most 2 * (32 / 8 + 3) + 1 blocks along x and z and 9 along y, so two
+		// most 2 * (32 / 8 + 4) + 1 blocks along x and z and 9 along y, so two
 		// chunks each way and two sections (more, and cells go one by one).
 		// Only stone changes; for any other cell nothing at all is done.
-		struct VeinCells
+		struct VeinCells : DsiOreVein::RunSink
 		{
-			struct Section
-			{
-				ubyte_t *ids; // its plain ids, with metadata 0 everywhere; else null
-				Chunk *chunk;
-				ExtendedBlockStorage *section;
-				std::uint32_t changedX, changedY, changedZ;
-			} sections[8];
+			DsiOreVein::Store store;
+			Chunk *chunks[8];
+			ExtendedBlockStorage *storages[8];
+			decltype(each) &one;
 			World *world;
 			Block *oreBlock; // of a falling block, else null
-			int_t baseX, baseZ, stoneId, ore;
-			int_t firstChunkX, firstChunkZ, firstSectionY;
+			int_t baseX, baseZ, cornerX, cornerY, cornerZ;
 			bool direct;
 
-			void open(int_t fromX, int_t fromY, int_t fromZ)
+			explicit VeinCells(decltype(each) &one) : one(one) {}
+			void open(int_t fromY, int_t toY, int_t reachX, int_t reachZ, int_t stoneId, int_t ore)
 			{
-				firstChunkX = fromX >> 4;
-				firstChunkZ = fromZ >> 4;
-				firstSectionY = fromY >> 4;
+				cornerX = (baseX - reachX) & ~15;
+				cornerY = fromY & ~15;
+				cornerZ = (baseZ - reachZ) & ~15;
 				if (!direct)
 					return;
+				const bool second[3] = {baseX + reachX > cornerX + 15, baseZ + reachZ > cornerZ + 15, toY > cornerY + 15};
+				store.ore = static_cast<std::uint32_t>(ore);
+				store.tell = oreBlock != nullptr;
+				store.zBias = baseZ - DsiOreVein::kWin - cornerZ;
 				const bool plainIds = ExtendedBlockStorage::sameTickClass(stoneId, ore);
 				for (int_t n = 0; n < 8; ++n)
 				{
-					Section &s = sections[n];
-					const int_t sectionY = firstSectionY + (n >> 2);
-					s.chunk = world->populationFastChunkAt((firstChunkX + (n & 1)) * 16, (firstChunkZ + ((n >> 1) & 1)) * 16);
-					s.section = s.chunk != nullptr && static_cast<unsigned>(sectionY) < 8u
-						? s.chunk->getBlockStorageArray()[sectionY] : nullptr;
-					s.ids = plainIds && s.section != nullptr ? s.section->plainIdsWithoutMetadata() : nullptr;
-					s.changedX = s.changedY = s.changedZ = 0;
+					const int_t sectionY = (cornerY >> 4) + (n >> 2);
+					if (((n & 1) != 0 && !second[0]) || ((n & 2) != 0 && !second[1]) || ((n & 4) != 0 && !second[2]))
+					{
+						// Out of the vein's reach.
+						store.sections[n] = {nullptr, 0u, 0u, 0u};
+						continue;
+					}
+					chunks[n] = world->populationFastChunkAt(cornerX + (n & 1) * 16, cornerZ + ((n >> 1) & 1) * 16);
+					storages[n] = chunks[n] != nullptr && static_cast<unsigned>(sectionY) < 8u
+						? chunks[n]->getBlockStorageArray()[sectionY] : nullptr;
+					ubyte_t *ids = plainIds && storages[n] != nullptr ? storages[n]->plainIdsWithoutMetadata() : nullptr;
+					if (storages[n] == nullptr && chunks[n] != nullptr)
+						ids = DsiOreVein::noSection();
+					store.sections[n] = {ids, 0u, 0u, 0u};
+				}
+			}
+			void takeRuns(const std::uint32_t *list, std::uint32_t firstRow, int yBase)
+			{
+				if (!direct)
+				{
+					for (; *list != 0u; ++list)
+					{
+						const DsiOreVein::Run run(*list, firstRow, yBase);
+						one(run.x, run.y, run.z, run.cells);
+					}
+					return;
+				}
+				store.next = list;
+				store.firstRow = firstRow - (static_cast<std::uint32_t>(baseX - DsiOreVein::kWin - cornerX) << 6);
+				store.yBias = yBase - cornerY;
+				while (const int why = DsiOreVein::dsiVeinStore(&store))
+				{
+					if (why == 1)
+					{
+						const DsiOreVein::Run run(store.next[-1], firstRow, yBase);
+						one(run.x, run.y, run.z, run.cells);
+						continue;
+					}
+					const int_t x = cornerX + store.told[0], y = cornerY + store.told[1];
+					int_t z = cornerZ + store.told[2];
+					for (std::uint32_t changed = store.toldCells; changed != 0u; ++z, changed >>= 1)
+						if ((changed & 1u) != 0u)
+							oreBlock->onBlockAdded(world, x, y, z);
 				}
 			}
 			// What replaceBlockIDForPopulation() notes for every changed cell.
@@ -334,90 +381,35 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 					return;
 				for (int_t n = 0; n < 8; ++n)
 				{
-					const Section &s = sections[n];
+					const DsiOreVein::Store::Section &s = store.sections[n];
 					if (s.changedX == 0u)
 						continue;
-					s.section->dsiNoteWrite(0, 0, 0);
-					s.chunk->noteReplacedCells(firstSectionY + (n >> 2), s.changedX, s.changedY, s.changedZ);
+					storages[n]->dsiNoteWrite(0, 0, 0);
+					// The bits count from the first section's corner.
+					chunks[n]->noteReplacedCells((cornerY >> 4) + (n >> 2), s.changedX >> ((n & 1) * 16) & 0xffffu,
+						s.changedY >> ((n >> 2) * 16) & 0xffffu, s.changedZ >> (((n >> 1) & 1) * 16) & 0xffffu);
 				}
-			}
-			__attribute__((always_inline)) inline void run(int_t wx, int_t y, int_t wz, std::uint32_t cells)
-			{
-				const unsigned dx = static_cast<unsigned>((wx >> 4) - firstChunkX);
-				const unsigned dz = static_cast<unsigned>((wz >> 4) - firstChunkZ);
-				const unsigned dy = static_cast<unsigned>((y >> 4) - firstSectionY);
-				if (!direct || (dx | dz | dy) > 1u)
-				{
-					each(wx, y, wz, cells);
-					return;
-				}
-				Section &s = sections[dx | dz << 1 | dy << 2];
-				if (s.ids == nullptr)
-				{
-					if (s.section != nullptr || s.chunk == nullptr)
-						each(wx, y, wz, cells);
-					return;
-				}
-				ubyte_t *cell = s.ids + ((y & 15) << 8 | (wz & 15) << 4 | (wx & 15));
-				const std::uint32_t from = static_cast<std::uint32_t>(stoneId);
-				std::uint32_t changed = 0;
-				for (std::uint32_t bit = 1; cells != 0u; bit <<= 1, cells >>= 1, cell += 16)
-				{
-					if ((cells & 1u) == 0u || *cell != from)
-						continue;
-					*cell = static_cast<ubyte_t>(ore);
-					changed |= bit;
-				}
-				if (changed == 0u)
-					return;
-				s.changedX |= 1u << (wx & 15);
-				s.changedY |= 1u << (y & 15);
-				s.changedZ |= changed << (wz & 15);
-				if (oreBlock != nullptr)
-					for (; changed != 0u; ++wz, changed >>= 1)
-						if ((changed & 1u) != 0u)
-							oreBlock->onBlockAdded(world, wx, y, wz);
-			}
-			__attribute__((noinline)) void each(int_t wx, int_t y, int_t wz, std::uint32_t cells)
-			{
-				for (; cells != 0u; ++wz, cells >>= 1)
-					if ((cells & 1u) != 0u)
-						world->replaceBlockForPopulation(wx, y, wz, stoneId, ore);
-			}
-			__attribute__((always_inline)) inline void operator()(int x, int y, int z, std::uint32_t cells)
-			{
-				const int_t wx = baseX + x;
-				int_t wz = baseZ + z;
-				const int_t inside = 16 - (wz & 15); // cells before the next chunk
-				if (inside < 6 && (cells >> inside) != 0u)
-				{
-					const std::uint32_t here = cells & ((1u << inside) - 1u);
-					if (here != 0u)
-						run(wx, y, wz, here);
-					wz += inside;
-					cells >>= inside;
-				}
-				run(wx, y, wz, cells);
 			}
 		};
-		VeinCells cells;
+		VeinCells cells(each);
 		cells.world = world;
 		cells.oreBlock = falling ? Block::blocksList[ore] : nullptr;
 		cells.baseX = baseX;
 		cells.baseZ = baseZ;
-		cells.stoneId = stoneId;
-		cells.ore = ore;
 		cells.direct = direct;
-		{
-			const int_t reach = numberOfBlocks / 8 + 4;
-			cells.open(baseX - reach, (d4Int < d5Int ? d4Int : d5Int) - 3, baseZ - reach);
-		}
+		// A sphere's radius stays under 3.
+		const std::int32_t endX = DsiOreVein::toQ16(spreadX), endZ = DsiOreVein::toQ16(spreadZ);
+		cells.open((d4Int < d5Int ? d4Int : d5Int) - 3, (d4Int < d5Int ? d5Int : d4Int) + 3,
+			((endX < 0 ? -endX : endX) >> 16) + 4, ((endZ < 0 ? -endZ : endZ) >> 16) + 4, stoneId, ore);
+#endif
 		std::uint64_t state = static_cast<std::uint64_t>(random.currentState());
 		const bool carved = DsiOreVein::carveVein(state, numberOfBlocks, DsiOreVein::toQ16(spreadX),
 			DsiOreVein::toQ16(-spreadX), DsiOreVein::toQ16(spreadZ), DsiOreVein::toQ16(-spreadZ), d4Int, d5Int,
 			WorldVeinSine{}, kWorldClip, stride,
-			[&cells](int x, int y, int z, std::uint32_t bits) { cells(x, y, z, bits); });
+			cells);
+#if !defined(DSI_NTR_BUILD)
 		cells.close();
+#endif
 		random.restoreState(static_cast<long_t>(state));
 		if (carved)
 			return true;

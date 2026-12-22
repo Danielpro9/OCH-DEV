@@ -7,6 +7,8 @@
 #include "BiomeDecorator.h"
 #include "BiomeGenBase.h"
 #include "Block.h"
+#include "EnumSkyBlock.h"
+#include "Material.h"
 #include "BlockLeaves.h"
 #include "BlockSand.h"
 #include "Chunk.h"
@@ -360,6 +362,21 @@ bool ChunkProviderGenerate::advancePopulateTask()
                                     (below != Block::leaves->blockID && !Block::blocksList[below]->isOpaqueCube()) ||
                                     chunk->getBlockID(x & 15, top, z & 15) != 0))
                                 continue;
+                            if (!water)
+                            {
+                                // What is left of canSnowAt(): the light and
+                                // the material snow lies on.
+                                Material *const under = Block::blocksList[below]->blockMaterial;
+                                if (under->getIsSolid() && under->blocksMovement() &&
+                                    chunk->getSavedLightValue(EnumSkyBlock::Block, x & 15, top, z & 15) < 10)
+                                    worldObj->setBlockWithNotify(x, top, z, Block::snow->blockID);
+                                continue;
+                            }
+                            // Snow never lies on water, nor on the ice it
+                            // may turn into.
+                            if (worldObj->isBlockHydratedDirectly(x, top - 1, z))
+                                worldObj->setBlockWithNotify(x, top - 1, z, Block::ice->blockID);
+                            continue;
                         }
                     }
 #endif

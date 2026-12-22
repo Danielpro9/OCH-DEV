@@ -30,3 +30,19 @@ inline bool PopulationRegionAccessor::tryGetBlockId(int_t x, int_t y, int_t z, i
         : 0;
     return true;
 }
+
+inline int_t PopulationRegionAccessor::plainBlockIdAt(int_t x, int_t y, int_t z) const
+{
+    static_assert(WorldHeight::MIN_Y == 0 && CHUNK_AXIS == 2, "one compare a coordinate");
+    const unsigned relativeX = static_cast<unsigned>(x) - static_cast<unsigned>(baseBlockX);
+    const unsigned relativeZ = static_cast<unsigned>(z) - static_cast<unsigned>(baseBlockZ);
+    if ((relativeX | relativeZ) >= 32u || static_cast<unsigned>(y) >= static_cast<unsigned>(WorldHeight::HEIGHT))
+        return -1;
+    const ExtendedBlockStorage *const section = sections[(relativeZ >> 4) * 2 + (relativeX >> 4)][y >> 4];
+    if (section == nullptr)
+        return -1;
+    const byte_t *const ids = section->plainBlockIds();
+    if (ids == nullptr)
+        return -1;
+    return ids[(y & 15) << 8 | static_cast<int_t>(relativeZ & 15u) << 4 | static_cast<int_t>(relativeX & 15u)] & 0xff;
+}

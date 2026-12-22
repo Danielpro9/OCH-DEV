@@ -1,5 +1,5 @@
 #include "WorldGenLakes.h"
-#include <algorithm>
+#include <cstdint>
 #include "dsi/DsiEarlyInit.h"
 
 #include "Block.h"
@@ -36,15 +36,13 @@ bool WorldGenLakes::generate(World *world, Random &random, int_t i, int_t j, int
 	if (j <= 4)
 		return false;
 	j = JavaArithmetic::intSub(j, 4);
+	// The lake's cells, a byte per column (bit y): [x << 4 | z]. 256 bytes
+	// (one per cell, on the DSi's 16 KB DTCM stack, overflowed it: log
+	// ed893918).
 #if PLATFORM_DSI
-	// 2 KB off the 16 KB DTCM stack (log ed893918: stack overflow into DTCM);
-	// generate() is not re-entered, so one static buffer is enough.
 	dsiNoteStackDepth("lake");
-	static bool aflag[2048];
-	std::fill(aflag, aflag + 2048, false);
-#else
-	bool aflag[2048] = {};
 #endif
+	std::uint8_t cells[256] = {};
 	int_t l = random.nextInt(4) + 4;
 #if PLATFORM_FLOAT_FEATURE_GENERATION
 	auto nextLakeReal = [&random]() -> LakeGenReal { return random.nextDoubleFloat(); };
@@ -76,35 +74,59 @@ bool WorldGenLakes::generate(World *world, Random &random, int_t i, int_t j, int
 			sqY[a] = d7 * d7;
 		}
 		// The three terms are squares (never negative), and a sum of them
-		// is at least each one (round-to-nearest is monotonic): a row or a
-		// column whose own term reaches 1 has no cell inside -- skipped
-		// whole, same cells as before.
+		// is at least each one (round-to-nearest is monotonic): a layer or a
+		// row whose own terms reach 1 has no cell inside. Along z the last
+		// term only falls and then only rises, so the cells inside are one
+		// run, found from both ends.
+		int_t firstZ = 1, lastZ = 14;
+		while (firstZ <= lastZ && !(sqZ[firstZ] < LAKE_R(1.0)))
+			firstZ++;
+		while (lastZ >= firstZ && !(sqZ[lastZ] < LAKE_R(1.0)))
+			lastZ--;
 		for (int_t j4 = 1; j4 < 15; j4++)
 		{
 			if (!(sqX[j4] < LAKE_R(1.0)))
 				continue;
-			for (int_t k4 = 1; k4 < 15; k4++)
+			for (int_t l4 = 1; l4 < 7; l4++)
 			{
-				if (!(sqZ[k4] < LAKE_R(1.0)))
+				const LakeGenReal sum = sqX[j4] + sqY[l4];
+				if (!(sum < LAKE_R(1.0)))
 					continue;
-				for (int_t l4 = 1; l4 < 7; l4++)
-				{
-					LakeGenReal d9 = sqX[j4] + sqY[l4] + sqZ[k4];
-					if (d9 < LAKE_R(1.0))
-						aflag[(j4 * 16 + k4) * 8 + l4] = true;
-				}
+				int_t from = firstZ, to = lastZ;
+				while (from <= to && !(sum + sqZ[from] < LAKE_R(1.0)))
+					from++;
+				if (from > to)
+					continue;
+				while (!(sum + sqZ[to] < LAKE_R(1.0)))
+					to--;
+				for (int_t k4 = from; k4 <= to; k4++)
+					cells[j4 << 4 | k4] |= static_cast<std::uint8_t>(1u << l4);
 			}
 		}
 	}
+	// The cells of a column beside the lake's: not one of them, next to one.
+	auto shore = [&cells](int_t x, int_t z) -> std::uint32_t
+	{
+		const int_t at = x << 4 | z;
+		const std::uint32_t own = cells[at];
+		std::uint32_t near = own << 1 | own >> 1;
+		if (x < 15)
+			near |= cells[at + 16];
+		if (x > 0)
+			near |= cells[at - 16];
+		if (z < 15)
+			near |= cells[at + 1];
+		if (z > 0)
+			near |= cells[at - 1];
+		return near & ~own & 0xffu;
+	};
 	for (int_t j1 = 0; j1 < 16; j1++)
 	{
 		for (int_t j2 = 0; j2 < 16; j2++)
 		{
-			for (int_t j3 = 0; j3 < 8; j3++)
+			for (std::uint32_t todo = shore(j1, j2); todo != 0u; todo &= todo - 1u)
 			{
-				bool flag = !aflag[(j1 * 16 + j2) * 8 + j3] && (j1 < 15 && aflag[((j1 + 1) * 16 + j2) * 8 + j3] || j1 > 0 && aflag[((j1 - 1) * 16 + j2) * 8 + j3] || j2 < 15 && aflag[(j1 * 16 + (j2 + 1)) * 8 + j3] || j2 > 0 && aflag[(j1 * 16 + (j2 - 1)) * 8 + j3] || j3 < 7 && aflag[(j1 * 16 + j2) * 8 + (j3 + 1)] || j3 > 0 && aflag[(j1 * 16 + j2) * 8 + (j3 - 1)]);
-				if (!flag)
-					continue;
+				const int_t j3 = __builtin_ctz(todo);
 				Material *material = world->getBlockMaterial(JavaArithmetic::intAdd(i, j1), JavaArithmetic::intAdd(j, j3), JavaArithmetic::intAdd(k, j2));
 				if (j3 >= 4 && material->getIsLiquid())
 					return false;
@@ -117,10 +139,10 @@ bool WorldGenLakes::generate(World *world, Random &random, int_t i, int_t j, int
 	{
 		for (int_t k2 = 0; k2 < 16; k2++)
 		{
-			for (int_t k3 = 0; k3 < 8; k3++)
+			for (std::uint32_t todo = cells[k1 << 4 | k2]; todo != 0u; todo &= todo - 1u)
 			{
-				if (aflag[(k1 * 16 + k2) * 8 + k3])
-					world->setBlock(JavaArithmetic::intAdd(i, k1), JavaArithmetic::intAdd(j, k3), JavaArithmetic::intAdd(k, k2), k3 < 4 ? field_15235_a : 0);
+				const int_t k3 = __builtin_ctz(todo);
+				world->setBlock(JavaArithmetic::intAdd(i, k1), JavaArithmetic::intAdd(j, k3), JavaArithmetic::intAdd(k, k2), k3 < 4 ? field_15235_a : 0);
 			}
 		}
 	}
@@ -128,9 +150,10 @@ bool WorldGenLakes::generate(World *world, Random &random, int_t i, int_t j, int
 	{
 		for (int_t l2 = 0; l2 < 16; l2++)
 		{
-			for (int_t l3 = 4; l3 < 8; l3++)
+			for (std::uint32_t todo = cells[l1 << 4 | l2] & 0xf0u; todo != 0u; todo &= todo - 1u)
 			{
-				if (aflag[(l1 * 16 + l2) * 8 + l3] && world->getBlockId(JavaArithmetic::intAdd(i, l1), JavaArithmetic::intSub(JavaArithmetic::intAdd(j, l3), 1), JavaArithmetic::intAdd(k, l2)) == Block::dirt->blockID && world->getSavedLightValue(EnumSkyBlock::Sky, JavaArithmetic::intAdd(i, l1), JavaArithmetic::intAdd(j, l3), JavaArithmetic::intAdd(k, l2)) > 0)
+				const int_t l3 = __builtin_ctz(todo);
+				if (world->getBlockId(JavaArithmetic::intAdd(i, l1), JavaArithmetic::intSub(JavaArithmetic::intAdd(j, l3), 1), JavaArithmetic::intAdd(k, l2)) == Block::dirt->blockID && world->getSavedLightValue(EnumSkyBlock::Sky, JavaArithmetic::intAdd(i, l1), JavaArithmetic::intAdd(j, l3), JavaArithmetic::intAdd(k, l2)) > 0)
 				{
 					BiomeGenBase *biome = world->getBiomeGenForCoords(JavaArithmetic::intAdd(i, l1), JavaArithmetic::intAdd(k, l2));
 					if (biome != nullptr && biome->topBlock == Block::mycelium->blockID)
@@ -147,10 +170,10 @@ bool WorldGenLakes::generate(World *world, Random &random, int_t i, int_t j, int
 		{
 			for (int_t i3 = 0; i3 < 16; i3++)
 			{
-				for (int_t i4 = 0; i4 < 8; i4++)
+				for (std::uint32_t todo = shore(i2, i3); todo != 0u; todo &= todo - 1u)
 				{
-					bool flag1 = !aflag[(i2 * 16 + i3) * 8 + i4] && (i2 < 15 && aflag[((i2 + 1) * 16 + i3) * 8 + i4] || i2 > 0 && aflag[((i2 - 1) * 16 + i3) * 8 + i4] || i3 < 15 && aflag[(i2 * 16 + (i3 + 1)) * 8 + i4] || i3 > 0 && aflag[(i2 * 16 + (i3 - 1)) * 8 + i4] || i4 < 7 && aflag[(i2 * 16 + i3) * 8 + (i4 + 1)] || i4 > 0 && aflag[(i2 * 16 + i3) * 8 + (i4 - 1)]);
-					if (flag1 && (i4 < 4 || random.nextInt(2) != 0) && world->getBlockMaterial(JavaArithmetic::intAdd(i, i2), JavaArithmetic::intAdd(j, i4), JavaArithmetic::intAdd(k, i3))->isSolid())
+					const int_t i4 = __builtin_ctz(todo);
+					if ((i4 < 4 || random.nextInt(2) != 0) && world->getBlockMaterial(JavaArithmetic::intAdd(i, i2), JavaArithmetic::intAdd(j, i4), JavaArithmetic::intAdd(k, i3))->isSolid())
 						world->setBlock(JavaArithmetic::intAdd(i, i2), JavaArithmetic::intAdd(j, i4), JavaArithmetic::intAdd(k, i3), Block::stone->blockID);
 				}
 			}

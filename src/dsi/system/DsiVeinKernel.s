@@ -283,3 +283,120 @@ dsiVeinFill:
     bgt     1b
     pop     {r4-r8, pc}
     .size dsiVeinFill, . - dsiVeinFill
+
+// int dsiVeinStore(DsiOreVein::Store *k)
+//
+// The runs of dsiVeinSpheres' list, ended by a 0 one, into the plain ids of up
+// to 2 x 2 x 2 chunk sections: every cell that holds stone (id 1) becomes the
+// ore. Returns 0 at the end; 1 with k->next past a run it cannot write (that
+// section has no plain ids at hand); 2 after a changed run when k->tell is set,
+// its cells in k->told. Not in the plain DS build, whose veins go into the
+// generator's own buffer.
+#if !defined(DSI_NTR_BUILD)
+    .equ S_NEXT, 0
+    .equ S_FIRSTROW, 4      // of the entries' high half, less x's bias << 6
+    .equ S_YBIAS, 8
+    .equ S_ZBIAS, 12
+    .equ S_ORE, 16
+    .equ S_TELL, 20
+    .equ S_TOLD, 24         // x, y, z (from the first section's corner), cells
+    .equ S_SECTIONS, 48     // x | z << 1 | y << 2: ids, changed x, y, z bits
+
+    .section .text.dsiVeinStore, "ax", %progbits
+    .align 2
+    .global dsiVeinStore
+    .type dsiVeinStore, %function
+dsiVeinStore:
+    push    {r4-r11, lr}
+    ldmia   r0, {r1, r3}
+    ldr     r2, [r0, #S_YBIAS]
+    ldr     r5, [r0, #S_ORE]
+.Srun:
+    ldr     r6, [r1], #4
+    ldr     r10, [r0, #S_ZBIAS]
+    rsb     r7, r3, r6, lsr #16
+    and     r4, r6, #0x1f00
+    ands    r6, r6, #63             // cells
+    beq     .Send
+    mov     r7, r7, lsl #16
+    mov     r8, r7, lsr #22         // x
+    mov     r7, r7, lsl #10
+    add     r9, r2, r7, lsr #28     // y
+    add     r10, r10, r4, lsr #8    // z
+    orr     r7, r8, r9
+    orr     r7, r7, r10
+    cmp     r7, #31
+    bhi     .Sslow
+    and     r4, r10, #15
+    rsb     r7, r4, #16
+    movs    r11, r6, lsr r7
+    bne     .Ssplit
+.Sone:
+    mov     r7, r8, lsr #4
+    mov     r11, r10, lsr #4
+    orr     r7, r7, r11, lsl #1
+    mov     r11, r9, lsr #4
+    orr     r7, r7, r11, lsl #2
+    add     lr, r0, r7, lsl #4
+    ldr     r7, [lr, #S_SECTIONS]!
+    cmp     r7, #1
+    bls     .Snone
+    and     r11, r9, #15
+    add     r7, r7, r11, lsl #8
+    add     r7, r7, r4, lsl #4
+    and     r11, r8, #15
+    add     r7, r7, r11
+    mov     r12, #1
+    mov     r11, #0                 // changed
+.Scell:
+    movs    r6, r6, lsr #1
+    bcc     .Sgap
+    ldrb    r4, [r7]
+    cmp     r4, #1
+    strbeq  r5, [r7]
+    orreq   r11, r11, r12
+    cmp     r6, #0
+    beq     .Sdone
+.Sgap:
+    add     r7, r7, #16
+    mov     r12, r12, lsl #1
+    b       .Scell
+.Sdone:
+    cmp     r11, #0
+    beq     .Srun
+    ldmib   lr, {r4, r6, r7}
+    mov     r12, #1
+    orr     r4, r4, r12, lsl r8
+    orr     r6, r6, r12, lsl r9
+    orr     r7, r7, r11, lsl r10
+    stmib   lr, {r4, r6, r7}
+    ldr     r12, [r0, #S_TELL]
+    cmp     r12, #0
+    beq     .Srun
+    str     r1, [r0, #S_NEXT]
+    add     r0, r0, #S_TOLD
+    stmia   r0, {r8-r11}
+    mov     r0, #2
+    pop     {r4-r11, pc}
+.Snone:                             // 1: no section, no stone; 0: see the caller
+    beq     .Srun
+.Sslow:
+    str     r1, [r0, #S_NEXT]
+    mov     r0, #1
+    pop     {r4-r11, pc}
+.Send:
+    mov     r0, #0
+    pop     {r4-r11, pc}
+// Cells of the next chunk along z: put back as a run of their own.
+.Ssplit:
+    ldr     r12, [r1, #-4]
+    bic     r12, r12, #63
+    orr     r12, r12, r11
+    add     r12, r12, r7, lsl #8
+    str     r12, [r1, #-4]!
+    bic     r6, r6, r11, lsl r7
+    cmp     r6, #0
+    beq     .Srun
+    b       .Sone
+    .size dsiVeinStore, . - dsiVeinStore
+#endif

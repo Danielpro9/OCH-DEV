@@ -5,6 +5,7 @@
 #include "ChunkCoordIntPair.h"
 #include "ChunkPosition.h"
 #include "GenLayer.h"
+#include "GenLayerTiled.h"
 #include "IntCache.h"
 // Complete type required here: the unique_ptr members of the fast biome source are
 // destroyed by this file's ~WorldChunkManager.
@@ -193,11 +194,7 @@ const std::vector<int_t> &WorldChunkManager::coarseBiomeIdArea(int_t x, int_t z,
     if (useFastSource)
         return fastBiomeIdArea(x, z, width, height);
 #endif
-#if defined(DSI_PLATFORM)
-    return tiledBiomeIdArea(*genBiomes, coarseTiles, kCoarseTileSize, coarseTileArea, x, z, width, height);
-#else
     return genBiomes->getInts(x, z, width, height);
-#endif
 }
 
 #if defined(DSI_PLATFORM)
@@ -211,88 +208,13 @@ bool WorldChunkManager::warmCoarseBiomeTile(int_t x, int_t z, int_t width, int_t
     if (useFastSource)
         return false;
 #endif
-    if (!genBiomes)
-        return false;
-    const int_t firstTileX = JavaArithmetic::intShr(x, 3);
-    const int_t firstTileZ = JavaArithmetic::intShr(z, 3);
-    const int_t lastTileX = JavaArithmetic::intShr(JavaArithmetic::intAdd(x, width - 1), 3);
-    const int_t lastTileZ = JavaArithmetic::intShr(JavaArithmetic::intAdd(z, height - 1), 3);
-    for (int_t tileZ = firstTileZ; tileZ <= lastTileZ; ++tileZ)
-        for (int_t tileX = firstTileX; tileX <= lastTileX; ++tileX)
-        {
-            bool present = false;
-            for (const BiomeTile &tile : coarseTiles)
-                present |= tile.valid && tile.tileX == tileX && tile.tileZ == tileZ;
-            if (!present)
-            {
-                // Fills exactly that tile (a one-cell area inside it).
-                tiledBiomeIdArea(*genBiomes, coarseTiles, kCoarseTileSize, coarseTileArea,
-                                 JavaArithmetic::intShl(tileX, 3), JavaArithmetic::intShl(tileZ, 3), 1, 1);
-                return true;
-            }
-        }
-    return false;
-}
-
-const std::vector<int_t> &WorldChunkManager::tiledBiomeIdArea(GenLayer &layer, BiomeTile *tiles, int_t tileSize,
-                                                              std::vector<int_t> &out,
-                                                              int_t x, int_t z, int_t width, int_t height)
-{
-    const int_t count = checkedBiomeAreaCount(width, height);
-    if (out.size() < static_cast<std::size_t>(count))
-        out.resize(static_cast<std::size_t>(count));
-    const int_t shift = tileSize == 8 ? 3 : (tileSize == 16 ? 4 : 5);
-    const int_t mask = tileSize - 1;
-    const int_t firstTileX = JavaArithmetic::intShr(x, shift);
-    const int_t firstTileZ = JavaArithmetic::intShr(z, shift);
-    const int_t lastTileX = JavaArithmetic::intShr(JavaArithmetic::intAdd(x, width - 1), shift);
-    const int_t lastTileZ = JavaArithmetic::intShr(JavaArithmetic::intAdd(z, height - 1), shift);
-    for (int_t tileZ = firstTileZ; tileZ <= lastTileZ; ++tileZ)
-    {
-        for (int_t tileX = firstTileX; tileX <= lastTileX; ++tileX)
-        {
-            BiomeTile *tile = nullptr;
-            for (int i = 0; i < kBiomeTileSlots; ++i)
-                if (tiles[i].valid && tiles[i].tileX == tileX && tiles[i].tileZ == tileZ)
-                    tile = &tiles[i];
-            if (tile == nullptr)
-            {
-                tile = &tiles[0];
-                for (int i = 0; i < kBiomeTileSlots; ++i)
-                {
-                    if (!tiles[i].valid) { tile = &tiles[i]; break; }
-                    if (tiles[i].lastUse < tile->lastUse) tile = &tiles[i];
-                }
-                IntCache::resetIntCache();
-                const std::vector<int_t> &ids = layer.getInts(JavaArithmetic::intShl(tileX, shift),
-                                                               JavaArithmetic::intShl(tileZ, shift), tileSize, tileSize);
-                requireLayerArea(ids, tileSize * tileSize);
-                tile->ids.resize(static_cast<std::size_t>(tileSize * tileSize));
-                for (int_t i = 0; i < tileSize * tileSize; ++i)
-                    tile->ids[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(ids[static_cast<std::size_t>(i)]);
-                tile->tileX = tileX;
-                tile->tileZ = tileZ;
-                tile->valid = true;
-            }
-            tile->lastUse = ++biomeTileClock;
-
-            // The part of the requested area inside this tile.
-            const int_t tileOriginX = JavaArithmetic::intShl(tileX, shift);
-            const int_t tileOriginZ = JavaArithmetic::intShl(tileZ, shift);
-            const int_t fromX = std::max(x, tileOriginX);
-            const int_t toX = std::min(JavaArithmetic::intAdd(x, width), JavaArithmetic::intAdd(tileOriginX, tileSize));
-            const int_t fromZ = std::max(z, tileOriginZ);
-            const int_t toZ = std::min(JavaArithmetic::intAdd(z, height), JavaArithmetic::intAdd(tileOriginZ, tileSize));
-            for (int_t wz = fromZ; wz < toZ; ++wz)
-            {
-                const std::uint8_t *src = tile->ids.data() + ((wz & mask) << shift) + (fromX & mask);
-                int_t *dst = out.data() + (wz - z) * width + (fromX - x);
-                for (int_t n = 0; n < toX - fromX; ++n)
-                    dst[n] = src[n];
-            }
-        }
-    }
-    return out;
+#if defined(DSI_NTR_BUILD)
+    (void)x, (void)z, (void)width, (void)height;
+    return false; // no GenLayer terrain there
+#else
+    IntCache::resetIntCache();
+    return genBiomes && static_cast<GenLayerTiled &>(*genBiomes).warm(x, z, width, height);
+#endif
 }
 #endif
 

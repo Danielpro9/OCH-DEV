@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cmath>
 #include <cstring>
+#include <type_traits>
 
 // Ore veins in 16.16 fixed point, for WorldGenMinable. The vein's shape is the
 // float loop's with coordinates relative to its origin, the sine and the l / n
@@ -132,6 +133,45 @@ static_assert(offsetof(Kernel, line) == 20 && offsetof(Kernel, blocks12) == 44 &
 extern "C" void dsiVeinSpheres(Kernel *kernel);
 extern "C" void dsiVeinFill(uint32_t (*row)[16], int count, uint32_t value);
 
+// Where dsiVeinStore() writes a vein's runs: up to 2 x 2 x 2 sections.
+struct Store
+{
+    const uint32_t *next;
+    uint32_t firstRow;
+    int32_t yBias, zBias;
+    uint32_t ore, tell;
+    int32_t told[3];
+    uint32_t toldCells;
+    uint32_t pad[2];
+    struct Section
+    {
+        uint8_t *ids; // plain, metadata 0; noSection(); or null: the caller writes there
+        uint32_t changedX, changedY, changedZ;
+    } sections[8];
+};
+inline uint8_t *noSection() { return reinterpret_cast<uint8_t *>(1); }
+static_assert(offsetof(Store, told) == 24 && offsetof(Store, sections) == 48 && sizeof(Store::Section) == 16,
+              "DsiVeinKernel.s reads these offsets");
+extern "C" int dsiVeinStore(Store *store);
+// A Put of carveVein() that takes the runs a list at a time instead:
+// takeRuns(list, firstRow, yBase), the list ended by a 0.
+struct RunSink
+{
+};
+struct Run
+{
+    int x, y, z;
+    uint32_t cells;
+    Run(uint32_t entry, uint32_t firstRow, int yBase)
+    {
+        const uint32_t row = (((entry >> 16) - firstRow) & 0xffffu) >> 2;
+        x = static_cast<int>(row >> 4) - kWin;
+        y = static_cast<int>(row & 15u) + yBase;
+        z = static_cast<int>((entry >> 8) & 31u) - kWin;
+        cells = entry & 63u;
+    }
+};
+
 // The cells a vein may write, relative to its origin (y absolute), inclusive.
 struct Clip
 {
@@ -146,7 +186,7 @@ struct Clip
 // the spheres reach them; the "replace stone" test is put's.
 template <class SineFn, class Put>
 bool carveVein(uint64_t &state, int numberOfBlocks, int32_t X0, int32_t X1, int32_t Z0, int32_t Z1, int d4, int d5,
-               SineFn sineOf, const Clip &clip, int stride, Put put)
+               SineFn sineOf, const Clip &clip, int stride, Put &&put)
 {
     const SizeTables *tables = tablesFor(numberOfBlocks, sineOf);
     if (tables == nullptr)
@@ -178,7 +218,7 @@ bool carveVein(uint64_t &state, int numberOfBlocks, int32_t X0, int32_t X1, int3
                 rows[x + kWin][n] = zAll;
     }
 
-    uint32_t list[kList];
+    uint32_t list[kList + 1];
     Kernel k;
     k.stateLow = static_cast<uint32_t>(state);
     k.stateHigh = static_cast<uint32_t>(state >> 32);
@@ -205,12 +245,18 @@ bool carveVein(uint64_t &state, int numberOfBlocks, int32_t X0, int32_t X1, int3
     {
         k.list = list;
         dsiVeinSpheres(&k);
-        for (const uint32_t *entry = list; entry != k.list; ++entry)
+        if constexpr (std::is_base_of<RunSink, typename std::remove_reference<Put>::type>::value)
         {
-            const uint32_t e = *entry;
-            const uint32_t row = (((e >> 16) - firstRow) & 0xffffu) >> 2;
-            put(static_cast<int>(row >> 4) - kWin, static_cast<int>(row & 15u) + yBase,
-                static_cast<int>((e >> 8) & 31u) - kWin, e & 63u);
+            *k.list = 0u;
+            put.takeRuns(list, firstRow, yBase);
+        }
+        else
+        {
+            for (const uint32_t *entry = list; entry != k.list; ++entry)
+            {
+                const Run run(*entry, firstRow, yBase);
+                put(run.x, run.y, run.z, run.cells);
+            }
         }
     } while (k.sphere <= numberOfBlocks);
     state = (static_cast<uint64_t>(k.stateHigh & 0xffffu) << 32) | k.stateLow;

@@ -982,7 +982,45 @@ inline __attribute__((always_inline)) Chunk *dsiCachedChunk(World *world, IChunk
 }
 #endif
 
+#if PLATFORM_DSI
+// The two reads the game is made of -- inside a population pass's 2x2 chunks
+// and in a chunk the provider has at hand -- without the frame the general
+// path below needs (a third of what such a read cost).
 int World::getBlockId(int x, int y, int z)
+{
+#if PLATFORM_POPULATION_BLOCK_WRITER
+    if (populationRegionAccessor.isActive() && !chunkLocalDecoration.isActive())
+    {
+        const int_t blockId = populationRegionAccessor.plainBlockIdAt(x, y, z);
+        if (blockId >= 0)
+            return blockId;
+        return getBlockIdGeneral(x, y, z);
+    }
+#endif
+    return getBlockIdNear(x, y, z);
+}
+
+__attribute__((noinline)) int World::getBlockIdNear(int x, int y, int z)
+{
+    if (!chunkLocalDecoration.isActive() && static_cast<unsigned>(y) < static_cast<unsigned>(WorldHeight::HEIGHT) &&
+        !populationFastPathActive && dsiDirectProviderOf == chunkProvider && dsiDirectProvider != nullptr)
+    {
+        if (Chunk *chunk = dsiDirectProvider->cachedChunk(x >> 4, z >> 4))
+        {
+            const ExtendedBlockStorage *section = chunk->sectionAt(y >> 4);
+            if (section == nullptr)
+                return 0;
+            if (const byte_t *ids = section->plainBlockIds())
+                return ids[(y & 0xf) << 8 | (z & 0xf) << 4 | (x & 0xf)] & 0xff;
+        }
+    }
+    return getBlockIdGeneral(x, y, z);
+}
+
+__attribute__((noinline)) int World::getBlockIdGeneral(int x, int y, int z)
+#else
+int World::getBlockId(int x, int y, int z)
+#endif
 {
 #if PLATFORM_DSI
     // A decorator writing into a chunk's own buffer: every read goes there,
@@ -1810,7 +1848,9 @@ void World::noteBlockEdit(int_t x, int_t y, int_t z)
 {
     if (chunkLocalDecoration.isActive() || y < 0 || y >= 128)
         return;
-    Chunk *chunk = getChunkFromChunkCoords(JavaArithmetic::intShr(x, 4), JavaArithmetic::intShr(z, 4));
+    Chunk *chunk = populationFastChunkAt(x, z);
+    if (chunk == nullptr)
+        chunk = getChunkFromChunkCoords(JavaArithmetic::intShr(x, 4), JavaArithmetic::intShr(z, 4));
     if (chunk != nullptr && !chunk->isEmptyChunk())
         chunk->markEdited(x & 15, y, z & 15);
 }
@@ -2058,6 +2098,19 @@ void World::notifyBlocksOfNeighborChange(int x, int y, int z, int blockId)
 {
     if (chunkLocalDecoration.isActive())
         return;
+#if PLATFORM_DSI
+    // notifyBlockOfNeighborChange() of each, its test of the world taken once.
+    if (editingBlocks || multiplayerWorld)
+        return;
+    static const signed char kSides[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+    for (const signed char (&side)[3] : kSides)
+    {
+        const int nx = x + side[0], ny = y + side[1], nz = z + side[2];
+        if (Block *const block = Block::blocksList[getBlockId(nx, ny, nz)])
+            block->onNeighborBlockChange(this, nx, ny, nz, blockId);
+    }
+    return;
+#endif
     notifyBlockOfNeighborChange(x - 1, y, z, blockId);
     notifyBlockOfNeighborChange(x + 1, y, z, blockId);
     notifyBlockOfNeighborChange(x, y - 1, z, blockId);
@@ -2247,7 +2300,9 @@ int World::getHeightValue(int x, int z)
 
 int_t World::getPrecipitationHeight(int_t x, int_t z)
 {
-    Chunk *chunk = getChunkFromBlockCoords(x, z);
+    Chunk *chunk = populationFastChunkAt(x, z);
+    if (chunk == nullptr)
+        chunk = getChunkFromBlockCoords(x, z);
     return chunk != nullptr ? chunk->getPrecipitationHeight(x & 15, z & 15) : 0;
 }
 
@@ -2295,6 +2350,8 @@ int_t World::getTopSolidOrLiquidBlock(int_t x, int_t z)
 BiomeGenBase *World::getBiomeGenForCoords(int_t x, int_t z)
 {
     WorldChunkManager *manager = getWorldChunkManager();
+    if (Chunk *const near = populationFastChunkAt(x, z))
+        return near->func_48490_a(x & 15, z & 15, manager);
     if (blockExists(x, 0, z))
     {
         Chunk *chunk = getChunkFromBlockCoords(x, z);
@@ -2440,6 +2497,9 @@ int World::getSavedLightValue(EnumSkyBlock* enumSkyBlock, int x, int y, int z)
         y = WorldHeight::MAX_Y;
     if (x < -30000000 || z < -30000000 || x >= 30000000 || z >= 30000000)
         return enumSkyBlock->defaultLightValue;
+
+    if (Chunk *const near = populationFastChunkAt(x, z))
+        return near->getSavedLightValue(enumSkyBlock, x & 0xf, y, z & 0xf);
 
     const int_t chunkX = JavaArithmetic::intShr(x, 4);
     const int_t chunkZ = JavaArithmetic::intShr(z, 4);

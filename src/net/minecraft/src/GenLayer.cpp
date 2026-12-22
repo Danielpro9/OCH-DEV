@@ -15,8 +15,10 @@
 #include "GenLayerShore.h"
 #include "GenLayerSmooth.h"
 #include "GenLayerSwampRivers.h"
+#include "GenLayerTiled.h"
 #include "GenLayerVoronoiZoom.h"
 #include "GenLayerZoom.h"
+#include "WorldGenProfile.h"
 #include "WorldType.h"
 #include "java/Arithmetic.h"
 
@@ -153,6 +155,11 @@ std::array<GenLayer::Ptr, 3> GenLayer::func_48425_a(long_t worldSeed, WorldType 
     layer = std::make_shared<GenLayerZoom>(2003LL, layer);
     layer = std::make_shared<GenLayerAddIsland>(4LL, layer);
     Ptr mushroomLayer = std::make_shared<GenLayerAddMushroomIsland>(5LL, layer);
+#if defined(DSI_PLATFORM) && !defined(DSI_NTR_BUILD)
+    // A cell of it is 16x16 chunks, and both branches below read it for every
+    // area: six tiles cover 128 chunks around with room to cross their edges.
+    mushroomLayer = std::make_shared<GenLayerTiled>(mushroomLayer, 6);
+#endif
 
     constexpr int_t biomeSize = 4;
 
@@ -180,6 +187,16 @@ std::array<GenLayer::Ptr, 3> GenLayer::func_48425_a(long_t worldSeed, WorldType 
 
     biomeLayer = std::make_shared<GenLayerSmooth>(1000LL, biomeLayer);
     Ptr riverMix = std::make_shared<GenLayerRiverMix>(100LL, biomeLayer, riverLayer);
+#if defined(DSI_PLATFORM) && !defined(DSI_NTR_BUILD)
+    // 8x8 cells are 2x2 chunks: a chunk's own coarse area and the one its
+    // block-scale biomes are zoomed from are the same tiles. A village start
+    // asks areBiomesViable() once per road and house, at random places up to
+    // 112 blocks from its centre (StructureVillagePieces picks the next
+    // pending piece at random): 7x7 tiles and more. With 12 slots every call
+    // missed and walked the whole chain again -- one Java village start took
+    // 1.97 s on the DSi (log 70b4d074). 81 slots hold a whole village's area.
+    riverMix = std::make_shared<GenLayerTiled>(riverMix, WorldGenProfile::javaTerrain() ? 81 : 1);
+#endif
     Ptr voronoi = std::make_shared<GenLayerVoronoiZoom>(10LL, riverMix);
     riverMix->initWorldGenSeed(worldSeed);
     voronoi->initWorldGenSeed(worldSeed);
