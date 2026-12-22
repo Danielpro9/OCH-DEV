@@ -360,6 +360,11 @@ CXXFLAGS	+= $(WARNFLAGS) $(INCLUDEFLAGS) $(DEFINES) \
 # the compiled ARM9 binary in RAM, any dead code/data this strips shrinks
 # the binary and grows real available heap by the same amount -- this is
 # the missing other half of a flag pairing that's meaningless alone.
+# DTCM data (the .sbss tables the game keeps there plus libnds's own): BlocksDS
+# 2.0.2's libnds keeps its FIFO and thread state there too (~1.6 KB), which
+# overflowed the linker script's 4 KB default ("DTCM data overflow"). 6 KB
+# holds both; the user stack below it keeps the rest of the 16 KB.
+LDFLAGS		+= -Wl,--defsym=__dtcm_data_size=6144
 LDFLAGS		+= $(ARCH) $(LIBDIRSFLAGS) -Wl,-Map,$(MAP) $(DEFINES) $(LTOFLAGS) \
 		   -Wl,--gc-sections \
 		   -Wl,--start-group $(LIBS) -Wl,--end-group -specs=$(SPECS)

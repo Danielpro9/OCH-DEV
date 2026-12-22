@@ -669,7 +669,7 @@ bool ChunkProviderGenerate::generateStructuresStep(int_t chunkX, int_t chunkZ, b
 		const long_t dx = chunkX, dz = chunkZ;
 		if (dx * dx + dz * dz >= 12LL * 12LL)
 		{
-			strongholdGenerator->stepStructureCoords(2000);
+			strongholdGenerator->stepStructureCoords(worldObj, 2000);
 			return false;
 		}
 	}

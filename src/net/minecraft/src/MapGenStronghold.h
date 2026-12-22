@@ -27,7 +27,13 @@ public:
 	// True once they are known. MapGenStronghold computes them ahead of need
 	// this way (ChunkProviderGenerate's Structures stage), as they cost
 	// 0.4-1.1 s in one go on the DSi.
-	bool stepStructureCoords(long long budgetUs);
+	// world: the generator's own. Until a chunk's structures ran (or an eye
+	// of ender asked) the generator has no world of its own yet, and a session
+	// whose first generated chunk is 12+ chunks from the origin (a save
+	// reloaded far out) asked for the slices before either: each one returned
+	// at once, so that chunk's Structures stage, and every chunk queued after
+	// it, never finished.
+	bool stepStructureCoords(World *world, long long budgetUs);
 	bool structureCoordsReady() const { return ranBiomeCheck; }
 
 protected:

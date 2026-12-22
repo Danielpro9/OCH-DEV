@@ -50,13 +50,15 @@ MapGenStronghold::~MapGenStronghold()
 
 void MapGenStronghold::ensureStructureCoords()
 {
-	stepStructureCoords(0);
+	stepStructureCoords(worldObj, 0);
 }
 
-bool MapGenStronghold::stepStructureCoords(long long budgetUs)
+bool MapGenStronghold::stepStructureCoords(World *world, long long budgetUs)
 {
 	if (ranBiomeCheck)
 		return true;
+	if (world != nullptr)
+		worldObj = world;
 	if (worldObj == nullptr)
 		return false;
 	const unsigned long long startUs = PlatformCompat::getMonotonicMicros();
