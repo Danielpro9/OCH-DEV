@@ -210,23 +210,11 @@ void Chunk::importGeneratedSections(const byte_t *blocks, std::size_t blockCount
 		s_importFlagsReady = true;
 	}
 	const bool wholeColumns = blockCount >= static_cast<std::size_t>(16 * 16 * 128);
-	// The word path below loads 16-byte column runs as words: whole columns and
-	// 4-aligned buffers (the generator's are heap vectors).
+	// The kernel below loads whole columns as words, from 4-aligned buffers
+	// (the generator's are heap vectors).
 	const bool wordAligned = wholeColumns &&
 		(reinterpret_cast<std::uintptr_t>(blocks) & 3u) == 0u &&
 		(metadata == nullptr || (reinterpret_cast<std::uintptr_t>(metadata) & 3u) == 0u);
-	// Log b556c8e9 (build b125825): the import loop itself is the BuildChunk
-	// cost -- fill=16.1 ms of 15.9 ms per chunk, counts and height map ~0. It is
-	// memory-bound: source index is x << 11 | z << 7 | y (a column is 128
-	// contiguous bytes), destination (y & 15) << 8 | z << 4 | x. The loop used
-	// to walk x outermost, so for every (x, z) column the 16 destination bytes
-	// landed 256 bytes apart in 16 different cache lines, over a 4 KB section
-	// array in a 4 KB data cache -- nearly every write a miss to main RAM
-	// (~65 cycles per voxel). Now z is outermost: for one z the destination
-	// touches 16 rows (one per y plane, 16 bytes each, two z rows to a 32-byte
-	// line), all of which stay cached while x runs across them, and each source
-	// column (16 aligned bytes) is read once, as four words -- an all-air
-	// column, most of the world above ground, costs four loads and a compare.
 	// Chunk-local decoration knows which columns it wrote non-zero metadata
 	// to (ChunkLocalDecorationTarget::metadataColumns()): the word path reads
 	// only those, and none at all when there are none.
@@ -253,62 +241,50 @@ void Chunk::importGeneratedSections(const byte_t *blocks, std::size_t blockCount
 		int_t blockTotal = 0;
 		int_t tickTotal = 0;
 
-		// Freshly allocated sections (ensureBlockStorage()) keep their metadata
-		// as NIBBLE_DEPTH_BITS = 4 nibbles, index y << 8 | z << 4 | x.
-		static_assert(ExtendedBlockStorage::NIBBLE_DEPTH_BITS == 4, "metadata row layout");
-		auto allocatorFor = [&](int_t index)
-		{
-			return [this, index](std::uint8_t *&ids, std::uint8_t *&nibbles)
-			{
-				const unsigned long long allocStartUs = PlatformCompat::getMonotonicMicros();
-				ExtendedBlockStorage *storage = ensureBlockStorage(index);
-				ids = reinterpret_cast<std::uint8_t *>(storage->func_48692_g().data());
-				nibbles = reinterpret_cast<std::uint8_t *>(storage->func_48697_j().data.data());
-				g_dsiBuildChunkAllocUs += PlatformCompat::getMonotonicMicros() - allocStartUs;
-				++g_dsiBuildChunkAllocs;
-				return true;
-			};
-		};
-		if (wordAligned && sectionRows == 16 && (sectionIndex & 1) == 0 && sectionIndex + 1 < endSection &&
-			sectionBaseY + 32 <= sourceHeight)
-		{
-			// Both sections of a 32-byte source line in one pass (see
-			// DsiChunkImport::importSectionPair()).
-			std::uint32_t pairAcc[2];
-			DsiChunkImport::importSectionPair(
-				reinterpret_cast<const std::uint8_t *>(blocks), wordMetadata, sectionBaseY, s_importCounts,
-				allocatorFor(sectionIndex), allocatorFor(sectionIndex + 1), metaColumns, pairAcc);
-#if PLATFORM_BULK_GENERATED_CHUNK_IMPORT
-			importedBlockCounts[sectionIndex] = static_cast<int_t>(pairAcc[0] & 0xffffu);
-			importedRandomTickCounts[sectionIndex] = static_cast<int_t>(pairAcc[0] >> 16);
-			importedBlockCounts[sectionIndex + 1] = static_cast<int_t>(pairAcc[1] & 0xffffu);
-			importedRandomTickCounts[sectionIndex + 1] = static_cast<int_t>(pairAcc[1] >> 16);
-#endif
-			++sectionIndex;
-			continue;
-		}
 		if (wordAligned && sectionRows == 16)
 		{
-			// See dsi/world/DsiChunkImport.h.
-			const std::uint32_t acc = DsiChunkImport::importSection(
-				reinterpret_cast<const std::uint8_t *>(blocks), wordMetadata,
-				sectionBaseY, s_importCounts,
-				[&](std::uint8_t *&ids, std::uint8_t *&nibbles)
-				{
-					const unsigned long long allocStartUs = PlatformCompat::getMonotonicMicros();
-					ExtendedBlockStorage *storage = ensureBlockStorage(sectionIndex);
-					sectionData = storage->func_48692_g().data();
-					sectionMeta = &storage->func_48697_j();
-					ids = reinterpret_cast<std::uint8_t *>(sectionData);
-					nibbles = reinterpret_cast<std::uint8_t *>(sectionMeta->data.data());
-					g_dsiBuildChunkAllocUs += PlatformCompat::getMonotonicMicros() - allocStartUs;
-					++g_dsiBuildChunkAllocs;
-					return true;
-				}, metaColumns);
-			blockTotal = static_cast<int_t>(acc & 0xffffu);
-			tickTotal = static_cast<int_t>(acc >> 16);
+			// Two sections share each 32-byte line of the source: both at once
+			// (see dsi/world/DsiChunkImport.h).
+			const int_t lower = sectionIndex & ~1;
+			const int_t pairEnd = std::min<int_t>(lower + 2, std::min<int_t>(endSection, sourceHeight >> 4));
+			// Freshly allocated sections (ensureBlockStorage()) keep their
+			// metadata as 4-bit nibbles, index y << 8 | z << 4 | x.
+			static_assert(ExtendedBlockStorage::NIBBLE_DEPTH_BITS == 4, "metadata row layout");
+			DsiChunkImport::Kernel kernel;
+			kernel.source = reinterpret_cast<const std::uint8_t *>(blocks) + (lower << 4);
+			kernel.counts = s_importCounts;
+			kernel.ids[0] = kernel.ids[1] = nullptr;
+			std::uint8_t *nibbles[2] = {};
+			const unsigned filled = DsiChunkImport::dsiImportScan(kernel.source);
+			for (int_t index = sectionIndex; index < pairEnd; ++index)
+			{
+				if ((filled & (1u << (index - lower))) == 0u)
+					continue;
+				const unsigned long long allocStartUs = PlatformCompat::getMonotonicMicros();
+				ExtendedBlockStorage *storage = ensureBlockStorage(index);
+				kernel.ids[index - lower] = reinterpret_cast<std::uint8_t *>(storage->func_48692_g().data());
+				nibbles[index - lower] = reinterpret_cast<std::uint8_t *>(storage->func_48697_j().data.data());
+				g_dsiBuildChunkAllocUs += PlatformCompat::getMonotonicMicros() - allocStartUs;
+				++g_dsiBuildChunkAllocs;
+			}
+			if (kernel.ids[0] != nullptr || kernel.ids[1] != nullptr)
+				DsiChunkImport::dsiImportSections(&kernel);
+			else
+				kernel.total[0] = kernel.total[1] = 0;
+			for (int_t index = sectionIndex; index < pairEnd; ++index)
+			{
+				const int_t half = index - lower;
+				if (wordMetadata != nullptr && kernel.ids[half] != nullptr)
+					DsiChunkImport::importMetadata(kernel.source + (half << 4), wordMetadata + (index << 4),
+						metaColumns, nibbles[half]);
+#if PLATFORM_BULK_GENERATED_CHUNK_IMPORT
+				importedBlockCounts[index] = static_cast<int_t>(kernel.total[half] & 0xffffu);
+				importedRandomTickCounts[index] = static_cast<int_t>(kernel.total[half] >> 16);
+#endif
+			}
+			sectionIndex = pairEnd - 1;
+			continue;
 		}
-		else
 		{
 		for (int_t z = 0; z < 16; ++z)
 		{
