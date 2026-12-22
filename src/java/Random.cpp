@@ -359,8 +359,56 @@ int_t Random::nextInt5()
 	}
 }
 
+#if defined(DSI_PLATFORM)
+// dsi/system/DsiRandomScan.s
+extern "C" std::uint32_t dsiLcgScan(std::uint32_t low, std::int32_t count);
+
+// seed * mul + add (mod 2^48) for 0..127 steps, 48 + 48 bits an entry.
+namespace
+{
+struct LcgJumps
+{
+	struct Jump { std::uint32_t mulLow, addLow, high; } jump[128]; // high: add's 16 bits, then mul's
+	LcgJumps()
+	{
+		ulong_t mul = 1ULL, add = 0ULL;
+		for (Jump &j : jump)
+		{
+			j.mulLow = static_cast<std::uint32_t>(mul);
+			j.addLow = static_cast<std::uint32_t>(add);
+			j.high = static_cast<std::uint32_t>(mul >> 32) | (static_cast<std::uint32_t>(add >> 32) << 16);
+			mul = (mul * RANDOM_MUL) & RANDOM_AND;
+			add = (add * RANDOM_MUL + RANDOM_ADD) & RANDOM_AND;
+		}
+	}
+};
+}
+
+void Random::skipDraws(int_t count)
+{
+	static const LcgJumps jumps;
+	const LcgJumps::Jump &j = jumps.jump[count & 127];
+	const std::uint32_t sl = static_cast<std::uint32_t>(static_cast<ulong_t>(seed));
+	const std::uint32_t sh = static_cast<std::uint32_t>(static_cast<ulong_t>(seed) >> 32);
+	const std::uint64_t low = static_cast<std::uint64_t>(sl) * j.mulLow + j.addLow;
+	const std::uint32_t high = static_cast<std::uint32_t>(low >> 32) + sh * j.mulLow + sl * j.high + (j.high >> 16);
+	seed = static_cast<long_t>((static_cast<ulong_t>(high & 0xffffu) << 32) | static_cast<std::uint32_t>(low));
+}
+#endif
+
 void Random::skipNextInt5(int_t count)
 {
+#if defined(DSI_PLATFORM)
+	// A rejected draw needs a low state word of 0xFFFA0000 or more: about one
+	// column in a hundred has one. Without any, `count` draws are `count`
+	// steps, taken as one jump.
+	if (count > 0 && count < 128 &&
+		dsiLcgScan(static_cast<std::uint32_t>(static_cast<ulong_t>(seed)), count) == 0u)
+	{
+		skipDraws(count);
+		return;
+	}
+#endif
 	// nextInt(5) rejects a draw u (31 bits) when u - u % 5 + 4 overflows,
 	// i.e. u >= 2^31 - 3, and draws again; otherwise one step. 
 	// The 48-bit step on two 32-bit halves (one widening multiply, as next()

@@ -37,6 +37,13 @@ public:
 	void advance(ulong_t mul, ulong_t add);
 	// The (mul, add) that advance() needs to skip `steps` calls of next().
 	static void lcgJump(unsigned steps, ulong_t &mul, ulong_t &add);
+#if defined(DSI_PLATFORM)
+	// `count` calls of next(), 0..127, in one step (a shared table of jumps).
+	void skipDraws(int_t count);
+	// The state, to take a few draws again.
+	long_t currentState() const { return seed; }
+	void restoreState(long_t state) { seed = state; }
+#endif
 
 	bool nextBoolean();
 

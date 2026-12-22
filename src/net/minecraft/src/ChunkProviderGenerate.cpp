@@ -35,6 +35,7 @@
 #include "WorldGenProfile.h"
 #if PLATFORM_RUNTIME_JAVA_TERRAIN
 #include "dsi/world/DsiDensityField.h"
+#include "dsi/world/DsiSurfaceColumn.h"
 #endif
 
 #if PLATFORM_PS2 && defined(PS2_RENDER_STATS)
@@ -320,11 +321,16 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 			BiomeGenBase *biome = biomes[localZ + localX * 16];
 			const float temperature = biome->getFloatTemperature();
 #if PLATFORM_FLOAT_TERRAIN_NOISE
+#if PLATFORM_DSI
+			const int_t depth = DsiSurface::surfaceDepth(rand,
+				static_cast<float>(stoneNoise[localX + localZ * 16]));
+#else
 			const terrain_noise_real_t depthRandom = static_cast<terrain_noise_real_t>(rand.nextDoubleFloat());
 			int_t depth = JavaArithmetic::floatToInt(
 				stoneNoise[localX + localZ * 16] / static_cast<terrain_noise_real_t>(3.0f)
 				+ static_cast<terrain_noise_real_t>(3.0f)
 				+ depthRandom * static_cast<terrain_noise_real_t>(0.25f));
+#endif
 #else
 			int_t depth = JavaArithmetic::doubleToInt(stoneNoise[localX + localZ * 16] / 3.0 + 3.0 + rand.nextDouble() * 0.25);
 #endif
@@ -366,6 +372,19 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 				// Once the surface layer is done (remainingDepth 0), every block
 				// down to the next air one, or y < 5, changes nothing but the
 				// draw count: skipped in one tight loop.
+#if PLATFORM_DSI
+				// (a word at a time, as runs of air)
+				if (y >= 5 && (remainingDepth == 0 || blocks[index] == 0))
+				{
+					const bool solid = blocks[index] != 0;
+					if (!solid)
+						remainingDepth = -1;
+					const int_t next = DsiSurface::skipDown(blocks + columnIndex * 128, y - 1, solid);
+					skippedBedrockDraws += y - next;
+					y = next + 1;
+					continue;
+				}
+#endif
 				if (remainingDepth == 0 && y >= 5 && blocks[index] != 0)
 				{
 					int_t next = y;

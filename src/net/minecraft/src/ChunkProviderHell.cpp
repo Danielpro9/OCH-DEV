@@ -24,6 +24,9 @@
 #include "BlockFlower.h"
 #include "BiomeGenBase.h"
 #include "EnumCreatureType.h"
+#if defined(DSI_PLATFORM)
+#include "dsi/world/DsiSurfaceColumn.h"
+#endif
 
 ChunkProviderHell::ChunkProviderHell(World *world, long_t l)
 	: hellRNG(l)
@@ -250,43 +253,6 @@ void ChunkProviderHell::replaceHellNoise(int_t i, int_t j, int_t which, int_t ha
 
 // The block-replacement sweep over rows rowBegin..rowEnd-1 (of 16). Consumes
 // hellRNG in the stock order, so the rows must be done in order.
-#if PLATFORM_DSI && PLATFORM_FLOAT_TERRAIN_NOISE
-namespace
-{
-// From k1 down: the first layer at 5 or above that is air (solid == true:
-// skipping a run of blocks) or a block (solid == false: skipping air), else 4.
-// Four layers a word where the column is aligned; the same layer as the byte
-// loop it replaces. `column` is 128-aligned (the generator's buffer).
-inline int_t dsiSkipDown(const byte_t *column, int_t k1, bool solid)
-{
-	auto stops = [solid](byte_t id) { return solid ? id == 0 : id != 0; };
-	while (k1 >= 5 && (k1 & 3) != 3)
-	{
-		if (stops(column[k1]))
-			return k1;
-		--k1;
-	}
-	while (k1 - 3 >= 5)
-	{
-		std::uint32_t w;
-		std::memcpy(&w, __builtin_assume_aligned(column + (k1 - 3), 4), 4);
-		// solid: stop on a word with a zero byte; air: on any non-zero word.
-		const bool anyStop = solid ? ((w - 0x01010101u) & ~w & 0x80808080u) != 0u : w != 0u;
-		if (anyStop)
-			break;
-		k1 -= 4;
-	}
-	while (k1 >= 5)
-	{
-		if (stops(column[k1]))
-			return k1;
-		--k1;
-	}
-	return k1;
-}
-} // namespace
-#endif
-
 void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int_t rowBegin, int_t rowEnd)
 {
 	(void)i; (void)j;
@@ -311,17 +277,9 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 		for (int_t l = 0; l < 16; l++)
 		{
 			const std::size_t surfaceIndex = static_cast<std::size_t>(k + l * 16);
-			const terrain_noise_real_t soulSandRandom = static_cast<terrain_noise_real_t>(hellRNG.nextDoubleFloat());
-			const terrain_noise_real_t gravelRandom = static_cast<terrain_noise_real_t>(hellRNG.nextDoubleFloat());
-			const terrain_noise_real_t depthRandom = static_cast<terrain_noise_real_t>(hellRNG.nextDoubleFloat());
-			const bool flag = field_4162_p[surfaceIndex]
-				+ soulSandRandom * static_cast<terrain_noise_real_t>(0.2f) > static_cast<terrain_noise_real_t>(0.0f);
-			const bool flag1 = field_4161_q[surfaceIndex]
-				+ gravelRandom * static_cast<terrain_noise_real_t>(0.2f) > static_cast<terrain_noise_real_t>(0.0f);
-			const int_t i1 = JavaArithmetic::floatToInt(
-				field_4160_r[surfaceIndex] / static_cast<terrain_noise_real_t>(3.0f)
-				+ static_cast<terrain_noise_real_t>(3.0f)
-				+ depthRandom * static_cast<terrain_noise_real_t>(0.25f));
+			const bool flag = DsiSurface::noiseAbove(hellRNG, static_cast<float>(field_4162_p[surfaceIndex]), 0);
+			const bool flag1 = DsiSurface::noiseAbove(hellRNG, static_cast<float>(field_4161_q[surfaceIndex]), 0);
+			const int_t i1 = DsiSurface::surfaceDepth(hellRNG, static_cast<float>(field_4160_r[surfaceIndex]));
 			int_t j1 = -1;
 			byte_t byte1 = rock;
 			byte_t byte2 = rock;
@@ -357,7 +315,7 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 			};
 			// The layers a bedrock draw can reach, as the per-block loop.
 			const auto edge = [&](int_t k1) {
-				if (k1 >= 127 - hellRNG.nextInt5() || k1 <= hellRNG.nextInt5())
+				if (k1 >= 127 - hellRNG.nextInt5Inline() || k1 <= hellRNG.nextInt5Inline())
 				{
 					column[k1] = bedrock;
 					return;
@@ -378,7 +336,7 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 				if (id == 0)
 				{
 					j1 = -1;
-					k1 = dsiSkipDown(column, k1 - 1, false);
+					k1 = DsiSurface::skipDown(column, k1 - 1, false);
 				}
 				else if (id != rock)
 					--k1;
@@ -387,7 +345,7 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 				else
 				{
 					// Nothing under the surface layers changes before the next opening.
-					k1 = dsiSkipDown(column, k1 - 1, true);
+					k1 = DsiSurface::skipDown(column, k1 - 1, true);
 				}
 			}
 			for (k1 = 4; k1 >= 0; k1--)

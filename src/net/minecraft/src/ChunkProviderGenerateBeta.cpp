@@ -56,6 +56,7 @@
 #include "WorldGenTrees.h"
 #include "dsi/world/BetaClimate.h"
 #include "dsi/world/DsiDensityField.h"
+#include "dsi/world/DsiSurfaceColumn.h"
 #include "java/Arithmetic.h"
 #include "platform/PlatformTuning.h"
 
@@ -122,21 +123,6 @@ bool betaClay(World *world, Random &random, int_t i, int_t j, int_t k, int_t siz
 // (n <= 127 a column) instead of n steps. nextInt(5) redraws on about one
 // draw in 7 * 10^8; the jump does not see that, so once in ~23000 chunks one
 // column's draws can run one step off (its bedrock and sandstone pattern).
-struct BedrockJumps
-{
-	ulong_t mul[128];
-	ulong_t add[128];
-	BedrockJumps()
-	{
-		for (unsigned n = 0; n < 128; ++n)
-			Random::lcgJump(n, mul[n], add[n]);
-	}
-};
-const BedrockJumps &bedrockJumps()
-{
-	static const BedrockJumps jumps;
-	return jumps;
-}
 inline void skipBedrockDraws(Random &random, int_t count)
 {
 	if (count <= 0)
@@ -146,8 +132,7 @@ inline void skipBedrockDraws(Random &random, int_t count)
 		random.skipNextInt5(count);
 		return;
 	}
-	const BedrockJumps &j = bedrockJumps();
-	random.advance(j.mul[count], j.add[count]);
+	random.skipDraws(count);
 }
 
 class InstantSand
@@ -343,20 +328,19 @@ void ChunkProviderGenerate::betaReplaceBlocks(byte_t *blocks)
 	const byte_t bedrockId = static_cast<byte_t>(Block::bedrock->blockID);
 	const byte_t grassId = static_cast<byte_t>(Block::grass->blockID);
 	const byte_t dirtId = static_cast<byte_t>(Block::dirt->blockID);
-	const bool wordAligned = (reinterpret_cast<std::uintptr_t>(blocks) & 3u) == 0u;
 
 	for (int_t z = 0; z < 16; ++z)
 	{
 		for (int_t x = 0; x < 16; ++x)
 		{
 			const int_t column = x * 16 + z;
-			const bool sandy = static_cast<float>(betaSandNoise[static_cast<std::size_t>(column)]) +
-				rand.nextDoubleFloat() * 0.2f > 0.0f;
-			const bool gravelly = static_cast<float>(betaGravelNoise[static_cast<std::size_t>(column)]) +
-				rand.nextDoubleFloat() * 0.2f > 3.0f;
-			const int_t depth = JavaArithmetic::floatToInt(
-				static_cast<float>(stoneNoise[static_cast<std::size_t>(column)]) / 3.0f + 3.0f +
-				rand.nextDoubleFloat() * 0.25f);
+			// noise + random * 0.2 against 0 and 3; noise / 3 + 3 + random * 0.25.
+			const bool sandy = DsiSurface::noiseAbove(rand,
+				static_cast<float>(betaSandNoise[static_cast<std::size_t>(column)]), 0);
+			const bool gravelly = DsiSurface::noiseAbove(rand,
+				static_cast<float>(betaGravelNoise[static_cast<std::size_t>(column)]), 3);
+			const int_t depth = DsiSurface::surfaceDepth(rand,
+				static_cast<float>(stoneNoise[static_cast<std::size_t>(column)]));
 			const bool desert = BetaClimate::sandSurface(static_cast<Biome>(betaBiome[column]));
 			const byte_t biomeTop = desert ? sandId : grassId;
 			const byte_t biomeFiller = desert ? sandId : dirtId;
@@ -365,34 +349,31 @@ void ChunkProviderGenerate::betaReplaceBlocks(byte_t *blocks)
 			int_t remaining = -1;
 			byte_t *const columnBlocks = blocks + column * 128;
 
-			// The air above the column's highest block: only bedrock draws.
+			// The layers down to 5 are never bedrock: their draws are only
+			// counted, and runs that change nothing (air, and the blocks under
+			// a finished surface) are walked a word at a time.
 			int_t skipped = 0;
-			int_t startY = 127;
-			if (wordAligned)
+			for (int_t y = 127; y >= 0; --y)
 			{
-				const std::uint32_t *words = reinterpret_cast<const std::uint32_t *>(columnBlocks);
-				int_t word = 31;
-				while (word >= 0 && words[word] == 0u)
-					--word;
-				startY = word < 0 ? 0 : word * 4 + 3;
-				skipped = startY >= 5 ? 127 - startY : 123;
-				if (startY < 5)
-					startY = 4;
-			}
-			for (int_t y = startY; y >= 0; --y)
-			{
-				// Done with the surface: nothing changes down to the next air.
-				if (remaining == 0 && y >= 5 && columnBlocks[y] != 0)
-				{
-					int_t next = y;
-					while (next >= 5 && columnBlocks[next] != 0)
-						--next;
-					skipped += y - next;
-					y = next + 1;
-					continue;
-				}
 				if (y >= 5)
+				{
+					if (columnBlocks[y] == 0)
+					{
+						remaining = -1;
+						const int_t next = DsiSurface::skipDown(columnBlocks, y - 1, false);
+						skipped += y - next;
+						y = next + 1;
+						continue;
+					}
+					if (remaining == 0)
+					{
+						const int_t next = DsiSurface::skipDown(columnBlocks, y - 1, true);
+						skipped += y - next;
+						y = next + 1;
+						continue;
+					}
 					++skipped;
+				}
 				else
 				{
 					skipBedrockDraws(rand, skipped);
