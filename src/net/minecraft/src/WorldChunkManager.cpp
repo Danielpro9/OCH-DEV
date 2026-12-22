@@ -214,7 +214,7 @@ const std::vector<int_t> &WorldChunkManager::coarseBiomeIdArea(int_t x, int_t z,
 }
 
 #if PLATFORM_FAST_BIOME_SOURCE && PLATFORM_DSI
-DSI_BREEZE_ARM const std::vector<int_t> &WorldChunkManager::breezeBiomeIdArea(int_t x, int_t z, int_t width, int_t height, bool coarse)
+const std::vector<int_t> &WorldChunkManager::breezeBiomeIdArea(int_t x, int_t z, int_t width, int_t height, bool coarse)
 {
     const std::size_t count = static_cast<std::size_t>(checkedBiomeAreaCount(width, height));
     breezeIds.resize(count);

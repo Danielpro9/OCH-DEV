@@ -7,6 +7,22 @@
 #include <cstdio>
 #include <fat.h>
 #include <nds.h>
+#if defined(DSI_EMU_TEST)
+#include <nds/arm9/dldi.h>
+#endif
+#if defined(DSI_EMU_TEST)
+namespace
+{
+FN_MEDIUM_READSECTORS g_emuReadSectors = nullptr;
+bool emuReadSectors(sec_t sector, sec_t count, void *buffer)
+{
+	for (sec_t i = 0; i < count; ++i)
+		if (!g_emuReadSectors(sector + i, 1, static_cast<char *>(buffer) + i * 512u))
+			return false;
+	return true;
+}
+}
+#endif
 #if 1 // NitroFS: both builds can carry assets.pak inside the ROM
 #include <filesystem.h>
 #include <nds/memory.h>
@@ -211,6 +227,16 @@ bool dsiEnsureStorage()
 		kSaveDir = "sd:/OptiCraft";
 #endif
 	MC_LOG_INFO("dsi", "mounting sd card...\n");
+#if defined(DSI_EMU_TEST)
+	// Emulator test builds only (DeSmuME): the driver on the ARM9, one sector per
+	// read (its R4 card answers only the first sector of a multi-sector read).
+	dldiSetMode(DLDI_MODE_ARM9);
+	{
+		DISC_INTERFACE &io = const_cast<DLDI_INTERFACE *>(io_dldi_data)->ioInterface;
+		g_emuReadSectors = io.readSectors;
+		io.readSectors = emuReadSectors;
+	}
+#endif
 	g_storageReady = fatInitDefault();
 #if !defined(DSI_NTR_BUILD)
 	if (g_storageReady)

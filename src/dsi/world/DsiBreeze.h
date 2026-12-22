@@ -184,7 +184,7 @@ constexpr int32_t kContinentGain = 8;
 constexpr int32_t kClimateGain = 12;
 
 // At a grid point (block coordinates, multiples of 8).
-DSI_BREEZE_ARM DSI_BREEZE_SMALL inline Climate climateAt(const Keys &k, int32_t x, int32_t z)
+DSI_BREEZE_SMALL inline Climate climateAt(const Keys &k, int32_t x, int32_t z)
 {
 	Climate c;
 	c.continent = 32768 + (octave(k.continent[0], x, z, 10) + (octave(k.continent[1], x, z, 9) >> 1)) * kContinentGain;
@@ -400,7 +400,7 @@ inline int32_t gridCount(int32_t lx0, int32_t lz0, int32_t w, int32_t h)
 	return gridSpan(lx0, w) * gridSpan(lz0, h);
 }
 
-DSI_BREEZE_ARM DSI_BREEZE_SMALL inline void latticeBiomes(const Keys &k, int32_t lx0, int32_t lz0, int32_t w, int32_t h, Climate *grid, uint8_t *out)
+DSI_BREEZE_SMALL inline void latticeBiomes(const Keys &k, int32_t lx0, int32_t lz0, int32_t w, int32_t h, Climate *grid, uint8_t *out)
 {
 	const int32_t gx0 = lx0 >> 1, gz0 = lz0 >> 1;
 	const int32_t gw = gridSpan(lx0, w), gh = gridSpan(lz0, h);

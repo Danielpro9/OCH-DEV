@@ -5,7 +5,6 @@
 #include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/Material.h"
 #include "platform/world/StructureReservation.h"
-#include "platform/PlatformCompat.h"
 
 void ChunkLocalDecorationTarget::bind(int_t chunkX, int_t chunkZ, byte_t *blockIds, byte_t *blockMetadata,
                                       const std::vector<StructureBoundingBox> *reservedStructureBounds)
@@ -211,8 +210,7 @@ bool ChunkLocalDecorationTarget::setBlock(int_t x, int_t y, int_t z, int_t block
     return true;
 }
 
-// ARM on the DS too: thousands of cells a chunk.
-PLATFORM_NTR_ARM_CODE bool ChunkLocalDecorationTarget::replaceDisc(int_t x, int_t y, int_t z, int_t radius, int_t vertical, int_t from,
+bool ChunkLocalDecorationTarget::replaceDisc(int_t x, int_t y, int_t z, int_t radius, int_t vertical, int_t from,
     int_t orFrom, int_t to) const
 {
     if (blocks == nullptr || baseX <= -29999000 || baseX >= 29999000 || baseZ <= -29999000 || baseZ >= 29999000 ||
