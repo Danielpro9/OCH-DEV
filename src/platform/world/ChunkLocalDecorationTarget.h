@@ -107,6 +107,14 @@ public:
         if (cachedHighestY != -2 && y > cachedHighestY)
             cachedHighestY = y;
     }
+    // WorldGenSand/WorldGenClay's disc: every cell of id `from` or `orFrom`
+    // within `radius` of (x, z) (squared distance) and `vertical` of y becomes
+    // `to` (metadata 0), straight on the buffer -- what their reads and
+    // replaceBlockForPopulation() calls do here, cells outside the chunk
+    // reading as air. False (nothing done) when a reserved structure may lie
+    // in the disc's box or the chunk is near the world border: the caller
+    // takes the per-block path then.
+    bool replaceDisc(int_t x, int_t y, int_t z, int_t radius, int_t vertical, int_t from, int_t orFrom, int_t to) const;
     // True when structure avoidance is on and a reserved box overlaps the
     // inclusive world-space box given.
     bool reservationMayIntersect(int_t minX, int_t minY, int_t minZ, int_t maxX, int_t maxY, int_t maxZ) const;

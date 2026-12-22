@@ -52,10 +52,47 @@ static inline CaveReal caveReal(T value)
 
 // The water scan of a node's box (minY..maxY, its x/z sides read in full):
 // true when the box holds water, and the node carves nothing.
-static bool caveBoxHasWater(const byte_t blocks[], int_t minX, int_t maxX, int_t minY, int_t maxY,
-                            int_t minZ, int_t maxZ)
+#if PLATFORM_DSI
+CaveWaterColumns g_caveWaterColumns;
+#endif
+
+static bool caveBoxHasWater(const byte_t blocks[], int_t chunkX, int_t chunkZ, int_t minX, int_t maxX, int_t minY,
+                            int_t maxY, int_t minZ, int_t maxZ)
 {
     bool hitWater = false;
+#if PLATFORM_DSI
+    // Breeze: the same answer from where the terrain put its water (the
+    // reads below: y in [minY - 1, maxY + 1] on the box's sides, y = minY - 1
+    // and maxY + 1 inside; minY >= 1 and maxY <= 120 here).
+    const CaveWaterColumns &water = g_caveWaterColumns;
+    if (water.blocks == blocks && water.chunkX == chunkX && water.chunkZ == chunkZ &&
+        WorldGenProfile::breezeTerrain())
+    {
+        const int_t below = minY - 1, above = maxY + 1;
+        if (water.lowest == 0 || above < water.lowest || below > 62)
+            return false;
+        for (int_t localX = minX; localX < maxX; ++localX)
+        {
+            const bool sideX = localX == minX || localX == maxX - 1;
+            const std::uint8_t *columns = water.column + localX * 16;
+            for (int_t localZ = minZ; localZ < maxZ; ++localZ)
+            {
+                const int_t low = columns[localZ] & 63;
+                if (low == 0)
+                    continue;
+                const int_t high = 62 - ((columns[localZ] >> 6) & 1);
+                if (sideX || localZ == minZ || localZ == maxZ - 1)
+                {
+                    if ((low > below ? low : below) <= (high < above ? high : above))
+                        return true;
+                }
+                else if ((above >= low && above <= high) || (below >= low && below <= high))
+                    return true;
+            }
+        }
+        return false;
+    }
+#endif
 #if PLATFORM_DSI
     // The water scan of the generic loop below reads, per column of the box,
     // every y in [minY - 1, maxY + 1] (kept inside 0..127) on the box's sides
@@ -189,7 +226,7 @@ bool MapGenCaves::carveCaveNode(int_t chunkX, int_t chunkZ, byte_t blocks[], Cav
     if (minZ < 0) minZ = 0;
     if (maxZ > 16) maxZ = 16;
 
-    if (caveBoxHasWater(blocks, minX, maxX, minY, maxY, minZ, maxZ))
+    if (caveBoxHasWater(blocks, chunkX, chunkZ, minX, maxX, minY, maxY, minZ, maxZ))
         return false;
 
 #if PLATFORM_DSI
@@ -759,7 +796,9 @@ inline std::int32_t floatToQ16(float f)
 // scan, ellipsoid test (|dy| < verticalScale * sqrt(r^2 - dx^2 - dz^2) per
 // column, above the flat floor at -0.7 * vertical radius) and block rules as
 // the float carve; only the rounding of the boundary differs.
-bool MapGenCaves::carveCaveNodeQ16(int_t chunkX, int_t chunkZ, byte_t blocks[], std::int32_t x,
+// Not inlined: inside generateRangeTimed() (the DS build) its voxel loop ran out
+// of registers and read the block ids and its bound from the stack each voxel.
+__attribute__((noinline)) bool MapGenCaves::carveCaveNodeQ16(int_t chunkX, int_t chunkZ, byte_t blocks[], std::int32_t x,
                                    std::int32_t y, std::int32_t z, std::int32_t horizontalRadius,
                                    std::int32_t verticalScale)
 {
@@ -779,7 +818,7 @@ bool MapGenCaves::carveCaveNodeQ16(int_t chunkX, int_t chunkZ, byte_t blocks[], 
     if (minX >= maxX || minZ >= maxZ || minY >= maxY)
         return true;
 
-    if (caveBoxHasWater(blocks, minX, maxX, minY, maxY, minZ, maxZ))
+    if (caveBoxHasWater(blocks, chunkX, chunkZ, minX, maxX, minY, maxY, minZ, maxZ))
         return false;
 
     const int_t chunkBlockX = JavaArithmetic::intMul(chunkX, 16);

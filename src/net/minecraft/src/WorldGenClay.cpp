@@ -5,6 +5,9 @@
 #include "World.h"
 #include "java/Arithmetic.h"
 #include "platform/PlatformTuning.h"
+#if PLATFORM_DSI
+#include "platform/world/ChunkLocalDecorationTarget.h"
+#endif
 
 WorldGenClay::WorldGenClay(int_t i)
 {
@@ -25,6 +28,11 @@ bool WorldGenClay::generate(World *world, Random &random, int_t i, int_t j, int_
 	const int_t radiusSq = JavaArithmetic::intMul(radius, radius);
 	const int_t verticalRadius = 1;
 
+#if PLATFORM_DSI
+	if (const ChunkLocalDecorationTarget *target = world->chunkLocalDecorationTarget())
+		if (target->replaceDisc(i, j, k, radius, verticalRadius, Block::dirt->blockID, Block::dirt->blockID, clayBlockId))
+			return true;
+#endif
 	for (int_t x = JavaArithmetic::intSub(i, radius);
 	     x <= JavaArithmetic::intAdd(i, radius);
 	     x = JavaArithmetic::intAdd(x, 1))

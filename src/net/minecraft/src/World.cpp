@@ -988,6 +988,14 @@ inline __attribute__((always_inline)) Chunk *dsiCachedChunk(World *world, IChunk
 // path below needs (a third of what such a read cost).
 int World::getBlockId(int x, int y, int z)
 {
+    // A decorator writing into a chunk's own buffer: getBlockIdGeneral()'s
+    // first branch, without the two calls on the way there.
+    if (chunkLocalDecoration.isActive())
+    {
+        if (x < -30000000 || z < -30000000 || x >= 30000000 || z >= 30000000)
+            return 0;
+        return chunkLocalDecoration.getBlockId(x, y, z);
+    }
 #if PLATFORM_POPULATION_BLOCK_WRITER
     if (populationRegionAccessor.isActive() && !chunkLocalDecoration.isActive())
     {

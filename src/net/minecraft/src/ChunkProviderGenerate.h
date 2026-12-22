@@ -60,9 +60,9 @@ public:
 	void heightmapPrepareBlend(int_t i, int_t j);
 	void heightmapColumns(byte_t *abyte0, int_t l0, int_t l1);
 #if PLATFORM_DSI
-	// Breeze worlds' heightmapColumns() and surface.
-	void breezeColumns(byte_t *blocks, int_t l0, int_t l1);
-	void breezeSurface(byte_t *blocks, BiomeGenBase **biomes);
+	// Breeze worlds: the whole terrain, surface, bedrock and biomes of a chunk
+	// in one pass (ChunkProviderGenerateBreeze.cpp, dsi/world/DsiBreeze.h).
+	void breezeTerrain(int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t biomeIds[256]);
 #endif
 	void replaceBlocksForBiomeHeightmap(byte_t *blocks, BiomeGenBase **biomes);
 #endif

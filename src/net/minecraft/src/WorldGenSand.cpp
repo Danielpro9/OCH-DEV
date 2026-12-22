@@ -6,6 +6,9 @@
 #include "World.h"
 #include "java/Arithmetic.h"
 #include "platform/PlatformTuning.h"
+#if PLATFORM_DSI
+#include "platform/world/ChunkLocalDecorationTarget.h"
+#endif
 
 WorldGenSand::WorldGenSand(int_t radiusValue, int_t sandId)
     : sandID(sandId),
@@ -21,6 +24,12 @@ bool WorldGenSand::generate(World *world, Random &random, int_t x, int_t y, int_
 	const int_t generatedRadius = JavaArithmetic::intAdd(random.nextInt(JavaArithmetic::intSub(radius, 2)), 2);
 	const int_t radiusSq = JavaArithmetic::intMul(generatedRadius, generatedRadius);
     constexpr int_t verticalRadius = 2;
+
+#if PLATFORM_DSI
+	if (const ChunkLocalDecorationTarget *target = world->chunkLocalDecorationTarget())
+		if (target->replaceDisc(x, y, z, generatedRadius, verticalRadius, Block::dirt->blockID, Block::grass->blockID, sandID))
+			return true;
+#endif
 
 	for (int_t blockX = JavaArithmetic::intSub(x, generatedRadius);
 	     blockX <= JavaArithmetic::intAdd(x, generatedRadius);

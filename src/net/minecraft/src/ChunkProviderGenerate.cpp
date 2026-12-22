@@ -561,6 +561,15 @@ void ChunkProviderGenerate::generateBaseTerrainBiomeReplace(int_t chunkX, int_t 
 void ChunkProviderGenerate::generateBaseTerrain(int_t chunkX, int_t chunkZ, byte_t *blocks,
 	byte_t biomeIds[256])
 {
+#if PLATFORM_DSI && PLATFORM_USE_HEIGHTMAP_TERRAIN
+	if (WorldGenProfile::breezeTerrain())
+	{
+		seedChunkGeneration(chunkX, chunkZ);
+		WorldLoadTrace::step("terrain");
+		breezeTerrain(chunkX, chunkZ, blocks, biomeIds);
+		return;
+	}
+#endif
 	generateBaseTerrainHeight(chunkX, chunkZ, blocks);
 	generateBaseTerrainBiomeReplace(chunkX, chunkZ, blocks, biomeIds);
 }
@@ -1160,6 +1169,17 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 #if PLATFORM_USE_HEIGHTMAP_TERRAIN
 		seedChunkGeneration(generationTask.chunkX, generationTask.chunkZ);
 		WorldLoadTrace::step("terrain");
+#if PLATFORM_DSI
+		if (WorldGenProfile::breezeTerrain())
+		{
+			// Breeze: the whole terrain in this one step (ChunkProviderGenerateBreeze.cpp).
+			breezeTerrain(generationTask.chunkX, generationTask.chunkZ, blocks, generationTask.biomeIds);
+			generationTask.columnTopBound = liteColumnTopMax();
+			generationTask.sourceCursor = 0;
+			generationTask.stage = GenerationStage::Caves;
+			break;
+		}
+#endif
 		std::fill(blocks, blocks + 32768, static_cast<byte_t>(0));
 		heightmapPrepareBiomes(generationTask.chunkX, generationTask.chunkZ);
 		generationTask.stage = GenerationStage::TerrainBlend;

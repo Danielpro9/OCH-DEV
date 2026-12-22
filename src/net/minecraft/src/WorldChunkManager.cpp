@@ -112,6 +112,14 @@ WorldChunkManager::WorldChunkManager(long_t worldSeed, WorldType *worldType)
     // It is simply no longer walked per chunk -- except in Java 1.2.5 worlds
     // (WorldGenProfile), whose biomes are the GenLayer field itself.
     useFastSource = !WorldGenProfile::javaTerrain();
+#if PLATFORM_DSI
+    if (WorldGenProfile::breezeTerrain())
+    {
+        useFastSource = false;
+        useBreezeSource = true;
+        breezeKeyset = DsiBreeze::keysFromSeed(worldSeed);
+    }
+#endif
     if (useFastSource)
         initFastBiomeSource(worldSeed);
 #endif
@@ -176,6 +184,10 @@ const std::vector<int_t> &WorldChunkManager::biomeIdArea(int_t x, int_t z, int_t
         return betaBiomeIdArea(x, z, width, height, 1);
 #endif
 #if PLATFORM_FAST_BIOME_SOURCE
+#if PLATFORM_DSI
+    if (useBreezeSource)
+        return breezeBiomeIdArea(x, z, width, height, false);
+#endif
     if (useFastSource)
         return fastBiomeIdArea(x, z, width, height);
 #endif
@@ -191,11 +203,39 @@ const std::vector<int_t> &WorldChunkManager::coarseBiomeIdArea(int_t x, int_t z,
 #if PLATFORM_FAST_BIOME_SOURCE
     // The noise field has no separate coarse level, and giving the two different
     // sources would let decoration disagree with the terrain it decorates.
+#if PLATFORM_DSI
+    if (useBreezeSource)
+        return breezeBiomeIdArea(x, z, width, height, true);
+#endif
     if (useFastSource)
         return fastBiomeIdArea(x, z, width, height);
 #endif
     return genBiomes->getInts(x, z, width, height);
 }
+
+#if PLATFORM_FAST_BIOME_SOURCE && PLATFORM_DSI
+const std::vector<int_t> &WorldChunkManager::breezeBiomeIdArea(int_t x, int_t z, int_t width, int_t height, bool coarse)
+{
+    const std::size_t count = static_cast<std::size_t>(checkedBiomeAreaCount(width, height));
+    breezeIds.resize(count);
+    // The lattice points the area reads: its own (coarse), or those of the
+    // columns' chunks next to them (a column picks one at most 4 blocks on).
+    const int_t lx0 = coarse ? x : x >> 2, lz0 = coarse ? z : z >> 2;
+    const int_t lw = coarse ? width : ((x + width - 1) >> 2) - lx0 + 2;
+    const int_t lh = coarse ? height : ((z + height - 1) >> 2) - lz0 + 2;
+    breezeGrid.resize(static_cast<std::size_t>(DsiBreeze::gridCount(lx0, lz0, lw, lh)));
+    breezeLattice.resize(static_cast<std::size_t>(lw) * static_cast<std::size_t>(lh));
+    DsiBreeze::latticeBiomes(breezeKeyset, lx0, lz0, lw, lh, breezeGrid.data(), breezeLattice.data());
+    if (coarse)
+        std::copy(breezeLattice.begin(), breezeLattice.end(), breezeIds.begin());
+    else
+        for (int_t j = 0; j < height; ++j)
+            for (int_t i = 0; i < width; ++i)
+                breezeIds[static_cast<std::size_t>(j * width + i)] = static_cast<int_t>(DsiBreeze::columnBiome(breezeKeyset,
+                    x + i, z + j, breezeLattice.data(), lx0, lz0, lw));
+    return breezeIds;
+}
+#endif
 
 #if defined(DSI_PLATFORM)
 bool WorldChunkManager::warmCoarseBiomeTile(int_t x, int_t z, int_t width, int_t height)
@@ -205,7 +245,7 @@ bool WorldChunkManager::warmCoarseBiomeTile(int_t x, int_t z, int_t width, int_t
         return false;
 #endif
 #if PLATFORM_FAST_BIOME_SOURCE
-    if (useFastSource)
+    if (useFastSource || useBreezeSource)
         return false;
 #endif
 #if defined(DSI_NTR_BUILD)

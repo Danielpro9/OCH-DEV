@@ -12,6 +12,23 @@ using MapGenCaveReal = float;
 using MapGenCaveReal = double;
 #endif
 
+#if PLATFORM_DSI
+// Where a Breeze chunk's generation buffer holds water, column by column (buffer
+// order, x * 16 + z): y = low .. 62 - ice, low = column[i] & 63 (0: none), ice =
+// bit 6. ChunkProviderGenerate::breezeTerrain() sets it for the buffer it fills;
+// the cave carver's water test answers from it while the buffer and the chunk
+// are those (in a Breeze world). Exact: carving writes air or lava, inside a box
+// the test found dry, so the water stays where the terrain put it.
+struct CaveWaterColumns
+{
+    const void *blocks = nullptr;
+    int_t chunkX = 0, chunkZ = 0;
+    std::uint8_t lowest = 0; // the lowest low of all (0: no water)
+    std::uint8_t column[256];
+};
+extern CaveWaterColumns g_caveWaterColumns;
+#endif
+
 // net.minecraft.src.MapGenCaves
 class MapGenCaves : public MapGenBase
 {

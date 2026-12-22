@@ -210,6 +210,41 @@ bool ChunkLocalDecorationTarget::setBlock(int_t x, int_t y, int_t z, int_t block
     return true;
 }
 
+bool ChunkLocalDecorationTarget::replaceDisc(int_t x, int_t y, int_t z, int_t radius, int_t vertical, int_t from,
+    int_t orFrom, int_t to) const
+{
+    if (blocks == nullptr || baseX <= -29999000 || baseX >= 29999000 || baseZ <= -29999000 || baseZ >= 29999000 ||
+        reservationMayIntersect(x - radius, y - vertical, z - radius, x + radius, y + vertical, z + radius))
+        return false;
+    const int_t lowY = y - vertical < 0 ? 0 : y - vertical;
+    const int_t highY = y + vertical > BUFFER_HEIGHT - 1 ? BUFFER_HEIGHT - 1 : y + vertical;
+    const int_t radiusSq = radius * radius;
+    for (int_t offsetX = -radius; offsetX <= radius; ++offsetX)
+    {
+        const int_t localX = x + offsetX - baseX;
+        if (static_cast<std::uint32_t>(localX) >= 16u)
+            continue;
+        for (int_t offsetZ = -radius; offsetZ <= radius; ++offsetZ)
+        {
+            const int_t localZ = z + offsetZ - baseZ;
+            if (static_cast<std::uint32_t>(localZ) >= 16u || offsetX * offsetX + offsetZ * offsetZ > radiusSq)
+                continue;
+            const std::size_t column = index(localX, 0, localZ);
+            for (int_t cellY = lowY; cellY <= highY; ++cellY)
+            {
+                const int_t blockId = blocks[column + static_cast<std::size_t>(cellY)] & 0xff;
+                if (blockId == from || blockId == orFrom)
+                {
+                    blocks[column + static_cast<std::size_t>(cellY)] = static_cast<byte_t>(to);
+                    metadata[column + static_cast<std::size_t>(cellY)] = 0;
+                    noteRawBlockAt(cellY);
+                }
+            }
+        }
+    }
+    return true;
+}
+
 int_t ChunkLocalDecorationTarget::getHeightValue(int_t x, int_t z) const
 {
     if (!contains(x, z))

@@ -11,6 +11,7 @@
 #if defined(DSI_BETA_TERRAIN)
 #include "dsi/world/BetaClimate.h"
 #endif
+#include "dsi/world/DsiBreeze.h"
 
 class BiomeCache;
 class BiomeGenBase;
@@ -147,6 +148,22 @@ protected:
     // for it again just before; the field is a pure function of the seed.
     int_t fastMemoX = 0, fastMemoZ = 0, fastMemoWidth = 0, fastMemoHeight = 0;
     bool fastMemoValid = false;
+#if PLATFORM_DSI
+public:
+    // Breeze worlds (WorldGenProfile::kBreeze): the biomes of the climate the
+    // generator shapes the land with (dsi/world/DsiBreeze.h), instead of the
+    // fast source above, which they do not build.
+    bool breezeSource() const { return useBreezeSource; }
+    const DsiBreeze::Keys &breezeKeys() const { return breezeKeyset; }
+protected:
+    bool useBreezeSource = false;
+    DsiBreeze::Keys breezeKeyset{};
+    std::vector<int_t> breezeIds;
+    std::vector<DsiBreeze::Climate> breezeGrid;
+    std::vector<std::uint8_t> breezeLattice;
+    // coarse: the lattice points (4 * x, 4 * z) themselves, as GenLayer's quarter scale.
+    const std::vector<int_t> &breezeBiomeIdArea(int_t x, int_t z, int_t width, int_t height, bool coarse);
+#endif
 #endif
 
     std::shared_ptr<GenLayer> genBiomes;
