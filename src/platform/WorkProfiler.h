@@ -47,13 +47,40 @@ inline void platformProfileEntityDraw(std::uint32_t, Entity *) {}
 #define DSI_PERF_LOG 1
 #endif
 #if defined(DSI_PLATFORM) && DSI_PERF_LOG
-// DSi: accumulated per stage name (pointer identity, like the PS2 table above)
-// and read back by ChunkProvider's "generation stages" line, which turns the
+// DSi: accumulated per stage and read back by ChunkProvider's "generation stages" line, which turns the
 // single "Decorate" figure (45% of a chunk's generation in log 6ee69d93) into
 // the stages inside it. platformDecorWorkTakeSummary() writes the five costliest
 // as " decor: Name=us/calls(max us) ..." into out, clears the table, and returns
 // the length written (0 if nothing was recorded).
-void platformProfileDecorWork(std::uint32_t start, const char *stage);
+//
+// A slot a stage (by its index) and raw ticks of libnds's system counter,
+// converted only for the summary: the two 64-bit microsecond clock reads and
+// the search by name were ~15k instructions a chunk. One call is timed modulo
+// 125 ms (the 16-bit timer), far beyond any single decoration step.
+#define PLATFORM_DECOR_WORK_SLOTS 1
+struct PlatformDecorSlot
+{
+    const char *stage;
+    std::uint32_t ticks;
+    std::uint32_t calls;
+    std::uint16_t maxTicks;
+};
+constexpr int kPlatformDecorSlots = 40;
+extern PlatformDecorSlot g_platformDecorSlots[kPlatformDecorSlots];
+inline std::uint16_t platformDecorClock()
+{
+    // Timer 2's count: what systemCounterGetTicks() reads for its low half.
+    return *reinterpret_cast<volatile std::uint16_t *>(0x04000108);
+}
+inline void platformDecorWorkAdd(std::uint16_t start, int stageIndex)
+{
+    const std::uint16_t elapsed = static_cast<std::uint16_t>(platformDecorClock() - start);
+    PlatformDecorSlot &slot = g_platformDecorSlots[stageIndex];
+    slot.ticks += elapsed;
+    ++slot.calls;
+    if (elapsed > slot.maxTicks)
+        slot.maxTicks = elapsed;
+}
 std::size_t platformDecorWorkTakeSummary(char *out, std::size_t capacity);
 #else
 inline void platformProfileDecorWork(std::uint32_t, const char *) {}

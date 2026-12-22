@@ -261,10 +261,25 @@ bool BiomeDecorator::advanceDecoration()
     struct StageScope
     {
         const DecorationStage *stage;
+#if defined(PLATFORM_DECOR_WORK_SLOTS)
+        std::uint16_t start;
+        explicit StageScope(const DecorationStage *s)
+            : stage(s), start(platformDecorClock()) {}
+        ~StageScope()
+        {
+            const int index = static_cast<int>(*stage);
+            if (index < 0 || index >= kPlatformDecorSlots)
+                return;
+            platformDecorWorkAdd(start, index);
+            if (g_platformDecorSlots[index].stage == nullptr)
+                g_platformDecorSlots[index].stage = stageName(*stage);
+        }
+#else
         std::uint32_t start;
         explicit StageScope(const DecorationStage *s)
             : stage(s), start(platformProfileRenderPhaseBegin()) {}
         ~StageScope() { platformProfileDecorWork(start, stageName(*stage)); }
+#endif
         StageScope(const StageScope &) = delete;
         StageScope &operator=(const StageScope &) = delete;
     } stageScope(&decorationStage);

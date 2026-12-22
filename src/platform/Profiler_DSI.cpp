@@ -199,79 +199,41 @@ void platformProfileChunkEvict(long long) {}
 
 // BiomeDecorator::advanceDecoration()'s per-stage timing (see WorkProfiler.h).
 #if DSI_PERF_LOG
-namespace
-{
-struct DecorSlot
-{
-	const char *stage = nullptr;
-	unsigned long long us = 0;
-	unsigned calls = 0;
-	unsigned maxUs = 0;
-};
-constexpr int kDecorSlots = 40;
-DecorSlot s_decorSlots[kDecorSlots];
-int s_decorSlotCount = 0;
-}
-
-void platformProfileDecorWork(std::uint32_t start, const char *stage)
-{
-	// Stop the clock before the slot search so it is not charged to the stage.
-	const std::uint32_t elapsed = platformProfileRenderPhaseBegin() - start;
-	if (stage == nullptr)
-		return;
-	// Consecutive calls are nearly always the same stage (one vein, one tree
-	// a call): the slot found last time first, then the search (~200
-	// instructions a call over ~30 slots, 40 calls a chunk).
-	static DecorSlot *s_lastSlot = nullptr;
-	DecorSlot *slot = s_lastSlot != nullptr && s_lastSlot->stage == stage ? s_lastSlot : nullptr;
-	for (int i = 0; slot == nullptr && i < s_decorSlotCount; ++i)
-	{
-		if (s_decorSlots[i].stage == stage)
-			slot = &s_decorSlots[i];
-	}
-	if (slot == nullptr)
-	{
-		if (s_decorSlotCount == kDecorSlots)
-			return;
-		slot = &s_decorSlots[s_decorSlotCount++];
-		slot->stage = stage;
-	}
-	s_lastSlot = slot;
-	slot->us += elapsed;
-	++slot->calls;
-	if (elapsed > slot->maxUs)
-		slot->maxUs = elapsed;
-}
+PlatformDecorSlot g_platformDecorSlots[kPlatformDecorSlots] = {};
 
 std::size_t platformDecorWorkTakeSummary(char *out, std::size_t capacity)
 {
 	if (out == nullptr || capacity < 2)
 		return 0;
+	const auto toUs = [](std::uint32_t ticks)
+	{
+		return static_cast<unsigned long long>(ticks) * 1000000ULL / (BUS_CLOCK / 64);
+	};
 	std::size_t length = 0;
 	out[0] = '\0';
 	for (int rank = 0; rank < 5; ++rank)
 	{
-		int best = -1;
-		for (int i = 0; i < s_decorSlotCount; ++i)
+		PlatformDecorSlot *best = nullptr;
+		for (PlatformDecorSlot &slot : g_platformDecorSlots)
 		{
-			if (s_decorSlots[i].calls != 0 && (best < 0 || s_decorSlots[i].us > s_decorSlots[best].us))
-				best = i;
+			if (slot.calls != 0 && slot.stage != nullptr && (best == nullptr || slot.ticks > best->ticks))
+				best = &slot;
 		}
-		if (best < 0)
+		if (best == nullptr)
 			break;
-		const DecorSlot &slot = s_decorSlots[best];
 		const int written = std::snprintf(out + length, capacity - length, "%s%s=%llu/%u(max %u)",
-			rank == 0 ? " decor: " : " ", slot.stage, slot.us, slot.calls, slot.maxUs);
+			rank == 0 ? " decor: " : " ", best->stage, toUs(best->ticks),
+			static_cast<unsigned>(best->calls), static_cast<unsigned>(toUs(best->maxTicks)));
 		if (written < 0 || static_cast<std::size_t>(written) >= capacity - length)
 			break;
 		length += static_cast<std::size_t>(written);
-		s_decorSlots[best].calls = 0; // taken for this summary; fully cleared below
+		best->calls = 0; // taken for this summary; fully cleared below
 	}
-	for (int i = 0; i < s_decorSlotCount; ++i)
+	for (PlatformDecorSlot &slot : g_platformDecorSlots)
 	{
-		s_decorSlots[i].us = 0;
-		s_decorSlots[i].calls = 0;
-		s_decorSlots[i].maxUs = 0;
+		slot.ticks = 0;
+		slot.calls = 0;
+		slot.maxTicks = 0;
 	}
 	return length;
 }
