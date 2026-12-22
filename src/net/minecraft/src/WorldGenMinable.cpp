@@ -68,6 +68,35 @@ typedef double gen_real_t;
 #if PLATFORM_DSI && PLATFORM_FLOAT_ORE_VEINS
 namespace
 {
+// A vein into the generator's own chunk buffer (index = x << 11 | z << 7 | y),
+// metadata cleared. The origin (originX, originZ) is the buffer's cell the
+// Q16 ends are relative to.
+bool carveIntoBuffer(const ChunkLocalDecorationTarget::RawWindow &window, Random &random, int n, int stoneId, int ore,
+	int originX, int originZ, std::int32_t x0, std::int32_t x1, std::int32_t z0, std::int32_t z1, int d4, int d5,
+	int topY, int stride)
+{
+	std::uint8_t *const blocks = reinterpret_cast<std::uint8_t *>(window.blocks);
+	std::uint8_t *const metadata = reinterpret_cast<std::uint8_t *>(window.metadata);
+	const DsiOreVein::Clip clip{-originX, 15 - originX, 0, topY < 127 ? topY : 127, -originZ, 15 - originZ};
+	std::uint64_t state = static_cast<std::uint64_t>(random.currentState());
+	const bool carved = DsiOreVein::carveVein(state, n, x0, x1, z0, z1, d4, d5, LocalVeinSine{}, clip, stride,
+		[=](int x, int y, int z, std::uint32_t cells)
+		{
+			// Added, not ORed: a run may start in a clipped cell at z = -1.
+			std::size_t at = static_cast<std::size_t>(((x + originX) << 11) + (z + originZ) * 128 + y);
+			for (; cells != 0u; cells >>= 1, at += 128)
+				if ((cells & 1u) != 0u && blocks[at] == stoneId)
+				{
+					blocks[at] = static_cast<std::uint8_t>(ore);
+					metadata[at] = 0;
+				}
+		});
+	random.restoreState(static_cast<long_t>(state));
+	return carved;
+}
+// No clip but the world's height.
+constexpr DsiOreVein::Clip kWorldClip{-DsiOreVein::kWin, DsiOreVein::kWin, 0, 127, -DsiOreVein::kWin, DsiOreVein::kWin};
+
 // Breeze worlds' vein, all integer: the angle a 15-bit draw on the integer
 // sine, the end points straight in Q16, both end heights from one draw, and
 // every stride-th sphere (DsiOreVein::veinStride()). About a third of a
@@ -86,12 +115,6 @@ bool breezeVein(World *world, Random &random, int_t i, int_t j, int_t k, int n, 
 	const std::uint32_t heights = static_cast<std::uint32_t>(random.nextInline(30));
 	const int d4 = j + static_cast<int>(((heights & 0x7fffu) * 3u) >> 15) - 2;
 	const int d5 = j + static_cast<int>((((heights >> 15) & 0x7fffu) * 3u) >> 15) - 2;
-	struct Draws
-	{
-		Random &random;
-		uint32_t next26() { return static_cast<uint32_t>(random.nextInline(26)); }
-		uint32_t next27() { return static_cast<uint32_t>(random.nextInline(27)); }
-	} draws{random};
 	auto skip = [&random, n, stride]()
 	{
 		// Two draws a carved sphere; per vein size, built once.
@@ -115,18 +138,13 @@ bool breezeVein(World *world, Random &random, int_t i, int_t j, int_t k, int n, 
 				skip();
 				return true;
 			}
-			const std::int32_t cx = (i + 8 - window.baseX) * 65536, cz = (k + 8 - window.baseZ) * 65536;
-			const std::int32_t x0 = cx + spreadX, x1 = cx - spreadX, z0 = cz + spreadZ, z1 = cz - spreadZ;
-			const int boxMinX = ((x0 < x1 ? x0 : x1) >> 16) - 3 + window.baseX;
-			const int boxMaxX = ((x0 < x1 ? x1 : x0) >> 16) + 3 + window.baseX;
-			const int boxMinZ = ((z0 < z1 ? z0 : z1) >> 16) - 3 + window.baseZ;
-			const int boxMaxZ = ((z0 < z1 ? z1 : z0) >> 16) + 3 + window.baseZ;
+			const int spanX = (spreadX < 0 ? -spreadX : spreadX) >> 16, spanZ = (spreadZ < 0 ? -spreadZ : spreadZ) >> 16;
+			const int boxMinX = i + 8 - spanX - 4, boxMaxX = i + 8 + spanX + 3;
+			const int boxMinZ = k + 8 - spanZ - 4, boxMaxZ = k + 8 + spanZ + 3;
 			const int boxMaxY = (d4 < d5 ? d5 : d4) + 3;
 			if (!target->reservationMayIntersect(boxMinX, lowY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ))
-				return DsiOreVein::carveQ16(draws, reinterpret_cast<uint8_t *>(window.blocks),
-					reinterpret_cast<uint8_t *>(window.metadata), n, static_cast<uint8_t>(stoneId),
-					static_cast<uint8_t>(ore), x0, x1, z0, z1, d4, d5, LocalVeinSine{},
-					target->highestNonAirY() < 127 ? target->highestNonAirY() : 127, stride);
+				return carveIntoBuffer(window, random, n, stoneId, ore, i + 8 - window.baseX, k + 8 - window.baseZ,
+					spreadX, -spreadX, spreadZ, -spreadZ, d4, d5, target->highestNonAirY(), stride);
 		}
 	}
 	// Into the world, a cell at a time (near a reserved structure).
@@ -136,11 +154,17 @@ bool breezeVein(World *world, Random &random, int_t i, int_t j, int_t k, int n, 
 		return true;
 	}
 	const int_t baseX = i + 8, baseZ = k + 8;
-	return DsiOreVein::carveAnywhereQ16(draws, n, spreadX, -spreadX, spreadZ, -spreadZ, d4, d5, WorldVeinSine{},
-		[world, baseX, baseZ, stoneId, ore](int x, int y, int z)
+	std::uint64_t state = static_cast<std::uint64_t>(random.currentState());
+	const bool carved = DsiOreVein::carveVein(state, n, spreadX, -spreadX, spreadZ, -spreadZ, d4, d5, WorldVeinSine{},
+		kWorldClip, stride,
+		[world, baseX, baseZ, stoneId, ore](int x, int y, int z, std::uint32_t cells)
 		{
-			world->replaceBlockForPopulation(baseX + x, y, baseZ + z, stoneId, ore);
-		}, stride);
+			for (; cells != 0u; ++z, cells >>= 1)
+				if ((cells & 1u) != 0u)
+					world->replaceBlockForPopulation(baseX + x, y, baseZ + z, stoneId, ore);
+		});
+	random.restoreState(static_cast<long_t>(state));
+	return carved;
 }
 } // namespace
 #endif
@@ -228,18 +252,11 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 			}
 			if (!target->reservationMayIntersect(boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ))
 			{
-				struct Draws
-				{
-					Random &random;
-					uint32_t next26() { return static_cast<uint32_t>(random.nextInline(26)); }
-					uint32_t next27() { return static_cast<uint32_t>(random.nextInline(27)); }
-				} draws{random};
-				if (DsiOreVein::carve(draws, reinterpret_cast<uint8_t *>(window.blocks),
-						reinterpret_cast<uint8_t *>(window.metadata), numberOfBlocks,
-						static_cast<uint8_t>(stoneId), static_cast<uint8_t>(minableBlockId),
-						x0, x1, z0, z1, d4Int, d5Int, LocalVeinSine{},
-						// Nothing above the highest block can be stone.
-						target->highestNonAirY() < 127 ? target->highestNonAirY() : 127, stride))
+				// Q16 of the ends as the buffer's own coordinates round them.
+				if (carveIntoBuffer(window, random, numberOfBlocks, stoneId, minableBlockId, relI, relK,
+						DsiOreVein::toQ16(x0) - relI * 65536, DsiOreVein::toQ16(x1) - relI * 65536,
+						DsiOreVein::toQ16(z0) - relK * 65536, DsiOreVein::toQ16(z1) - relK * 65536,
+						d4Int, d5Int, target->highestNonAirY(), stride))
 					return true;
 			}
 		}
@@ -252,12 +269,6 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 	{
 		const int_t baseX = JavaArithmetic::intAdd(i, 8);
 		const int_t baseZ = JavaArithmetic::intAdd(k, 8);
-		struct Draws
-		{
-			Random &random;
-			uint32_t next26() { return static_cast<uint32_t>(random.nextInline(26)); }
-			uint32_t next27() { return static_cast<uint32_t>(random.nextInline(27)); }
-		} draws{random};
 		// A vein wholly above every block of the footprint (dirt, gravel and
 		// coal veins take y anywhere in 0..127, the surface is near 64-80)
 		// replaces nothing -- a sphere's radius never exceeds 3 -- so its
@@ -278,51 +289,137 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 		// several of the vein's spheres are tried again and fail on the id.
 		bool falling = false;
 		const bool direct = world->populationDirectReplace(stoneId, ore, falling);
-		// One cell of the vein. By value (a [&] lambda reloaded every capture
-		// through the frame for each cell) and with the footprint chunk of
-		// the last cell kept; in a footprint chunk the cell is read in place
-		// first, and only stone goes on to replaceBlockIDForPopulation() --
-		// which tests the same id and does nothing else for any other cell
-		// (it bumps the write serial, the renderer memos' "may have changed"
-		// counter, which a cell that does not change has no need to bump).
-		struct VeinCell
+		// The sections of the footprint the vein can reach, looked up once: at
+		// most 2 * (32 / 8 + 3) + 1 blocks along x and z and 9 along y, so two
+		// chunks each way and two sections (more, and cells go one by one).
+		// Only stone changes; for any other cell nothing at all is done.
+		struct VeinCells
 		{
-			World *world;
-			Block *oreBlock;
-			int_t baseX, baseZ, stoneId, ore;
-			bool direct, falling;
-			int_t lastChunkX, lastChunkZ;
-			Chunk *lastChunk;
-			void operator()(int x, int y, int z)
+			struct Section
 			{
-				const int_t wx = baseX + x, wz = baseZ + z;
-				if (direct)
+				ubyte_t *ids; // its plain ids, with metadata 0 everywhere; else null
+				Chunk *chunk;
+				ExtendedBlockStorage *section;
+				std::uint32_t changedX, changedY, changedZ;
+			} sections[8];
+			World *world;
+			Block *oreBlock; // of a falling block, else null
+			int_t baseX, baseZ, stoneId, ore;
+			int_t firstChunkX, firstChunkZ, firstSectionY;
+			bool direct;
+
+			void open(int_t fromX, int_t fromY, int_t fromZ)
+			{
+				firstChunkX = fromX >> 4;
+				firstChunkZ = fromZ >> 4;
+				firstSectionY = fromY >> 4;
+				if (!direct)
+					return;
+				const bool plainIds = ExtendedBlockStorage::sameTickClass(stoneId, ore);
+				for (int_t n = 0; n < 8; ++n)
 				{
-					if ((wx >> 4) != lastChunkX || (wz >> 4) != lastChunkZ)
-					{
-						lastChunkX = wx >> 4;
-						lastChunkZ = wz >> 4;
-						lastChunk = world->populationFastChunkAt(wx, wz);
-					}
-					if (Chunk *chunk = lastChunk)
-					{
-						// y is 0..127 (carveAnywhere() clamps it).
-						const ExtendedBlockStorage *section = chunk->sectionAt(y >> 4);
-						if (section == nullptr || section->getExtBlockID(wx & 15, y & 15, wz & 15) != stoneId)
-							return;
-						if (chunk->replaceBlockIDForPopulation(wx & 15, y, wz & 15, stoneId, ore) && falling &&
-							oreBlock != nullptr)
-							oreBlock->onBlockAdded(world, wx, y, wz);
-						return;
-					}
+					Section &s = sections[n];
+					const int_t sectionY = firstSectionY + (n >> 2);
+					s.chunk = world->populationFastChunkAt((firstChunkX + (n & 1)) * 16, (firstChunkZ + ((n >> 1) & 1)) * 16);
+					s.section = s.chunk != nullptr && static_cast<unsigned>(sectionY) < 8u
+						? s.chunk->getBlockStorageArray()[sectionY] : nullptr;
+					s.ids = plainIds && s.section != nullptr ? s.section->plainIdsWithoutMetadata() : nullptr;
+					s.changedX = s.changedY = s.changedZ = 0;
 				}
-				world->replaceBlockForPopulation(wx, y, wz, stoneId, ore);
+			}
+			// What replaceBlockIDForPopulation() notes for every changed cell.
+			void close()
+			{
+				if (!direct)
+					return;
+				for (int_t n = 0; n < 8; ++n)
+				{
+					const Section &s = sections[n];
+					if (s.changedX == 0u)
+						continue;
+					s.section->dsiNoteWrite(0, 0, 0);
+					s.chunk->noteReplacedCells(firstSectionY + (n >> 2), s.changedX, s.changedY, s.changedZ);
+				}
+			}
+			__attribute__((always_inline)) inline void run(int_t wx, int_t y, int_t wz, std::uint32_t cells)
+			{
+				const unsigned dx = static_cast<unsigned>((wx >> 4) - firstChunkX);
+				const unsigned dz = static_cast<unsigned>((wz >> 4) - firstChunkZ);
+				const unsigned dy = static_cast<unsigned>((y >> 4) - firstSectionY);
+				if (!direct || (dx | dz | dy) > 1u)
+				{
+					each(wx, y, wz, cells);
+					return;
+				}
+				Section &s = sections[dx | dz << 1 | dy << 2];
+				if (s.ids == nullptr)
+				{
+					if (s.section != nullptr || s.chunk == nullptr)
+						each(wx, y, wz, cells);
+					return;
+				}
+				ubyte_t *cell = s.ids + ((y & 15) << 8 | (wz & 15) << 4 | (wx & 15));
+				const std::uint32_t from = static_cast<std::uint32_t>(stoneId);
+				std::uint32_t changed = 0;
+				for (std::uint32_t bit = 1; cells != 0u; bit <<= 1, cells >>= 1, cell += 16)
+				{
+					if ((cells & 1u) == 0u || *cell != from)
+						continue;
+					*cell = static_cast<ubyte_t>(ore);
+					changed |= bit;
+				}
+				if (changed == 0u)
+					return;
+				s.changedX |= 1u << (wx & 15);
+				s.changedY |= 1u << (y & 15);
+				s.changedZ |= changed << (wz & 15);
+				if (oreBlock != nullptr)
+					for (; changed != 0u; ++wz, changed >>= 1)
+						if ((changed & 1u) != 0u)
+							oreBlock->onBlockAdded(world, wx, y, wz);
+			}
+			__attribute__((noinline)) void each(int_t wx, int_t y, int_t wz, std::uint32_t cells)
+			{
+				for (; cells != 0u; ++wz, cells >>= 1)
+					if ((cells & 1u) != 0u)
+						world->replaceBlockForPopulation(wx, y, wz, stoneId, ore);
+			}
+			__attribute__((always_inline)) inline void operator()(int x, int y, int z, std::uint32_t cells)
+			{
+				const int_t wx = baseX + x;
+				int_t wz = baseZ + z;
+				const int_t inside = 16 - (wz & 15); // cells before the next chunk
+				if (inside < 6 && (cells >> inside) != 0u)
+				{
+					const std::uint32_t here = cells & ((1u << inside) - 1u);
+					if (here != 0u)
+						run(wx, y, wz, here);
+					wz += inside;
+					cells >>= inside;
+				}
+				run(wx, y, wz, cells);
 			}
 		};
-		const VeinCell cell{world, Block::blocksList[ore], baseX, baseZ, stoneId, ore, direct, falling,
-			INT32_MIN, INT32_MIN, nullptr};
-		if (DsiOreVein::carveAnywhere(draws, numberOfBlocks, spreadX, -spreadX, spreadZ, -spreadZ, d4Int, d5Int,
-				WorldVeinSine{}, cell, stride))
+		VeinCells cells;
+		cells.world = world;
+		cells.oreBlock = falling ? Block::blocksList[ore] : nullptr;
+		cells.baseX = baseX;
+		cells.baseZ = baseZ;
+		cells.stoneId = stoneId;
+		cells.ore = ore;
+		cells.direct = direct;
+		{
+			const int_t reach = numberOfBlocks / 8 + 4;
+			cells.open(baseX - reach, (d4Int < d5Int ? d4Int : d5Int) - 3, baseZ - reach);
+		}
+		std::uint64_t state = static_cast<std::uint64_t>(random.currentState());
+		const bool carved = DsiOreVein::carveVein(state, numberOfBlocks, DsiOreVein::toQ16(spreadX),
+			DsiOreVein::toQ16(-spreadX), DsiOreVein::toQ16(spreadZ), DsiOreVein::toQ16(-spreadZ), d4Int, d5Int,
+			WorldVeinSine{}, kWorldClip, stride,
+			[&cells](int x, int y, int z, std::uint32_t bits) { cells(x, y, z, bits); });
+		cells.close();
+		random.restoreState(static_cast<long_t>(state));
+		if (carved)
 			return true;
 	}
 #endif

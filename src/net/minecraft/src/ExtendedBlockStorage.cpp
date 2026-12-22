@@ -434,6 +434,20 @@ void ExtendedBlockStorage::setExtBlockID(int_t x, int_t y, int_t z, int_t blockI
 	}
 }
 
+#if defined(DSI_PLATFORM)
+bool ExtendedBlockStorage::sameTickClass(int_t oldId, int_t newId)
+{
+	return isRandomTickBlock(oldId) == isRandomTickBlock(newId);
+}
+
+ubyte_t *ExtendedBlockStorage::plainIdsWithoutMetadata()
+{
+	if (plainBlockIds() == nullptr || !blockMetadataArray.isUniform() || blockMetadataArray.uniformValue() != 0)
+		return nullptr;
+	return reinterpret_cast<ubyte_t *>(blockLSBArray.data());
+}
+#endif
+
 bool ExtendedBlockStorage::getIsEmpty() const
 {
 	return blockRefCount == 0;

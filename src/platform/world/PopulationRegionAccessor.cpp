@@ -8,6 +8,9 @@
 
 void PopulationRegionAccessor::reset()
 {
+    // Everything else is only read while active, and bind() sets all of it.
+    if (!active)
+        return;
     active = false;
     baseBlockX = 0;
     baseBlockZ = 0;
@@ -29,6 +32,7 @@ void PopulationRegionAccessor::bind(int_t baseChunkX, int_t baseChunkZ,
         Chunk *chunk = sourceChunks[chunkIndex];
         if (chunk == nullptr)
         {
+            active = true;
             reset();
             return;
         }

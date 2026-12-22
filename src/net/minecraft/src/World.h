@@ -156,6 +156,10 @@ public:
 	// ore/filler generators can avoid a provider lookup and the expensive light
 	// and callback path for safe opaque-to-opaque replacements.
 	void beginPopulationFastPath(int_t chunkX, int_t chunkZ);
+#if PLATFORM_DSI
+	// The same with the 2x2 chunks (z * 2 + x, all loaded) already looked up.
+	void beginPopulationFastPath(int_t chunkX, int_t chunkZ, Chunk *const chunks[4]);
+#endif
 	void endPopulationFastPath();
 	// True while chunk is one of the tracked footprint chunks and a population
 	// step is in progress, so Chunk::setBlockIDWithMetadata knows it is safe to

@@ -82,6 +82,15 @@ public:
 	// id no cell uses any more, which can only make this answer false).
 	bool allIdsIn(const bool table[256]) const;
 	void setExtBlockID(int_t x, int_t y, int_t z, int_t blockId);
+#if defined(DSI_PLATFORM)
+	// Whether a write of newId over oldId (neither of them air) leaves the
+	// counts of blocks and of randomly ticking blocks as they are.
+	static bool sameTickClass(int_t oldId, int_t newId);
+	// The plain ids, for writes that keep the counts (sameTickClass()) and the
+	// metadata at 0; null unless every id is a byte and every metadata is 0.
+	// The caller notes the writes (dsiNoteWrite()).
+	ubyte_t *plainIdsWithoutMetadata();
+#endif
 #if defined(DSI_NTR_BUILD)
 	// Plain DS (4 MB): a section of at most 16 distinct block ids keeps them as
 	// a palette plus 0, 1, 2 or 4 bits a block -- as few as the palette needs:

@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <cstring>
 #include <sstream>
 
 #include "World.h"
@@ -2231,7 +2232,7 @@ bool ChunkProvider::populateDeferredBatch(int_t i, int_t j, int_t maxSteps, long
 
 	Chunk *populationChunks[POPULATION_FOOTPRINT_AXIS * POPULATION_FOOTPRINT_AXIS] = {};
 	std::uint32_t before[POPULATION_FOOTPRINT_AXIS * POPULATION_FOOTPRINT_AXIS]
-	                    [POPULATION_SECTION_COUNT] = {};
+	                    [POPULATION_SECTION_COUNT];
 	for (int_t dz = 0; dz < POPULATION_FOOTPRINT_AXIS; ++dz)
 	{
 		for (int_t dx = 0; dx < POPULATION_FOOTPRINT_AXIS; ++dx)
@@ -2239,12 +2240,8 @@ bool ChunkProvider::populateDeferredBatch(int_t i, int_t j, int_t maxSteps, long
 			const int_t footprintIndex = dz * POPULATION_FOOTPRINT_AXIS + dx;
 			Chunk *footprintChunk = getLoadedChunk(JavaArithmetic::intAdd(i, dx), JavaArithmetic::intAdd(j, dz));
 			populationChunks[footprintIndex] = footprintChunk;
-			for (int_t sectionY = 0; sectionY < POPULATION_SECTION_COUNT; ++sectionY)
-			{
-				before[footprintIndex][sectionY] = footprintChunk != nullptr
-					? footprintChunk->getBlockSectionRevision(sectionY)
-					: 0u;
-			}
+			if (footprintChunk != nullptr)
+				std::memcpy(before[footprintIndex], footprintChunk->sectionRevisions(), sizeof(before[0]));
 #if PLATFORM_DSI
 			if (footprintChunk != nullptr && footprintChunk != blankChunk)
 				footprintChunk->resetChangeBoxes();
@@ -2253,7 +2250,11 @@ bool ChunkProvider::populateDeferredBatch(int_t i, int_t j, int_t maxSteps, long
 	}
 
 	if (worldObj != nullptr)
+#if PLATFORM_DSI
+		worldObj->beginPopulationFastPath(i, j, populationChunks);
+#else
 		worldObj->beginPopulationFastPath(i, j);
+#endif
 
 	bool complete = false;
 	try
@@ -2289,10 +2290,10 @@ bool ChunkProvider::populateDeferredBatch(int_t i, int_t j, int_t maxSteps, long
 			if (footprintChunk == nullptr || footprintChunk == blankChunk)
 				continue;
 
+			const std::uint32_t *const after = footprintChunk->sectionRevisions();
 			for (int_t sectionY = 0; sectionY < POPULATION_SECTION_COUNT; ++sectionY)
 			{
-				if (before[footprintIndex][sectionY] ==
-					footprintChunk->getBlockSectionRevision(sectionY))
+				if (before[footprintIndex][sectionY] == after[sectionY])
 					continue;
 
 				const int_t minX = JavaArithmetic::intMul(footprintChunk->xPosition, 16);

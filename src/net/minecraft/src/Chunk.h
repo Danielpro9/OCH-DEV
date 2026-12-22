@@ -367,6 +367,19 @@ public:
 		if (y > b[4]) b[4] = y;
 		if (z > b[5]) b[5] = z;
 	}
+	// getBlockSectionRevision() of every section.
+	const std::uint32_t *sectionRevisions() const { return blockSectionRevision; }
+	// The bookkeeping of replaceBlockIDForPopulation() for cells of section s
+	// written through ExtendedBlockStorage::plainIdsWithoutMetadata(): bit n
+	// of x, y, z set for a changed cell at n.
+	void noteReplacedCells(int_t s, std::uint32_t x, std::uint32_t y, std::uint32_t z)
+	{
+		++g_dsiChunkWriteSerial;
+		++blockSectionRevision[s];
+		noteChange(__builtin_ctz(x), s * 16 + __builtin_ctz(y), __builtin_ctz(z));
+		noteChange(31 - __builtin_clz(x), s * 16 + 31 - __builtin_clz(y), 31 - __builtin_clz(z));
+		isModified = true;
+	}
 	void noteWholeSection(int_t s)
 	{
 		dsiChangeBox[s][0] = dsiChangeBox[s][1] = dsiChangeBox[s][2] = 0;

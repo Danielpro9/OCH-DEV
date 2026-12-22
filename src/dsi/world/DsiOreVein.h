@@ -4,26 +4,11 @@
 #include <cstdint>
 #include <cmath>
 #include <cstring>
-#if defined(__NDS__) && defined(ARM9)
-#include <nds/arm9/math.h>
-#endif
 
-// Ore vein carving in 16.16 fixed point, for WorldGenMinable on the DSi.
-//
-// Log e05ef249 (178 generated chunks): decoration is 55 ms of a chunk's 124 ms,
-// and the vein steps are ~43 of those -- coal 964 us per 16-block vein, iron
-// 492, dirt 2133 (see WorldGenMinable.cpp). A vein step has no voxel work worth
-// the name (a handful of cells); what it costs is ~110 soft-float operations
-// (~70 cycles each on the FPU-less ARM9): three divisions, six floors, the
-// interpolation, the sine, and three tables of squares. This does the same
-// arithmetic in integers: coordinates relative to the chunk buffer (so they
-// stay far inside 32 bits), the sine and the l/n fraction from tables built once
-// per vein size with the very same float expressions the generic loop uses,
-// one 32-bit division per step for 1/radius, and 64-bit products (SMULL on the
-// ARM9, a few cycles) for the normalised distances.
-//
-// Header-only and free of game types so the host test that checks it against
-// the float loop can include it unchanged.
+// Ore veins in 16.16 fixed point, for WorldGenMinable. The vein's shape is the
+// float loop's with coordinates relative to its origin, the sine and the l / n
+// fraction from tables built once per vein size with the loop's own
+// expressions, and the spheres carved by dsi/system/DsiVeinKernel.s.
 namespace DsiOreVein
 {
 using std::int32_t;
@@ -112,73 +97,6 @@ inline int32_t toQ16(float v)
     return static_cast<int32_t>(v * 65536.0f + (v < 0.0f ? -0.5f : 0.5f));
 }
 
-// Square of the normalised distance of cell coordinate `a` (cell centre a+0.5)
-// from `centre`, scaled by `inverseRadius` (all Q16); saturates at 1.0.
-// 0xFFFFFFFF / radius (radius >= 32768, so the quotient is below 2^17). On the
-// DS the ARM9's divider does it (64/32 signed mode, exact for these values)
-// instead of a ~60-instruction software unsigned division per carve step.
-inline int32_t inverseRadius(int32_t radius)
-{
-#if defined(__NDS__) && defined(ARM9)
-    return div64(static_cast<int64_t>(0xFFFFFFFFu), radius);
-#else
-    return static_cast<int32_t>(0xFFFFFFFFu / static_cast<uint32_t>(radius));
-#endif
-}
-
-// |t| >= 1.0 already saturates (t * t >> 16 >= 65536), and below that t * t
-// fits 32 unsigned bits: the same value without a 64-bit square.
-__attribute__((always_inline)) inline int32_t squareQ16(int32_t a, int32_t centre, int32_t inverseRadius)
-{
-    const int32_t offset = a * 65536 + 32768 - centre;
-    const int32_t t = static_cast<int32_t>((static_cast<int64_t>(offset) * inverseRadius) >> 16);
-    if (t >= 65536 || t <= -65536)
-        return 65536;
-    const uint32_t sq = (static_cast<uint32_t>(t) * static_cast<uint32_t>(t)) >> 16;
-    return sq >= 65536u ? 65536 : static_cast<int32_t>(sq);
-}
-
-// squareQ16(a, centre, inverseRadius) for a = from..to into out[0..]. The
-// offset steps by exactly 65536 a cell, so t = offset * inverse >> 16 steps by
-// exactly `inverse` (65536 * inverse is a multiple of 2^16): one product for
-// the first cell instead of one per cell, the same values.
-__attribute__((always_inline)) inline void squaresFrom(int32_t *out, int from, int to, int32_t centre, int32_t inverse)
-{
-    int32_t t = static_cast<int32_t>((static_cast<int64_t>(from * 65536 + 32768 - centre) * inverse) >> 16);
-    for (int a = from; a <= to; ++a, t += inverse)
-    {
-        if (t >= 65536 || t <= -65536)
-        {
-            *out++ = 65536;
-            continue;
-        }
-        const uint32_t sq = (static_cast<uint32_t>(t) * static_cast<uint32_t>(t)) >> 16;
-        *out++ = sq >= 65536u ? 65536 : static_cast<int32_t>(sq);
-    }
-}
-
-// squaresFrom() narrowed to the cells that can pass: |t| < 1.0 is one
-// contiguous run of a (t rises by `inverse` > 0 a cell), and every cell
-// outside it squares to the saturated 65536, which no sum below 65536 can
-// include. Writes the run's squares to out[0..] and narrows [from, to] to it;
-// false when it is empty. The cells skipped are exactly the ones the full
-// table's tests rejected, so the same cells pass, in the same order.
-__attribute__((always_inline)) inline bool squaresRange(int32_t *out, int &from, int &to, int32_t centre, int32_t inverse)
-{
-    int32_t t = static_cast<int32_t>((static_cast<int64_t>(from * 65536 + 32768 - centre) * inverse) >> 16);
-    int a = from;
-    while (a <= to && t <= -65536)
-    {
-        ++a;
-        t += inverse;
-    }
-    from = a;
-    for (; a <= to && t < 65536; ++a, t += inverse)
-        *out++ = static_cast<int32_t>((static_cast<uint32_t>(t) * static_cast<uint32_t>(t)) >> 16);
-    to = a - 1;
-    return from <= to;
-}
-
 // Breeze worlds carve every stride-th sphere of a vein: consecutive spheres
 // of the big veins overlap almost wholly (dirt: 33 spheres of radius up to 2.5
 // along at most 8 blocks), so a quarter of them make nearly the same blob.
@@ -192,191 +110,111 @@ inline int veinSteps(int numberOfBlocks, int stride)
     return numberOfBlocks / stride + 1;
 }
 
-// Rng must provide next26() and next27(): the two draws Random::nextDoubleFloat()
-// makes (26 then 27 bits), so the stream is consumed exactly as before.
-//
-// blocks/metadata: the chunk buffer (index = x << 11 | z << 7 | y, local x/z
-// 0..15, y 0..127). (d, d1) / (d2, d3) / (d4, d5) are the vein's end points in
-// the generic loop's own names, already relative to the buffer's origin in x/z.
-// Replaces `from` with `ore` where the buffer holds `from`; metadata cleared.
-template <class Rng, class SineFn>
-bool carveQ16(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uint8_t from, uint8_t ore,
-              int32_t X0, int32_t X1, int32_t Z0, int32_t Z1, int d4, int d5, SineFn sineOf, int yLimit = 127,
-              int stride = 1)
+constexpr int kWin = 12, kSide = 2 * kWin + 1; // x and z within +-12 of the vein's origin
+constexpr int kList = 128;
+
+// dsi/system/DsiVeinKernel.s, which reads these offsets.
+struct Kernel
+{
+    uint32_t stateLow, stateHigh;
+    int32_t sphere, lastSphere, step;
+    int32_t line[3], direction11[3];
+    int32_t blocks12;
+    const int32_t *fraction, *sine;
+    int32_t clip[4];
+    uint32_t *list, *listEnd;
+    uint32_t *rowOrigin;
+    int32_t squares[7 + 7 + 9];
+};
+static_assert(offsetof(Kernel, line) == 20 && offsetof(Kernel, blocks12) == 44 && offsetof(Kernel, clip) == 56 &&
+              offsetof(Kernel, list) == 72 && offsetof(Kernel, rowOrigin) == 80 && offsetof(Kernel, squares) == 84 &&
+              sizeof(void *) == 4, "DsiVeinKernel.s reads these offsets");
+extern "C" void dsiVeinSpheres(Kernel *kernel);
+extern "C" void dsiVeinFill(uint32_t (*row)[16], int count, uint32_t value);
+
+// The cells a vein may write, relative to its origin (y absolute), inclusive.
+struct Clip
+{
+    int xFrom, xTo, yFrom, yTo, zFrom, zTo;
+};
+
+// The vein between (X0, d4, Z0) and (X1, d5, Z1), Q16 and relative to its
+// origin in x and z (at most kMaxBlocks / 8 away from it). state: the
+// Random's, two draws taken for each stride-th sphere of 0..numberOfBlocks.
+// put(x, y, z, cells) gets the cells inside the vein a run along z at a time
+// -- (x, y, z + n) for each bit n, at most 6 -- every cell once, in the order
+// the spheres reach them; the "replace stone" test is put's.
+template <class SineFn, class Put>
+bool carveVein(uint64_t &state, int numberOfBlocks, int32_t X0, int32_t X1, int32_t Z0, int32_t Z1, int d4, int d5,
+               SineFn sineOf, const Clip &clip, int stride, Put put)
 {
     const SizeTables *tables = tablesFor(numberOfBlocks, sineOf);
     if (tables == nullptr)
         return false;
+    // A sphere's radius is under 1/2 + numberOfBlocks / 16 blocks.
+    const int reach = (numberOfBlocks + 8 + 15) >> 4;
+    const int yBase = (d4 < d5 ? d4 : d5) - reach;
+    const int ySpan = (d4 < d5 ? d5 - d4 : d4 - d5) + 2 * reach + 1; // at most 2 + 6 + 1
+    const int xLeft = ((X0 < X1 ? X0 : X1) >> 16) - reach, xRight = ((X0 < X1 ? X1 : X0) >> 16) + reach;
 
-    const int32_t Y0 = d4 * 65536, Y1 = d5 * 65536;
-    const int32_t dX = X1 - X0, dY = Y1 - Y0, dZ = Z1 - Z0;
-
-    // stride > 1 (Breeze worlds, veinStride()): every stride-th sphere of the
-    // vein, two draws each -- the same line and radius envelope.
-    for (int l = 0; l <= numberOfBlocks; l += stride)
+    // [x + kWin][y - yBase], bit z + kWin: a cell the vein has or may not take.
+    uint32_t rows[kSide][16];
+    const uint32_t zAll = (1u << kSide) - 1u;
+    const int zLow = clip.zFrom + kWin, zHigh = clip.zTo + kWin;
+    uint32_t zTaken = zLow > 0 ? (1u << (zLow < kSide ? zLow : kSide)) - 1u : 0u;
+    if (zHigh < kSide - 1)
+        zTaken |= zHigh < 0 ? zAll : zAll & ~((2u << zHigh) - 1u);
+    const int xIn = clip.xFrom > xLeft ? clip.xFrom : xLeft, xOut = clip.xTo < xRight ? clip.xTo : xRight;
+    if (xIn > xLeft || xOut < xRight)
+        dsiVeinFill(rows + xLeft + kWin, xRight - xLeft + 1, zAll);
+    if (xIn <= xOut)
     {
-        const int32_t fraction = tables->fraction[l];
-        const int32_t c6 = X0 + static_cast<int32_t>((static_cast<int64_t>(dX) * fraction) >> 16);
-        const int32_t c7 = Y0 + static_cast<int32_t>((static_cast<int64_t>(dY) * fraction) >> 16);
-        const int32_t c8 = Z0 + static_cast<int32_t>((static_cast<int64_t>(dZ) * fraction) >> 16);
-
-        const uint32_t high = static_cast<uint32_t>(rng.next26());
-        (void)rng.next27();
-        // d9 = fraction * numberOfBlocks / 16, fraction = high / 2^26 -> Q16.
-        const int32_t d9 = static_cast<int32_t>((static_cast<uint32_t>(high >> 10) * static_cast<uint32_t>(numberOfBlocks)) >> 4);
-        // d10 = (sin + 1) * d9 + 1; the half extent is d10 / 2 on every axis.
-        const int32_t d10 = static_cast<int32_t>(((static_cast<int64_t>(tables->sine[l]) + 65536) * d9) >> 16) + 65536;
-        const int32_t radius = d10 >> 1;
-
-        const int i1 = (c6 - radius) >> 16, l1 = (c6 + radius) >> 16;
-        const int j1 = (c7 - radius) >> 16, i2 = (c7 + radius) >> 16;
-        const int k1 = (c8 - radius) >> 16, j2 = (c8 + radius) >> 16;
-        if (l1 - i1 >= 16 || i2 - j1 >= 16 || j2 - k1 >= 16)
-            continue; // not reachable for veins up to kMaxBlocks; stay safe
-
-        int xFrom = i1 > 0 ? i1 : 0, xTo = l1 < 15 ? l1 : 15;
-        int zFrom = k1 > 0 ? k1 : 0, zTo = j2 < 15 ? j2 : 15;
-        int yFrom = j1 > 0 ? j1 : 0, yTo = i2 < yLimit ? i2 : yLimit;
-        // A step whose box lies outside the buffer (veins straddle chunk
-        // edges) or wholly above the highest block writes nothing: its draws
-        // are already taken.
-        if (xFrom > xTo || zFrom > zTo || yFrom > yTo)
-            continue;
-        // Only now, for a step with cells to test: about half the steps of a
-        // vein lie past the buffer's edge (veins centre 8 blocks into the
-        // next chunk), and this is the ARM9 divider's ~34-cycle wait.
-        const int32_t inverse = inverseRadius(radius);
-
-        // Only the cells inside the buffer are ever looked up.
-        int32_t squareX[16], squareY[16], squareZ[16];
-        if (!squaresRange(squareX, xFrom, xTo, c6, inverse) || !squaresRange(squareY, yFrom, yTo, c7, inverse) ||
-            !squaresRange(squareZ, zFrom, zTo, c8, inverse))
-            continue;
-
-        for (int x = xFrom; x <= xTo; ++x)
-        {
-            const int32_t sx = squareX[x - xFrom];
-            for (int y = yFrom; y <= yTo; ++y)
-            {
-                const int32_t sxy = sx + squareY[y - yFrom];
-                if (sxy >= 65536)
-                    continue;
-                std::size_t at = static_cast<std::size_t>((x << 11) | (zFrom << 7) | y);
-                for (int z = zFrom; z <= zTo; ++z, at += 128)
-                {
-                    if (sxy + squareZ[z - zFrom] < 65536 && blocks[at] == from)
-                    {
-                        blocks[at] = ore;
-                        metadata[at] = 0;
-                    }
-                }
-            }
-        }
+        dsiVeinFill(rows + xIn + kWin, xOut - xIn + 1, zTaken);
+        for (int n = 0; n < clip.yFrom - yBase && n < ySpan; ++n)
+            for (int x = xIn; x <= xOut; ++x)
+                rows[x + kWin][n] = zAll;
+        for (int n = ySpan - 1; n > clip.yTo - yBase && n >= 0; --n)
+            for (int x = xIn; x <= xOut; ++x)
+                rows[x + kWin][n] = zAll;
     }
-    return true;
-}
-// carveQ16() with the end points as the float loop's own values.
-template <class Rng, class SineFn>
-bool carve(Rng &rng, uint8_t *blocks, uint8_t *metadata, int numberOfBlocks, uint8_t from, uint8_t ore,
-           float d, float d1, float d2, float d3, int d4, int d5, SineFn sineOf, int yLimit = 127,
-           int stride = 1)
-{
-    return carveQ16(rng, blocks, metadata, numberOfBlocks, from, ore, toQ16(d), toQ16(d1), toQ16(d2), toQ16(d3),
-                    d4, d5, sineOf, yLimit, stride);
-}
 
-// carve() for a vein written into the world instead of one chunk buffer (Java
-// worlds decorate at populate, across chunk edges). The same fixed-point steps,
-// draws and cell test; every cell inside the ellipsoid (y 0..127) is handed to
-// put(x, y, z) with x/z relative to the same origin as d..d3. put does the
-// "replace stone" check itself.
-template <class Rng, class SineFn, class Put>
-bool carveAnywhereQ16(Rng &rng, int numberOfBlocks, int32_t X0, int32_t X1, int32_t Z0, int32_t Z1, int d4, int d5,
-                      SineFn sineOf, Put put, int stride = 1)
-{
-    const SizeTables *tables = tablesFor(numberOfBlocks, sineOf);
-    if (tables == nullptr)
-        return false;
-
-    const int32_t Y0 = d4 * 65536, Y1 = d5 * 65536;
-    const int32_t dX = X1 - X0, dY = Y1 - Y0, dZ = Z1 - Z0;
-
-    // Consecutive steps overlap heavily (a cell is inside 2-4 of the vein's
-    // spheres), and every repeat of put() fails: the cell is ore by then, or it
-    // was never stone. Cells already offered are remembered in one 16-bit y mask
-    // per x/z column (x, z within +-12 of the origin; y within 16 of the lowest
-    // end point) and not offered again; the same blocks change, in the same order
-    // of first visit. Anything outside that window is simply offered every time.
-    constexpr int kWin = 12, kSide = 2 * kWin + 1;
-    uint16_t seen[kSide * kSide];
-    for (int i = 0; i < kSide * kSide; ++i)
-        seen[i] = 0;
-    const int yBase = (d4 < d5 ? d4 : d5) - 4;
-
-    for (int l = 0; l <= numberOfBlocks; l += stride)
+    uint32_t list[kList];
+    Kernel k;
+    k.stateLow = static_cast<uint32_t>(state);
+    k.stateHigh = static_cast<uint32_t>(state >> 32);
+    k.sphere = 0;
+    k.lastSphere = numberOfBlocks;
+    k.step = stride;
+    k.line[0] = X0;
+    k.line[1] = d4 * 65536;
+    k.line[2] = Z0;
+    k.direction11[0] = (X1 - X0) * 2048;
+    k.direction11[1] = (d5 - d4) * (65536 * 2048);
+    k.direction11[2] = (Z1 - Z0) * 2048;
+    k.blocks12 = numberOfBlocks << 12;
+    k.fraction = tables->fraction;
+    k.sine = tables->sine;
+    k.clip[0] = clip.xFrom * 65536;
+    k.clip[1] = (clip.xTo + 1) * 65536;
+    k.clip[2] = clip.zFrom * 65536;
+    k.clip[3] = (clip.zTo + 1) * 65536;
+    k.listEnd = list + kList - 36;
+    k.rowOrigin = &rows[kWin][0] - yBase;
+    const uint32_t firstRow = static_cast<uint32_t>(reinterpret_cast<std::uintptr_t>(&rows[0][1]));
+    do
     {
-        const int32_t fraction = tables->fraction[l];
-        const int32_t c6 = X0 + static_cast<int32_t>((static_cast<int64_t>(dX) * fraction) >> 16);
-        const int32_t c7 = Y0 + static_cast<int32_t>((static_cast<int64_t>(dY) * fraction) >> 16);
-        const int32_t c8 = Z0 + static_cast<int32_t>((static_cast<int64_t>(dZ) * fraction) >> 16);
-
-        const uint32_t high = static_cast<uint32_t>(rng.next26());
-        (void)rng.next27();
-        const int32_t d9 = static_cast<int32_t>((static_cast<uint32_t>(high >> 10) * static_cast<uint32_t>(numberOfBlocks)) >> 4);
-        const int32_t d10 = static_cast<int32_t>(((static_cast<int64_t>(tables->sine[l]) + 65536) * d9) >> 16) + 65536;
-        const int32_t radius = d10 >> 1;
-
-        int xFrom = (c6 - radius) >> 16, xTo = (c6 + radius) >> 16;
-        int yFrom = (c7 - radius) >> 16, yTo = (c7 + radius) >> 16;
-        int zFrom = (c8 - radius) >> 16, zTo = (c8 + radius) >> 16;
-        if (xTo - xFrom >= 16 || yTo - yFrom >= 16 || zTo - zFrom >= 16)
-            continue; // not reachable for veins up to kMaxBlocks; stay safe
-        if (yFrom < 0) yFrom = 0;
-        if (yTo > 127) yTo = 127;
-        if (yFrom > yTo)
-            continue;
-        const int32_t inverse = inverseRadius(radius);
-
-        int32_t squareX[16], squareY[16], squareZ[16];
-        if (!squaresRange(squareX, xFrom, xTo, c6, inverse) || !squaresRange(squareY, yFrom, yTo, c7, inverse) ||
-            !squaresRange(squareZ, zFrom, zTo, c8, inverse))
-            continue;
-
-        for (int x = xFrom; x <= xTo; ++x)
+        k.list = list;
+        dsiVeinSpheres(&k);
+        for (const uint32_t *entry = list; entry != k.list; ++entry)
         {
-            const int32_t sx = squareX[x - xFrom];
-            for (int y = yFrom; y <= yTo; ++y)
-            {
-                const int32_t sxy = sx + squareY[y - yFrom];
-                if (sxy >= 65536)
-                    continue;
-                const int yBit = y - yBase;
-                const bool yIn = static_cast<unsigned>(yBit) < 16u && static_cast<unsigned>(x + kWin) < static_cast<unsigned>(kSide);
-                for (int z = zFrom; z <= zTo; ++z)
-                {
-                    if (sxy + squareZ[z - zFrom] >= 65536)
-                        continue;
-                    if (yIn && static_cast<unsigned>(z + kWin) < static_cast<unsigned>(kSide))
-                    {
-                        uint16_t &column = seen[(x + kWin) * kSide + (z + kWin)];
-                        const uint16_t bit = static_cast<uint16_t>(1u << yBit);
-                        if (column & bit)
-                            continue;
-                        column |= bit;
-                    }
-                    put(x, y, z);
-                }
-            }
+            const uint32_t e = *entry;
+            const uint32_t row = (((e >> 16) - firstRow) & 0xffffu) >> 2;
+            put(static_cast<int>(row >> 4) - kWin, static_cast<int>(row & 15u) + yBase,
+                static_cast<int>((e >> 8) & 31u) - kWin, e & 63u);
         }
-    }
+    } while (k.sphere <= numberOfBlocks);
+    state = (static_cast<uint64_t>(k.stateHigh & 0xffffu) << 32) | k.stateLow;
     return true;
-}
-
-template <class Rng, class SineFn, class Put>
-bool carveAnywhere(Rng &rng, int numberOfBlocks, float d, float d1, float d2, float d3, int d4, int d5,
-                   SineFn sineOf, Put put, int stride = 1)
-{
-    return carveAnywhereQ16(rng, numberOfBlocks, toQ16(d), toQ16(d1), toQ16(d2), toQ16(d3), d4, d5, sineOf, put, stride);
 }
 
 // sin(index * 2pi / 65536) in Q16, all integer (Breeze veins' angle): a

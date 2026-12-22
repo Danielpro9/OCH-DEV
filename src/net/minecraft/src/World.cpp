@@ -1143,6 +1143,12 @@ bool World::checkChunksExist(int minX, int minY, int minZ, int maxX, int maxY, i
     {
         for (int cz = minZ; cz <= maxZ; cz++)
         {
+#if PLATFORM_DSI
+            // The chunks a population pass writes into are loaded.
+            if (populationFastPathActive && static_cast<unsigned>(cx - populationFastBaseX) < 2u &&
+                static_cast<unsigned>(cz - populationFastBaseZ) < 2u)
+                continue;
+#endif
             if (!chunkExists(cx, cz))
             {
                 return false;
@@ -1374,6 +1380,22 @@ void World::beginPopulationFastPath(int_t chunkX, int_t chunkZ)
     populationRegionAccessor.bind(populationFastBaseX, populationFastBaseZ, populationFastChunks);
     populationFastPathActive = true;
 }
+
+#if PLATFORM_DSI
+void World::beginPopulationFastPath(int_t chunkX, int_t chunkZ, Chunk *const chunks[4])
+{
+    endPopulationFastPath();
+    populationFastBaseX = chunkX;
+    populationFastBaseZ = chunkZ;
+    for (int_t n = 0; n < 4; ++n)
+        if (chunks[n] == nullptr || chunks[n]->isEmptyChunk())
+            return;
+    for (int_t n = 0; n < 4; ++n)
+        populationFastChunks[n] = chunks[n];
+    populationRegionAccessor.bind(chunkX, chunkZ, populationFastChunks);
+    populationFastPathActive = true;
+}
+#endif
 
 void World::beginChunkLocalDecoration(int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t *metadata,
                                       const std::vector<StructureBoundingBox> *structureBounds)

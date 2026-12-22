@@ -7,7 +7,9 @@
 #include "BiomeDecorator.h"
 #include "BiomeGenBase.h"
 #include "Block.h"
+#include "BlockLeaves.h"
 #include "BlockSand.h"
+#include "Chunk.h"
 #include "MapGenMineshaft.h"
 #include "MapGenStronghold.h"
 #include "MapGenVillage.h"
@@ -323,12 +325,44 @@ bool ChunkProviderGenerate::advancePopulateTask()
             }
             {
                 const int_t endIndex = std::min<int_t>(256, task.index + PLATFORM_POPULATE_SNOW_COLUMNS_PER_STEP);
+#if PLATFORM_DSI
+                const BiomeGenBase *snowBiome = nullptr;
+                bool snowBiomeCold = false;
+#endif
                 for (; task.index < endIndex; ++task.index)
                 {
                     const int_t localX = task.index >> 4;
                     const int_t localZ = task.index & 15;
                     const int_t x = JavaArithmetic::intAdd(JavaArithmetic::intAdd(blockX, 8), localX);
                     const int_t z = JavaArithmetic::intAdd(JavaArithmetic::intAdd(blockZ, 8), localZ);
+#if PLATFORM_DSI
+                    // The tests of isBlockHydratedDirectly() and canSnowAt()
+                    // that rule out nearly every column, on the footprint's
+                    // chunk itself: the biome's temperature first (nothing
+                    // freezes in a warm one), then the two blocks.
+                    if (Chunk *const chunk = worldObj->populationFastChunkAt(x, z))
+                    {
+                        const BiomeGenBase *const biome = chunk->func_48490_a(x & 15, z & 15, worldObj->getWorldChunkManager());
+                        if (biome != snowBiome)
+                        {
+                            snowBiome = biome;
+                            snowBiomeCold = biome != nullptr && !(biome->getFloatTemperature() > 0.15f);
+                        }
+                        if (!snowBiomeCold)
+                            continue;
+                        const int_t top = chunk->getPrecipitationHeight(x & 15, z & 15);
+                        if (top > 0 && top < WorldHeight::HEIGHT)
+                        {
+                            const int_t below = chunk->getBlockID(x & 15, top - 1, z & 15);
+                            const bool water = below == Block::waterStill->blockID || below == Block::waterMoving->blockID;
+                            if (!water && (below <= 0 || below >= Block::BLOCK_REGISTRY_SIZE ||
+                                    below == Block::ice->blockID || Block::blocksList[below] == nullptr ||
+                                    (below != Block::leaves->blockID && !Block::blocksList[below]->isOpaqueCube()) ||
+                                    chunk->getBlockID(x & 15, top, z & 15) != 0))
+                                continue;
+                        }
+                    }
+#endif
                     const int_t y = worldObj->getPrecipitationHeight(x, z);
                     bool icePlaced = false;
                     bool snowPlaced = false;
