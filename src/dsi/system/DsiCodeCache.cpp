@@ -1,5 +1,5 @@
 // Plain DS code cache: most of the game's code stays in the .nds and is copied
-// into RAM the first time it runs. See scripts/ds_codecache.py for how the
+// into RAM the first time it runs. See scripts/ds_codecache.pl for how the
 // program is split and DsiCodeCacheMiss.s for the stubs' miss path.
 //
 // The arena holds the modules that are in RAM. A module is loaded whole (the
@@ -38,17 +38,17 @@ extern "C" {
 #define DSI_CC_MAX_STUBS 6144
 #endif
 #ifndef DSI_CC_ARENA_KB
-#define DSI_CC_ARENA_KB 448
+#define DSI_CC_ARENA_KB 256
 #endif
 
 extern "C" {
-// The stubs every reference to a cold function points at (ds_codecache.py
+// The stubs every reference to a cold function points at (ds_codecache.pl
 // sizes its stub numbering by this array's symbol size).
-// Initialised data: ds_codecache.py writes every stub's first form into the
+// Initialised data: ds_codecache.pl writes every stub's first form into the
 // program (to the miss handler, or straight to resident code), so they work
 // from the first instruction on, global constructors included.
 __attribute__((aligned(32), used)) std::uint32_t g_ccStubs[2 * DSI_CC_MAX_STUBS] = { 0xffffffffu };
-// Written by ds_codecache.py into the ELF (build) and the .nds (append).
+// Written by ds_codecache.pl into the ELF (build) and the .nds (append).
 __attribute__((used)) volatile std::uint32_t g_ccBuildId = 0xffffffffu;
 __attribute__((used)) volatile std::uint32_t g_ccStubCount = 0xffffffffu;
 __attribute__((used)) volatile std::uint32_t g_ccRomOffset = 0xffffffffu;
@@ -96,7 +96,7 @@ struct Module
 	std::uint32_t code;      // image bytes (a multiple of 4)
 	std::uint16_t fixups, eh, stubFirst, stubCount;
 };
-static_assert(sizeof(Module) == 20, "matches ds_codecache.py MODULE_RECORD");
+static_assert(sizeof(Module) == 20, "matches ds_codecache.pl MODULE_RECORD");
 
 struct Loaded
 {

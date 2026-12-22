@@ -1,16 +1,17 @@
-# Plain DS code cache (scripts/ds_codecache.py plan): game functions that must
+# Plain DS code cache (scripts/ds_codecache.pl plan): game functions that must
 # stay in RAM. fnmatch patterns on mangled names. Libraries, assembler, functions
 # under 32 bytes and anything an address inside of is taken stay anyway.
+# A leading "?" marks a root only some builds have (no warning when absent).
 
 # Code that runs in an interrupt or exception, and everything it calls.
 # (Handlers registered with irqSet/timerStart/fifoSet*Handler/setExceptionHandler:
 # a FIFO handler runs in libnds's FIFO thread, which the cache must never see.)
 [irq_roots]
 _ZN12_GLOBAL__N_1L15logCrashAndHaltEv*
-*wifiSyncHandler*
-*onCompressResponse*
-*dsiSlowCpuIrq*
-*dsiSampleIrqEntry*
+?*wifiSyncHandler*
+?*onCompressResponse*
+?*dsiSlowCpuIrq*
+?*dsiSampleIrqEntry*
 
 # The code cache itself: what runs while a module is being read.
 [loader_roots]

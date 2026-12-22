@@ -1,5 +1,5 @@
 /* OptiCraft: BlocksDS's ds_arm9.ld with the .cold output section of the plain
-   DS code cache (scripts/ds_codecache.py) added before .dldi. */
+   DS code cache (scripts/ds_codecache.pl) added before .dldi. */
 /* Copyright (C) 2014-2024 Free Software Foundation, Inc.
    Copying and distribution of this script, with or without modification,
    are permitted in any medium without royalty provided the copyright
@@ -79,7 +79,7 @@ SECTIONS
         . = ALIGN(4);  /* REQUIRED. LD is flaky without it. */
     } >ewram :main = 0x00
 
-    /* OptiCraft code cache (ds_codecache.py): the cold functions, claimed here
+    /* OptiCraft code cache (ds_codecache.pl): the cold functions, claimed here
        before .text sees them. cc_cold.ld is written by the plan step. */
     .cold :
     {

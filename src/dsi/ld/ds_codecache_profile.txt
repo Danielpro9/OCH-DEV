@@ -1,4 +1,4 @@
-# Plain DS code cache profile (scripts/ds_codecache.py profile): the phases
+# Plain DS code cache profile (scripts/ds_codecache.pl profile): the phases
 # each section ran in: 1 start-up and menus, 2 world creation, 4 play (stays
 # in RAM), 8 play now and then. Clone numbers are dropped from the names.
 7 .text._Z11renderScalefff

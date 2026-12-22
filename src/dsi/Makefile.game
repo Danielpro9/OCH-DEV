@@ -281,10 +281,11 @@ ARCH		:= -mthumb -mcpu=arm946e-s+nofp
 NTR_COMPAT	?= 0
 ifeq ($(NTR_COMPAT),1)
 SPECS		:= $(BLOCKSDS)/sys/crts/ds_arm9.specs
-# Code cache (scripts/ds_codecache.py, system/DsiCodeCache.cpp): most of the
-# game's code stays in the ROM and is read into a RAM arena when it runs. The
-# link uses ld/ds_arm9_cc.ld (BlocksDS's script plus the .cold section).
-CODE_CACHE	?= 0
+# Code cache (scripts/ds_codecache.pl, system/DsiCodeCache.cpp): most of the
+# game's code stays in the ROM and is read into a RAM arena when it runs (on
+# by default: ~680 KB more heap). The link uses ld/ds_arm9_cc.ld (BlocksDS's
+# script plus the .cold section). CODE_CACHE=0 builds the whole program into RAM.
+CODE_CACHE	?= 1
 ifeq ($(CODE_CACHE),1)
 DEFINES		+= -DDSI_CODE_CACHE=1
 CC_SPECS	:= $(abspath $(BUILDDIR))/ds_arm9_cc.specs
@@ -381,7 +382,7 @@ LDFLAGS		+= $(ARCH) $(LIBDIRSFLAGS) -Wl,-Map,$(MAP) $(DEFINES) $(LTOFLAGS) \
 		   -Wl,--start-group $(LIBS) -Wl,--end-group -specs=$(if $(CC_SPECS),$(CC_SPECS),$(SPECS))
 ifeq ($(CODE_CACHE),1)
 # Each function in its own section in the LTO output too (the code cache moves
-# functions one by one), and the relocations kept for ds_codecache.py.
+# functions one by one), and the relocations kept for ds_codecache.pl.
 LDFLAGS		+= -ffunction-sections -Wl,--emit-relocs -Wl,-u,__cc_miss
 endif
 
@@ -453,7 +454,7 @@ $(ARM7ELF):
 	  $(MAKE) -C arm7 $(if $(filter 1,$(NTR_COMPAT)),NDS_ORIGINAL=1 $(if $(filter 1,$(NTR_NET)),NDS_WIFI=1,),) && mkdir -p arm7/build && echo $$variant > arm7/build/.variant
 
 ifeq ($(CODE_CACHE),1)
-CC_TOOL		:= python3 ../../scripts/ds_codecache.py
+CC_TOOL		:= perl ../../scripts/ds_codecache.pl
 
 $(ROM): $(ELF) $(ARM7ELF) $(GAME_ICON)
 	@echo "  NDSTOOL $@"
@@ -467,10 +468,10 @@ $(CC_SPECS): $(BLOCKSDS)/sys/crts/ds_arm9.specs ld/ds_arm9_cc.ld ld/ds_arm9_cc.m
 	$(V)sed -e 's|-T %:getenv(BLOCKSDS /sys/crts/ds_arm9.mem)|-L $(abspath $(BUILDDIR)) -T $(abspath ld/ds_arm9_cc.mem)|' \
 		-e 's|%:getenv(BLOCKSDS /sys/crts/ds_arm9.ld)|$(abspath ld/ds_arm9_cc.ld)|' $< > $@
 
-# Two links: the first in the usual layout tells ds_codecache.py which
+# Two links: the first in the usual layout tells ds_codecache.pl which
 # functions can live in the ROM (cc_cold.ld), the second moves them into .cold;
 # then every reference to them is pointed at its stub and .cold leaves the ELF.
-$(ELF): $(OBJS) $(CC_SPECS) ld/ds_codecache_resident.txt ld/ds_codecache_profile.txt ../../scripts/ds_codecache.py
+$(ELF): $(OBJS) $(CC_SPECS) ld/ds_codecache_resident.txt ld/ds_codecache_profile.txt ../../scripts/ds_codecache.pl
 	@echo "  LD      $@ (code cache: first link)"
 	$(V)echo "/* first link: nothing cold */" > $(BUILDDIR)/cc_cold.ld
 	$(V)$(LD) -o $(BUILDDIR)/cc_first.elf $(OBJS) $(subst -Wl$(COMMA)-Map$(COMMA)$(MAP),-Wl$(COMMA)-Map$(COMMA)$(BUILDDIR)/cc_first.map,$(LDFLAGS))

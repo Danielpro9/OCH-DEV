@@ -1,7 +1,7 @@
 #pragma once
 // Plain DS code cache (DSI_CODE_CACHE): most of the game's code is read from the
 // .nds into a RAM arena when it is called. See DsiCodeCache.cpp and
-// scripts/ds_codecache.py.
+// scripts/ds_codecache.pl.
 #if defined(DSI_CODE_CACHE)
 #include <cstdint>
 

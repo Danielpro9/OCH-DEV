@@ -1,4 +1,4 @@
-// Plain DS code cache (DsiCodeCache.cpp, scripts/ds_codecache.py): where a call
+// Plain DS code cache (DsiCodeCache.cpp, scripts/ds_codecache.pl): where a call
 // to a cold function lands while its stub is not hooked up. Each stub is
 //
 //     mov  ip, pc          @ ip = stub + 8
