@@ -409,6 +409,11 @@ private:
 	                                  const SkylightNeighbourhood *neighbourhood);
 	void relightBlock(int_t i, int_t j, int_t k);
 	void generateSkylightMap(const std::uint32_t *columnMask);
+#if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP && PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES && PLATFORM_DSI
+	// generateSkylightMap()'s pass over trusted initial heights, column by
+	// column; false (nothing written) when a section's skylight is two-valued.
+	bool fillInitialSkylight(const std::uint32_t *columnMask, int_t scanTop, bool *dirty);
+#endif
 	bool isValidLocalPosition(int_t x, int_t y, int_t z) const;
 
 	ExtendedBlockStorage *storageArrays[SECTION_COUNT];
