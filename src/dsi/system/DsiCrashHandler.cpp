@@ -27,12 +27,21 @@
 #include "platform/Log.h"
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/system/DsiActivity.h"
+#include "dsi/system/DsiCodeCache.h"
 
 #include <nds.h>
 #include <nds/cpu_asm.h>
 
 #include <cstdint>
 #include <cstdio>
+
+// Code the plain-DS code cache loaded runs at an arena address; reports give
+// the address the linker gave it, which the build's symbols resolve.
+#if defined(DSI_CODE_CACHE)
+#define DSI_LINK_ADDRESS(a) DsiCodeCache::linkAddress(static_cast<std::uint32_t>(a))
+#else
+#define DSI_LINK_ADDRESS(a) static_cast<std::uint32_t>(a)
+#endif
 
 const char *volatile g_dsiActivity = "startup";
 
@@ -132,6 +141,8 @@ void logCrashAndHalt()
 	const std::uint32_t thumbState = *(EXCEPTION_STACK_TOP - 3) & CPSR_FLAG_T;
 	const int offset = thumbState ? 2 : 4;
 	const std::uint32_t faultPc = static_cast<std::uint32_t>(exceptionRegisters[15]) - offset;
+	const std::uint32_t linkPc = DSI_LINK_ADDRESS(faultPc);
+	const std::uint32_t linkLr = DSI_LINK_ADDRESS(exceptionRegisters[14]);
 
 	const char* description = "Unknown error";
 	const char* shown = "Unknown error";
@@ -193,7 +204,7 @@ void logCrashAndHalt()
 				if (!call)
 					continue;
 				len += std::snprintf(backtrace + len, sizeof(backtrace) - static_cast<std::size_t>(len), "%s%08lx",
-					found == 0 ? "" : " ", static_cast<unsigned long>(w));
+					found == 0 ? "" : " ", static_cast<unsigned long>(DSI_LINK_ADDRESS(w)));
 				++found;
 			}
 		}
@@ -205,7 +216,7 @@ void logCrashAndHalt()
 		shown = withTrace;
 	}
 	// First the screen (nothing here can hang), then the log.
-	dsierr::showScreen("THE GAME STOPPED", shown, faultPc, static_cast<unsigned long>(exceptionRegisters[14]), true);
+	dsierr::showScreen("THE GAME STOPPED", shown, linkPc, linkLr, true);
 
 #if defined(DSI_NTR_BUILD)
 	// Plain-DS build: nobody can read a log that is not there, and a black
@@ -214,15 +225,17 @@ void logCrashAndHalt()
 	videoSetModeSub(MODE_0_2D);
 	vramSetBankC(VRAM_C_SUB_BG);
 	consoleDemoInit();
-	std::printf("CRASH: %s\npc=%08lx thumb=%d\n", description, (unsigned long)faultPc, thumbState ? 1 : 0);
+	std::printf("CRASH: %s\npc=%08lx thumb=%d\n", description, (unsigned long)linkPc, thumbState ? 1 : 0);
 	std::printf("r0=%08lx r1=%08lx\nr2=%08lx r3=%08lx\n", (unsigned long)exceptionRegisters[0],
 		(unsigned long)exceptionRegisters[1], (unsigned long)exceptionRegisters[2], (unsigned long)exceptionRegisters[3]);
 	std::printf("r4=%08lx r5=%08lx\nr6=%08lx r7=%08lx\n", (unsigned long)exceptionRegisters[4],
 		(unsigned long)exceptionRegisters[5], (unsigned long)exceptionRegisters[6], (unsigned long)exceptionRegisters[7]);
-	std::printf("sp=%08lx lr=%08lx\n", (unsigned long)exceptionRegisters[13], (unsigned long)exceptionRegisters[14]);
+	std::printf("sp=%08lx lr=%08lx\n", (unsigned long)exceptionRegisters[13], (unsigned long)linkLr);
 #endif
 	MC_LOG_ERROR("dsi", "*** CRASH: %s at pc=0x%08lx (thumb=%d) ***\n",
-		description, (unsigned long)faultPc, thumbState ? 1 : 0);
+		description, (unsigned long)linkPc, thumbState ? 1 : 0);
+	if (linkPc != faultPc || linkLr != static_cast<std::uint32_t>(exceptionRegisters[14]))
+		MC_LOG_ERROR("dsi", "  (code cache: pc and lr given as linked; lr linked=%08lx)\n", (unsigned long)linkLr);
 	MC_LOG_ERROR("dsi", "  r0=%08lx r1=%08lx r2=%08lx r3=%08lx\n",
 		(unsigned long)exceptionRegisters[0], (unsigned long)exceptionRegisters[1],
 		(unsigned long)exceptionRegisters[2], (unsigned long)exceptionRegisters[3]);

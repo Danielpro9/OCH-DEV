@@ -148,6 +148,7 @@ LD		:= $(PREFIX)gcc
 OBJDUMP		:= $(PREFIX)objdump
 OBJCOPY		:= $(PREFIX)objcopy
 MKDIR		:= mkdir
+COMMA		:= ,
 RM		:= rm -rf
 
 ifeq ($(VERBOSE),1)
@@ -280,6 +281,14 @@ ARCH		:= -mthumb -mcpu=arm946e-s+nofp
 NTR_COMPAT	?= 0
 ifeq ($(NTR_COMPAT),1)
 SPECS		:= $(BLOCKSDS)/sys/crts/ds_arm9.specs
+# Code cache (scripts/ds_codecache.py, system/DsiCodeCache.cpp): most of the
+# game's code stays in the ROM and is read into a RAM arena when it runs. The
+# link uses ld/ds_arm9_cc.ld (BlocksDS's script plus the .cold section).
+CODE_CACHE	?= 0
+ifeq ($(CODE_CACHE),1)
+DEFINES		+= -DDSI_CODE_CACHE=1
+CC_SPECS	:= $(abspath $(BUILDDIR))/ds_arm9_cc.specs
+endif
 else
 SPECS		:= $(BLOCKSDS)/sys/crts/dsi_arm9.specs
 # The DSi ROM carries the Beta 1.7.3 generator too (a world type next to
@@ -369,7 +378,12 @@ CXXFLAGS	+= $(WARNFLAGS) $(INCLUDEFLAGS) $(DEFINES) \
 LDFLAGS		+= -Wl,--defsym=__dtcm_data_size=5696
 LDFLAGS		+= $(ARCH) $(LIBDIRSFLAGS) -Wl,-Map,$(MAP) $(DEFINES) $(LTOFLAGS) \
 		   -Wl,--gc-sections \
-		   -Wl,--start-group $(LIBS) -Wl,--end-group -specs=$(SPECS)
+		   -Wl,--start-group $(LIBS) -Wl,--end-group -specs=$(if $(CC_SPECS),$(CC_SPECS),$(SPECS))
+ifeq ($(CODE_CACHE),1)
+# Each function in its own section in the LTO output too (the code cache moves
+# functions one by one), and the relocations kept for ds_codecache.py.
+LDFLAGS		+= -ffunction-sections -Wl,--emit-relocs -Wl,-u,__cc_miss
+endif
 
 OBJS_SOURCES	:= $(addsuffix .o,$(addprefix $(OBJDIR)/,$(SOURCES_S))) \
 		   $(addsuffix .o,$(addprefix $(OBJDIR)/,$(SOURCES_C))) \
@@ -438,6 +452,34 @@ $(ARM7ELF):
 	  if [ "$$(cat arm7/build/.variant 2>/dev/null)" != "$$variant" ]; then $(MAKE) -C arm7 clean; fi; \
 	  $(MAKE) -C arm7 $(if $(filter 1,$(NTR_COMPAT)),NDS_ORIGINAL=1 $(if $(filter 1,$(NTR_NET)),NDS_WIFI=1,),) && mkdir -p arm7/build && echo $$variant > arm7/build/.variant
 
+ifeq ($(CODE_CACHE),1)
+CC_TOOL		:= python3 ../../scripts/ds_codecache.py
+
+$(ROM): $(ELF) $(ARM7ELF) $(GAME_ICON)
+	@echo "  NDSTOOL $@"
+	$(V)$(BLOCKSDS)/tools/ndstool/ndstool -c $@ \
+		-7 $(ARM7ELF) -9 $(ELF) \
+		-b $(GAME_ICON) "$(GAME_TITLE);$(GAME_SUBTITLE);$(GAME_AUTHOR)"
+	$(V)$(CC_TOOL) append $@ $(BUILDDIR)/cc_blob.bin $(ELF)
+
+$(CC_SPECS): $(BLOCKSDS)/sys/crts/ds_arm9.specs ld/ds_arm9_cc.ld ld/ds_arm9_cc.mem
+	@$(MKDIR) -p $(@D)
+	$(V)sed -e 's|-T %:getenv(BLOCKSDS /sys/crts/ds_arm9.mem)|-L $(abspath $(BUILDDIR)) -T $(abspath ld/ds_arm9_cc.mem)|' \
+		-e 's|%:getenv(BLOCKSDS /sys/crts/ds_arm9.ld)|$(abspath ld/ds_arm9_cc.ld)|' $< > $@
+
+# Two links: the first in the usual layout tells ds_codecache.py which
+# functions can live in the ROM (cc_cold.ld), the second moves them into .cold;
+# then every reference to them is pointed at its stub and .cold leaves the ELF.
+$(ELF): $(OBJS) $(CC_SPECS) ld/ds_codecache_resident.txt ld/ds_codecache_profile.txt ../../scripts/ds_codecache.py
+	@echo "  LD      $@ (code cache: first link)"
+	$(V)echo "/* first link: nothing cold */" > $(BUILDDIR)/cc_cold.ld
+	$(V)$(LD) -o $(BUILDDIR)/cc_first.elf $(OBJS) $(subst -Wl$(COMMA)-Map$(COMMA)$(MAP),-Wl$(COMMA)-Map$(COMMA)$(BUILDDIR)/cc_first.map,$(LDFLAGS))
+	$(V)$(CC_TOOL) plan $(BUILDDIR)/cc_first.elf $(BUILDDIR)/cc_first.map ld/ds_codecache_resident.txt $(BUILDDIR)/cc_cold.ld
+	@echo "  LD      $@ (code cache: cold code apart)"
+	$(V)$(LD) -o $(BUILDDIR)/cc_second.elf $(OBJS) $(LDFLAGS)
+	$(V)$(CC_TOOL) build $(BUILDDIR)/cc_second.elf $(MAP) $(BUILDDIR)/cc_patched.elf $(BUILDDIR)/cc_blob.bin $(BUILDDIR)/cc_report.txt
+	$(V)cp $(BUILDDIR)/cc_patched.elf $@
+else
 $(ROM): $(ELF) $(ARM7ELF) $(GAME_ICON)
 	@echo "  NDSTOOL $@"
 	$(V)$(BLOCKSDS)/tools/ndstool/ndstool -c $@ \
@@ -447,6 +489,7 @@ $(ROM): $(ELF) $(ARM7ELF) $(GAME_ICON)
 $(ELF): $(OBJS)
 	@echo "  LD      $@"
 	$(V)$(LD) -o $@ $(OBJS) $(LDFLAGS)
+endif
 
 $(DUMP): $(ELF)
 	@echo "  OBJDUMP   $@"

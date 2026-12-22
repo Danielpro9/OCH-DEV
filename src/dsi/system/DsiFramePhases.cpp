@@ -5,6 +5,7 @@
 #include <nds.h>
 
 #include "platform/Log.h"
+#include "dsi/system/DsiCodeCache.h"
 #include "client/Minecraft.h"
 #include "net/minecraft/src/EntityLiving.h"
 
@@ -170,6 +171,9 @@ void dsiPhaseFrameEnd()
 		static_cast<unsigned>(mi.fordblks / 1024), static_cast<unsigned>(mi.arena / 1024));
 	g_dsiBuildsSkipped = g_slabReuses = g_slabRefills = g_dsiOpacityKept = g_dsiDepthMemoHits = 0;
 	g_dsiLightMarks = g_dsiLightMarksSkipped = 0;
+#if defined(DSI_CODE_CACHE)
+	DsiCodeCache::logStats();
+#endif
 
 	for (int p = 0; p < kDsiPhCount; ++p)
 		g_acc[p] = g_accTurn[p] = 0;

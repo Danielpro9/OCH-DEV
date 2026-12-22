@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+
+MEMORY {
+	ewram	: ORIGIN = 0x02000000, LENGTH = 4M - 512k
+	dtcm	: ORIGIN = 0x02ff4000, LENGTH = 16K
+
+	/* There's a gap between ITCM and main RAM on purpose so that we can catch
+	 * overflows from ITCM and underflows from main RAM with the MPU.  */
+	itcm	: ORIGIN = 0x01ff0000, LENGTH = 32K
+
+	/* OptiCraft code cache: the link addresses of the cold code. Nothing is
+	 * loaded there; ds_codecache.py takes .cold out of the ELF and the game
+	 * copies its modules into an arena on demand. It must end within Thumb
+	 * BL reach (4 MB) of the ITCM: 0x01ff0000 + 4 MB = 0x023f0000. */
+	ccold	: ORIGIN = 0x02240000, LENGTH = 0x1a0000
+}

@@ -14,6 +14,12 @@
 #include "lwjgl/Mouse.h"
 #include "platform/PlatformCompat.h"
 #include "client/Minecraft.h"
+#if defined(DSI_EMU_TEST)
+// Emulator test builds only: the autopilot's buttons on top of the real ones.
+#include "dsi/system/DsiEmuAutopilot.h"
+#define keysHeld() dsiEmuKeysHeld()
+#define keysDown() dsiEmuKeysDown()
+#endif
 
 // Menu-navigation input: the D-pad and A/B drive the console-style menu list
 // (GuiMainMenu.cpp's updateScreen() PLATFORM_PS2 || PLATFORM_WII branch, now

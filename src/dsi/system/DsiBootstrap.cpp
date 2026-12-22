@@ -181,6 +181,7 @@ bool initialize()
 		std::printf("worlds and the log are not\n");
 		std::printf("saved.\n\n");
 		std::printf("Press any button.\n");
+#if !defined(DSI_EMU_TEST)
 		for (;;)
 		{
 			swiWaitForVBlank();
@@ -188,6 +189,7 @@ bool initialize()
 			if (keysDown() != 0)
 				break;
 		}
+#endif
 	}
 #else
 	if (!storageOk && !nitroOk)

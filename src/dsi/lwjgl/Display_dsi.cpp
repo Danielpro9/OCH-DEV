@@ -45,6 +45,9 @@ void dsiFlushVramPatches();
 #include "platform/Log.h"
 
 #include "client/Minecraft.h"
+#if defined(DSI_EMU_TEST)
+#include "dsi/system/DsiEmuAutopilot.h"
+#endif
 
 #include "dsi/system/DsiSampleProfiler.h"
 #if defined(DSI_PLATFORM)
@@ -117,6 +120,9 @@ bool isActive() { return true; }
 void processMessages()
 {
 	scanKeys();
+#if defined(DSI_EMU_TEST)
+	dsiEmuAutopilotFrame();
+#endif
 
 	// Same "ask the game directly" approach Display_wii.cpp's processMessages()
 	// already uses (see its own comment): the input layer cannot infer
