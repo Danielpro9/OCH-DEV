@@ -384,6 +384,34 @@ private:
 		Done
 	};
 
+#if defined(DSI_NTR_BUILD)
+	// The task's 32 KB of blocks (0 or 32768 bytes). While a world runs it moves
+	// into the RAM of the menu code (dsi/system/DsiMenuCode.h) when that is free:
+	// 32 KB more heap. Given back (task cancelled) when the menus return.
+	class TaskBlocks
+	{
+	public:
+		TaskBlocks() = default;
+		TaskBlocks(const TaskBlocks &) = delete;
+		TaskBlocks &operator=(const TaskBlocks &) = delete;
+		~TaskBlocks() { release(); }
+		byte_t *data() { return bytes; }
+		std::size_t size() const { return bytes != nullptr ? kBytes : 0u; }
+		// New bytes are zero; held ones are kept.
+		void resize(std::size_t n);
+		void assign(std::size_t n, byte_t value);
+		// Into the lent RAM if it is free (contents kept).
+		void preferLent(void (*revoke)(void *), void *holder);
+		void release();
+		bool lent() const { return isLent; }
+	private:
+		static constexpr std::size_t kBytes = 32768;
+		byte_t *bytes = nullptr;
+		bool isLent = false;
+	};
+	static void ntrRevokeLentBlocks(void *self);
+#endif
+
 	struct GenerationTask
 	{
 		bool active = false;
@@ -393,7 +421,11 @@ private:
 		// Position within the current stage's MapGenBase source sweep. Reset when
 		// a sweep stage is entered; see MapGenBase::generateRange.
 		int_t sourceCursor = 0;
+#if defined(DSI_NTR_BUILD)
+		TaskBlocks blocks;
+#else
 		std::vector<byte_t> blocks;
+#endif
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 		std::vector<byte_t> metadata;
 		// Decorate-stage resume state. The vegetation pass can take many

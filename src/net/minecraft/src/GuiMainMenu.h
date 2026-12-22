@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GuiScreen.h"
+#include "dsi/system/DsiMenuCode.h"
 #include <string>
 
 class GuiButton;
@@ -8,6 +9,10 @@ class GuiButton;
 // net.minecraft.src.GuiMainMenu
 class GuiMainMenu : public GuiScreen
 {
+#if defined(DSI_NTR_BUILD)
+	// Its code is lent to the world while no such screen exists (DsiMenuCode.h).
+	DsiMenuCode::LiveScreen dsiLiveScreen;
+#endif
 public:
     GuiMainMenu();
     ~GuiMainMenu() override;

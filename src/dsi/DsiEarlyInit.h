@@ -46,6 +46,12 @@ bool dsiEnsureStorage();
 // NTR (plain DS) build only: whether the ROM's own NitroFS mounted, i.e. the
 // game data embedded in the .nds is reachable ("nitro:/assets.pak"). Always
 // false in the DSi build, which reads its data from the SD card.
+#if defined(DSI_NTR_BUILD)
+#include <string>
+// The .nds file this game was started from: argv[0], else a short search of the
+// card (as for the ROM's data), whichever `accept` takes first.
+bool dsiFindOwnRomFile(bool (*accept)(const std::string &), std::string &found);
+#endif
 bool dsiNitroMounted();
 
 // Where world saves (and therefore streamed-out chunk region files -- see

@@ -28,6 +28,7 @@
 #include "pc/lwjgl/Mouse.h"
 #ifdef DSI_PLATFORM
 #include <nds.h>
+#include "platform/BootCode.h"
 #endif
 
 namespace
@@ -57,22 +58,22 @@ LegacyUiTexture g_scrollDown("/legacy/scroll_down.png");
 // tall and already only had room for a single world row; with the logo now taking
 // its Legacy share of the height it would have room for none, so the world list
 // scales with the screen like the rest of the Legacy layout.
-int_t playRowHeight(int_t screenHeight)
+DSI_MENU_CODE int_t playRowHeight(int_t screenHeight)
 {
     return legacyScaleToScreen(screenHeight, PLAY_ROW_HEIGHT, 18, PLAY_ROW_HEIGHT);
 }
 
-int_t playHeaderHeight(int_t screenHeight)
+DSI_MENU_CODE int_t playHeaderHeight(int_t screenHeight)
 {
     return legacyScaleToScreen(screenHeight, PLAY_HEADER_HEIGHT, 17, PLAY_HEADER_HEIGHT);
 }
 
-int_t playFooterHeight(int_t screenHeight)
+DSI_MENU_CODE int_t playFooterHeight(int_t screenHeight)
 {
     return legacyScaleToScreen(screenHeight, PLAY_FOOTER_HEIGHT, 14, PLAY_FOOTER_HEIGHT);
 }
 
-LegacyOptionsLayout buildPlayLayout(int_t screenWidth, int_t screenHeight, int_t rows)
+DSI_MENU_CODE LegacyOptionsLayout buildPlayLayout(int_t screenWidth, int_t screenHeight, int_t rows)
 {
     const LegacySceneLayout scene = legacySceneLayout(screenWidth, screenHeight);
     LegacyOptionsLayout result{};
@@ -98,7 +99,7 @@ LegacyOptionsLayout buildPlayLayout(int_t screenWidth, int_t screenHeight, int_t
     return result;
 }
 
-Block *entryIconBlock(int_t buttonId)
+DSI_MENU_CODE Block *entryIconBlock(int_t buttonId)
 {
     if (buttonId == BUTTON_CREATE_WORLD)
         return Block::grass;
@@ -116,7 +117,7 @@ Block *entryIconBlock(int_t buttonId)
     }
 }
 
-int_t entryIconTextureSide(int_t buttonId)
+DSI_MENU_CODE int_t entryIconTextureSide(int_t buttonId)
 {
     if (buttonId == BUTTON_CREATE_WORLD)
         return 1;
@@ -125,7 +126,7 @@ int_t entryIconTextureSide(int_t buttonId)
     return 2;
 }
 
-void drawEntryIconTile(Minecraft *mc, Block *block, int_t side, int_t x, int_t y, float_t zLevel)
+DSI_MENU_CODE void drawEntryIconTile(Minecraft *mc, Block *block, int_t side, int_t x, int_t y, float_t zLevel)
 {
     if (mc == nullptr || mc->renderEngine == nullptr || block == nullptr)
         return;
@@ -163,7 +164,7 @@ void drawEntryIconTile(Minecraft *mc, Block *block, int_t side, int_t x, int_t y
     renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
-void drawPanelTitle(FontRenderer *font, const std::string &text, int_t centerX, int_t y)
+DSI_MENU_CODE void drawPanelTitle(FontRenderer *font, const std::string &text, int_t centerX, int_t y)
 {
     if (font == nullptr)
         return;
@@ -174,13 +175,13 @@ void drawPanelTitle(FontRenderer *font, const std::string &text, int_t centerX, 
 }
 }
 
-LegacyPlayGameScreen::LegacyPlayGameScreen(GuiScreen *parent)
+DSI_MENU_CODE LegacyPlayGameScreen::LegacyPlayGameScreen(GuiScreen *parent)
     : GuiSelectWorld(parent), page(0), firstWorldIndex(0), visibleWorldCount(0), selectedControlIndex(0),
       hoveredControlIndex(-1), tutorialMessageTicks(0), lastMouseX(-1), lastMouseY(-1), panoramaAvailable(false)
 {
 }
 
-int_t LegacyPlayGameScreen::maxVisibleWorlds() const
+DSI_MENU_CODE int_t LegacyPlayGameScreen::maxVisibleWorlds() const
 {
     // Measure with the same scaled metrics buildPlayLayout() draws with. With
     // only the two fixed rows the panel takes its natural height, so whatever
@@ -193,13 +194,13 @@ int_t LegacyPlayGameScreen::maxVisibleWorlds() const
         (base.rowHeight + base.rowSpacing)));
 }
 
-int_t LegacyPlayGameScreen::maxPage() const
+DSI_MENU_CODE int_t LegacyPlayGameScreen::maxPage() const
 {
     const int_t pageSize = std::max<int_t>(1, maxVisibleWorlds());
     return saveList.empty() ? 0 : static_cast<int_t>((saveList.size() - 1) / pageSize);
 }
 
-void LegacyPlayGameScreen::initGui()
+DSI_MENU_CODE void LegacyPlayGameScreen::initGui()
 {
     loadSaves();
     panoramaAvailable = mc != nullptr && mc->renderEngine != nullptr &&
@@ -207,7 +208,7 @@ void LegacyPlayGameScreen::initGui()
     rebuildButtons();
 }
 
-void LegacyPlayGameScreen::rebuildButtons()
+DSI_MENU_CODE void LegacyPlayGameScreen::rebuildButtons()
 {
     hoveredControlIndex = -1;
     for (GuiButton *button : controlList)
@@ -252,7 +253,7 @@ void LegacyPlayGameScreen::rebuildButtons()
     syncSelectedButton();
 }
 
-void LegacyPlayGameScreen::syncSelectedButton()
+DSI_MENU_CODE void LegacyPlayGameScreen::syncSelectedButton()
 {
     for (int_t i = 0; i < static_cast<int_t>(controlList.size()); ++i)
     {
@@ -262,7 +263,7 @@ void LegacyPlayGameScreen::syncSelectedButton()
     }
 }
 
-void LegacyPlayGameScreen::activateSelection()
+DSI_MENU_CODE void LegacyPlayGameScreen::activateSelection()
 {
     const int_t targetIndex = hoveredControlIndex >= 0 ? hoveredControlIndex : selectedControlIndex;
     if (targetIndex < 0 || targetIndex >= static_cast<int_t>(controlList.size()))
@@ -271,7 +272,7 @@ void LegacyPlayGameScreen::activateSelection()
     actionPerformed(controlList[targetIndex]);
 }
 
-void LegacyPlayGameScreen::selectControl(int_t index)
+DSI_MENU_CODE void LegacyPlayGameScreen::selectControl(int_t index)
 {
     if (controlList.empty())
     {
@@ -283,7 +284,7 @@ void LegacyPlayGameScreen::selectControl(int_t index)
     syncSelectedButton();
 }
 
-void LegacyPlayGameScreen::moveSelection(int_t direction)
+DSI_MENU_CODE void LegacyPlayGameScreen::moveSelection(int_t direction)
 {
     if (hoveredControlIndex >= 0)
         return;
@@ -321,7 +322,7 @@ void LegacyPlayGameScreen::moveSelection(int_t direction)
     }
 }
 
-void LegacyPlayGameScreen::updateScreen()
+DSI_MENU_CODE void LegacyPlayGameScreen::updateScreen()
 {
     GuiSelectWorld::updateScreen();
 #ifdef DSI_PLATFORM
@@ -380,7 +381,7 @@ void LegacyPlayGameScreen::updateScreen()
 #endif
 }
 
-void LegacyPlayGameScreen::actionPerformed(GuiButton *button)
+DSI_MENU_CODE void LegacyPlayGameScreen::actionPerformed(GuiButton *button)
 {
     if (button == nullptr || !button->enabled)
         return;
@@ -414,7 +415,7 @@ void LegacyPlayGameScreen::actionPerformed(GuiButton *button)
     }
 }
 
-void LegacyPlayGameScreen::keyTyped(char_t c, int_t key)
+DSI_MENU_CODE void LegacyPlayGameScreen::keyTyped(char_t c, int_t key)
 {
     (void)c;
     if (key == 1)
@@ -439,7 +440,7 @@ void LegacyPlayGameScreen::keyTyped(char_t c, int_t key)
 #endif
 }
 
-void LegacyPlayGameScreen::handleMouseInput()
+DSI_MENU_CODE void LegacyPlayGameScreen::handleMouseInput()
 {
     GuiSelectWorld::handleMouseInput();
     int_t wheel = lwjgl::Mouse::getEventDWheel();
@@ -449,7 +450,7 @@ void LegacyPlayGameScreen::handleMouseInput()
         moveSelection(1);
 }
 
-void LegacyPlayGameScreen::drawLegacyScene(float_t partialTick)
+DSI_MENU_CODE void LegacyPlayGameScreen::drawLegacyScene(float_t partialTick)
 {
     const bool drewPanorama = panoramaAvailable &&
         legacyDrawPanorama(mc, width, height, legacyScenePanoramaTimer(), partialTick, zLevel);
@@ -466,7 +467,7 @@ void LegacyPlayGameScreen::drawLegacyScene(float_t partialTick)
     panelRenderer.draw(layout);
 }
 
-void LegacyPlayGameScreen::drawEntryIcons()
+DSI_MENU_CODE void LegacyPlayGameScreen::drawEntryIcons()
 {
 #if PLATFORM_DSI
     // Four 16x16 block icons cost the whole terrain atlas here: decode,
@@ -489,7 +490,7 @@ void LegacyPlayGameScreen::drawEntryIcons()
     }
 }
 
-void LegacyPlayGameScreen::drawScrollIndicators()
+DSI_MENU_CODE void LegacyPlayGameScreen::drawScrollIndicators()
 {
     if (firstWorldIndex + visibleWorldCount >= static_cast<int_t>(saveList.size()))
         return;
@@ -506,12 +507,12 @@ void LegacyPlayGameScreen::drawScrollIndicators()
     legacyDrawUiTexture(texture, x, y, PLAY_SCROLL_ARROW_WIDTH, PLAY_SCROLL_ARROW_HEIGHT, zLevel + 2.0f);
 }
 
-void LegacyPlayGameScreen::drawMenuControlHints()
+DSI_MENU_CODE void LegacyPlayGameScreen::drawMenuControlHints()
 {
     drawLegacyMenuHints(fontRenderer, width, height, true);
 }
 
-void LegacyPlayGameScreen::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
+DSI_MENU_CODE void LegacyPlayGameScreen::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 {
     const int_t previousHover = hoveredControlIndex;
     hoveredControlIndex = legacyHoveredSelectableButton(controlList, mouseX, mouseY);

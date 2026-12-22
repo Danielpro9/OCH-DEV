@@ -615,6 +615,11 @@ void dsiReclaimBootCode()
 	MC_LOG_INFO("dsi", "boot code reclaimed: %u KB of start-up code -> %u pages of 4 KB (%u KB) for chunk sections\n",
 		(unsigned)(codeBytes / 1024u), pages, (unsigned)(pages * kPoolPage / 1024u));
 }
+
+void *dsiBootCodeUnusedTail()
+{
+	return g_poolPages != 0 ? g_poolBase + g_poolPages * kPoolPage : nullptr;
+}
 #endif
 
 void operator delete[](void *p) noexcept

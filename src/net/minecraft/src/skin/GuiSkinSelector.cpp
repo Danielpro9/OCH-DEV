@@ -18,13 +18,14 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include "platform/BootCode.h"
 
 namespace
 {
 constexpr int_t BUTTON_ID_TAB_DEFAULT = 1;
 constexpr int_t BUTTON_ID_TAB_CUSTOM = 2;
 
-std::string toUpperString(const std::string &str)
+DSI_MENU_CODE std::string toUpperString(const std::string &str)
 {
     std::string result = str;
     for (char &c : result)
@@ -58,7 +59,7 @@ GuiSkinSelector::GuiSkinSelector(GuiScreen *parent)
     currentSkinIndex = SkinManager::getSelectedIndex();
 }
 
-void GuiSkinSelector::initGui()
+DSI_MENU_CODE void GuiSkinSelector::initGui()
 {
     controlList.clear();
 
@@ -130,7 +131,7 @@ void GuiSkinSelector::initGui()
     }
 }
 
-void GuiSkinSelector::switchPack(int newPackIndex)
+DSI_MENU_CODE void GuiSkinSelector::switchPack(int newPackIndex)
 {
     if (newPackIndex == currentPackIndex)
         return;
@@ -149,7 +150,7 @@ void GuiSkinSelector::switchPack(int newPackIndex)
     initGui();
 }
 
-void GuiSkinSelector::handleSpecializedMenuInput()
+DSI_MENU_CODE void GuiSkinSelector::handleSpecializedMenuInput()
 {
     const PlatformTextInputSnapshot pad = platformTextInputSnapshot(platformMenuPad());
     if (!pad.connected)
@@ -182,7 +183,7 @@ void GuiSkinSelector::handleSpecializedMenuInput()
     }
 }
 
-void GuiSkinSelector::updateScreen()
+DSI_MENU_CODE void GuiSkinSelector::updateScreen()
 {
     GuiScreen::updateScreen();
 
@@ -195,7 +196,7 @@ void GuiSkinSelector::updateScreen()
     }
 }
 
-void GuiSkinSelector::keyTyped(char_t c, int_t key)
+DSI_MENU_CODE void GuiSkinSelector::keyTyped(char_t c, int_t key)
 {
     if (key == 1 || key == lwjgl::Keyboard::KEY_ESCAPE)
     {
@@ -227,7 +228,7 @@ void GuiSkinSelector::keyTyped(char_t c, int_t key)
     GuiScreen::keyTyped(c, key);
 }
 
-void GuiSkinSelector::nextSkin()
+DSI_MENU_CODE void GuiSkinSelector::nextSkin()
 {
     const int total = SkinManager::getSkinCountForPack(currentPackIndex);
     if (total <= 0)
@@ -242,7 +243,7 @@ void GuiSkinSelector::nextSkin()
         mc->sndManager->playSoundFX("random.click", 1.0f, 1.2f);
 }
 
-void GuiSkinSelector::prevSkin()
+DSI_MENU_CODE void GuiSkinSelector::prevSkin()
 {
     const int total = SkinManager::getSkinCountForPack(currentPackIndex);
     if (total <= 0)
@@ -257,7 +258,7 @@ void GuiSkinSelector::prevSkin()
         mc->sndManager->playSoundFX("random.click", 1.0f, 1.2f);
 }
 
-void GuiSkinSelector::selectAndConfirm()
+DSI_MENU_CODE void GuiSkinSelector::selectAndConfirm()
 {
     const SkinEntry *skin = SkinManager::getSkin(currentPackIndex, currentSkinIndex);
     if (skin != nullptr)
@@ -281,7 +282,7 @@ void GuiSkinSelector::selectAndConfirm()
     mc->displayGuiScreen(parentScreen);
 }
 
-void GuiSkinSelector::cancelAndReturn()
+DSI_MENU_CODE void GuiSkinSelector::cancelAndReturn()
 {
     if (mc != nullptr && mc->sndManager != nullptr)
         mc->sndManager->playSoundFX("random.back", 1.0f, 1.0f);
@@ -289,7 +290,7 @@ void GuiSkinSelector::cancelAndReturn()
     mc->displayGuiScreen(parentScreen);
 }
 
-void GuiSkinSelector::mouseClicked(int_t mouseX, int_t mouseY, int_t button)
+DSI_MENU_CODE void GuiSkinSelector::mouseClicked(int_t mouseX, int_t mouseY, int_t button)
 {
     GuiScreen::mouseClicked(mouseX, mouseY, button);
 
@@ -331,7 +332,7 @@ void GuiSkinSelector::mouseClicked(int_t mouseX, int_t mouseY, int_t button)
     }
 }
 
-void GuiSkinSelector::actionPerformed(GuiButton *button)
+DSI_MENU_CODE void GuiSkinSelector::actionPerformed(GuiButton *button)
 {
     if (!button->enabled)
         return;
@@ -342,12 +343,12 @@ void GuiSkinSelector::actionPerformed(GuiButton *button)
         switchPack(1);
 }
 
-bool GuiSkinSelector::doesGuiPauseGame()
+DSI_MENU_CODE bool GuiSkinSelector::doesGuiPauseGame()
 {
     return true;
 }
 
-void GuiSkinSelector::drawInsetPanel(int_t left, int_t top, int_t right, int_t bottom, int_t fillColor)
+DSI_MENU_CODE void GuiSkinSelector::drawInsetPanel(int_t left, int_t top, int_t right, int_t bottom, int_t fillColor)
 {
     drawRect(left, top, right, bottom, fillColor);
     drawRect(left, top, right, top + 1, 0xFF000000);
@@ -356,7 +357,7 @@ void GuiSkinSelector::drawInsetPanel(int_t left, int_t top, int_t right, int_t b
     drawRect(right - 1, top, right, bottom, 0x30FFFFFF);
 }
 
-void GuiSkinSelector::drawFeetShadow(float centerX, float groundY, float radiusX, float radiusY, float alpha)
+DSI_MENU_CODE void GuiSkinSelector::drawFeetShadow(float centerX, float groundY, float radiusX, float radiusY, float alpha)
 {
     renderEnable(RenderCapability::Blend);
     renderDisable(RenderCapability::Texture2D);
@@ -376,7 +377,7 @@ void GuiSkinSelector::drawFeetShadow(float centerX, float groundY, float radiusX
     renderDisable(RenderCapability::Blend);
 }
 
-void GuiSkinSelector::drawFrontPreview(const SkinEntry *skin, float x, float y, float w, float h, float alpha)
+DSI_MENU_CODE void GuiSkinSelector::drawFrontPreview(const SkinEntry *skin, float x, float y, float w, float h, float alpha)
 {
     if (skin == nullptr || mc == nullptr || mc->renderEngine == nullptr)
         return;
@@ -476,7 +477,7 @@ void GuiSkinSelector::drawFrontPreview(const SkinEntry *skin, float x, float y, 
     renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
-void GuiSkinSelector::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
+DSI_MENU_CODE void GuiSkinSelector::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 {
     (void)partialTick;
 

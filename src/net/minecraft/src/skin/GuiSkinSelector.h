@@ -1,6 +1,7 @@
 #pragma once
 
 #include "net/minecraft/src/GuiScreen.h"
+#include "dsi/system/DsiMenuCode.h"
 #include "SkinManager.h"
 #include <string>
 
@@ -13,6 +14,11 @@ class GuiButton;
 // bundled default and whatever SkinManager::scanCustomSkins() found.
 class GuiSkinSelector : public GuiScreen
 {
+#if defined(DSI_NTR_BUILD)
+    // Its code is lent to the world while no such screen exists (DsiMenuCode.h);
+    // opening it from the pause menu reads that code back first.
+    DsiMenuCode::LiveScreen dsiLiveScreen;
+#endif
 public:
     explicit GuiSkinSelector(GuiScreen *parent);
     ~GuiSkinSelector() override = default;

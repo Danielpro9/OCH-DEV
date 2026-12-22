@@ -30,6 +30,7 @@
 #include "dsi/net/DsiLanSync.h"
 #include "dsi/net/DsiLocalLink.h"
 #include "dsi/system/DsiHeapProfile.h"
+#include "dsi/system/DsiMenuCode.h"
 #include "net/minecraft/src/CraftingManager.h"
 #include "dsi/system/DsiSampleProfiler.h"
 #include "dsi/net/DsiNetworkSocket.h"
@@ -1096,6 +1097,8 @@ void Minecraft::run()
         // is still there, then give the start-up code's memory to the page pool.
         CraftingManager::getInstance();
         dsiReclaimBootCode();
+        // The menu code's RAM goes to each world while it runs (DsiMenuCode.h).
+        DsiMenuCode::boot();
 #endif
     }
     catch (const std::exception &e)
@@ -2293,6 +2296,12 @@ void Minecraft::runTick()
     // Safe point to free worlds abandoned by changeWorld(): no World::tick() is on the
     // call stack here (the MP dimension-change path defers the delete to right here).
     flushDeferredWorldDeletes();
+#if defined(DSI_NTR_BUILD)
+    // In a world with no title-screen/world-list screen left: their code's RAM is
+    // lent to the world until one is made again.
+    if (theWorld != nullptr)
+        DsiMenuCode::reclaim();
+#endif
 
     #if PLATFORM_CLIENT_PAID_CHECK
     if (ticksRan == 6000)
@@ -2959,6 +2968,11 @@ void Minecraft::startWorld(ISaveFormat *saveFormat, const std::string &s, const 
 {
     if (saveFormat == nullptr)
         return;
+#if defined(DSI_NTR_BUILD)
+    // Save conversion (isOldMapFormat/convertMapFormat) is menu code; a LAN join or
+    // the tutorial can start a world from inside another one.
+    DsiMenuCode::restore();
+#endif
 
     // On constrained consoles, release resources that only belong to the menu
     // stack before the World constructor starts allocating chunks and storage.
@@ -3599,6 +3613,9 @@ void Minecraft::respawn(bool flag, int_t i, bool copyPlayerState)
 
 void Minecraft::convertMapFormat(const std::string &s, const std::string &s1)
 {
+#if defined(DSI_NTR_BUILD)
+    DsiMenuCode::restore();
+#endif
     loadingScreen->printText("Converting World to " + saveLoader->getSaveFormatName());
     loadingScreen->displayLoadingString("This may take a while :)");
     saveLoader->convertMapFormat(s, loadingScreen);

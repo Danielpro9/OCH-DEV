@@ -10,3 +10,16 @@
 #else
 #define DSI_BOOT_CODE
 #endif
+
+// Plain DS: code of the screens outside a world (title screen, world list, create
+// world, save conversion), in section "dsimenu". While a world runs its RAM is lent to
+// that world and the code is read back from the .nds file before it runs again
+// (dsi/system/DsiMenuCode.h). Only for functions that nothing calls during play: no
+// constructor of a screen that game code creates, nothing the HUD or the renderer
+// uses. The section attribute also keeps GCC from folding them with identical game
+// functions (ipa-icf compares sections).
+#if defined(DSI_NTR_BUILD)
+#define DSI_MENU_CODE __attribute__((noinline, section("dsimenu")))
+#else
+#define DSI_MENU_CODE
+#endif

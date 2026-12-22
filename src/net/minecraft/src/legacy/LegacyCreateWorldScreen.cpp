@@ -25,6 +25,7 @@
 #include "pc/lwjgl/Keyboard.h"
 #include "platform/Input.h"
 #include "platform/PlatformConfig.h"
+#include "platform/BootCode.h"
 
 namespace
 {
@@ -41,12 +42,12 @@ enum LegacyCreateButtonId
 };
 
 constexpr int_t CREATE_SELECTION_COUNT = 6;
-bool pointInside(int_t x, int_t y, int_t left, int_t top, int_t width, int_t height)
+DSI_MENU_CODE bool pointInside(int_t x, int_t y, int_t left, int_t top, int_t width, int_t height)
 {
     return x >= left && y >= top && x < left + width && y < top + height;
 }
 
-void drawPanelTitle(FontRenderer *font, const std::string &text, int_t centerX, int_t y)
+DSI_MENU_CODE void drawPanelTitle(FontRenderer *font, const std::string &text, int_t centerX, int_t y)
 {
     if (font == nullptr)
         return;
@@ -57,21 +58,21 @@ void drawPanelTitle(FontRenderer *font, const std::string &text, int_t centerX, 
 }
 }
 
-LegacyCreateWorldScreen::LegacyCreateWorldScreen(GuiScreen *parent)
+DSI_MENU_CODE LegacyCreateWorldScreen::LegacyCreateWorldScreen(GuiScreen *parent)
     : GuiCreateWorld(parent), difficultySlider(nullptr), legacyWorldSizeButton(nullptr),
       textFieldHeight(0), labelOffsetY(0), selectedControlIndex(0), hoveredControlIndex(-1),
       panoramaAvailable(false)
 {
 }
 
-void LegacyCreateWorldScreen::configureLayout()
+DSI_MENU_CODE void LegacyCreateWorldScreen::configureLayout()
 {
     layout = legacyOptionsLayout(width, height, CREATE_SELECTION_COUNT, LegacyOptionsLayoutPreset::Form);
     textFieldHeight = layout.rowHeight;
     labelOffsetY = std::max<int_t>(1, layout.rowHeight / 2);
 }
 
-void LegacyCreateWorldScreen::initGui()
+DSI_MENU_CODE void LegacyCreateWorldScreen::initGui()
 {
     StringTranslate *tr = StringTranslate::getInstance();
     WorldType::initialize();
@@ -140,7 +141,7 @@ void LegacyCreateWorldScreen::initGui()
 #endif
 }
 
-void LegacyCreateWorldScreen::updateControlVisibility()
+DSI_MENU_CODE void LegacyCreateWorldScreen::updateControlVisibility()
 {
     gameModeButton->enabled2 = !moreOptions;
     difficultySlider->enabled2 = !moreOptions;
@@ -152,7 +153,7 @@ void LegacyCreateWorldScreen::updateControlVisibility()
         terrainGeneratorButton->enabled2 = !moreOptions;
 }
 
-void LegacyCreateWorldScreen::updateDifficultyControl()
+DSI_MENU_CODE void LegacyCreateWorldScreen::updateDifficultyControl()
 {
     if (difficultySlider == nullptr || mc == nullptr || mc->gameSettings == nullptr)
         return;
@@ -163,7 +164,7 @@ void LegacyCreateWorldScreen::updateDifficultyControl()
     difficultySlider->setHardcore(hardcore);
 }
 
-GuiButton *LegacyCreateWorldScreen::buttonForSelection(int_t index) const
+DSI_MENU_CODE GuiButton *LegacyCreateWorldScreen::buttonForSelection(int_t index) const
 {
     switch (index)
     {
@@ -176,7 +177,7 @@ GuiButton *LegacyCreateWorldScreen::buttonForSelection(int_t index) const
     }
 }
 
-int_t LegacyCreateWorldScreen::selectionForButton(const GuiButton *button) const
+DSI_MENU_CODE int_t LegacyCreateWorldScreen::selectionForButton(const GuiButton *button) const
 {
     if (button == nullptr)
         return -1;
@@ -193,7 +194,7 @@ int_t LegacyCreateWorldScreen::selectionForButton(const GuiButton *button) const
     return -1;
 }
 
-bool LegacyCreateWorldScreen::isSelectionAvailable(int_t index) const
+DSI_MENU_CODE bool LegacyCreateWorldScreen::isSelectionAvailable(int_t index) const
 {
     if (index == 0)
         return true;
@@ -201,7 +202,7 @@ bool LegacyCreateWorldScreen::isSelectionAvailable(int_t index) const
     return button != nullptr && button->enabled && button->enabled2;
 }
 
-void LegacyCreateWorldScreen::syncSelectedControl()
+DSI_MENU_CODE void LegacyCreateWorldScreen::syncSelectedControl()
 {
     // setKeyboardSelected is the GuiButton virtual every Legacy control implements.
     // The rows are no longer all LegacyGuiButton, so casting to it would be reading
@@ -226,7 +227,7 @@ void LegacyCreateWorldScreen::syncSelectedControl()
         selected->setKeyboardSelected(true);
 }
 
-void LegacyCreateWorldScreen::updatePointerHover(int_t mouseX, int_t mouseY)
+DSI_MENU_CODE void LegacyCreateWorldScreen::updatePointerHover(int_t mouseX, int_t mouseY)
 {
     int_t hover = -1;
 #if PLATFORM_PS2
@@ -271,7 +272,7 @@ void LegacyCreateWorldScreen::updatePointerHover(int_t mouseX, int_t mouseY)
     }
 }
 
-bool LegacyCreateWorldScreen::adjustSelection(int_t direction)
+DSI_MENU_CODE bool LegacyCreateWorldScreen::adjustSelection(int_t direction)
 {
     if (hoveredControlIndex >= 0)
         return false;
@@ -301,7 +302,7 @@ bool LegacyCreateWorldScreen::adjustSelection(int_t direction)
     return true;
 }
 
-void LegacyCreateWorldScreen::activateSelection()
+DSI_MENU_CODE void LegacyCreateWorldScreen::activateSelection()
 {
     const int_t targetIndex = hoveredControlIndex >= 0 ? hoveredControlIndex : selectedControlIndex;
     if (targetIndex == 0)
@@ -320,7 +321,7 @@ void LegacyCreateWorldScreen::activateSelection()
     actionPerformed(button);
 }
 
-void LegacyCreateWorldScreen::selectControl(int_t index)
+DSI_MENU_CODE void LegacyCreateWorldScreen::selectControl(int_t index)
 {
     const int_t clamped = std::max<int_t>(0, std::min<int_t>(index, CREATE_SELECTION_COUNT - 1));
     if (!isSelectionAvailable(clamped))
@@ -329,7 +330,7 @@ void LegacyCreateWorldScreen::selectControl(int_t index)
     syncSelectedControl();
 }
 
-void LegacyCreateWorldScreen::moveSelection(int_t direction)
+DSI_MENU_CODE void LegacyCreateWorldScreen::moveSelection(int_t direction)
 {
     if (hoveredControlIndex >= 0)
         return;
@@ -348,7 +349,7 @@ void LegacyCreateWorldScreen::moveSelection(int_t direction)
     }
 }
 
-void LegacyCreateWorldScreen::updateScreen()
+DSI_MENU_CODE void LegacyCreateWorldScreen::updateScreen()
 {
     GuiCreateWorld::updateScreen();
 #if PLATFORM_PS2 || PLATFORM_WII || PLATFORM_DSI
@@ -412,7 +413,7 @@ void LegacyCreateWorldScreen::updateScreen()
 #endif
 }
 
-void LegacyCreateWorldScreen::actionPerformed(GuiButton *button)
+DSI_MENU_CODE void LegacyCreateWorldScreen::actionPerformed(GuiButton *button)
 {
     if (button == nullptr || !button->enabled)
         return;
@@ -454,7 +455,7 @@ void LegacyCreateWorldScreen::actionPerformed(GuiButton *button)
     }
 }
 
-void LegacyCreateWorldScreen::keyTyped(char_t c, int_t key)
+DSI_MENU_CODE void LegacyCreateWorldScreen::keyTyped(char_t c, int_t key)
 {
     if (key == 1)
     {
@@ -529,7 +530,7 @@ void LegacyCreateWorldScreen::keyTyped(char_t c, int_t key)
     }
 }
 
-void LegacyCreateWorldScreen::mouseClicked(int_t x, int_t y, int_t button)
+DSI_MENU_CODE void LegacyCreateWorldScreen::mouseClicked(int_t x, int_t y, int_t button)
 {
     GuiCreateWorld::mouseClicked(x, y, button);
     if (button != 0)
@@ -542,7 +543,7 @@ void LegacyCreateWorldScreen::mouseClicked(int_t x, int_t y, int_t button)
         field->setFocused(false);
 }
 
-void LegacyCreateWorldScreen::drawLegacyScene(float_t partialTick)
+DSI_MENU_CODE void LegacyCreateWorldScreen::drawLegacyScene(float_t partialTick)
 {
     const bool drewPanorama = panoramaAvailable &&
         legacyDrawPanorama(mc, width, height, legacyScenePanoramaTimer(), partialTick, zLevel);
@@ -559,12 +560,12 @@ void LegacyCreateWorldScreen::drawLegacyScene(float_t partialTick)
     panelRenderer.draw(layout);
 }
 
-void LegacyCreateWorldScreen::drawMenuControlHints()
+DSI_MENU_CODE void LegacyCreateWorldScreen::drawMenuControlHints()
 {
     drawLegacyMenuHints(fontRenderer, width, height, true);
 }
 
-void LegacyCreateWorldScreen::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
+DSI_MENU_CODE void LegacyCreateWorldScreen::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 {
     StringTranslate *tr = StringTranslate::getInstance();
     drawLegacyScene(partialTick);

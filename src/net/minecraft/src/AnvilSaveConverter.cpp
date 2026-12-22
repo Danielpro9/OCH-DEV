@@ -25,6 +25,7 @@
 #include "java/Arithmetic.h"
 #include "platform/Log.h"
 #include "platform/Storage.h"
+#include "platform/BootCode.h"
 
 namespace
 {
@@ -52,7 +53,7 @@ jstring AnvilSaveConverter::getSaveFormatName()
     return "Anvil";
 }
 
-std::vector<SaveFormatComparator *> AnvilSaveConverter::getSaveList()
+DSI_MENU_CODE std::vector<SaveFormatComparator *> AnvilSaveConverter::getSaveList()
 {
     std::vector<SaveFormatComparator *> result;
     std::vector<std::string> directories;
@@ -138,13 +139,13 @@ ISaveHandler *AnvilSaveConverter::getSaveLoader(const jstring &s, bool flag)
     return new AnvilSaveHandler(baseDirectory, s, flag, readOnly);
 }
 
-bool AnvilSaveConverter::isOldMapFormat(const jstring &s)
+DSI_MENU_CODE bool AnvilSaveConverter::isOldMapFormat(const jstring &s)
 {
     std::unique_ptr<WorldInfo> info(getWorldInfoUTF8(s));
     return info != nullptr && info->getSaveVersion() != getCurrentSaveVersion();
 }
 
-bool AnvilSaveConverter::convertMapFormat(const jstring &s, IProgressUpdate *progress)
+DSI_MENU_CODE bool AnvilSaveConverter::convertMapFormat(const jstring &s, IProgressUpdate *progress)
 {
     if (progress == nullptr)
         return false;
@@ -199,7 +200,7 @@ bool AnvilSaveConverter::convertMapFormat(const jstring &s, IProgressUpdate *pro
     return true;
 }
 
-void AnvilSaveConverter::backupLevelDat(const std::string &worldName)
+DSI_MENU_CODE void AnvilSaveConverter::backupLevelDat(const std::string &worldName)
 {
     const std::string worldDir = PlatformStorage::join(baseDirectory, worldName);
     const std::string source = PlatformStorage::join(worldDir, "level.dat");
@@ -218,7 +219,7 @@ void AnvilSaveConverter::backupLevelDat(const std::string &worldName)
         MC_LOG_WARN("save", "Unable to create level.dat_mcr backup\n");
 }
 
-void AnvilSaveConverter::scanRegionFiles(const std::string &dimensionDir,
+DSI_MENU_CODE void AnvilSaveConverter::scanRegionFiles(const std::string &dimensionDir,
                                          std::vector<std::string> &files) const
 {
     const std::string regionDir = PlatformStorage::join(dimensionDir, "region");
@@ -235,7 +236,7 @@ void AnvilSaveConverter::scanRegionFiles(const std::string &dimensionDir,
     std::sort(files.begin(), files.end());
 }
 
-void AnvilSaveConverter::convertRegionFiles(const std::vector<std::string> &files,
+DSI_MENU_CODE void AnvilSaveConverter::convertRegionFiles(const std::vector<std::string> &files,
                                              WorldChunkManager *worldChunkManager,
                                              int_t completedRegions, int_t totalRegions,
                                              IProgressUpdate *progress)
@@ -253,7 +254,7 @@ void AnvilSaveConverter::convertRegionFiles(const std::vector<std::string> &file
     }
 }
 
-void AnvilSaveConverter::convertRegionFile(const std::string &inputPath,
+DSI_MENU_CODE void AnvilSaveConverter::convertRegionFile(const std::string &inputPath,
                                             WorldChunkManager *worldChunkManager,
                                             int_t completedRegions, int_t totalRegions,
                                             IProgressUpdate *progress)

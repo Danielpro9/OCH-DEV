@@ -97,7 +97,8 @@ bool endsWithNds(const char *name)
 // Many flashcart kernels start a ROM without telling it where it came from
 // (no argv[0]). Look for our own file on the card: root and up to three levels
 // of folders, a few hundred directory entries at most.
-bool scanForOwnRom(const std::string &dir, int depth, int &budget, std::string &found)
+bool scanForOwnRom(const std::string &dir, int depth, int &budget, std::string &found,
+	bool (*accept)(const std::string &) = looksLikeOurRom)
 {
 	DIR *d = ::opendir(dir.c_str());
 	if (!d)
@@ -120,7 +121,7 @@ bool scanForOwnRom(const std::string &dir, int depth, int &budget, std::string &
 		else if (endsWithNds(e->d_name))
 		{
 			const std::string full = dir + (dir.back() == '/' ? "" : "/") + e->d_name;
-			if (looksLikeOurRom(full))
+			if (accept(full))
 			{
 				found = full;
 				::closedir(d);
@@ -130,7 +131,7 @@ bool scanForOwnRom(const std::string &dir, int depth, int &budget, std::string &
 	}
 	::closedir(d);
 	for (int i = 0; i < subCount && budget > 0; ++i)
-		if (scanForOwnRom(subdirs[i], depth - 1, budget, found))
+		if (scanForOwnRom(subdirs[i], depth - 1, budget, found, accept))
 			return true;
 	return false;
 }
@@ -267,6 +268,25 @@ bool dsiNitroMounted()
 	dsiEnsureStorage();
 	return g_nitroReady;
 }
+
+#if defined(DSI_NTR_BUILD)
+bool dsiFindOwnRomFile(bool (*accept)(const std::string &), std::string &found)
+{
+	if (!dsiEnsureStorage())
+		return false;
+	if (__system_argv->argvMagic == ARGV_MAGIC && __system_argv->argc >= 1 && __system_argv->argv[0])
+	{
+		const std::string path = __system_argv->argv[0];
+		if (accept(path))
+		{
+			found = path;
+			return true;
+		}
+	}
+	int budget = 400;
+	return scanForOwnRom("fat:/", 3, budget, found, accept) || scanForOwnRom("sd:/", 3, budget, found, accept);
+}
+#endif
 
 const char* dsiGetSaveDir()
 {

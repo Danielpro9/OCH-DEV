@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GuiScreen.h"
+#include "dsi/system/DsiMenuCode.h"
 #include <string>
 
 class GuiTextField;
@@ -8,6 +9,10 @@ class GuiTextField;
 // net.minecraft.src.GuiRenameWorld
 class GuiRenameWorld : public GuiScreen
 {
+#if defined(DSI_NTR_BUILD)
+	// Its code is lent to the world while no such screen exists (DsiMenuCode.h).
+	DsiMenuCode::LiveScreen dsiLiveScreen;
+#endif
 public:
 	GuiRenameWorld(GuiScreen *parent, const std::string &saveFileName);
 	~GuiRenameWorld() override;

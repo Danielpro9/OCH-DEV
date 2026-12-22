@@ -4,25 +4,26 @@
 #include "SaveFormatComparator.h"
 #include "MathHelper.h"
 #include "StatCollector.h"
+#include "platform/BootCode.h"
 
-GuiWorldSlot::GuiWorldSlot(GuiSelectWorld *parent)
+DSI_MENU_CODE GuiWorldSlot::GuiWorldSlot(GuiSelectWorld *parent)
 	: GuiSlot(parent->mc, parent->width, parent->height, 32, parent->height - 64, 46)
 	, parentWorldGui(parent)
 {
 }
 
-int_t GuiWorldSlot::getSize()
+DSI_MENU_CODE int_t GuiWorldSlot::getSize()
 {
 	return (int_t)parentWorldGui->saveList.size();
 }
 
-void GuiWorldSlot::selectIndex(int_t index)
+DSI_MENU_CODE void GuiWorldSlot::selectIndex(int_t index)
 {
 	elementClicked(index, false);
 	ensureVisible(index);
 }
 
-void GuiWorldSlot::elementClicked(int_t index, bool doubleClicked)
+DSI_MENU_CODE void GuiWorldSlot::elementClicked(int_t index, bool doubleClicked)
 {
 	parentWorldGui->selectedWorld = index;
 	bool valid = parentWorldGui->selectedWorld >= 0
@@ -34,27 +35,27 @@ void GuiWorldSlot::elementClicked(int_t index, bool doubleClicked)
 		parentWorldGui->selectWorld(index);
 }
 
-bool GuiWorldSlot::isSelected(int_t index)
+DSI_MENU_CODE bool GuiWorldSlot::isSelected(int_t index)
 {
 	return index == parentWorldGui->selectedWorld;
 }
 
-int_t GuiWorldSlot::getContentHeight()
+DSI_MENU_CODE int_t GuiWorldSlot::getContentHeight()
 {
 	return getSize() * 46;
 }
 
-void GuiWorldSlot::drawBackground()
+DSI_MENU_CODE void GuiWorldSlot::drawBackground()
 {
 	parentWorldGui->drawDefaultBackground();
 }
 
-void GuiWorldSlot::invalidateCache()
+DSI_MENU_CODE void GuiWorldSlot::invalidateCache()
 {
 	cachedRows.clear();
 }
 
-void GuiWorldSlot::drawSlot(int_t i, int_t x, int_t y, int_t h, Tessellator *tess)
+DSI_MENU_CODE void GuiWorldSlot::drawSlot(int_t i, int_t x, int_t y, int_t h, Tessellator *tess)
 {
 	if (cachedRows.size() != parentWorldGui->saveList.size())
 		cachedRows.assign(parentWorldGui->saveList.size(), CachedRowText());

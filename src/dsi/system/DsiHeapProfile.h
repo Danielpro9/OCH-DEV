@@ -44,6 +44,9 @@ inline void dsiHeapProfileReport() {}
 // last time, turns its memory into a pool of 4 KB pages that 2-4 KB allocations (chunk
 // section block ids) take first. Logs what it got. Call once, after startGame().
 void dsiReclaimBootCode();
+// After dsiReclaimBootCode(): the first byte of the start-up code that is not in a
+// pool page (up to the end of the section, never used again), or null.
+void *dsiBootCodeUnusedTail();
 // Plain DS: a 48 KB block held back for the one operator new that would
 // otherwise fail (uncaught there: the console powers off). Once a tick: takes
 // it again after it was spent; false while it could not be.

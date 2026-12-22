@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GuiScreen.h"
+#include "dsi/system/DsiMenuCode.h"
 #include <string>
 
 class GuiTextField;
@@ -10,6 +11,10 @@ class ISaveFormat;
 // net.minecraft.src.GuiCreateWorld
 class GuiCreateWorld : public GuiScreen
 {
+#if defined(DSI_NTR_BUILD)
+	// Its code is lent to the world while no such screen exists (DsiMenuCode.h).
+	DsiMenuCode::LiveScreen dsiLiveScreen;
+#endif
 public:
     GuiCreateWorld(GuiScreen *parent);
     ~GuiCreateWorld() override;

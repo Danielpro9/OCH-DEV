@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "platform/BootCode.h"
 #include "platform/Storage.h"
 
 namespace SaveListIndex
@@ -135,7 +136,7 @@ void write()
 }
 } // namespace
 
-bool lookup(const std::string &baseDir, const std::string &dir, Entry &out)
+DSI_MENU_CODE bool lookup(const std::string &baseDir, const std::string &dir, Entry &out)
 {
 	load(baseDir);
 	for (const Entry &e : g_entries)
@@ -147,7 +148,7 @@ bool lookup(const std::string &baseDir, const std::string &dir, Entry &out)
 	return false;
 }
 
-void store(const std::string &baseDir, const Entry &entry)
+DSI_MENU_CODE void store(const std::string &baseDir, const Entry &entry)
 {
 	load(baseDir);
 	for (Entry &e : g_entries)
@@ -161,7 +162,7 @@ void store(const std::string &baseDir, const Entry &entry)
 	g_dirty = true;
 }
 
-void prune(const std::string &baseDir, const std::vector<std::string> &dirs)
+DSI_MENU_CODE void prune(const std::string &baseDir, const std::vector<std::string> &dirs)
 {
 	load(baseDir);
 	const std::size_t before = g_entries.size();
@@ -172,7 +173,7 @@ void prune(const std::string &baseDir, const std::vector<std::string> &dirs)
 		g_dirty = true;
 }
 
-void flush(const std::string &baseDir)
+DSI_MENU_CODE void flush(const std::string &baseDir)
 {
 	load(baseDir);
 	if (g_dirty)

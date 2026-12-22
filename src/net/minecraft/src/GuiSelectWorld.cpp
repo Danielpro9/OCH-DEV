@@ -16,8 +16,9 @@
 #include "java/String.h"
 #include <algorithm>
 #include <ctime>
+#include "platform/BootCode.h"
 
-GuiSelectWorld::GuiSelectWorld(GuiScreen *parent)
+DSI_MENU_CODE GuiSelectWorld::GuiSelectWorld(GuiScreen *parent)
 	: screenTitle("Select world")
 	, selected(false)
 	, selectedWorld(-1)
@@ -30,14 +31,14 @@ GuiSelectWorld::GuiSelectWorld(GuiScreen *parent)
 {
 }
 
-GuiSelectWorld::~GuiSelectWorld()
+DSI_MENU_CODE GuiSelectWorld::~GuiSelectWorld()
 {
 	delete worldSlotContainer;
 	for (SaveFormatComparator *entry : saveList)
 		delete entry;
 }
 
-void GuiSelectWorld::initGui()
+DSI_MENU_CODE void GuiSelectWorld::initGui()
 {
 	StringTranslate *tr = StringTranslate::getInstance();
 	screenTitle  = tr->translateKey("selectWorld.title");
@@ -55,7 +56,7 @@ void GuiSelectWorld::initGui()
 #ifdef DSI_PLATFORM
 // The world list on the DS pad, as the server list does: Left/Right, or B held with
 // Up/Down, step through the worlds and scroll the list (the buttons below keep Up/Down).
-void GuiSelectWorld::updateScreen()
+DSI_MENU_CODE void GuiSelectWorld::updateScreen()
 {
 	if (worldSlotContainer == nullptr || saveList.empty())
 		return;
@@ -80,7 +81,7 @@ void GuiSelectWorld::updateScreen()
 }
 #endif
 
-void GuiSelectWorld::loadSaves()
+DSI_MENU_CODE void GuiSelectWorld::loadSaves()
 {
 	for (SaveFormatComparator *entry : saveList)
 		delete entry;
@@ -101,13 +102,13 @@ void GuiSelectWorld::loadSaves()
 		worldSlotContainer->invalidateCache();
 }
 
-std::string GuiSelectWorld::getSaveFileName(int_t i)
+DSI_MENU_CODE std::string GuiSelectWorld::getSaveFileName(int_t i)
 {
 	return i >= 0 && (std::size_t)i < saveList.size() && saveList[(std::size_t)i] != nullptr
 		? saveList[(std::size_t)i]->getFileName() : std::string();
 }
 
-std::string GuiSelectWorld::getSaveName(int_t i)
+DSI_MENU_CODE std::string GuiSelectWorld::getSaveName(int_t i)
 {
 	if (i < 0 || (std::size_t)i >= saveList.size() || saveList[(std::size_t)i] == nullptr)
 		return std::string();
@@ -120,7 +121,7 @@ std::string GuiSelectWorld::getSaveName(int_t i)
 	return s;
 }
 
-void GuiSelectWorld::initButtons()
+DSI_MENU_CODE void GuiSelectWorld::initButtons()
 {
 	StringTranslate *tr = StringTranslate::getInstance();
 	controlList.push_back(buttonSelect = new GuiButton(1, width / 2 - 154, height - 52, 150, 20, tr->translateKey("selectWorld.select")));
@@ -133,7 +134,7 @@ void GuiSelectWorld::initButtons()
 	buttonDelete->enabled = false;
 }
 
-void GuiSelectWorld::actionPerformed(GuiButton *button)
+DSI_MENU_CODE void GuiSelectWorld::actionPerformed(GuiButton *button)
 {
 	if (!button->enabled) return;
 
@@ -146,7 +147,7 @@ void GuiSelectWorld::actionPerformed(GuiButton *button)
 	else worldSlotContainer->actionPerformed(button);
 }
 
-void GuiSelectWorld::askDeleteWorld(int_t i)
+DSI_MENU_CODE void GuiSelectWorld::askDeleteWorld(int_t i)
 {
 	std::string name = getSaveName(i);
 	if (name.empty())
@@ -160,7 +161,7 @@ void GuiSelectWorld::askDeleteWorld(int_t i)
 	mc->displayGuiScreen(new GuiYesNo(this, q, w, yes, no, i));
 }
 
-void GuiSelectWorld::selectWorld(int_t i)
+DSI_MENU_CODE void GuiSelectWorld::selectWorld(int_t i)
 {
 	mc->displayGuiScreen(nullptr);
 	if (selected) return;
@@ -177,7 +178,7 @@ void GuiSelectWorld::selectWorld(int_t i)
 	mc->displayGuiScreen(nullptr);
 }
 
-void GuiSelectWorld::deleteWorld(bool confirmed, int_t i)
+DSI_MENU_CODE void GuiSelectWorld::deleteWorld(bool confirmed, int_t i)
 {
 	if (deleting)
 	{
@@ -193,7 +194,7 @@ void GuiSelectWorld::deleteWorld(bool confirmed, int_t i)
 	}
 }
 
-std::string GuiSelectWorld::formatDate(long_t timestamp) const
+DSI_MENU_CODE std::string GuiSelectWorld::formatDate(long_t timestamp) const
 {
 	time_t t = (time_t)(timestamp / 1000LL);
 	char buf[64];
@@ -207,7 +208,7 @@ std::string GuiSelectWorld::formatDate(long_t timestamp) const
 	return std::string(buf);
 }
 
-void GuiSelectWorld::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
+DSI_MENU_CODE void GuiSelectWorld::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 {
 	worldSlotContainer->drawScreen(mouseX, mouseY, partialTick);
 	drawCenteredString(this->fontRenderer, screenTitle, width / 2, 20, 0xffffff);

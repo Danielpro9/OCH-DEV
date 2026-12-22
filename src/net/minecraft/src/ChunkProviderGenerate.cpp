@@ -1,4 +1,7 @@
 #include "ChunkProviderGenerate.h"
+#if defined(DSI_NTR_BUILD)
+#include "dsi/system/DsiMenuCode.h"
+#endif
 #include "java/Arithmetic.h"
 
 #include <algorithm>
@@ -886,10 +889,18 @@ void ChunkProviderGenerate::ntrSyncScratch(byte_t *&blocks, byte_t *&metadata)
 			cancelGenerationTask();
 		}
 	}
-	std::vector<byte_t> &b = generationTask.active ? blocksScratch : generationTask.blocks;
-	if (b.size() != 32768)
-		b.assign(32768, 0);
-	blocks = b.data();
+	if (generationTask.active)
+	{
+		if (blocksScratch.size() != 32768)
+			blocksScratch.assign(32768, 0);
+		blocks = blocksScratch.data();
+	}
+	else
+	{
+		if (generationTask.blocks.size() != 32768)
+			generationTask.blocks.assign(32768, 0);
+		blocks = generationTask.blocks.data();
+	}
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	// Java worlds decorate at populate, into the world: no metadata buffer.
 	if (useJavaTerrain)
@@ -906,6 +917,64 @@ void ChunkProviderGenerate::ntrSyncScratch(byte_t *&blocks, byte_t *&metadata)
 	metadata = nullptr;
 #endif
 }
+
+#if defined(DSI_NTR_BUILD)
+void ChunkProviderGenerate::TaskBlocks::resize(std::size_t n)
+{
+	if (n == 0)
+	{
+		release();
+		return;
+	}
+	if (bytes == nullptr)
+	{
+		bytes = new byte_t[kBytes];
+		std::memset(bytes, 0, kBytes);
+	}
+}
+
+void ChunkProviderGenerate::TaskBlocks::assign(std::size_t n, byte_t value)
+{
+	resize(n);
+	if (bytes != nullptr)
+		std::memset(bytes, value, kBytes);
+}
+
+void ChunkProviderGenerate::TaskBlocks::preferLent(void (*revoke)(void *), void *holder)
+{
+	if (isLent)
+		return;
+	void *arena = DsiMenuCode::takeArena(kBytes, revoke, holder);
+	if (arena == nullptr)
+		return;
+	byte_t *lentBytes = static_cast<byte_t *>(arena);
+	if (bytes != nullptr)
+		std::memcpy(lentBytes, bytes, kBytes);
+	else
+		std::memset(lentBytes, 0, kBytes);
+	delete[] bytes;
+	bytes = lentBytes;
+	isLent = true;
+}
+
+void ChunkProviderGenerate::TaskBlocks::release()
+{
+	if (isLent)
+		DsiMenuCode::giveArena(bytes);
+	else
+		delete[] bytes;
+	bytes = nullptr;
+	isLent = false;
+}
+
+// The menus are coming back: the task stops and the lent RAM is given back.
+void ChunkProviderGenerate::ntrRevokeLentBlocks(void *self)
+{
+	ChunkProviderGenerate *provider = static_cast<ChunkProviderGenerate *>(self);
+	provider->cancelGenerationTask();
+	provider->generationTask.blocks.release();
+}
+#endif
 
 void ChunkProviderGenerate::ntrReleaseSyncScratch()
 {
@@ -993,6 +1062,9 @@ bool ChunkProviderGenerate::beginGenerationTask(int_t chunkX, int_t chunkZ)
 
 	delete generationTask.chunk;
 	generationTask.chunk = nullptr;
+#if defined(DSI_NTR_BUILD)
+	generationTask.blocks.preferLent(ntrRevokeLentBlocks, this);
+#endif
 	if (generationTask.blocks.size() != 32768)
 		generationTask.blocks.resize(32768);
 #if PLATFORM_CHUNK_LOCAL_DECORATION

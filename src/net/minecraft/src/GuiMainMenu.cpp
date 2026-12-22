@@ -61,6 +61,7 @@
 #include <cstdint>
 #if PLATFORM_DSI
 #include "dsi/net/GuiDsiLan.h"
+#include "platform/BootCode.h"
 #endif
 
 namespace
@@ -90,14 +91,14 @@ struct DsiMenuTimingWindow
     int calls = 0;
 } g_dsiMenuTiming;
 
-void dsiMenuTimingAccumulate(long_t& total, long_t& maxTotal, long_t sampleNs)
+DSI_MENU_CODE void dsiMenuTimingAccumulate(long_t& total, long_t& maxTotal, long_t sampleNs)
 {
     total += sampleNs;
     if (sampleNs > maxTotal)
         maxTotal = sampleNs;
 }
 
-void dsiMenuTimingReport()
+DSI_MENU_CODE void dsiMenuTimingReport()
 {
     if (++g_dsiMenuTiming.calls < 20)
         return;
@@ -115,7 +116,7 @@ int32_t javaStringHash(const std::string &value)
     return static_cast<int32_t>(hash);
 }
 
-void setPerspective(float_t fovY, float_t aspectRatio, float_t nearPlane, float_t farPlane)
+DSI_MENU_CODE void setPerspective(float_t fovY, float_t aspectRatio, float_t nearPlane, float_t farPlane)
 {
 #if PLATFORM_FLOAT_VERTEX_MATH
     const float_t radians = fovY * 3.14159265358979323846f / 360.0f;
@@ -204,7 +205,7 @@ GuiMainMenu::GuiMainMenu()
     updateCounter = g_mainMenuRand.nextFloat();
 }
 
-GuiMainMenu::~GuiMainMenu()
+DSI_MENU_CODE GuiMainMenu::~GuiMainMenu()
 {
     if (viewportTexture >= 0 && mc != nullptr && mc->renderEngine != nullptr)
         mc->renderEngine->deleteTexture(viewportTexture);
@@ -212,7 +213,7 @@ GuiMainMenu::~GuiMainMenu()
 
 }
 
-void GuiMainMenu::updateScreen()
+DSI_MENU_CODE void GuiMainMenu::updateScreen()
 {
     ++panoramaTimer;
     if (mc == nullptr || mc->gameSettings == nullptr || !mc->gameSettings->legacyUI)
@@ -249,17 +250,17 @@ void GuiMainMenu::updateScreen()
 #endif
 }
 
-bool GuiMainMenu::doesGuiPauseGame()
+DSI_MENU_CODE bool GuiMainMenu::doesGuiPauseGame()
 {
     return false;
 }
 
-bool GuiMainMenu::usesSpecializedMenuNavigation() const
+DSI_MENU_CODE bool GuiMainMenu::usesSpecializedMenuNavigation() const
 {
     return mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->legacyUI;
 }
 
-void GuiMainMenu::keyTyped(char_t, int_t key)
+DSI_MENU_CODE void GuiMainMenu::keyTyped(char_t, int_t key)
 {
 #if PLATFORM_DSI && DSI_BOTTOM_MENU
     if (!dsiMenuRevealed)
@@ -286,7 +287,7 @@ void GuiMainMenu::keyTyped(char_t, int_t key)
 #endif
 }
 
-void GuiMainMenu::syncLegacySelection()
+DSI_MENU_CODE void GuiMainMenu::syncLegacySelection()
 {
     if (selectedControlIndex < 0 || selectedControlIndex >= static_cast<int_t>(controlList.size()) ||
         controlList[selectedControlIndex] == nullptr || !controlList[selectedControlIndex]->enabled ||
@@ -297,7 +298,7 @@ void GuiMainMenu::syncLegacySelection()
     legacyApplyMenuSelection(controlList, hoveredControlIndex >= 0 ? -1 : selectedControlIndex);
 }
 
-void GuiMainMenu::moveLegacySelection(int_t direction)
+DSI_MENU_CODE void GuiMainMenu::moveLegacySelection(int_t direction)
 {
     if (hoveredControlIndex >= 0)
         return;
@@ -309,7 +310,7 @@ void GuiMainMenu::moveLegacySelection(int_t direction)
         mc->sndManager->playSoundFX("random.focus", 1.0f, 1.0f);
 }
 
-void GuiMainMenu::activateLegacySelection()
+DSI_MENU_CODE void GuiMainMenu::activateLegacySelection()
 {
     syncLegacySelection();
     const int_t targetIndex = hoveredControlIndex >= 0 ? hoveredControlIndex : selectedControlIndex;
@@ -320,7 +321,7 @@ void GuiMainMenu::activateLegacySelection()
     actionPerformed(controlList[targetIndex]);
 }
 
-void GuiMainMenu::initGui()
+DSI_MENU_CODE void GuiMainMenu::initGui()
 {
     if (viewportTexture >= 0)
         mc->renderEngine->deleteTexture(viewportTexture);
@@ -484,7 +485,7 @@ void GuiMainMenu::initGui()
 // re-laid on the right of the bottom screen, centred vertically; the player
 // card takes the strip that leaves on the left. Hit tests and hover read the
 // buttons' own rects, so touch follows.
-void GuiMainMenu::dsiLayoutBottomPanel()
+DSI_MENU_CODE void GuiMainMenu::dsiLayoutBottomPanel()
 {
     const int_t count = legacyMainMenuButtonCount(mc->hideQuitButton);
     const LegacyMainMenuLayout layout = legacyMainMenuLayout(width, height, count);
@@ -505,14 +506,14 @@ void GuiMainMenu::dsiLayoutBottomPanel()
             controlList[i]->setRect(dsiColumnX, top + static_cast<int_t>(i) * (columnH + spacing), columnW, columnH);
 }
 
-void GuiMainMenu::dsiRevealMenu()
+DSI_MENU_CODE void GuiMainMenu::dsiRevealMenu()
 {
     dsiMenuRevealed = true;
     if (mc != nullptr && mc->sndManager != nullptr)
         mc->sndManager->playSoundFX("random.click", 1.0f, 1.0f);
 }
 
-void GuiMainMenu::mouseClicked(int_t x, int_t y, int_t button)
+DSI_MENU_CODE void GuiMainMenu::mouseClicked(int_t x, int_t y, int_t button)
 {
     // A tap anywhere on the gated panel wakes the menu; once it is up, the
     // buttons take the click as usual.
@@ -527,7 +528,7 @@ void GuiMainMenu::mouseClicked(int_t x, int_t y, int_t button)
 // The player card: the skin from the front, 2D, in (x, y, w, h) -- a built-in
 // skin's own 16x32 front picture, or head and hat, body, arms and legs cut from
 // the skin texture.
-void GuiMainMenu::dsiDrawSkinCard(int_t x, int_t y, int_t w, int_t h)
+DSI_MENU_CODE void GuiMainMenu::dsiDrawSkinCard(int_t x, int_t y, int_t w, int_t h)
 {
     if (mc == nullptr || mc->renderEngine == nullptr || w <= 0 || h <= 0)
         return;
@@ -610,7 +611,7 @@ void GuiMainMenu::dsiDrawSkinCard(int_t x, int_t y, int_t w, int_t h)
 // panorama behind everything, then the gate or the player card and the
 // buttons. False if the canvas cannot be used (the menu then stays on the top
 // screen).
-bool GuiMainMenu::dsiDrawBottomPanel(int_t mouseX, int_t mouseY, float_t partialTick)
+DSI_MENU_CODE bool GuiMainMenu::dsiDrawBottomPanel(int_t mouseX, int_t mouseY, float_t partialTick)
 {
     if (!dsiBottomCanvasBegin(mc, width, height))
         return false;
@@ -948,7 +949,7 @@ void GuiMainMenu::dsiDrawSubMenuTop(Minecraft *mc, int_t width, int_t height, fl
 }
 #endif
 
-void GuiMainMenu::actionPerformed(GuiButton *button)
+DSI_MENU_CODE void GuiMainMenu::actionPerformed(GuiButton *button)
 {
 #if PLATFORM_DSI && DSI_BOTTOM_MENU
     if (!dsiMenuRevealed)
@@ -999,7 +1000,7 @@ void GuiMainMenu::actionPerformed(GuiButton *button)
     if (button->id == 4) mc->shutdown();
 }
 
-void GuiMainMenu::drawPanorama(int_t, int_t, float_t partialTick, float_t aspectRatio)
+DSI_MENU_CODE void GuiMainMenu::drawPanorama(int_t, int_t, float_t partialTick, float_t aspectRatio)
 {
     Tessellator *tess = &Tessellator::instance;
 
@@ -1068,7 +1069,7 @@ void GuiMainMenu::drawPanorama(int_t, int_t, float_t partialTick, float_t aspect
     renderEnable(RenderCapability::DepthTest);
 }
 
-void GuiMainMenu::rotateAndBlurSkybox(float_t, bool copyFramebuffer)
+DSI_MENU_CODE void GuiMainMenu::rotateAndBlurSkybox(float_t, bool copyFramebuffer)
 {
     if (viewportTexture < 0)
         return;
@@ -1099,7 +1100,7 @@ void GuiMainMenu::rotateAndBlurSkybox(float_t, bool copyFramebuffer)
     renderDisable(RenderCapability::Blend);
 }
 
-void GuiMainMenu::renderSkybox(int_t mouseX, int_t mouseY, float_t partialTick)
+DSI_MENU_CODE void GuiMainMenu::renderSkybox(int_t mouseX, int_t mouseY, float_t partialTick)
 {
     bool canBlur = viewportTexture >= 0;
 
@@ -1143,7 +1144,7 @@ void GuiMainMenu::renderSkybox(int_t mouseX, int_t mouseY, float_t partialTick)
     tess->draw();
 }
 
-void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
+DSI_MENU_CODE void GuiMainMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 {
 #if PLATFORM_DSI
     long_t dsiPhaseStart = System::nanoTime();

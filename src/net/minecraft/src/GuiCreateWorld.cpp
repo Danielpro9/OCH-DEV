@@ -19,8 +19,9 @@
 #include <algorithm>
 #include <cctype>
 #include <vector>
+#include "platform/BootCode.h"
 
-GuiCreateWorld::GuiCreateWorld(GuiScreen *parent)
+DSI_MENU_CODE GuiCreateWorld::GuiCreateWorld(GuiScreen *parent)
     : parentScreen(parent)
     , textboxWorldName(nullptr)
     , textboxSeed(nullptr)
@@ -43,19 +44,19 @@ GuiCreateWorld::GuiCreateWorld(GuiScreen *parent)
 {
 }
 
-GuiCreateWorld::~GuiCreateWorld()
+DSI_MENU_CODE GuiCreateWorld::~GuiCreateWorld()
 {
     delete textboxWorldName;
     delete textboxSeed;
 }
 
-void GuiCreateWorld::updateScreen()
+DSI_MENU_CODE void GuiCreateWorld::updateScreen()
 {
     textboxWorldName->updateCursorCounter();
     textboxSeed->updateCursorCounter();
 }
 
-void GuiCreateWorld::initGui()
+DSI_MENU_CODE void GuiCreateWorld::initGui()
 {
     StringTranslate *tr = StringTranslate::getInstance();
     WorldType::initialize();
@@ -98,7 +99,7 @@ void GuiCreateWorld::initGui()
     updateButtonText();
 }
 
-void GuiCreateWorld::updateFolderName()
+DSI_MENU_CODE void GuiCreateWorld::updateFolderName()
 {
     folderName = String::trimJava(textboxWorldName->getText());
     for (char c : ChatAllowedCharacters::allowedCharactersArray)
@@ -108,7 +109,7 @@ void GuiCreateWorld::updateFolderName()
     folderName = generateUnusedFolderName(mc->getSaveLoader(), folderName);
 }
 
-void GuiCreateWorld::updateButtonText()
+DSI_MENU_CODE void GuiCreateWorld::updateButtonText()
 {
     StringTranslate *tr = StringTranslate::getInstance();
     gameModeButton->displayString = tr->translateKey("selectWorld.gameMode") + " " +
@@ -160,7 +161,7 @@ void GuiCreateWorld::updateButtonText()
     }
 }
 
-int_t GuiCreateWorld::nextTerrainGenerator(int_t current)
+DSI_MENU_CODE int_t GuiCreateWorld::nextTerrainGenerator(int_t current)
 {
 #if defined(DSI_NTR_BUILD)
     // Plain DS: OptiCraft <-> Breeze (no Java or Beta generator here).
@@ -176,7 +177,7 @@ int_t GuiCreateWorld::nextTerrainGenerator(int_t current)
 #endif
 }
 
-bool GuiCreateWorld::offersTerrainChoice()
+DSI_MENU_CODE bool GuiCreateWorld::offersTerrainChoice()
 {
 #if PLATFORM_RUNTIME_JAVA_TERRAIN
     // DSi: OptiCraft, Breeze, Java, Beta; plain DS: OptiCraft or Breeze.
@@ -187,7 +188,7 @@ bool GuiCreateWorld::offersTerrainChoice()
 #endif
 }
 
-std::string GuiCreateWorld::generateUnusedFolderName(ISaveFormat *fmt, const std::string &base)
+DSI_MENU_CODE std::string GuiCreateWorld::generateUnusedFolderName(ISaveFormat *fmt, const std::string &base)
 {
     std::string result = base;
     for (char c : std::string("./\""))
@@ -229,12 +230,12 @@ std::string GuiCreateWorld::generateUnusedFolderName(ISaveFormat *fmt, const std
     return result;
 }
 
-void GuiCreateWorld::onGuiClosed()
+DSI_MENU_CODE void GuiCreateWorld::onGuiClosed()
 {
     lwjgl::Keyboard::enableRepeatEvents(false);
 }
 
-void GuiCreateWorld::actionPerformed(GuiButton *button)
+DSI_MENU_CODE void GuiCreateWorld::actionPerformed(GuiButton *button)
 {
     if (!button->enabled)
         return;
@@ -352,7 +353,7 @@ void GuiCreateWorld::actionPerformed(GuiButton *button)
     }
 }
 
-void GuiCreateWorld::keyTyped(char_t c, int_t key)
+DSI_MENU_CODE void GuiCreateWorld::keyTyped(char_t c, int_t key)
 {
     if (textboxWorldName->getFocused() && !moreOptions)
     {
@@ -372,7 +373,7 @@ void GuiCreateWorld::keyTyped(char_t c, int_t key)
     updateFolderName();
 }
 
-void GuiCreateWorld::mouseClicked(int_t x, int_t y, int_t button)
+DSI_MENU_CODE void GuiCreateWorld::mouseClicked(int_t x, int_t y, int_t button)
 {
     GuiScreen::mouseClicked(x, y, button);
     if (!moreOptions)
@@ -381,7 +382,7 @@ void GuiCreateWorld::mouseClicked(int_t x, int_t y, int_t button)
         textboxSeed->mouseClicked(x, y, button);
 }
 
-void GuiCreateWorld::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
+DSI_MENU_CODE void GuiCreateWorld::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 {
     StringTranslate *tr = StringTranslate::getInstance();
     drawDefaultBackground();
@@ -407,7 +408,7 @@ void GuiCreateWorld::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
     GuiScreen::drawScreen(mouseX, mouseY, partialTick);
 }
 
-void GuiCreateWorld::selectNextField()
+DSI_MENU_CODE void GuiCreateWorld::selectNextField()
 {
     if (moreOptions)
     {

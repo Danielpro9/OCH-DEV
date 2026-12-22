@@ -8,25 +8,26 @@
 #include "pc/lwjgl/Keyboard.h"
 #include "java/String.h"
 #include <memory>
+#include "platform/BootCode.h"
 
-GuiRenameWorld::GuiRenameWorld(GuiScreen *parent, const std::string &fname)
+DSI_MENU_CODE GuiRenameWorld::GuiRenameWorld(GuiScreen *parent, const std::string &fname)
 	: parentScreen(parent)
 	, saveFileName(fname)
 	, textbox(nullptr)
 {
 }
 
-GuiRenameWorld::~GuiRenameWorld()
+DSI_MENU_CODE GuiRenameWorld::~GuiRenameWorld()
 {
 	delete textbox;
 }
 
-void GuiRenameWorld::updateScreen()
+DSI_MENU_CODE void GuiRenameWorld::updateScreen()
 {
 	textbox->updateCursorCounter();
 }
 
-void GuiRenameWorld::initGui()
+DSI_MENU_CODE void GuiRenameWorld::initGui()
 {
 	StringTranslate *tr = StringTranslate::getInstance();
 	lwjgl::Keyboard::enableRepeatEvents(true);
@@ -42,12 +43,12 @@ void GuiRenameWorld::initGui()
 	textbox->setMaxStringLength(32);
 }
 
-void GuiRenameWorld::onGuiClosed()
+DSI_MENU_CODE void GuiRenameWorld::onGuiClosed()
 {
 	lwjgl::Keyboard::enableRepeatEvents(false);
 }
 
-void GuiRenameWorld::actionPerformed(GuiButton *button)
+DSI_MENU_CODE void GuiRenameWorld::actionPerformed(GuiButton *button)
 {
 	if (!button->enabled) return;
 	if (button->id == 1)
@@ -63,7 +64,7 @@ void GuiRenameWorld::actionPerformed(GuiButton *button)
 	}
 }
 
-void GuiRenameWorld::keyTyped(char_t c, int_t key)
+DSI_MENU_CODE void GuiRenameWorld::keyTyped(char_t c, int_t key)
 {
 	textbox->textboxKeyTyped(c, key);
 	std::string t = String::trimJava(textbox->getText());
@@ -72,13 +73,13 @@ void GuiRenameWorld::keyTyped(char_t c, int_t key)
 		actionPerformed(controlList[0]);
 }
 
-void GuiRenameWorld::mouseClicked(int_t x, int_t y, int_t button)
+DSI_MENU_CODE void GuiRenameWorld::mouseClicked(int_t x, int_t y, int_t button)
 {
 	GuiScreen::mouseClicked(x, y, button);
 	textbox->mouseClicked(x, y, button);
 }
 
-void GuiRenameWorld::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
+DSI_MENU_CODE void GuiRenameWorld::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 {
 	StringTranslate *tr = StringTranslate::getInstance();
 	drawDefaultBackground();

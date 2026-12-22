@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GuiScreen.h"
+#include "dsi/system/DsiMenuCode.h"
 #include <vector>
 #include <string>
 #include <ctime>
@@ -12,6 +13,10 @@ class ISaveFormat;
 // net.minecraft.src.GuiSelectWorld
 class GuiSelectWorld : public GuiScreen
 {
+#if defined(DSI_NTR_BUILD)
+	// Its code is lent to the world while no such screen exists (DsiMenuCode.h).
+	DsiMenuCode::LiveScreen dsiLiveScreen;
+#endif
 	friend class GuiWorldSlot;
 
 public:
