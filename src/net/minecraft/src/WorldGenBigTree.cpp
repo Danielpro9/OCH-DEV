@@ -1,4 +1,5 @@
 #include "WorldGenBigTree.h"
+#include "WorldGenProfile.h"
 #include "WorldGenTrees.h"
 #include "platform/world/ChunkLocalDecorationTarget.h"
 #include "java/Arithmetic.h"
@@ -550,6 +551,15 @@ bool WorldGenBigTree::generate(World *world, Random &random, int_t i, int_t j, i
 	basePos[0] = i;
 	basePos[1] = j;
 	basePos[2] = k;
+	// Vanilla draws the height once per instance, and a biome's decorator
+	// shares one instance: every big tree after the first (in that biome,
+	// that session) kept the first one's height, or its shortened one. A
+	// chunk's trees then depended on which chunks were generated before it
+	// (the DS, with its 3x3, and the DSi load them in different orders).
+	// Breeze draws it per tree, from the tree's own stream (field_881_b), so
+	// the decoration stream is unchanged; the other generators keep vanilla's.
+	if (WorldGenProfile::breezeTerrain())
+		field_878_e = 0;
 	if (field_878_e == 0)
 		field_878_e = JavaArithmetic::intAdd(5, field_881_b.nextInt(field_870_m));
 	if (!validTreeLocation())
