@@ -362,9 +362,11 @@ CXXFLAGS	+= $(WARNFLAGS) $(INCLUDEFLAGS) $(DEFINES) \
 # the missing other half of a flag pairing that's meaningless alone.
 # DTCM data (the .sbss tables the game keeps there plus libnds's own): BlocksDS
 # 2.0.2's libnds keeps its FIFO and thread state there too (~1.6 KB), which
-# overflowed the linker script's 4 KB default ("DTCM data overflow"). 6 KB
-# holds both; the user stack below it keeps the rest of the 16 KB.
-LDFLAGS		+= -Wl,--defsym=__dtcm_data_size=6144
+# overflowed the linker script's 4 KB default ("DTCM data overflow"). It uses
+# 5664 bytes now. Whatever is reserved here comes off the user stack below it
+# (8 KB left; past it lies main RAM the heap owns), so keep this tight: the
+# link fails, rather than the game, if the data outgrows it.
+LDFLAGS		+= -Wl,--defsym=__dtcm_data_size=5696
 LDFLAGS		+= $(ARCH) $(LIBDIRSFLAGS) -Wl,-Map,$(MAP) $(DEFINES) $(LTOFLAGS) \
 		   -Wl,--gc-sections \
 		   -Wl,--start-group $(LIBS) -Wl,--end-group -specs=$(SPECS)
@@ -384,7 +386,13 @@ ITCM_LIBGCC_OBJS	:= $(addprefix $(ITCM_LIBGCC_DIR)/,_arm_addsubdf3.o _arm_addsub
 # divide and the double->float/int conversions too (~1.4 KB), which the
 # entity and physics code calls on every tick.
 ifeq ($(NTR_COMPAT),1)
-ITCM_LIBGCC_OBJS	+= $(addprefix $(ITCM_LIBGCC_DIR)/,_arm_muldivdf3.o _arm_truncdfsf2.o _arm_fixdfsi.o)
+ITCM_LIBGCC_OBJS	+= $(addprefix $(ITCM_LIBGCC_DIR)/,_arm_muldivdf3.o)
+# Not in the Wi-Fi variant: BlocksDS 2.0.2's libnds adds 276 bytes of thread
+# and semaphore code to ITCM there, 248 more than fit. The two conversions
+# (252 bytes) come from main RAM in that ROM.
+ifneq ($(NTR_NET),1)
+ITCM_LIBGCC_OBJS	+= $(addprefix $(ITCM_LIBGCC_DIR)/,_arm_truncdfsf2.o _arm_fixdfsi.o)
+endif
 endif
 $(ITCM_LIBGCC_DIR)/%.o :
 	@echo "  ITCM    $(@F)"
