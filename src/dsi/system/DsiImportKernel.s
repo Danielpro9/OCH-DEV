@@ -7,6 +7,11 @@
 //     Bit 0: the lower section holds a block; bit 1: the upper one.
 //   void dsiImportSections(DsiChunkImport::Kernel *k)
 //     Transposes the sections with a destination and adds up their counts.
+//   int dsiColumnTops(const uint8_t *blocks, int height, const uint8_t *flags,
+//                     int16_t *heightMap)
+//     Each column's highest block below height (a multiple of 16) with bit 1
+//     of its id's flags set, plus one, into heightMap (z << 4 | x), which is
+//     left as it is without one; returns the largest value stored, or 0.
 //
 // For one z the 16 columns are copied to the stack (DTCM: read once from main
 // RAM, whatever the cache's replacement does), then taken four rows at a time:
@@ -267,3 +272,65 @@ dsiImportSections:
     add     r8, r8, r12
     bx      lr
     .size dsiImportSections, . - dsiImportSections
+
+    .section .text.dsiColumnTops, "ax", %progbits
+    .align 2
+    .global dsiColumnTops
+    .type dsiColumnTops, %function
+dsiColumnTops:
+    stmfd   sp!, {r4-r11, lr}
+    mov     lr, #0
+    mov     r11, #256
+.Lcolumn:
+    add     r12, r0, r1
+1:  ldmdb   r12!, {r4-r7}
+    orr     r8, r4, r5
+    orr     r8, r8, r6
+    orrs    r8, r8, r7
+    bne     2f
+    cmp     r12, r0
+    bne     1b
+    b       .LnextColumn
+2:  // The highest block of the 16: its word, then its byte.
+    sub     r9, r12, r0
+    add     r9, r9, #15
+    movs    r8, r7
+    bne     3f
+    sub     r9, r9, #4
+    movs    r8, r6
+    bne     3f
+    sub     r9, r9, #4
+    movs    r8, r5
+    subeq   r9, r9, #4
+    moveq   r8, r4
+3:  clz     r10, r8
+    bic     r10, r10, #7
+    mov     r8, r8, lsl r10
+    ldrb    r8, [r2, r8, lsr #24]
+    sub     r9, r9, r10, lsr #3
+    tst     r8, #2
+    beq     5f
+4:  add     r9, r9, #1
+    strh    r9, [r3]
+    cmp     r9, lr
+    movgt   lr, r9
+.LnextColumn:
+    add     r3, r3, #2
+    add     r0, r0, #2048
+    subs    r11, r11, #1
+    beq     6f
+    tst     r11, #15
+    subeq   r0, r0, #32768
+    addeq   r0, r0, #128
+    b       .Lcolumn
+5:  // A flower, a torch...: cell by cell from there.
+    subs    r9, r9, #1
+    bmi     .LnextColumn
+    ldrb    r8, [r0, r9]
+    ldrb    r8, [r2, r8]
+    tst     r8, #2
+    beq     5b
+    b       4b
+6:  mov     r0, lr
+    ldmfd   sp!, {r4-r11, pc}
+    .size dsiColumnTops, . - dsiColumnTops

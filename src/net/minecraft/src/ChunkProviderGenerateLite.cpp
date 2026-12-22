@@ -34,6 +34,7 @@
 #if PLATFORM_DSI
 #include "java/System.h"
 #include "platform/Log.h"
+#include "platform/PlatformCompat.h"
 #include "dsi/world/DsiHeightmapQ16.h"
 #include "WorldGenProfile.h"
 #endif
@@ -511,6 +512,27 @@ void ChunkProviderGenerate::heightmapPrepareBiomes(int_t i, int_t j)
 		memo[5] = fresh;
 		return memo[5];
 	};
+	const std::size_t biomeSampleCount = static_cast<std::size_t>(biomeStride * biomeStride);
+	if (liteBiomeSamples.size() < biomeSampleCount)
+		liteBiomeSamples.resize(biomeSampleCount);
+	// One biome over the whole halo, most chunks: nothing depends on where a
+	// column or a lattice point is.
+	std::size_t same = 1;
+	while (same < biomeSampleCount && liteBiomeHalo[same] == liteBiomeHalo[0])
+		++same;
+	liteOneBiome = same == biomeSampleCount;
+	if (liteOneBiome)
+	{
+		const BiomeMemo &biomeMemo = memoFor(liteBiomeHalo[0]);
+		for (int_t column = 0; column < chunkBiomeCount; ++column)
+		{
+			biomesForGeneration[column] = biomeMemo.biome;
+			generatedTemperatures[column] = biomeMemo.temperature;
+		}
+		std::memset(liteColdColumn, biomeMemo.cold ? 1 : 0, sizeof(liteColdColumn));
+		liteBiomeSamples[0] = biomeMemo.sample;
+		return;
+	}
 	for (int_t localX = 0; localX < 16; ++localX)
 	{
 		for (int_t localZ = 0; localZ < 16; ++localZ)
@@ -528,9 +550,6 @@ void ChunkProviderGenerate::heightmapPrepareBiomes(int_t i, int_t j)
 		}
 	}
 
-	const std::size_t biomeSampleCount = static_cast<std::size_t>(biomeStride * biomeStride);
-	if (liteBiomeSamples.size() < biomeSampleCount)
-		liteBiomeSamples.resize(biomeSampleCount);
 	for (std::size_t index = 0; index < biomeSampleCount; ++index)
 		liteBiomeSamples[index] = memoFor(liteBiomeHalo[index]).sample;
 }
@@ -550,6 +569,15 @@ void ChunkProviderGenerate::heightmapPrepareBlend(int_t i, int_t j)
 	// constant across each 4x4 cell, so the per-block kernel was re-evaluating
 	// 6400 weighted samples for 36 distinct inputs. Columns interpolate between
 	// the four surrounding lattice results (heightmapColumns()).
+	if (liteOneBiome)
+	{
+		const LiteTerrain::BiomeShape shape = LiteTerrain::blendBiomeShape(0, 0,
+			[this](int_t, int_t) -> const LiteTerrain::BiomeBlendSample & { return liteBiomeSamples[0]; });
+		for (int_t latticeX = 0; latticeX < latticeAxis; ++latticeX)
+			for (int_t latticeZ = 0; latticeZ < latticeAxis; ++latticeZ)
+				liteLatticeShape[latticeX][latticeZ] = shape;
+	}
+	else
 	for (int_t latticeX = 0; latticeX < latticeAxis; ++latticeX)
 	{
 		for (int_t latticeZ = 0; latticeZ < latticeAxis; ++latticeZ)
@@ -569,6 +597,12 @@ void ChunkProviderGenerate::heightmapPrepareBlend(int_t i, int_t j)
 	for (int_t a = 0; a < 5; ++a)
 		for (int_t b = 0; b < 5; ++b)
 		{
+			if (liteOneBiome && (a | b) != 0)
+			{
+				liteLatticeQ16[a][b][0] = liteLatticeQ16[0][0][0];
+				liteLatticeQ16[a][b][1] = liteLatticeQ16[0][0][1];
+				continue;
+			}
 			const float base = liteLatticeShape[a][b].baseHeight;
 			const float variation = liteLatticeShape[a][b].heightVariation;
 			liteLatticeQ16[a][b][0] = static_cast<std::int32_t>(base * 65536.0f + (base < 0.0f ? -0.5f : 0.5f));
@@ -591,8 +625,169 @@ void ChunkProviderGenerate::heightmapPrepareBlend(int_t i, int_t j)
 #endif
 }
 
+#if PLATFORM_DSI && Q16_PERLIN_PARTS
+// Breeze: the surface height and detail at the lattice points, from each
+// point's own biome shape; a column blends its cell's four (weights
+// (4 - a)(4 - b), a(4 - b), (4 - a)b, ab over 16, stepped along b). No noise
+// and no biome shape per column.
+PLATFORM_NTR_ARM_CODE void ChunkProviderGenerate::breezeColumns(byte_t *blocks, int_t l0, int_t l1)
+{
+	typedef std::uint32_t __attribute__((may_alias)) ColumnWord;
+	constexpr int_t seaLevel = PLATFORM_HEIGHTMAP_SEA_LEVEL;
+	static_assert(seaLevel == 63, "the water ends in the last word below y = 64");
+	const std::uint32_t stone = static_cast<std::uint32_t>(Block::stone->blockID) * 0x01010101u;
+	const std::uint32_t water = static_cast<std::uint32_t>(Block::waterStill->blockID) * 0x01010101u;
+	const byte_t iceId = static_cast<byte_t>(Block::ice->blockID);
+	LiteHeightNoise *noise = liteNoiseFor(worldObj->getRandomSeed());
+
+	std::int32_t height[5][5], detail[5][5];
+	for (int_t a = l0 >> 2; a <= ((l1 - 1) >> 2) + 1; ++a)
+		for (int_t b = 0; b < 5; ++b)
+		{
+			std::int32_t continental;
+			noise->breezeLattice(a, b, continental, detail[a][b]);
+			height[a][b] = DsiHeightmap::surfaceFromShapeQ16(continental, detail[a][b],
+				DsiHeightmap::columnShapeFromBiomeQ16(liteLatticeQ16[a][b][0], liteLatticeQ16[a][b][1],
+					PLATFORM_HEIGHTMAP_BASE_HEIGHT, PLATFORM_HEIGHTMAP_AMPLITUDE), PLATFORM_HEIGHTMAP_AMPLITUDE);
+		}
+
+	for (int_t l = l0; l < l1; ++l)
+	{
+		const int_t cell = l >> 2, a = l & 3;
+		int_t col = l * 16;
+		std::int32_t height0 = height[cell][0] * (4 - a) + height[cell + 1][0] * a;
+		std::int32_t detail0 = detail[cell][0] * (4 - a) + detail[cell + 1][0] * a;
+		for (int_t cellZ = 1; cellZ < 5; ++cellZ)
+		{
+			const std::int32_t height1 = height[cell][cellZ] * (4 - a) + height[cell + 1][cellZ] * a;
+			const std::int32_t detail1 = detail[cell][cellZ] * (4 - a) + detail[cell + 1][cellZ] * a;
+			std::int32_t heightQ20 = height0 * 4, detailQ20 = detail0 * 4;
+			const int_t cellEnd = col + 4;
+			for (; col < cellEnd; ++col)
+			{
+				int_t h = heightQ20 >> 20;
+				heightQ20 += height1 - height0;
+				if (h < 1)
+					h = 1;
+				if (h > 120)
+					h = 120;
+				liteDetailQ16[col] = detailQ20 >> 4;
+				detailQ20 += detail1 - detail0;
+				liteTerrainHeight[col] = static_cast<byte_t>(h);
+				liteColumnTop[col] = static_cast<byte_t>(h < seaLevel ? seaLevel - 1 : h);
+
+				// Stone up to h (y = 0 too: its bedrock comes with the surface),
+				// then water below sea level; the buffer is air.
+				ColumnWord *word = reinterpret_cast<ColumnWord *>(blocks + col * 128);
+				for (int_t rows = h >> 4; rows > 0; --rows, word += 4)
+				{
+					word[0] = stone;
+					word[1] = stone;
+					word[2] = stone;
+					word[3] = stone;
+				}
+				for (int_t words = (h >> 2) & 3; words > 0; --words)
+					*word++ = stone;
+				const std::uint32_t stoneBytes = 0xFFFFFFFFu >> (24 - ((h & 3) << 3));
+				if (h >= seaLevel)
+				{
+					*word = stone & stoneBytes;
+					continue;
+				}
+				*word = (stone & stoneBytes) | (water & ~stoneBytes);
+				ColumnWord *const surface = reinterpret_cast<ColumnWord *>(blocks + col * 128 + 60);
+				while (word < surface)
+					*++word = water;
+				*surface &= 0x00FFFFFFu;
+				if (liteColdColumn[col] != 0 && h < seaLevel - 1)
+					blocks[col * 128 + seaLevel - 1] = iceId;
+			}
+			height0 = height1;
+			detail0 = detail1;
+		}
+	}
+}
+
+// Breeze's surface and bedrock, for columns still as breezeColumns() left
+// them: one 32-bit draw a column, the depth in integers from its top 16 bits
+// and the bedrock layers 1-4 from four 4-bit rolls (each layer present with
+// 12/16, 9/16, 6/16, 3/16; 4/5 ... 1/5 in classic worlds). The same on both
+// consoles.
+PLATFORM_NTR_ARM_CODE void ChunkProviderGenerate::breezeSurface(byte_t *blocks, BiomeGenBase **biomes)
+{
+	constexpr int_t seaLevel = 63;
+	const byte_t stoneId = static_cast<byte_t>(Block::stone->blockID);
+	const byte_t bedrockId = static_cast<byte_t>(Block::bedrock->blockID);
+	const byte_t sandId = static_cast<byte_t>(Block::sand->blockID);
+	const byte_t sandstoneId = static_cast<byte_t>(Block::sandStone->blockID);
+	const std::uint64_t seed = static_cast<std::uint64_t>(rand.currentState());
+	std::uint32_t low = static_cast<std::uint32_t>(seed), high = static_cast<std::uint32_t>(seed >> 32);
+	// java.util.Random's step; the high word's top half is left as it comes.
+	auto step = [&low, &high]() __attribute__((always_inline))
+	{
+		const std::uint64_t product = static_cast<std::uint64_t>(low) * 0xDEECE66Du + 0xBu;
+		high = static_cast<std::uint32_t>(product >> 32) + high * 0xDEECE66Du + low * 5u;
+		low = static_cast<std::uint32_t>(product);
+	};
+	for (int_t localX = 0; localX < 16; ++localX)
+	{
+		for (int_t localZ = 0; localZ < 16; ++localZ)
+		{
+			const BiomeGenBase *const biome = biomes[localZ + localX * 16];
+			const int_t columnIndex = localZ * 16 + localX;
+			byte_t *const column = blocks + columnIndex * 128;
+			const int_t surfaceY = liteTerrainHeight[columnIndex] & 0xff;
+			step();
+			const std::uint32_t bits = high << 16 | low >> 16; // nextInt()
+			// stoneNoise / 3 + 3 = (detail + 98304) / 32768; + r / 4 with r = the top 16 bits / 65536.
+			int_t depth = ((liteDetailQ16[columnIndex] + 98304) * 8 + static_cast<std::int32_t>(bits >> 16)) >> 18;
+
+			byte_t filler = biome->fillerBlock;
+			byte_t *cell = column + surfaceY;
+			if (surfaceY >= seaLevel - 1)
+			{
+				byte_t top = depth > 0 ? biome->topBlock : static_cast<byte_t>(0);
+				if (surfaceY < seaLevel && top == 0)
+					top = static_cast<byte_t>(biome->getFloatTemperature() < 0.15f ? Block::ice->blockID : Block::waterStill->blockID);
+				*cell = top;
+			}
+			else
+				*cell = depth > 0 ? filler : stoneId;
+			while (--cell > column && depth > 0)
+			{
+				*cell = filler;
+				if (--depth == 0 && filler == sandId)
+				{
+					step();
+					depth = static_cast<int_t>((high & 0xFFFFu) >> 14); // nextInt(4)
+					filler = sandstoneId;
+				}
+			}
+
+			column[0] = bedrockId;
+			if ((bits & 0xFu) >= 4u)
+				column[1] = bedrockId;
+			if ((bits & 0xF0u) >= 0x70u)
+				column[2] = bedrockId;
+			if ((bits & 0xF00u) >= 0xA00u)
+				column[3] = bedrockId;
+			if ((bits & 0xF000u) >= 0xD000u)
+				column[4] = bedrockId;
+		}
+	}
+	rand.restoreState(static_cast<long_t>(static_cast<std::uint64_t>(high & 0xFFFFu) << 32 | low));
+}
+#endif
+
 void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 {
+#if PLATFORM_DSI && Q16_PERLIN_PARTS
+	if (WorldGenProfile::breezeTerrain())
+	{
+		breezeColumns(abyte0, l0, l1);
+		return;
+	}
+#endif
 	constexpr int_t latticeShift = 2;
 	constexpr float latticeInverseStep = 1.0f / (float)(1 << latticeShift);
 	const int_t seaLevel   = PLATFORM_HEIGHTMAP_SEA_LEVEL;
@@ -635,36 +830,13 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 		for (int_t b = 0; b < 5; ++b)
 			latticeFits = latticeFits && DsiHeightmap::shapeFitsLattice(latticeQ16[a][b]);
 #endif
-	const bool breeze = WorldGenProfile::breezeTerrain();
-	// Breeze: the surface height and detail at the 25 lattice points, from the
-	// point's own biome shape; a column blends its cell's four (weights
-	// (4 - a)(4 - b), a(4 - b), (4 - a)b, ab over 16). No noise and no biome
-	// shape per column.
-	std::int32_t breezeHeight[5][5], breezeDetail[5][5];
-	if (breeze)
-	{
-		for (int_t a = 0; a < 5; ++a)
-			for (int_t b = 0; b < 5; ++b)
-			{
-				std::int32_t continental, detail;
-				noise->breezeLattice(a, b, continental, detail);
-				const DsiHeightmap::ColumnShape shape = DsiHeightmap::columnShapeFromBiomeQ16(
-					latticeQ16[a][b].baseHeight, latticeQ16[a][b].heightVariation,
-					PLATFORM_HEIGHTMAP_BASE_HEIGHT, PLATFORM_HEIGHTMAP_AMPLITUDE);
-				breezeHeight[a][b] = DsiHeightmap::surfaceFromShapeQ16(continental, detail, shape, PLATFORM_HEIGHTMAP_AMPLITUDE);
-				breezeDetail[a][b] = detail;
-			}
-	}
 	for (int_t l = l0; l < l1; l++)
 	{
 		const int_t latticeX = l >> latticeShift;
 		const std::int32_t fractionXQ16 = (l & ((1 << latticeShift) - 1)) * 16384;
 #if Q16_PERLIN_PARTS
 		std::int32_t columnContinental[16], columnDetail[16];
-		if (breeze)
-		{
-		}
-		else if (latticeFits)
+		if (latticeFits)
 			noise->surfaceNoiseColumnQ16(l, lightNoise, columnContinental, columnDetail);
 #endif
 		for (int_t k = 0; k < 16; k++)
@@ -674,16 +846,7 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 			std::int32_t detailQ16 = 0;
 			std::int32_t heightQ16;
 #if Q16_PERLIN_PARTS
-			if (breeze)
-			{
-				const int_t a = l & 3, b = k & 3;
-				const std::int32_t c00 = (4 - a) * (4 - b), c10 = a * (4 - b), c01 = (4 - a) * b, c11 = a * b;
-				heightQ16 = (breezeHeight[latticeX][latticeZ] * c00 + breezeHeight[latticeX + 1][latticeZ] * c10 +
-					breezeHeight[latticeX][latticeZ + 1] * c01 + breezeHeight[latticeX + 1][latticeZ + 1] * c11) >> 4;
-				detailQ16 = (breezeDetail[latticeX][latticeZ] * c00 + breezeDetail[latticeX + 1][latticeZ] * c10 +
-					breezeDetail[latticeX][latticeZ + 1] * c01 + breezeDetail[latticeX + 1][latticeZ + 1] * c11) >> 4;
-			}
-			else if (latticeFits)
+			if (latticeFits)
 			{
 				// The same height as below: the lattice part of the surface
 				// formula in 32-bit products, the noise from gradient parts.
@@ -821,14 +984,12 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, Biome
 	const byte_t sandId = static_cast<byte_t>(Block::sand->blockID);
 	const byte_t sandstoneId = static_cast<byte_t>(Block::sandStone->blockID);
 
-#if defined(DSI_PLATFORM)
-	// Breeze worlds: one 32-bit draw a column instead of seven (the depth's
-	// double and five bedrock rolls): the depth in integers from its top 16
-	// bits, the bedrock layers 1-4 from four 4-bit rolls (each layer present
-	// with 12/16, 9/16, 6/16, 3/16 against 4/5 ... 1/5). The same on both consoles.
-	const bool breeze = WorldGenProfile::breezeTerrain();
-#else
-	constexpr bool breeze = false;
+#if PLATFORM_DSI && Q16_PERLIN_PARTS
+	if (WorldGenProfile::breezeTerrain())
+	{
+		breezeSurface(blocks, biomes);
+		return;
+	}
 #endif
 	for (int_t localX = 0; localX < 16; ++localX)
 	{
@@ -840,24 +1001,9 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, Biome
 			const int_t base = columnIndex * 128;
 			const int_t surfaceY = liteTerrainHeight[columnIndex] & 0xff;
 
-			std::uint32_t breezeBits = 0;
 			terrain_noise_real_t depthRandom = static_cast<terrain_noise_real_t>(0.0f);
 			int_t depth;
-#if defined(DSI_PLATFORM)
-			if (breeze)
-			{
-				breezeBits = static_cast<std::uint32_t>(rand.nextInt());
-				// stoneNoise / 3 + 3 = (d + 98304) / 32768; + r / 4 with r = top16 / 65536.
-				const std::int32_t b = liteDetailQ16[columnIndex] + 98304;
-				depth = static_cast<int_t>((static_cast<std::int64_t>(b) * 8 + (breezeBits >> 16)) >> 18);
-			}
-			else
-#endif
 			depthRandom = static_cast<terrain_noise_real_t>(rand.nextDoubleFloat());
-#if defined(DSI_PLATFORM)
-			if (!breeze)
-			{
-#endif
 #if defined(DSI_PLATFORM)
 			// stoneNoise is exactly 3d / 32768 (d: liteDetailQ16, 3d within 24
 			// bits), so the float path's / 3 and + 3 are exact: b = (d + 98304)
@@ -901,9 +1047,6 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, Biome
 				stoneNoise[columnIndex] / static_cast<terrain_noise_real_t>(3.0f)
 				+ static_cast<terrain_noise_real_t>(3.0f)
 				+ depthRandom * static_cast<terrain_noise_real_t>(0.25f));
-#if defined(DSI_PLATFORM)
-			}
-#endif
 
 			byte_t topBlock = biome->topBlock;
 			byte_t fillerBlock = biome->fillerBlock;
@@ -939,14 +1082,6 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, Biome
 				}
 			}
 
-			if (breeze)
-			{
-				blocks[base] = bedrockId;
-				for (int_t y = 1; y <= 4; ++y)
-					if (y <= static_cast<int_t>((((breezeBits >> ((y - 1) * 4)) & 15u) * 5u) >> 4))
-						blocks[base + y] = bedrockId;
-			}
-			else
 			for (int_t y = 4; y >= 0; --y)
 			{
 				if (y <= rand.nextInt5Inline())

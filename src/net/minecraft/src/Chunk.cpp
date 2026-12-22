@@ -2,6 +2,7 @@
 #include "WorldGenProfile.h"
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/world/DsiChunkImport.h"
+#include "dsi/world/DsiSkylight.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -344,21 +345,13 @@ void Chunk::importGeneratedSections(const byte_t *blocks, std::size_t blockCount
 #endif
 	}
 #if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP
+	// The word path does not track heights. No block is above the highest
+	// section there is.
+	int_t tallest = WORLD_HEIGHT;
 	if (wordAligned && finish)
-	{
-		// The word path does not track heights; see topLightBlocker().
-		for (int_t z = 0; z < 16; ++z)
-		{
-			for (int_t x = 0; x < 16; ++x)
-			{
-				const int top = DsiChunkImport::topLightBlocker(
-					reinterpret_cast<const std::uint8_t *>(blocks) + static_cast<std::size_t>(x << 11 | z << 7),
-					sourceHeight, reinterpret_cast<const std::uint8_t *>(s_importFlags));
-				if (top >= 0)
-					heightMap[localColumnIndex(x, z)] = top + 1;
-			}
-		}
-	}
+		tallest = DsiChunkImport::dsiColumnTops(reinterpret_cast<const std::uint8_t *>(blocks),
+			std::min<int_t>(sourceHeight, getTopFilledSegment() + 16),
+			reinterpret_cast<const std::uint8_t *>(s_importFlags), heightMap);
 #endif
 	(void)sectionBlocks;
 	(void)sectionMetadata;
@@ -445,6 +438,9 @@ void Chunk::importGeneratedSections(const byte_t *blocks, std::size_t blockCount
 		return;
 	}
 	const int_t scanTop = std::min(getTopFilledSegment() + 15, WORLD_HEIGHT - 1);
+#if PLATFORM_DSI
+	if (tallest > scanTop)
+#endif
 	for (int_t x = 0; x < 16; ++x)
 	{
 		for (int_t z = 0; z < 16; ++z)
@@ -647,260 +643,131 @@ void Chunk::generateSkylightMap(const std::uint32_t *columnMask)
 }
 
 #if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP && PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES && PLATFORM_DSI
-// A generated chunk's first lighting (heights from the generator, trusted):
-// the general pass below, column by column instead of layer by layer. Same
-// final nibbles and the same sections marked for a render update; it differs
-// only in how often a section's write serial is bumped (once a touched
-// section here), which is only ever compared for change.
+// A generated chunk's first lighting (heights from the generator, trusted, and
+// no skylight yet in the selected columns): the general pass below, eight
+// columns -- one word of a layer -- at a time. Same final nibbles and the same
+// sections marked for a render update; it differs only in how often a
+// section's write serial is bumped, which is only ever compared for change.
 //
-// Per selected column, with L = 15 - opacity at scanTop (nothing if L <= 0):
-// scanTop gets L, or L less that opacity again when the column's height is
-// above scanTop (and that is still > 0); the open sky from scanTop - 1 down to
-// the column's height keeps L; below it L drops by each cell's opacity and the
-// column ends where it reaches 0. The open sky is written a layer at a time
-// as masked words for every column still in it; the attenuated cells, a few
-// a column, one at a time. ~62k instructions a chunk less than the general
-// pass on the DS, ~70k on the DSi (lab, Breeze and OptiCraft 5x5 grids).
+// Per column, with L = 15 - opacity at scanTop (nothing if L <= 0): scanTop
+// gets L, or L less that opacity again when the column's height is above
+// scanTop (and that is still > 0); the open sky from scanTop - 1 down to the
+// column's height keeps L; below it L drops by each cell's opacity and the
+// column ends where it reaches 0. Under air at scanTop, the rule, L is 15 and
+// the layers over the highest of the eight columns are whole words of it.
 __attribute__((noinline)) PLATFORM_NTR_ARM_CODE bool Chunk::fillInitialSkylight(const std::uint32_t *columnMask, int_t scanTop, bool *dirty)
 {
-	typedef std::uint32_t __attribute__((may_alias)) SkyWord;
-	std::uint8_t *held[SECTION_COUNT];
-	std::uint32_t uniformWord[SECTION_COUNT];
-	bool touched[SECTION_COUNT];
-	const byte_t *plainIds[SECTION_COUNT];
+	std::uint8_t *sky[SECTION_COUNT];
+	const byte_t *ids[SECTION_COUNT];
+	if (columnMask != nullptr)
+		for (int_t w = 0; w < 8; ++w)
+			if (columnMask[w] + 1u > 1u)
+				return false;
 	for (int_t s = 0; s < SECTION_COUNT; ++s)
 	{
-		held[s] = nullptr;
-		uniformWord[s] = 0u;
-		touched[s] = false;
-		plainIds[s] = nullptr;
-		ExtendedBlockStorage *section = storageArrays[s];
+		sky[s] = nullptr;
+		ids[s] = nullptr;
+		const ExtendedBlockStorage *section = storageArrays[s];
 		if (section == nullptr)
 			continue;
-		const NibbleArray &sky = section->skylightNibbles();
-		if (sky.data.size() == 2048u)
-			held[s] = const_cast<std::uint8_t *>(reinterpret_cast<const std::uint8_t *>(sky.data.data()));
-		else if (sky.isUniform())
-			uniformWord[s] = static_cast<std::uint32_t>(sky.uniformValue()) * 0x11111111u;
-		else
+		const NibbleArray &light = section->skylightNibbles();
+		if (light.data.size() == 2048u)
+			sky[s] = const_cast<std::uint8_t *>(reinterpret_cast<const std::uint8_t *>(light.data.data()));
+		else if (!light.isUniform() || light.uniformValue() != 0)
 			return false;
-		plainIds[s] = section->plainBlockIds();
+		ids[s] = section->plainBlockIds();
 	}
 
-	// The section's bytes for writing: materialised (getSkylightArray(), which
-	// also bumps the serial) the first time a uniform one changes; the serial
-	// bumped once for a held one.
-	auto bytesFor = [&](int_t s) -> std::uint8_t *
+	// Section s for writing, its bytes from its first light on; nullptr when
+	// there is no section.
+	auto write = [&](int_t s) __attribute__((always_inline)) -> std::uint8_t *
 	{
-		if (!touched[s])
+		if (!dirty[s])
 		{
-			touched[s] = true;
-			if (held[s] == nullptr)
-				held[s] = reinterpret_cast<std::uint8_t *>(storageArrays[s]->getSkylightArray().data.data());
+			if (storageArrays[s] == nullptr)
+				return nullptr;
+			dirty[s] = true;
+			if (sky[s] == nullptr)
+				sky[s] = reinterpret_cast<std::uint8_t *>(storageArrays[s]->getSkylightArray().data.data());
 			else
 				storageArrays[s]->dsiNoteBulkWrite();
 		}
-		return held[s];
+		return sky[s];
 	};
-	auto opacity = [&](int_t columnIndex, int_t y) -> int_t
+	auto opacity = [&](int_t column, int_t y) __attribute__((always_inline)) -> int_t
 	{
 		const int_t s = y >> 4;
-		if (const byte_t *ids = plainIds[s])
-			return Block::lightOpacity[static_cast<std::uint8_t>(ids[(y & 15) << 8 | columnIndex])];
+		if (const byte_t *plain = ids[s])
+			return Block::lightOpacity[static_cast<std::uint8_t>(plain[(y & 15) << 8 | column])];
 		const ExtendedBlockStorage *section = storageArrays[s];
 		if (section == nullptr)
 			return 0;
-		const int_t id = section->getExtBlockID(columnIndex & 15, y & 15, columnIndex >> 4);
+		const int_t id = section->getExtBlockID(column & 15, y & 15, column >> 4);
 		return validBlockId(id) ? Block::lightOpacity[id] : 0;
 	};
-	// One cell; dirty only when the value changes (as setExtSkylightValue()
-	// after the general pass's compare).
-	auto writeCell = [&](int_t columnIndex, int_t y, int_t light)
+	// Eight columns cell by cell: something at scanTop, or a section on the
+	// way that is missing or packed.
+	auto lightCells = [&](int_t first) __attribute__((noinline))
 	{
-		const int_t s = y >> 4;
-		if (storageArrays[s] == nullptr)
-			return;
-		const int_t index = (y & 15) << 7 | columnIndex >> 1;
-		const int_t shift = (columnIndex & 1) << 2;
-		const std::uint8_t before = held[s] != nullptr ? held[s][index] : static_cast<std::uint8_t>(uniformWord[s]);
-		const std::uint8_t after = static_cast<std::uint8_t>((before & ~(0xF << shift)) | (light << shift));
-		if (after == before)
-			return;
-		bytesFor(s)[index] = after;
-		dirty[s] = true;
-	};
-	// A layer's masked words; dirty when a nibble changes, or always (forceDirty)
-	// for the layers the general pass wrote unconditionally.
-	auto writeLayer = [&](int_t y, const SkyWord *value, const SkyWord *mask, int_t wordLo, int_t wordHi, bool forceDirty)
-	{
-		const int_t s = y >> 4;
-		if (storageArrays[s] == nullptr)
-			return;
-		if (forceDirty)
-			dirty[s] = true;
-		if (held[s] == nullptr)
+		for (int_t column = first; column < first + 8; ++column)
 		{
-			bool same = true;
-			for (int_t w = wordLo; w < wordHi && same; ++w)
-				same = (uniformWord[s] & mask[w]) == value[w];
-			if (same)
-				return;
-			bytesFor(s);
-		}
-		SkyWord *const layer = reinterpret_cast<SkyWord *>(held[s] + ((y & 15) << 7));
-		bool changed = false;
-		for (int_t w = wordLo; w < wordHi; ++w)
-		{
-			const SkyWord before = layer[w];
-			const SkyWord after = (before & ~mask[w]) | value[w];
-			if (after == before)
-				continue;
-			bytesFor(s);
-			layer[w] = after;
-			changed = true;
-		}
-		if (changed)
-			dirty[s] = true;
-	};
-
-	// Selected columns' range (whole words of 8 columns).
-	int_t columnLo = 0, columnHi = 256;
-	if (columnMask != nullptr)
-	{
-		int_t first = -1, last = -1;
-		for (int_t w = 0; w < 8; ++w)
-		{
-			if (columnMask[w] == 0u)
-				continue;
-			if (first < 0)
-				first = w * 32 + __builtin_ctz(columnMask[w]);
-			last = w * 32 + 31 - __builtin_clz(columnMask[w]);
-		}
-		if (first < 0)
-			return true;
-		columnLo = first;
-		columnHi = last + 1;
-	}
-	const int_t wordLo = columnLo >> 3;
-	const int_t wordHi = (columnHi + 7) >> 3;
-
-	SkyWord topValue[32] = {};
-	SkyWord topMask[32] = {};
-	SkyWord openValue[32] = {};
-	SkyWord openMask[32] = {};
-	std::uint8_t seedLight[256];
-	std::uint8_t order[256];
-	int_t orderCount = 0;
-	int_t openSkyFrom = 0;
-	bool anyLit = false;
-	bool topDirty = false;
-	std::uint16_t byHeight[WORLD_HEIGHT + 2] = {};
-	for (int_t columnIndex = columnLo; columnIndex < columnHi; ++columnIndex)
-	{
-		seedLight[columnIndex] = 0;
-		if (!skylightColumnSelected(columnMask, columnIndex))
-			continue;
-		precipitationHeightMap[columnIndex] = -999;
-		const int_t height = heightMap[columnIndex];
-		if (height > openSkyFrom)
-			openSkyFrom = height;
-		const int_t topOpacity = opacity(columnIndex, scanTop);
-		int_t light = 15 - topOpacity;
-		if (light <= 0)
-			continue;
-		anyLit = true;
-		int_t shown = light;
-		const int_t shift = (columnIndex & 7) << 2;
-		if (height > scanTop)
-		{
-			// The general pass wrote 15 - opacity first, then this: a section
-			// it changed on the way was marked even if the cell ends as it was.
-			if (storageArrays[scanTop >> 4] != nullptr)
+			const int_t height = heightMap[column];
+			const int_t topOpacity = opacity(column, scanTop);
+			int_t light = 15 - topOpacity;
+			for (int_t y = scanTop; y > 0 && light > 0; --y)
 			{
-				const std::uint8_t *bytes = held[scanTop >> 4];
-				const int_t index = (scanTop & 15) << 7 | columnIndex >> 1;
-				const int_t before = ((bytes != nullptr ? bytes[index] : static_cast<std::uint8_t>(uniformWord[scanTop >> 4]))
-					>> ((columnIndex & 1) << 2)) & 15;
-				if (before != light)
-					topDirty = true;
+				int_t shown = light;
+				if (y == scanTop)
+				{
+					if (height > scanTop)
+					{
+						light -= topOpacity;
+						if (light > 0)
+							shown = light;
+					}
+				}
+				else if (y < height)
+				{
+					light -= opacity(column, y);
+					shown = light;
+					if (light <= 0)
+						break;
+				}
+				if (std::uint8_t *const bytes = write(y >> 4))
+				{
+					const int_t shift = (column & 1) << 2;
+					std::uint8_t &cell = bytes[(y & 15) << 7 | column >> 1];
+					cell = static_cast<std::uint8_t>((cell & ~(0xF << shift)) | shown << shift);
+				}
 			}
-			light -= topOpacity;
-			if (light > 0)
-				shown = light;
-			else
-				light = 0;
 		}
-		topValue[columnIndex >> 3] |= static_cast<std::uint32_t>(shown) << shift;
-		topMask[columnIndex >> 3] |= 0xFu << shift;
-		if (light <= 0)
-			continue;
-		seedLight[columnIndex] = static_cast<std::uint8_t>(light);
-		if (height < scanTop)
-		{
-			// In the open sky below scanTop down to its height.
-			openValue[columnIndex >> 3] |= static_cast<std::uint32_t>(light) << shift;
-			openMask[columnIndex >> 3] |= 0xFu << shift;
-			++byHeight[height < 0 ? 0 : height];
-		}
-	}
-	writeLayer(scanTop, topValue, topMask, wordLo, wordHi, false);
-	if (topDirty)
-		dirty[scanTop >> 4] = true;
-	if (!anyLit)
-		return true;
+	};
 
-	// Open-sky columns by height, highest first: each leaves the open layers
-	// below its own height.
+	DsiSkylight::Kernel kernel;
+	static_assert(SECTION_COUNT == 16, "DsiSkylight::Kernel");
+	for (int_t s = 0; s < SECTION_COUNT; ++s)
 	{
-		// byHeight becomes each height's first place in order.
-		std::uint16_t at = 0;
-		for (int_t h = WORLD_HEIGHT + 1; h >= 0; --h)
+		kernel.ids[s] = reinterpret_cast<const std::uint8_t *>(ids[s]);
+		kernel.sky[s] = nullptr;
+	}
+	kernel.scanTop = scanTop;
+	kernel.heights = heightMap;
+	kernel.opacity = Block::lightOpacity;
+	for (int_t part = 0; part < 8; ++part)
+	{
+		if (columnMask != nullptr && columnMask[part] == 0u)
+			continue;
+		std::fill_n(precipitationHeightMap + part * 32, 32, static_cast<std::int16_t>(-999));
+		const int_t end = part * 4 + 4;
+		for (int_t word = part * 4; (word = DsiSkylight::dsiSkyWords(&kernel, word, end)) < end; )
 		{
-			const std::uint16_t count = byHeight[h];
-			byHeight[h] = at;
-			at = static_cast<std::uint16_t>(at + count);
-		}
-		for (int_t columnIndex = columnLo; columnIndex < columnHi; ++columnIndex)
-		{
-			if (seedLight[columnIndex] == 0 || !skylightColumnSelected(columnMask, columnIndex))
+			if (kernel.missing >= 0 && ids[kernel.missing] != nullptr)
+			{
+				kernel.sky[kernel.missing] = write(kernel.missing);
 				continue;
-			const int_t height = heightMap[columnIndex];
-			if (height < scanTop)
-				order[byHeight[height < 0 ? 0 : height]++] = static_cast<std::uint8_t>(columnIndex);
-		}
-		orderCount = at;
-	}
-	int_t leaving = 0;
-	for (int_t y = scanTop - 1; y > 0; --y)
-	{
-		while (leaving < orderCount && heightMap[order[leaving]] > y)
-		{
-			const int_t columnIndex = order[leaving++];
-			const int_t shift = (columnIndex & 7) << 2;
-			openValue[columnIndex >> 3] &= ~(0xFu << shift);
-			openMask[columnIndex >> 3] &= ~(0xFu << shift);
-		}
-		// At or above openSkyFrom every lit column is in the open sky, and the
-		// general pass marked the layer's section whatever it wrote.
-		const bool allOpen = y >= openSkyFrom;
-		if (leaving >= orderCount && !allOpen)
-			break;
-		writeLayer(y, openValue, openMask, wordLo, wordHi, allOpen);
-	}
-
-	// Below each column's height: attenuated cell by cell.
-	for (int_t columnIndex = columnLo; columnIndex < columnHi; ++columnIndex)
-	{
-		int_t light = seedLight[columnIndex];
-		if (light == 0 || !skylightColumnSelected(columnMask, columnIndex))
-			continue;
-		const int_t height = heightMap[columnIndex];
-		for (int_t y = std::min<int_t>(height, scanTop) - 1; y > 0; --y)
-		{
-			light -= opacity(columnIndex, y);
-			if (light <= 0)
-				break;
-			writeCell(columnIndex, y, light);
+			}
+			lightCells(word * 8);
+			++word;
 		}
 	}
 	return true;

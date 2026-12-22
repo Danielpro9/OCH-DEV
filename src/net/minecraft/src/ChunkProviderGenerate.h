@@ -59,6 +59,11 @@ public:
 	void heightmapPrepareBiomes(int_t i, int_t j);
 	void heightmapPrepareBlend(int_t i, int_t j);
 	void heightmapColumns(byte_t *abyte0, int_t l0, int_t l1);
+#if PLATFORM_DSI
+	// Breeze worlds' heightmapColumns() and surface.
+	void breezeColumns(byte_t *blocks, int_t l0, int_t l1);
+	void breezeSurface(byte_t *blocks, BiomeGenBase **biomes);
+#endif
 	void replaceBlocksForBiomeHeightmap(byte_t *blocks, BiomeGenBase **biomes);
 #endif
 	void replaceBlocksForBiome(int_t i, int_t j, byte_t *abyte0, BiomeGenBase **abiomegenbase);
@@ -321,6 +326,9 @@ private:
 	// Per column: the biome's temperature is below PLATFORM_HEIGHTMAP_FREEZE_TEMP
 	// (heightmapPrepareBiomes(): the float compare once per biome, not per column).
 	byte_t liteColdColumn[256] = {};
+	// Every column of the chunk and its 3-block margin is of one biome: only
+	// liteBiomeSamples[0] is set.
+	bool liteOneBiome = false;
 #endif
 	// The blended biome shape at the 5x5 lattice points of the chunk being
 	// generated: written by heightmapPrepareBlend(), read by heightmapColumns().

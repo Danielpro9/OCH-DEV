@@ -1305,8 +1305,7 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 			trimStructureStarts(generationTask.chunkX, generationTask.chunkZ);
 			generationTask.chunk = new Chunk(worldObj, generationTask.chunkX, generationTask.chunkZ);
 			std::vector<byte_t> &biomeArray = generationTask.chunk->getBiomeArray();
-			for (std::size_t index = 0; index < biomeArray.size() && index < 256; ++index)
-				biomeArray[index] = generationTask.biomeIds[index];
+			std::memcpy(biomeArray.data(), generationTask.biomeIds, std::min<std::size_t>(biomeArray.size(), 256));
 			generationTask.sourceCursor = 0;
 		}
 		const int_t first = generationTask.sourceCursor;

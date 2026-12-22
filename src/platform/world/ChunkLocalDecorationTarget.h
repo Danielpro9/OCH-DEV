@@ -31,6 +31,7 @@ public:
     static constexpr std::size_t BLOCK_COUNT = 16 * 16 * BUFFER_HEIGHT;
 
     bool isActive() const { return blocks != nullptr; }
+    // structureBounds must stay as it is until reset().
     void bind(int_t chunkX, int_t chunkZ, byte_t *blockIds, byte_t *blockMetadata,
               const std::vector<StructureBoundingBox> *structureBounds = nullptr);
     void reset();
@@ -68,7 +69,7 @@ public:
         if (blocks == nullptr || static_cast<std::uint32_t>(y) >= static_cast<std::uint32_t>(BUFFER_HEIGHT) ||
             (lx | lz) >= 16u)
             return 0;
-        if (structureAvoidanceEnabled && isStructureReserved(x, y, z))
+        if (isStructureReserved(x, y, z))
             return reservedBlockId();
         return blocks[index(static_cast<int_t>(lx), y, static_cast<int_t>(lz))] & 0xff;
     }
@@ -157,25 +158,31 @@ private:
         return static_cast<std::size_t>(localX << 11 | localZ << 7 | y);
     }
 
+    // No block of the buffer lies above.
+    int_t scanTop() const { return cachedHighestY != -2 ? cachedHighestY : BUFFER_HEIGHT - 1; }
+
     int_t baseX = 0;
     int_t baseZ = 0;
     byte_t *blocks = nullptr;
     byte_t *suspendedBlocks = nullptr;
-    bool isStructureReserved(int_t x, int_t y, int_t z) const;
+    // Mineshafts lie below what decorates the surface: most cells are told
+    // apart by their height alone.
+    bool isStructureReserved(int_t x, int_t y, int_t z) const
+    {
+        return structureAvoidanceEnabled && y <= reservedMaxY && isInReservedBox(x, y, z);
+    }
+    bool isInReservedBox(int_t x, int_t y, int_t z) const;
     static int_t reservedBlockId(); // what a reserved cell reads as (stone)
 
     mutable int_t cachedHighestY = -2;
     byte_t *metadata = nullptr;
     const std::vector<StructureBoundingBox> *structureBounds = nullptr;
     bool structureAvoidanceEnabled = false;
-    // The box around all of structureBounds, for the vector (data, size) it
-    // was taken from: a cell outside it is in none of them -- one test
-    // instead of one per box for most reads and writes (mineshafts lie below
-    // the trees and plants that decorate the surface).
-    mutable const StructureBoundingBox *unionKeyData = nullptr;
-    mutable std::size_t unionKeySize = 0;
-    mutable int_t unionMinX = 0, unionMinY = 0, unionMinZ = 0;
-    mutable int_t unionMaxX = -1, unionMaxY = -1, unionMaxZ = -1;
+    // The box around all of structureBounds, taken by bind() (nothing is
+    // added while bound): a cell outside it is in none of them. Empty (no
+    // cell is at or below reservedMaxY) without any.
+    int_t reservedMinX = 0, reservedMinY = 0, reservedMinZ = 0;
+    int_t reservedMaxX = -1, reservedMaxY = -1, reservedMaxZ = -1;
     std::uint32_t metadataColumnBits[8] = {};
     const byte_t *metadataTracked = nullptr;
 };

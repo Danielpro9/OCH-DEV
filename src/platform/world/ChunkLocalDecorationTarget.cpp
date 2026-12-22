@@ -17,8 +17,23 @@ void ChunkLocalDecorationTarget::bind(int_t chunkX, int_t chunkZ, byte_t *blockI
     structureBounds = reservedStructureBounds;
     structureAvoidanceEnabled = false;
     cachedHighestY = -2;
-    unionKeyData = nullptr; // the generator refills the same vector each chunk
-    unionKeySize = 0;
+    reservedMinX = reservedMinY = reservedMinZ = 0;
+    reservedMaxX = reservedMaxY = reservedMaxZ = -1;
+    if (reservedStructureBounds != nullptr && !reservedStructureBounds->empty())
+    {
+        const std::vector<StructureBoundingBox> &bounds = *reservedStructureBounds;
+        reservedMinX = bounds[0].minX; reservedMinY = bounds[0].minY; reservedMinZ = bounds[0].minZ;
+        reservedMaxX = bounds[0].maxX; reservedMaxY = bounds[0].maxY; reservedMaxZ = bounds[0].maxZ;
+        for (const StructureBoundingBox &box : bounds)
+        {
+            if (box.minX < reservedMinX) reservedMinX = box.minX;
+            if (box.minY < reservedMinY) reservedMinY = box.minY;
+            if (box.minZ < reservedMinZ) reservedMinZ = box.minZ;
+            if (box.maxX > reservedMaxX) reservedMaxX = box.maxX;
+            if (box.maxY > reservedMaxY) reservedMaxY = box.maxY;
+            if (box.maxZ > reservedMaxZ) reservedMaxZ = box.maxZ;
+        }
+    }
     // Decoration starts from all-zero metadata. The buffer bound last time
     // (the generator reuses one) only needs the columns that were written
     // non-zero cleared again, not all 32 KB: almost every column stays 0.
@@ -54,8 +69,7 @@ void ChunkLocalDecorationTarget::reset()
     structureBounds = nullptr;
     structureAvoidanceEnabled = false;
     cachedHighestY = -2;
-    unionKeyData = nullptr;
-    unionKeySize = 0;
+    reservedMaxY = -1;
 }
 
 int_t ChunkLocalDecorationTarget::highestNonAirY() const
@@ -138,32 +152,11 @@ bool ChunkLocalDecorationTarget::contains(int_t x, int_t z) const
            z >= baseZ && z < baseZ + 16;
 }
 
-bool ChunkLocalDecorationTarget::isStructureReserved(int_t x, int_t y, int_t z) const
+bool ChunkLocalDecorationTarget::isInReservedBox(int_t x, int_t y, int_t z) const
 {
-    if (!structureAvoidanceEnabled || structureBounds == nullptr)
+    if (y < reservedMinY || y > reservedMaxY || x < reservedMinX || x > reservedMaxX || z < reservedMinZ || z > reservedMaxZ)
         return false;
-    const std::vector<StructureBoundingBox> &bounds = *structureBounds;
-    if (bounds.data() != unionKeyData || bounds.size() != unionKeySize)
-    {
-        unionKeyData = bounds.data();
-        unionKeySize = bounds.size();
-        unionMinX = unionMinY = unionMinZ = 0;
-        unionMaxX = unionMaxY = unionMaxZ = -1; // empty: rejects every cell
-        bool first = true;
-        for (const StructureBoundingBox &box : bounds)
-        {
-            if (first || box.minX < unionMinX) unionMinX = box.minX;
-            if (first || box.minY < unionMinY) unionMinY = box.minY;
-            if (first || box.minZ < unionMinZ) unionMinZ = box.minZ;
-            if (first || box.maxX > unionMaxX) unionMaxX = box.maxX;
-            if (first || box.maxY > unionMaxY) unionMaxY = box.maxY;
-            if (first || box.maxZ > unionMaxZ) unionMaxZ = box.maxZ;
-            first = false;
-        }
-    }
-    if (y < unionMinY || y > unionMaxY || x < unionMinX || x > unionMaxX || z < unionMinZ || z > unionMaxZ)
-        return false;
-    return StructureReservation::contains(bounds, x, y, z);
+    return StructureReservation::contains(*structureBounds, x, y, z);
 }
 
 bool ChunkLocalDecorationTarget::reservationMayIntersect(int_t minX, int_t minY, int_t minZ,
@@ -200,7 +193,7 @@ bool ChunkLocalDecorationTarget::setBlock(int_t x, int_t y, int_t z, int_t block
         (lx | lz) >= 16u)
         return false;
     if (static_cast<std::uint32_t>(blockId) >= static_cast<std::uint32_t>(Block::BLOCK_REGISTRY_SIZE) ||
-        (structureAvoidanceEnabled && isStructureReserved(x, y, z)))
+        isStructureReserved(x, y, z))
         return false;
     const std::size_t at = index(static_cast<int_t>(lx), y, static_cast<int_t>(lz));
     blocks[at] = static_cast<byte_t>(blockId);
@@ -222,7 +215,7 @@ int_t ChunkLocalDecorationTarget::getHeightValue(int_t x, int_t z) const
     if (!contains(x, z))
         return 0;
     const byte_t *column = blocks + index(x - baseX, 0, z - baseZ);
-    for (int_t y = BUFFER_HEIGHT - 1; y >= 0; --y)
+    for (int_t y = scanTop(); y >= 0; --y)
     {
         const int_t blockId = column[y] & 0xff;
         if (blockId != 0 && Block::lightOpacity[blockId] != 0)
@@ -236,7 +229,7 @@ int_t ChunkLocalDecorationTarget::getTopSolidOrLiquidBlock(int_t x, int_t z) con
     if (!contains(x, z))
         return -1;
     const byte_t *column = blocks + index(x - baseX, 0, z - baseZ);
-    for (int_t y = BUFFER_HEIGHT - 1; y > 0; --y)
+    for (int_t y = scanTop(); y > 0; --y)
     {
         const int_t blockId = column[y] & 0xff;
         if (blockId <= 0)
