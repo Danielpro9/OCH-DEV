@@ -11,6 +11,7 @@
 
 #include "client/Minecraft.h"
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/system/DsiSharedWram.h"
 #include "java/BufferedImage.h"
 #include "net/minecraft/src/RenderEngine.h"
 
@@ -30,13 +31,15 @@ bool g_writing = false;
 int g_front = 0;        // page on screen
 int g_scale = 1;
 int g_tileCount = 0;
-std::uint16_t g_cellTile[kRows][kCols];
+// g_cellTile and g_mask: shared WRAM on a DS (system/DsiSharedWram.h), the
+// heap elsewhere; made by initOnce().
+std::uint16_t (*g_cellTile)[kCols] = nullptr;
 std::uint16_t g_colours[16]; // RGB15 of palette entries 1-15
 int g_colourCount = 0;
 
 // 8x8 masks of the font's glyphs (one byte a row, bit 7 = left), worked out
 // from the font texture the first time each glyph is drawn.
-std::uint8_t g_mask[256][8];
+std::uint8_t (*g_mask)[8] = nullptr;
 std::uint8_t g_maskReady[256 / 8];
 int g_maskTex = -1;
 unsigned g_maskEpoch = 0;
@@ -50,6 +53,8 @@ void initOnce()
 	if (g_init)
 		return;
 	g_init = true;
+	g_cellTile = dsiSharedWramRows<std::uint16_t, kCols>(kRows);
+	g_mask = dsiSharedWramRows<std::uint8_t, 8>(256);
 	vramSetBankF(VRAM_F_MAIN_BG_0x06000000);
 	vramSetBankG(VRAM_G_MAIN_BG_0x06004000);
 	for (int p = 0; p < 2; ++p)
@@ -125,7 +130,7 @@ bool maskRow(void *user, int y, const unsigned char *rgba, int width, int height
 		if (width < 16 || height < 16)
 			return false;
 		st.cell = width / 16;
-		std::memset(g_mask, 0, sizeof(g_mask));
+		std::memset(g_mask, 0, sizeof(*g_mask) * 256);
 	}
 	const int cell = st.cell;
 	const int gy = y / cell;
@@ -297,7 +302,7 @@ void dsiTopTextBegin(int scale)
 	volatile std::uint16_t *m = pageMap(back);
 	for (int i = 0; i < 32 * kRows; ++i)
 		m[i] = 0;
-	std::memset(g_cellTile, 0, sizeof(g_cellTile));
+	std::memset(g_cellTile, 0, sizeof(*g_cellTile) * kRows);
 	g_tileCount = 0;
 }
 

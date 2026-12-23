@@ -17,6 +17,7 @@
 
 #include "client/Minecraft.h"
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/system/DsiSharedWram.h"
 #include "dsi/minecraft/DsiBottomCanvas.h"
 #include "dsi/minecraft/DsiBottomIcons.h"
 #include "net/minecraft/src/TextureFX.h"
@@ -107,13 +108,16 @@ bool g_visible = false;
 int g_bg = -1;
 int g_framesSinceHud = 0;
 
-std::uint8_t g_pixels[kHeight][kWidth];
+// The strip's pixels, the colour map and the icons below: shared WRAM on a DS
+// (system/DsiSharedWram.h), the heap elsewhere; made by ensureReady().
+std::uint8_t (*g_pixels)[kWidth] = nullptr;
 
 std::uint16_t g_palette[256];
 int g_paletteCount = kFirstDynamic;
 // Open-addressed colour -> palette index map for one redraw (0 = empty slot;
 // stored values are index + 1).
-std::uint16_t g_colourKey[512];
+constexpr int kColourKeys = 512;
+std::uint16_t *g_colourKey = nullptr;
 std::uint8_t g_colourValue[512];
 
 struct SlotSignature
@@ -179,7 +183,7 @@ void resetPalette()
 		g_palette[kLayoutPaletteBase + i] = kDsiTouchLayoutPalette[i];
 	fillMapPalette();
 	g_paletteCount = kFirstDynamic;
-	std::memset(g_colourKey, 0, sizeof(g_colourKey));
+	std::memset(g_colourKey, 0, sizeof(*g_colourKey) * kColourKeys);
 }
 
 // Palette index for a 15-bit colour, allocating one if there is room. When
@@ -251,7 +255,7 @@ void frameRect(int x, int y, int w, int h, int thickness, std::uint8_t c)
 // slot's item changes; composing the strip from these is integer-only, so a
 // selection change (the common case: every slot tap) costs a palette map and
 // an 8KB copy, not nine icon redraws.
-std::uint16_t g_icons[kSlots][kIconSize * kIconSize];
+std::uint16_t (*g_icons)[kIconSize * kIconSize] = nullptr;
 struct IconSignature
 {
 	int itemID = -2;
@@ -359,6 +363,9 @@ bool ensureReady()
 	if (g_ready)
 		return g_bg >= 0;
 	g_ready = true;
+	g_pixels = dsiSharedWramRows<std::uint8_t, kWidth>(kHeight);
+	g_icons = dsiSharedWramRows<std::uint16_t, kIconSize * kIconSize>(kSlots);
+	g_colourKey = dsiSharedWramArray<std::uint16_t>(kColourKeys);
 
 	// Bank H (32KB) is the only sub-engine background bank not taken: A-D
 	// are the 3D engine's texture image banks and E its palette bank
@@ -1348,7 +1355,7 @@ void dsiBottomHotbarFrame(Minecraft *mc)
 	if (changed)
 	{
 		resetPalette();
-		std::memset(g_pixels, kPanel, sizeof(g_pixels));
+		std::memset(g_pixels, kPanel, sizeof(*g_pixels) * kHeight);
 		for (int i = 0; i < kSlots; ++i)
 		{
 			const int x = kStripX + i * kSlotSize;

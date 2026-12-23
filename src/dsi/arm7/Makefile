@@ -95,6 +95,10 @@ WARNFLAGS	:= -Wall
 
 ifeq ($(NDS_ORIGINAL),1)
 C_FILES		:= main_arm7.c
+# The plain-DS core fits in the ARM7's own 64 KB (about 18 KB, 46 KB with
+# Wi-Fi), so it is linked there and not into the 32 KB of shared WRAM: the
+# ARM9 takes all of that (system/DsiSharedWram.cpp).
+SHARED_WRAM_LDFLAGS := -Wl,--defsym=__shared_wram_size=0
 else
 C_FILES		:= $(foreach dir,$(SOURCEDIRS),$(wildcard $(dir)/*.c)) $(ZLIB_SOURCES)
 endif
@@ -112,7 +116,7 @@ CFLAGS		:= -std=gnu11 $(WARNFLAGS) $(DEFINES) $(ARCH) \
 LDFLAGS		:= -mthumb -mthumb-interwork $(LIBDIRSFLAGS) \
 		   -Wl,-Map,$(MAP) -Wl,--gc-sections -nostdlib \
 		   -T$(BLOCKSDS)/sys/crts/ds_arm7.ld \
-		   -Wl,--no-warn-rwx-segments \
+		   -Wl,--no-warn-rwx-segments $(SHARED_WRAM_LDFLAGS) \
 		   -Wl,--start-group $(LIBS) -lgcc -Wl,--end-group
 
 OBJS		:= $(addprefix $(BUILDDIR)/,$(notdir $(C_FILES:%.c=%.o)))
