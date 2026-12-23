@@ -198,28 +198,31 @@ bool mountRomData()
 #if !defined(DSI_NTR_BUILD)
 namespace
 {
-// The DSi build's folder (user request): the DS build reads <card>/OptiCraft,
+// The DSi build's folder (user request): the DS build reads <card>/OptiCraft
+// (or <card>/OptiCraftDSi when there is one, see dsiEnsureStorage()),
 // and on a 3DS or a DSi that runs both, one shared folder mixed the two
-// builds' assets.pak and saves. Its own folder, OptiCraftDSi, is looked at
-// first (FAT names: any case matches); a card that only has the OptiCraft
-// one keeps working with it; with neither, OptiCraftDSi is where the game
-// says to put the data.
+// builds' assets.pak and saves. Another port keeps its files in a folder
+// called OptiCraft as well, so whenever the card has an OptiCraftDSi folder
+// (FAT names: any case matches) that one is used, data or not; an OptiCraft
+// folder is read only when there is no OptiCraftDSi and it holds this game's
+// data. With neither, OptiCraftDSi is where the game says to put the data.
 void chooseDsiSaveDir()
 {
-	static const char *const kDirs[2] = {"sd:/OptiCraftDSi", "sd:/OptiCraft"};
-	for (const char *dir : kDirs)
+	struct stat st;
+	if (stat("sd:/OptiCraftDSi", &st) == 0 && S_ISDIR(st.st_mode))
 	{
-		const std::string base(dir);
-		struct stat st;
-		if (stat((base + "/assets.pak").c_str(), &st) == 0 ||
-			stat((base + "/data/assets/terrain.png").c_str(), &st) == 0 ||
-			stat((base + "/data/assets/assets/terrain.png").c_str(), &st) == 0)
-		{
-			kSaveDir = dir;
-			return;
-		}
+		kSaveDir = "sd:/OptiCraftDSi";
+		return;
 	}
-	kSaveDir = kDirs[0];
+	const std::string base("sd:/OptiCraft");
+	if (stat((base + "/assets.pak").c_str(), &st) == 0 ||
+		stat((base + "/data/assets/terrain.png").c_str(), &st) == 0 ||
+		stat((base + "/data/assets/assets/terrain.png").c_str(), &st) == 0)
+	{
+		kSaveDir = "sd:/OptiCraft";
+		return;
+	}
+	kSaveDir = "sd:/OptiCraftDSi";
 }
 }
 #endif
@@ -251,6 +254,17 @@ bool dsiEnsureStorage()
 #if !defined(DSI_NTR_BUILD)
 	if (g_storageReady)
 		chooseDsiSaveDir();
+#else
+	// Same rule as the DSi build (user request): another port keeps its files in
+	// a folder called OptiCraft too, so a card with an OptiCraftDSi folder (any
+	// case) always uses that one, even with an OptiCraft folder next to it.
+	if (g_storageReady)
+	{
+		struct stat st;
+		const char *preferred = isDSiMode() ? "sd:/OptiCraftDSi" : "fat:/OptiCraftDSi";
+		if (stat(preferred, &st) == 0 && S_ISDIR(st.st_mode))
+			kSaveDir = preferred;
+	}
 #endif
 	// The game data inside the ROM is read through the card (the ROM file
 	// itself); no card, no ROM data -- see mountRomData() for why cartridge

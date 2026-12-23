@@ -509,9 +509,9 @@ void GameSettings::saveOptions()
 	printwriter << "music:" << musicVolume << "\n";
 	printwriter << "sound:" << soundVolume << "\n";
 	printwriter << "invertYMouse:" << (invertMouse ? "true" : "false") << "\n";
-#if !PLATFORM_DSI // nothing on the DS/DSi reads it
+	// The DS/DSi look speed (Controls: Sensitivity) reads it too: left out of
+	// the file, it went back to 100% at every start.
 	printwriter << "mouseSensitivity:" << mouseSensitivity << "\n";
-#endif
 	printwriter << "fov:" << fovSetting << "\n";
 	printwriter << "viewDistance:" << (dsiRenderFineBeforeDrop > 0 ? dsiRenderDistanceBeforeDrop : renderDistance) << "\n";
 	printwriter << "guiScale:" << guiScale << "\n";
