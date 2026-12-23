@@ -360,12 +360,19 @@ void ChunkProviderGenerate::javaComputeColumnTerms()
 						static_cast<std::size_t>(localX + offsetX + 2 + (localZ + offsetZ + 2) * (kNoiseWidth + 5))];
 			neighbourhood[25] = centerBiome;
 			const NeighbourhoodSums *known = nullptr;
+			// Compared as pointers (newlib's memcmp went a byte at a time
+			// through the 104 bytes, ~290 instructions a column).
 			for (int_t m = 0; m < sumsMemoCount; ++m)
-				if (std::memcmp(sumsMemo[m].biomes, neighbourhood, sizeof(neighbourhood)) == 0)
+			{
+				int_t same = 0;
+				while (same < 26 && sumsMemo[m].biomes[same] == neighbourhood[same])
+					++same;
+				if (same == 26)
 				{
 					known = &sumsMemo[m];
 					break;
 				}
+			}
 			if (known != nullptr)
 			{
 				averageMaxHeight = known->maxHeight;

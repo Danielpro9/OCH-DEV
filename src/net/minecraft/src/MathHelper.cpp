@@ -275,8 +275,10 @@ PLATFORM_FAST_CODE void MathHelper::sinCos(float f, float &sine, float &cosine)
 #if PLATFORM_SIN_TABLE_BITS != 16
 	if (g_javaSinActive)
 	{
-		sine = sin(f);
-		cosine = cos(f);
+		// sin(f) and cos(f) above, the multiply they share done once.
+		const float javaIndex = f * 10430.378f;
+		sine = javaSinAt(JavaArithmetic::floatToInt(javaIndex));
+		cosine = javaSinAt(JavaArithmetic::floatToInt(javaIndex + 16384.0f));
 		return;
 	}
 #endif

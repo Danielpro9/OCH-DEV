@@ -53,6 +53,39 @@ static inline bool ravineBelowOne(RavineReal value)
         return value < ravineReal(1.0);
 }
 
+#if DSI_RAVINE_PATH_CACHE
+static inline float ravineBitsToFloat(std::uint32_t bits)
+{
+    float value;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+// random.nextFloat() * 0.25f + 0.75f without the two soft-float calls. The
+// draw n / 2^24 times 0.25f is n / 2^26, exact; adding 0.75f rounds it to the
+// float grid of [0.5, 1), steps of 2^-24: n / 4 rounded to nearest even on
+// top of 0.75f's bits (n = 2^24 - 1 rounds up to 1.0f, which the carry into
+// the exponent gives). The same draw, the same float.
+static inline float ravineQuarterDraw(Random &random)
+{
+    const std::uint32_t n = static_cast<std::uint32_t>(random.next(24));
+    return ravineBitsToFloat(0x3F400000u + ((n + 1u + ((n >> 2) & 1u)) >> 2));
+}
+
+// v * 0.5f: one off the exponent while the result stays a normal float (the
+// multiply rounds nothing then); zero, subnormal and the smallest normals take
+// the multiply.
+static inline float ravineHalve(float v)
+{
+    std::uint32_t bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    const std::uint32_t exponent = bits & 0x7f800000u;
+    if (exponent <= 0x00800000u || exponent == 0x7f800000u)
+        return v * 0.5f;
+    return ravineBitsToFloat(bits - 0x00800000u);
+}
+#endif
+
 // floor(f * 2^fracBits) for a finite float f >= 0 below 2^(39 - fracBits),
 // from its bits: no soft-float call.
 static inline std::uint64_t ravineFixedFloor(float f, int fracBits)
@@ -141,24 +174,79 @@ MapGenRavine::MapGenRavine()
 // target chunk (stop the walk, skip the step, or carve).
 MapGenRavine::RavineStepResult MapGenRavine::carveRavineStep(int_t chunkX, int_t chunkZ, byte_t blocks[],
     RavineReal x, RavineReal y, RavineReal z, RavineReal horizontalRadius, RavineReal verticalRadius,
-    float width, int_t endStep, int_t startStep, const float *shape)
+    float width, int_t endStep, int_t startStep, const float *shape, int_t reachSquaredFloor)
 {
     static_assert(sizeof(RavineReal) == sizeof(float), "ravineCellBelowOne() works on float terms");
     const int_t chunkBlockX = JavaArithmetic::intMul(chunkX, 16);
     const int_t chunkBlockZ = JavaArithmetic::intMul(chunkZ, 16);
-    const RavineReal centerX = ravineReal(JavaArithmetic::intAdd(chunkBlockX, 8));
-    const RavineReal centerZ = ravineReal(JavaArithmetic::intAdd(chunkBlockZ, 8));
-        const RavineReal dx = x - centerX;
-        const RavineReal dz = z - centerZ;
-        const RavineReal stepsRemaining = ravineReal(endStep - startStep);
-        const RavineReal maxReach = ravineReal(width + 2.0f + 16.0f);
-        if (dx * dx + dz * dz - stepsRemaining * stepsRemaining > maxReach * maxReach)
+    const int_t centerXi = JavaArithmetic::intAdd(chunkBlockX, 8);
+    const int_t centerZi = JavaArithmetic::intAdd(chunkBlockZ, 8);
+    const RavineReal centerX = ravineReal(centerXi);
+    const RavineReal centerZ = ravineReal(centerZi);
+        // The two early tests below, nearly always settled from the integer
+        // parts of x, z and 2 * radius (7 of 10 calls end at one of them, ~20
+        // soft-float calls each). Every float the expressions go through then
+        // lies between two consecutive integers those give: each operation
+        // rounds to nearest, which is monotonic, and the integers are exact
+        // floats in this range. Where the bounds leave a test open (a step
+        // right at the edge) it is the float expression, as before.
+        int stop = -1, skip = -1;
+        {
+            const int_t a = JavaArithmetic::floorFloatBits(x) - centerXi;
+            const int_t b = JavaArithmetic::floorFloatBits(z) - centerZi;
+            const int_t s = endStep - startStep;
+            std::uint32_t radiusBits;
+            std::memcpy(&radiusBits, &horizontalRadius, sizeof(radiusBits));
+            if (centerXi > -(1 << 22) && centerXi < (1 << 22) && centerZi > -(1 << 22) && centerZi < (1 << 22) &&
+                a > -2048 && a < 2048 && b > -2048 && b < 2048 && s > -2048 && s < 2048 &&
+                radiusBits >= 0x00800000u && radiusBits < 0x49000000u)
+            {
+                // dx = x - centre lies in [a, a + 1]: |dx| in [lo, hi].
+                const int_t loX = a >= 0 ? a : -a - 1, hiX = a >= 0 ? a + 1 : -a;
+                const int_t loZ = b >= 0 ? b : -b - 1, hiZ = b >= 0 ? b + 1 : -b;
+                if (reachSquaredFloor >= 0)
+                {
+                    // dx*dx + dz*dz - s*s lies in [low, high]; > reach^2 is
+                    // > its floor for an integer.
+                    const int_t low = loX * loX + loZ * loZ - s * s;
+                    const int_t high = hiX * hiX + hiZ * hiZ - s * s;
+                    if (low > reachSquaredFloor)
+                        stop = 1;
+                    else if (high <= reachSquaredFloor)
+                        stop = 0;
+                }
+                // centre -+ 16 -+ 2 * radius lies within one of the integers
+                // around it (2 * radius: an exponent up, exact): with n = 16 +
+                // floor(2 * radius), x < centre - 16 - 2r is certain for a <=
+                // -n - 2 and impossible for a >= -n; x > centre + 16 + 2r is
+                // certain for a >= n + 2 and impossible for a <= n - 1.
+                const int_t n = 16 + JavaArithmetic::floorFloatBits(ravineBitsToFloat(radiusBits + 0x00800000u));
+                const auto axis = [n](int_t d) -> int {
+                    if (d <= -n - 2 || d >= n + 2)
+                        return 1;
+                    return (d >= -n && d <= n - 1) ? 0 : -1;
+                };
+                const int ax = axis(a), az = axis(b);
+                skip = (ax == 1 || az == 1) ? 1 : (ax == 0 && az == 0) ? 0 : -1;
+            }
+        }
+        if (stop < 0)
+        {
+            const RavineReal dx = x - centerX;
+            const RavineReal dz = z - centerZ;
+            const RavineReal stepsRemaining = ravineReal(endStep - startStep);
+            const RavineReal maxReach = ravineReal(width + 2.0f + 16.0f);
+            stop = dx * dx + dz * dz - stepsRemaining * stepsRemaining > maxReach * maxReach ? 1 : 0;
+        }
+        if (stop != 0)
             return RavineStepResult::Stop;
 
-        if (x < centerX - ravineReal(16.0) - horizontalRadius * ravineReal(2.0) ||
-            z < centerZ - ravineReal(16.0) - horizontalRadius * ravineReal(2.0) ||
-            x > centerX + ravineReal(16.0) + horizontalRadius * ravineReal(2.0) ||
-            z > centerZ + ravineReal(16.0) + horizontalRadius * ravineReal(2.0))
+        if (skip < 0)
+            skip = (x < centerX - ravineReal(16.0) - horizontalRadius * ravineReal(2.0) ||
+                    z < centerZ - ravineReal(16.0) - horizontalRadius * ravineReal(2.0) ||
+                    x > centerX + ravineReal(16.0) + horizontalRadius * ravineReal(2.0) ||
+                    z > centerZ + ravineReal(16.0) + horizontalRadius * ravineReal(2.0)) ? 1 : 0;
+        if (skip != 0)
             return RavineStepResult::Skip;
 
         int_t minX = JavaArithmetic::intSub(JavaArithmetic::intSub(ravineFloor(x - horizontalRadius), chunkBlockX), 1);
@@ -345,12 +433,25 @@ const MapGenRavine::RavinePath &MapGenRavine::ravinePathFor(long_t seed, RavineR
     path.endStep = endStep;
     path.singleBranch = singleBranch;
 
-    float shape = 1.0f;
+    // The square is worked out when the shape changes (a third of the rows),
+    // the product of the two draws rounded once as the float multiply does.
+    float shapeSquared = 1.0f;
     for (int_t i = 0; i < 128; ++i)
     {
         if (i == 0 || random.nextInt(3) == 0)
-            shape = 1.0f + random.nextFloat() * random.nextFloat();
-        path.shape[i] = shape * shape;
+        {
+            const float shape = 1.0f + random.nextFloatProduct();
+            shapeSquared = shape * shape;
+        }
+        path.shape[i] = shapeSquared;
+    }
+    {
+        // carveRavineStep()'s reach test bound, floor((width + 2 + 16)^2) as
+        // that expression rounds it; -1 when out of its integer range.
+        const RavineReal maxReach = ravineReal(width + 2.0f + 16.0f);
+        const RavineReal reachSquared = maxReach * maxReach;
+        path.reachSquaredFloor = (reachSquared >= ravineReal(0.0) && reachSquared < ravineReal(4194304.0))
+            ? ravineFloor(reachSquared) : -1;
     }
 
     if (endStep > startStep)
@@ -361,21 +462,24 @@ const MapGenRavine::RavinePath &MapGenRavine::ravinePathFor(long_t seed, RavineR
             MathHelper::sin(static_cast<float>(startStep) * PI_F /
                             static_cast<float>(endStep)) * width);
         RavineReal verticalRadius = horizontalRadius * verticalScale;
-        horizontalRadius *= ravineReal(random.nextFloat()) * ravineReal(0.25) + ravineReal(0.75);
-        verticalRadius *= ravineReal(random.nextFloat()) * ravineReal(0.25) + ravineReal(0.75);
+        horizontalRadius *= ravineReal(ravineQuarterDraw(random));
+        verticalRadius *= ravineReal(ravineQuarterDraw(random));
 
-        const float cosPitch = MathHelper::cos(pitch);
-        const float sinPitch = MathHelper::sin(pitch);
-        x += ravineReal(MathHelper::cos(yaw) * cosPitch);
+        // sin and cos of one angle share their table multiply; the halving and
+        // the "* 2.0f" / "* 4.0f" of the velocity draws go into exponents.
+        float sinPitch, cosPitch, sinYaw, cosYaw;
+        MathHelper::sinCos(pitch, sinPitch, cosPitch);
+        MathHelper::sinCos(yaw, sinYaw, cosYaw);
+        x += ravineReal(cosYaw * cosPitch);
         y += ravineReal(sinPitch);
-        z += ravineReal(MathHelper::sin(yaw) * cosPitch);
+        z += ravineReal(sinYaw * cosPitch);
         pitch *= 0.7f;
         pitch += pitchVelocity * 0.05f;
         yaw += yawVelocity * 0.05f;
         pitchVelocity *= 0.8f;
-        yawVelocity *= 0.5f;
-        pitchVelocity += random.nextFloatDifferenceTimesNextFloat() * 2.0f;
-        yawVelocity += random.nextFloatDifferenceTimesNextFloat() * 4.0f;
+        yawVelocity = ravineHalve(yawVelocity);
+        pitchVelocity += random.nextFloatDifferenceTimesNextFloatPow2(1);
+        yawVelocity += random.nextFloatDifferenceTimesNextFloatPow2(2);
 
         const bool skip = !singleBranch && random.nextInt(4) == 0;
         path.steps.push_back(RavinePathStep{x, y, z, horizontalRadius, verticalRadius,
@@ -423,7 +527,8 @@ void MapGenRavine::generateRavine(long_t seed, int_t chunkX, int_t chunkZ, byte_
             if (step.skip)
                 continue;
             const RavineStepResult result = carveRavineStep(chunkX, chunkZ, blocks, step.x, step.y, step.z,
-                step.horizontalRadius, step.verticalRadius, width, path.endStep, step.step, path.shape);
+                step.horizontalRadius, step.verticalRadius, width, path.endStep, step.step, path.shape,
+                path.reachSquaredFloor);
             if (result == RavineStepResult::Stop)
                 return;
             if (result == RavineStepResult::Carved && path.singleBranch)
@@ -642,6 +747,19 @@ bool MapGenRavine::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, 
     const int_t centreX = JavaArithmetic::intAdd(JavaArithmetic::intMul(chunkX, 16), 8);
     const int_t centreZ = JavaArithmetic::intAdd(JavaArithmetic::intMul(chunkZ, 16), 8);
     int_t generated = 0;
+    // cursor / axis and cursor % axis as running counters (a library division
+    // a column on the ARM9); cursor only ever moves on by one below.
+    int_t cursorRow = cursor / axis;
+    int_t cursorColumn = cursor - cursorRow * axis;
+    auto advanceCursor = [&]() {
+        cursor = JavaArithmetic::intAdd(cursor, 1);
+        generated = JavaArithmetic::intAdd(generated, 1);
+        if (++cursorColumn == axis)
+        {
+            cursorColumn = 0;
+            ++cursorRow;
+        }
+    };
     while (cursor < columnCount)
     {
         if (!ravineJob.active)
@@ -649,13 +767,12 @@ bool MapGenRavine::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, 
             if (sourceBudget > 0 && generated >= sourceBudget)
                 break;
             // generateRange() + generateChunk(): the same draws in the same order.
-            const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursor / axis);
-            const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursor % axis);
+            const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursorRow);
+            const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursorColumn);
             rand.setSeed(sourceSeed(sourceX, sourceZ, worldSeed));
             if (rand.nextInt(50) != 0)
             {
-                cursor = JavaArithmetic::intAdd(cursor, 1);
-                generated = JavaArithmetic::intAdd(generated, 1);
+                advanceCursor();
                 continue;
             }
             RavineJob &job = ravineJob;
@@ -693,7 +810,8 @@ bool MapGenRavine::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, 
                 if (step.skip)
                     continue;
                 const RavineStepResult result = carveRavineStep(chunkX, chunkZ, blocks, step.x, step.y, step.z,
-                    step.horizontalRadius, step.verticalRadius, ravineJob.width, path.endStep, step.step, path.shape);
+                    step.horizontalRadius, step.verticalRadius, ravineJob.width, path.endStep, step.step, path.shape,
+                    path.reachSquaredFloor);
                 if (result == RavineStepResult::Stop)
                     break;
                 if (result == RavineStepResult::Carved && path.singleBranch)
@@ -701,8 +819,7 @@ bool MapGenRavine::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, 
             }
         }
         ravineJob.active = false;
-        cursor = JavaArithmetic::intAdd(cursor, 1);
-        generated = JavaArithmetic::intAdd(generated, 1);
+        advanceCursor();
         if (expired())
             break;
     }

@@ -71,6 +71,9 @@ private:
         // widened by two blocks against rounding. A target outside them can
         // carve nothing, so its replay ends at once (same blocks either way).
         int_t carveMinX = 0, carveMaxX = -1, carveMinZ = 0, carveMaxZ = -1;
+        // floor((width + 2 + 16)^2) as carveRavineStep()'s float expression
+        // rounds it, for its integer reach test; -1: not usable.
+        int_t reachSquaredFloor = -1;
     };
     // A ravine within reach of a chunk is walked by each of the up to 17x17
     // chunks around its source; a handful are near the player at a time.
@@ -93,6 +96,7 @@ private:
         float width, float yaw, float pitch, int_t startStep, int_t endStep, MapGenRavineReal verticalScale);
     RavineStepResult carveRavineStep(int_t chunkX, int_t chunkZ, byte_t blocks[],
         MapGenRavineReal x, MapGenRavineReal y, MapGenRavineReal z, MapGenRavineReal horizontalRadius,
-        MapGenRavineReal verticalRadius, float width, int_t endStep, int_t startStep, const float *shape);
+        MapGenRavineReal verticalRadius, float width, int_t endStep, int_t startStep, const float *shape,
+        int_t reachSquaredFloor);
 #endif
 };

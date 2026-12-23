@@ -205,6 +205,11 @@ private:
 #endif
     std::vector<EmptyColumn> emptyColumns;
     long_t emptyColumnsSeed = 0;
+    static std::uint32_t emptyColumnSlot(int_t x, int_t z)
+    {
+        return (static_cast<std::uint32_t>(x) * 73856093u ^ static_cast<std::uint32_t>(z) * 19349663u) &
+            static_cast<std::uint32_t>(kEmptyColumns - 1);
+    }
     unsigned recordClock = 0;
     unsigned sweepId = 0;
     bool recordsSeedValid = false;

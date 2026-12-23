@@ -1434,8 +1434,7 @@ int MapGenCaves::sourceRecordFor(World *world, int_t sourceX, int_t sourceZ, lon
         emptyColumns.assign(kEmptyColumns, EmptyColumn{INT32_MIN, INT32_MIN});
         emptyColumnsSeed = worldSeed;
     }
-    EmptyColumn &emptySlot = emptyColumns[static_cast<std::uint32_t>(sourceX * 73856093 ^ sourceZ * 19349663) &
-        static_cast<std::uint32_t>(kEmptyColumns - 1)];
+    EmptyColumn &emptySlot = emptyColumns[emptyColumnSlot(sourceX, sourceZ)];
     const bool knownEmpty = emptySlot.x == sourceX && emptySlot.z == sourceZ;
     pendingJobs.clear();
     if (!knownEmpty)
@@ -1937,17 +1936,46 @@ bool MapGenCaves::generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, b
             nextJob = 0;
             replayJobActive = false;
             int_t planned = 0;
+            // cursor / axis and cursor % axis as running counters: a library
+            // division a column (289 a chunk at Java's radius) on the ARM9.
+            int_t cursorRow = cursor / axis;
+            int_t cursorColumn = cursor - cursorRow * axis;
+#if !defined(DSI_NTR_BUILD)
+            bool emptyKnown = emptyColumns.size() == static_cast<std::size_t>(kEmptyColumns) &&
+                emptyColumnsSeed == worldSeed;
+#endif
             while (cursor < columnCount && (sourceBudget <= 0 || planned < sourceBudget))
             {
-                const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursor / axis);
-                const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursor % axis);
-                const int source = sourceRecordFor(world, sourceX, sourceZ, worldSeed);
-                if (!continueSourceRecord(sourceRecords[source], overBudget))
-                    break; // this column again (it resumes) on the next call
-                for (std::uint32_t root : sourceRecords[source].roots)
-                    replayJobs.push_back(CaveReplayJob{static_cast<std::uint16_t>(source), root});
+                const int_t sourceX = JavaArithmetic::intAdd(minSourceX, cursorRow);
+                const int_t sourceZ = JavaArithmetic::intAdd(minSourceZ, cursorColumn);
+#if !defined(DSI_NTR_BUILD)
+                // A column already planned and found without tunnels (14 in
+                // 15) has nothing to replay: what sourceRecordFor() answers
+                // it with (its scratch record), without the call, the record
+                // lookup and the scratch reset. Its clock only orders uses.
+                // (DSi only: on the DS it was 500 bytes of resident code for
+                // 0.1% of its generation.)
+                const EmptyColumn *empty = emptyKnown ? &emptyColumns[emptyColumnSlot(sourceX, sourceZ)] : nullptr;
+                if (empty == nullptr || empty->x != sourceX || empty->z != sourceZ)
+#endif
+                {
+                    const int source = sourceRecordFor(world, sourceX, sourceZ, worldSeed);
+                    if (!continueSourceRecord(sourceRecords[source], overBudget))
+                        break; // this column again (it resumes) on the next call
+                    for (std::uint32_t root : sourceRecords[source].roots)
+                        replayJobs.push_back(CaveReplayJob{static_cast<std::uint16_t>(source), root});
+#if !defined(DSI_NTR_BUILD)
+                    emptyKnown = emptyColumns.size() == static_cast<std::size_t>(kEmptyColumns) &&
+                        emptyColumnsSeed == worldSeed;
+#endif
+                }
                 cursor = JavaArithmetic::intAdd(cursor, 1);
                 planned = JavaArithmetic::intAdd(planned, 1);
+                if (++cursorColumn == axis)
+                {
+                    cursorColumn = 0;
+                    ++cursorRow;
+                }
                 if (overBudget())
                     break;
             }

@@ -403,7 +403,10 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 					++skippedBedrockDraws;
 				else
 				{
-					rand.skipNextInt5(skippedBedrockDraws);
+					// Rows 3..0 come right after a draw: nothing to skip (a
+					// call that left the seed as it was, 4 of the 5 a column).
+					if (skippedBedrockDraws != 0)
+						rand.skipNextInt5(skippedBedrockDraws);
 					skippedBedrockDraws = 0;
 					bedrock = y <= rand.nextInt5Inline();
 				}
@@ -459,7 +462,8 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 					if (remainingDepth == 0 && fillerBlock == static_cast<byte_t>(Block::sand->blockID))
 					{
 #if PLATFORM_FLOAT_TERRAIN_NOISE
-						rand.skipNextInt5(skippedBedrockDraws);
+						if (skippedBedrockDraws != 0)
+							rand.skipNextInt5(skippedBedrockDraws);
 						skippedBedrockDraws = 0;
 #endif
 						remainingDepth = rand.nextInt(4);
