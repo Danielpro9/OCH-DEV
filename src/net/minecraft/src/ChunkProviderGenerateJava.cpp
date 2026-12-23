@@ -121,7 +121,24 @@ namespace
 // The shaping's density at lattice height y for a mix (Q16) anywhere in
 // [mixLo, mixHi]: +1 when it is above 32 for every such mix (stone), -1 when
 // below -32 (air), 0 otherwise -- javaFillCells()'s uniform-cell margin. The
-// same operations as the shaping, which are all monotone in the mix.
+// same operations as the shaping, which are all monotone in the mix. The top
+// two layers' fade (d * 2/3 - 655360/3 and d/3 - 655360*2/3, in int64 with
+// truncating division) is above 32 exactly from kStoneFrom and below -32
+// exactly up to kAirTo (checked below), so no division is done here.
+constexpr std::int64_t fadedTopLayer(int_t layer, std::int64_t d)
+{
+	return layer == 1 ? d * 2 / 3 - 655360 / 3 : (layer == 2 ? d / 3 - 655360 * 2 / 3 : d);
+}
+// layer 0: y below kNoiseHeight - 3; 1: y = kNoiseHeight - 3; 2: kNoiseHeight - 2.
+constexpr std::int64_t kStoneFrom[3] = {33, 327729, 1310817};
+constexpr std::int64_t kAirTo[3] = {-33, 327631, 1310621};
+static_assert(fadedTopLayer(0, kStoneFrom[0]) > 32 && fadedTopLayer(0, kStoneFrom[0] - 1) <= 32, "");
+static_assert(fadedTopLayer(1, kStoneFrom[1]) > 32 && fadedTopLayer(1, kStoneFrom[1] - 1) <= 32, "");
+static_assert(fadedTopLayer(2, kStoneFrom[2]) > 32 && fadedTopLayer(2, kStoneFrom[2] - 1) <= 32, "");
+static_assert(fadedTopLayer(0, kAirTo[0]) < -32 && fadedTopLayer(0, kAirTo[0] + 1) >= -32, "");
+static_assert(fadedTopLayer(1, kAirTo[1]) < -32 && fadedTopLayer(1, kAirTo[1] + 1) >= -32, "");
+static_assert(fadedTopLayer(2, kAirTo[2]) < -32 && fadedTopLayer(2, kAirTo[2] + 1) >= -32, "");
+
 int densityCertainty(std::int32_t centerQ16, std::int32_t slopeQ16, int_t y, std::int64_t mixLo, std::int64_t mixHi)
 {
 	constexpr std::int64_t kSafe = std::int64_t(1) << 30;
@@ -131,47 +148,37 @@ int densityCertainty(std::int32_t centerQ16, std::int32_t slopeQ16, int_t y, std
 		(static_cast<std::int64_t>((y << 16) - centerQ16) * slopeQ16) >> 16);
 	if (offset < 0)
 		offset *= 4;
-	std::int64_t lo = mixLo - offset, hi = mixHi - offset;
+	const std::int64_t lo = mixLo - offset, hi = mixHi - offset;
 	if (lo <= -kSafe || hi >= kSafe)
 		return 0; // outside what the int32 shaping is checked for
-	if (y == kNoiseHeight - 3)
-	{
-		lo = lo * 2 / 3 - 655360 / 3;
-		hi = hi * 2 / 3 - 655360 / 3;
-	}
-	else if (y == kNoiseHeight - 2)
-	{
-		lo = lo / 3 - 655360 * 2 / 3;
-		hi = hi / 3 - 655360 * 2 / 3;
-	}
-	return lo > 32 ? 1 : (hi < -32 ? -1 : 0);
+	const int_t layer = y < kNoiseHeight - 3 ? 0 : y - (kNoiseHeight - 4);
+	return lo >= kStoneFrom[layer] ? 1 : (hi <= kAirTo[layer] ? -1 : 0);
 }
 
 // The samples some cell with an uncertain corner reads: a 4x8x4 cell whose
-// eight corners are certain the same way is filled whole without them.
-void neededFromCertainty(const std::int8_t (*certain)[kNoiseHeight], std::uint64_t *needed)
+// eight corners are certain the same way is filled whole without them. Bit y
+// of stone[c] (air[c]): sample y of lattice column c is certain stone (air);
+// a cell column's whole cells are the bits where both its layers are, in all
+// four corner columns.
+void neededFromCertainty(const std::uint32_t *stone, const std::uint32_t *air, std::uint64_t *needed)
 {
+	constexpr std::uint32_t kCellBits = (1u << (kNoiseHeight - 1)) - 1u;
 	for (int_t c = 0; c < kNoiseWidth * kNoiseDepth; ++c)
 		needed[c] = 0;
 	for (int_t cx = 0; cx < kCells; ++cx)
 		for (int_t cz = 0; cz < kCells; ++cz)
-			for (int_t cy = 0; cy < kNoiseHeight - 1; ++cy)
-			{
-				const int_t c00 = cx * kNoiseDepth + cz, c01 = c00 + 1;
-				const int_t c10 = c00 + kNoiseDepth, c11 = c10 + 1;
-				const int_t s = certain[c00][cy];
-				const bool whole = s != 0 &&
-					certain[c01][cy] == s && certain[c10][cy] == s && certain[c11][cy] == s &&
-					certain[c00][cy + 1] == s && certain[c01][cy + 1] == s &&
-					certain[c10][cy + 1] == s && certain[c11][cy + 1] == s;
-				if (whole)
-					continue;
-				const std::uint64_t bits = std::uint64_t(3) << cy;
-				needed[c00] |= bits;
-				needed[c01] |= bits;
-				needed[c10] |= bits;
-				needed[c11] |= bits;
-			}
+		{
+			const int_t c00 = cx * kNoiseDepth + cz, c01 = c00 + 1;
+			const int_t c10 = c00 + kNoiseDepth, c11 = c10 + 1;
+			const std::uint32_t s = stone[c00] & stone[c01] & stone[c10] & stone[c11];
+			const std::uint32_t a = air[c00] & air[c01] & air[c10] & air[c11];
+			const std::uint32_t partial = ~((s & (s >> 1)) | (a & (a >> 1))) & kCellBits;
+			const std::uint64_t bits = partial | (partial << 1);
+			needed[c00] |= bits;
+			needed[c01] |= bits;
+			needed[c10] |= bits;
+			needed[c11] |= bits;
+		}
 }
 } // namespace
 
@@ -184,11 +191,21 @@ void ChunkProviderGenerate::restrictDensityToNeeded()
 {
 	constexpr std::int64_t kMixBound = 10485760 + 4096;
 	for (int_t c = 0; c < kNoiseWidth * kNoiseDepth; ++c)
+	{
+		std::uint32_t stone = 0, air = 0;
 		for (int_t y = 0; y < kNoiseHeight; ++y)
-			densityCertain[c][y] = static_cast<std::int8_t>(
-				densityCertainty(densityCenterQ16[c], densitySlopeQ16[c], y, -kMixBound, kMixBound));
+		{
+			const int sign = densityCertainty(densityCenterQ16[c], densitySlopeQ16[c], y, -kMixBound, kMixBound);
+			if (sign > 0)
+				stone |= 1u << y;
+			else if (sign < 0)
+				air |= 1u << y;
+		}
+		densityStone[c] = stone;
+		densityAir[c] = air;
+	}
 	std::uint64_t needed[kNoiseWidth * kNoiseDepth];
-	neededFromCertainty(densityCertain, needed);
+	neededFromCertainty(densityStone, densityAir, needed);
 	javaDensity->restrictToNeeded(needed);
 	javaDensity->setRefiner(&ChunkProviderGenerate::refineDensityThunk, this);
 }
@@ -211,12 +228,15 @@ void ChunkProviderGenerate::refineDensity(DsiDensityField &field, std::int64_t r
 	bool changed = false;
 	for (int_t c = 0; c < kNoiseWidth * kNoiseDepth; ++c)
 	{
-		const std::uint64_t valid = field.columnValid(c);
+		// The samples still summed here that are not certain yet.
+		std::uint32_t open = static_cast<std::uint32_t>(field.columnValid(c)) & ~(densityStone[c] | densityAir[c]);
+		if (open == 0u)
+			continue;
 		const std::int64_t rest = field.columnFromCache(c) ? 0 : remainingBound;
-		for (int_t y = 0; y < kNoiseHeight; ++y)
+		do
 		{
-			if (densityCertain[c][y] != 0 || ((valid >> y) & 1u) == 0u)
-				continue;
+			const int_t y = 31 - __builtin_clz(open);
+			open &= ~(1u << y);
 			const int_t n = c * kNoiseHeight + y;
 			const std::int64_t lowLo = (lowSums[n] - rest) >> 1, lowHi = (lowSums[n] + rest) >> 1;
 			const std::int64_t highLo = (highSums[n] - rest) >> 1, highHi = (highSums[n] + rest) >> 1;
@@ -237,17 +257,22 @@ void ChunkProviderGenerate::refineDensity(DsiDensityField &field, std::int64_t r
 				mixHi = lowHi > highHi ? lowHi : highHi;
 			}
 			const int sign = densityCertainty(densityCenterQ16[c], densitySlopeQ16[c], y, mixLo, mixHi);
-			if (sign != 0)
+			if (sign > 0)
 			{
-				densityCertain[c][y] = static_cast<std::int8_t>(sign);
+				densityStone[c] |= 1u << y;
 				changed = true;
 			}
-		}
+			else if (sign < 0)
+			{
+				densityAir[c] |= 1u << y;
+				changed = true;
+			}
+		} while (open != 0u);
 	}
 	if (!changed)
 		return;
 	std::uint64_t keep[kNoiseWidth * kNoiseDepth];
-	neededFromCertainty(densityCertain, keep);
+	neededFromCertainty(densityStone, densityAir, keep);
 	field.dropFieldSamples(keep);
 }
 

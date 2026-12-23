@@ -529,6 +529,18 @@ Chunk *ChunkProviderHell::buildChunkFromBlocks(int_t i, int_t j, std::vector<byt
 	return chunk;
 }
 
+#if PLATFORM_DSI
+// The lattice layers no block depends on, whose noise is not summed: the top
+// one (y = 16), which shapeNoiseField() fades to -10 with a weight of
+// exactly 1, and the bottom one (y = 0). Its density is the read field / 512
+// (within +-160) plus 638, the floor's offset, above 478 whatever the noise;
+// layer 1's is above 109. The cell between them, the only one that reads
+// layer 0, is solid netherrack either way: interpolateHellTerrain() fills it
+// outright (eight corners above zero). Left unsummed, layer 0 still shapes to
+// 638. A sixteenth of the samples, the same blocks.
+constexpr std::uint64_t kHellUnreadLayers = (static_cast<std::uint64_t>(1) << 16) | 1u;
+#endif
+
 TerrainNoiseBuffer &ChunkProviderHell::generateNoiseField(TerrainNoiseBuffer &ad,
 	int_t i, int_t j, int_t k, int_t l, int_t i1, int_t j1)
 {
@@ -555,7 +567,7 @@ TerrainNoiseBuffer &ChunkProviderHell::generateNoiseField(TerrainNoiseBuffer &ad
 		// the same whichever way it is generated. Its own accumulator: a
 		// stepped chunk may be part-way through dsiDensity.
 		DsiDensityField whole;
-		whole.begin(5, 17, 5, static_cast<std::uint64_t>(1) << 16);
+		whole.begin(5, 17, 5, kHellUnreadLayers);
 		whole.useColumnCache(&field_4167_k, i, k);
 		int_t densityCursor = 0;
 		while (!dsiDensityStep(whole, i, k, densityCursor))
@@ -587,9 +599,8 @@ TerrainNoiseBuffer &ChunkProviderHell::generateNoiseField(TerrainNoiseBuffer &ad
 #if PLATFORM_DSI
 // One step of the integer density noise at lattice origin (noiseX, noiseZ) =
 // (chunkX * 4, chunkZ * 4). Scales: 684.412 (x/z) and 2053.236 (y) for the two
-// fields, /80 and /60 of those for the selector, times 65536. The top lattice
-// layer (y = 16) is not sampled: shapeNoiseField() fades it to -10 with a
-// weight of exactly 1.
+// fields, /80 and /60 of those for the selector, times 65536. The top and
+// bottom lattice layers are not sampled (kHellUnreadLayers).
 bool ChunkProviderHell::dsiDensityStep(DsiDensityField &field, int_t noiseX, int_t noiseZ, int_t &cursor)
 {
 	static const DsiDensityScales kScales = {
@@ -1042,7 +1053,7 @@ bool ChunkProviderHell::advanceGenerationTask()
 		// over the whole 5x17x5 lattice a step (dsi/world/DsiDensityField.h).
 		if (task.cursor == 0)
 		{
-			dsiDensity.begin(5, 17, 5, static_cast<std::uint64_t>(1) << 16);
+			dsiDensity.begin(5, 17, 5, kHellUnreadLayers);
 			dsiDensity.useColumnCache(&field_4167_k, cx * 4, cz * 4);
 		}
 		if (dsiDensityStep(dsiDensity, cx * 4, cz * 4, task.cursor))

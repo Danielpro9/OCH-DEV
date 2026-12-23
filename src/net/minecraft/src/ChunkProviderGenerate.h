@@ -165,7 +165,10 @@ private:
 	void restrictDensityToNeeded();
 	static void refineDensityThunk(void *ctx, DsiDensityField &field, std::int64_t remainingBound);
 	void refineDensity(DsiDensityField &field, std::int64_t remainingBound);
-	std::int8_t densityCertain[25][17] = {};
+	// Bit y of column c: lattice sample y is stone (air) whatever the noise
+	// still to come gives.
+	std::uint32_t densityStone[25] = {};
+	std::uint32_t densityAir[25] = {};
 	std::int32_t densityCenterQ16[25] = {};
 	std::int32_t densitySlopeQ16[25] = {};
 	bool javaDensityStep(int_t chunkX, int_t chunkZ, int_t &cursor);
