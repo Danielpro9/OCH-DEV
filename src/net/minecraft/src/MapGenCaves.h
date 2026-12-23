@@ -47,6 +47,11 @@ public:
     // result is bit-identical. A call with cursor == 0 starts over.
     bool generateRangeTimed(World *world, int_t chunkX, int_t chunkZ, byte_t blocks[],
                             int_t &cursor, int_t sourceBudget, long long budgetUs) override;
+#if defined(DSI_PLATFORM)
+    // The biome's top block at a column of a chunk: the carve's rule for the
+    // dirt under removed grass (dsiCaveCarveColumn() asks it).
+    byte_t caveTopBlockAt(int_t chunkX, int_t chunkZ, int_t localX, int_t localZ) const;
+#endif
 
 protected:
     void generateChunk(World *world, int_t sourceChunkX, int_t sourceChunkZ,

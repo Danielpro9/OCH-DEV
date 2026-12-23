@@ -839,6 +839,42 @@ int dsiCaveWalkQ(DsiCaveWalk *walk);
 static_assert(offsetof(DsiCaveWalk, pitchDecay) == 48 && offsetof(DsiCaveWalk, out) == 68 &&
                   offsetof(DsiCaveWalk, records) == 76,
               "DsiCaveWalkKernel.s reads this layout");
+
+// system/DsiCaveCarveKernel.s: carveCaveNodeQ16()'s columns (its layout is
+// the kernel's).
+extern "C" {
+struct DsiCaveCarve
+{
+    byte_t *blocks;
+    std::int32_t rowDx;          // (minX << 16) + 32768 - x: the first row's dx, Q16
+    std::int32_t rows;           // maxX - minX
+    std::int32_t firstColumn;    // (minX * 16 + minZ) * 128 + 1
+    std::int32_t columns;        // maxZ - minZ
+    std::int32_t radiusSquared;
+    const std::int32_t *zSquared; // the first column's
+    std::int32_t yHalf;          // y - 32768
+    std::int32_t verticalScale;
+    std::int32_t topMax;         // maxY - 1
+    std::int32_t bottomLess1;    // max(flatBottomY + 1, minY) - 1
+    std::uint32_t carvable;      // 1 << stone | 1 << dirt | 1 << grass
+    std::int32_t grassId, dirtId, lavaId;
+    // The biome's top block for column x * 16 + z (the dirt under removed
+    // grass): a pointer, so the code cache planner does not keep what it
+    // calls resident as if a library called it.
+    int (*topBlock)(const DsiCaveCarve *carve, int column);
+    const MapGenCaves *owner;
+    std::int32_t chunkX, chunkZ;
+};
+void dsiCaveCarve(DsiCaveCarve *carve);
+}
+static_assert(offsetof(DsiCaveCarve, zSquared) == 24 && offsetof(DsiCaveCarve, carvable) == 44 &&
+                  offsetof(DsiCaveCarve, topBlock) == 60,
+              "DsiCaveCarveKernel.s reads this layout");
+
+int caveCarveTopBlock(const DsiCaveCarve *carve, int column)
+{
+    return carve->owner->caveTopBlockAt(carve->chunkX, carve->chunkZ, column >> 4, column & 15);
+}
 #endif
 
 __attribute__((always_inline)) inline std::int32_t caveSinQ16(int_t index)
@@ -912,6 +948,33 @@ __attribute__((noinline)) bool MapGenCaves::carveCaveNodeQ16(int_t chunkX, int_t
     const byte_t dirtId = static_cast<byte_t>(Block::dirt->blockID);
     const byte_t grassId = static_cast<byte_t>(Block::grass->blockID);
     const byte_t lavaId = static_cast<byte_t>(Block::lavaMoving->blockID);
+#if defined(DSI_PLATFORM)
+    // The loops below in system/DsiCaveCarveKernel.s (the IDs, 1 to 3, fit
+    // its 32-bit mask).
+    DsiCaveCarve carve;
+    carve.blocks = blocks;
+    carve.rowDx = (minX << 16) + 32768 - x;
+    carve.rows = maxX - minX;
+    carve.firstColumn = (minX * 16 + minZ) * 128 + 1;
+    carve.columns = maxZ - minZ;
+    carve.radiusSquared = radiusSquared;
+    carve.zSquared = zSquared + minZ;
+    carve.yHalf = y - 32768;
+    carve.verticalScale = verticalScale;
+    carve.topMax = maxY - 1;
+    carve.bottomLess1 = (flatBottomY + 1 > minY ? flatBottomY + 1 : minY) - 1;
+    carve.carvable = (1u << stoneId) | (1u << dirtId) | (1u << grassId);
+    carve.grassId = grassId;
+    carve.dirtId = dirtId;
+    carve.lavaId = lavaId;
+    carve.topBlock = caveCarveTopBlock;
+    carve.owner = this;
+    carve.chunkX = chunkX;
+    carve.chunkZ = chunkZ;
+    (void)chunkBlockX;
+    (void)chunkBlockZ;
+    dsiCaveCarve(&carve);
+#else
     for (int_t localX = minX; localX < maxX; ++localX)
     {
         const std::int32_t dx8 = ((localX << 16) + 32768 - x) >> 8;
@@ -963,8 +1026,19 @@ __attribute__((noinline)) bool MapGenCaves::carveCaveNodeQ16(int_t chunkX, int_t
             }
         }
     }
+#endif
     return true;
 }
+
+#if defined(DSI_PLATFORM)
+byte_t MapGenCaves::caveTopBlockAt(int_t chunkX, int_t chunkZ, int_t localX, int_t localZ) const
+{
+    BiomeGenBase *biome = getWorldChunkManager()->getBiomeGenAt(
+        JavaArithmetic::intAdd(localX, JavaArithmetic::intMul(chunkX, 16)),
+        JavaArithmetic::intAdd(localZ, JavaArithmetic::intMul(chunkZ, 16)));
+    return biome != nullptr ? biome->topBlock : static_cast<byte_t>(Block::grass->blockID);
+}
+#endif
 template <class Emit>
 bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t y, std::int32_t z, float width,
                                        std::int32_t yaw, std::int32_t pitch, int_t startStep, int_t endStep,
@@ -1778,10 +1852,20 @@ MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
              z > chunkCenterZ + caveReal(16.0) + horizontalRadius * caveReal(2.0)))
             continue;
 
-        const bool carved = fixedNodes
-            ? carveCaveNodeQ16(chunkX, chunkZ, blocks, rec.xq + offsetX, rec.yq, rec.zq + offsetZ,
-                               rec.radiusQ, segment.verticalScaleQ16)
-            : carveCaveNode(chunkX, chunkZ, blocks, x, rec.y, z, horizontalRadius, horizontalRadius * verticalScale);
+        bool carved;
+        if (fixedNodes)
+        {
+            // carveCaveNodeQ16() returns true at once for a box that misses
+            // the chunk in x or z: x + r < 0 (maxX <= 0) or x - r >= 17
+            // blocks (minX >= 16). Most of its calls were those.
+            const std::int32_t lx = rec.xq + offsetX;
+            const std::int32_t lz = rec.zq + offsetZ;
+            const std::int32_t r = rec.radiusQ;
+            carved = lx + r < 0 || lz + r < 0 || lx - r >= (17 << 16) || lz - r >= (17 << 16) ||
+                     carveCaveNodeQ16(chunkX, chunkZ, blocks, lx, rec.yq, lz, r, segment.verticalScaleQ16);
+        }
+        else
+            carved = carveCaveNode(chunkX, chunkZ, blocks, x, rec.y, z, horizontalRadius, horizontalRadius * verticalScale);
         if (carved && segment.largeNode)
             return CaveSegmentReplay::Stopped;
         if (overBudget())
