@@ -135,6 +135,16 @@ void ModelRenderer::invalidateCompiledGeometry()
     }
 #if PLATFORM_MODEL_IMMEDIATE
     renderStaticMeshDestroy(immediateMesh);
+#if PLATFORM_DSI
+    // renderStaticMeshDestroy() only clear()s the mesh's vectors, which keeps
+    // their storage: every part of every mob kind met stayed in the heap
+    // after the idle sweep had let it go (65 KB of vertices and 32 KB of
+    // compiled commands in a 12-minute emulator flight, still growing), out
+    // of the model total memtrend prints. Hand the storage back, and drop a
+    // repack copy a part left half done.
+    immediateMesh.captured = RenderCapturedMesh();
+    immediateMeshRepack = DsiMeshRepackState();
+#endif
 #endif
     compiled = false;
 }
