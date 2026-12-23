@@ -102,6 +102,24 @@ private:
 	// The shaped 3x33x3 density lattice in 1/256 (interpolateCell()).
 	std::vector<std::int32_t> dsiDensityQ;
 	bool dsiDensityStep(DsiDensityField &field, int_t noiseX, int_t noiseZ, int_t &cursor);
+	// shapeDensities() for the 3x33x3 lattice straight from the field's
+	// integer sums into dsiDensityQ (the same values).
+	void dsiShapeLattice(const DsiDensityField &field, int_t x, int_t z);
+	// Its per-layer constants, filled on first use. Here rather than static:
+	// on the DS they take RAM only while the End is loaded.
+	struct DsiEndLayer
+	{
+		float keep, add;       // shapeDensities()'s 1 - fade and -3000 * fade (top) or -30 * fade (bottom)
+		std::int32_t keepQ26;  // keep * 2^26, exact
+		std::int32_t margin;   // the fast path's margin, in 2^-16 of the result
+		std::int64_t addQ24;   // add * 2^24, exact
+		bool faded, fastOk;
+	};
+	DsiEndLayer dsiLayers[33];
+	std::int32_t dsiLayerOneQ = 0;
+	int_t dsiFirstAir = 33;
+	bool dsiLayersReady = false;
+	bool dsiExactOk = true;
 #endif
 #endif
 };

@@ -26,6 +26,7 @@
 #include "EnumCreatureType.h"
 #if defined(DSI_PLATFORM)
 #include "dsi/world/DsiSurfaceColumn.h"
+#include "dsi/world/DsiExactOps.h"
 #endif
 
 ChunkProviderHell::ChunkProviderHell(World *world, long_t l)
@@ -825,176 +826,53 @@ inline bool hellShapeExact(std::int32_t sum, std::int64_t term26, std::int32_t &
 // host cases against IEEE single, no difference. DSi only: on the plain DS
 // (Thumb-1, a helper call for each 64-bit shift) it was slower than the float
 // path, and in ARM 3.3 KB more resident code for ~1% of a Nether chunk.
-// value = m * 2^e, exact (m signed).
-struct HellExactFloat
-{
-	std::int64_t m;
-	int_t e;
-};
+// The operations: dsi/world/DsiExactOps.h.
+using DsiExactOps::Value;
 
-inline int_t hellLeadBit(std::uint64_t v)
-{
-	const std::uint32_t high = static_cast<std::uint32_t>(v >> 32);
-	return high != 0u ? 63 - __builtin_clz(high) : 31 - __builtin_clz(static_cast<std::uint32_t>(v));
-}
-
-// Rounded to the 24 bits of a float, to nearest, ties to even.
-inline HellExactFloat hellRound24(HellExactFloat v)
-{
-	const bool negative = v.m < 0;
-	std::uint64_t mag = static_cast<std::uint64_t>(negative ? -v.m : v.m);
-	if (mag >= (static_cast<std::uint64_t>(1) << 24))
-	{
-		const int_t r = hellLeadBit(mag) - 23;
-		const std::uint64_t half = static_cast<std::uint64_t>(1) << (r - 1);
-		const std::uint64_t rest = mag & ((half << 1) - 1u);
-		mag >>= r;
-		if (rest > half || (rest == half && (mag & 1u) != 0u))
-			++mag;
-		v.e += r;
-	}
-	v.m = negative ? -static_cast<std::int64_t>(mag) : static_cast<std::int64_t>(mag);
-	return v;
-}
-
-// The exact sum; false where the alignment would not fit (|m| < 2^25 in).
-inline bool hellSum(HellExactFloat a, HellExactFloat b, HellExactFloat &out)
-{
-	if (a.m == 0) { out = b; return true; }
-	if (b.m == 0) { out = a; return true; }
-	if (a.e < b.e) { HellExactFloat t = a; a = b; b = t; }
-	const int_t shift = a.e - b.e;
-	if (shift > 37)
-		return false;
-	out.m = a.m * (static_cast<std::int64_t>(1) << shift) + b.m;
-	out.e = b.e;
-	return true;
-}
-
-inline bool hellAdd(HellExactFloat a, HellExactFloat b, HellExactFloat &out)
-{
-	if (!hellSum(a, b, out))
-		return false;
-	out = hellRound24(out);
-	return true;
-}
-
-inline bool hellSub(HellExactFloat a, HellExactFloat b, HellExactFloat &out)
-{
-	b.m = -b.m;
-	return hellAdd(a, b, out);
-}
-
-// Both under 2^25 in magnitude (rounded values are).
-inline HellExactFloat hellMul(HellExactFloat a, HellExactFloat b)
-{
-	HellExactFloat p = {a.m * b.m, a.e + b.e};
-	return hellRound24(p);
-}
-
-inline bool hellFromFloat(float f, HellExactFloat &out)
-{
-	std::uint32_t bits;
-	std::memcpy(&bits, &f, sizeof bits);
-	const int_t exponent = static_cast<int_t>((bits >> 23) & 0xffu);
-	if (exponent == 255)
-		return false;
-	const std::uint32_t mantissa = (bits & 0x7fffffu) | (exponent != 0 ? 0x800000u : 0u);
-	out.m = (bits >> 31) != 0u ? -static_cast<std::int64_t>(mantissa) : static_cast<std::int64_t>(mantissa);
-	out.e = (exponent != 0 ? exponent : 1) - 150;
-	return true;
-}
-
-// sum / 256 / 10 rounded as a float division rounds it, |sum| under 2^30.
-inline HellExactFloat hellSelectorTenth(std::int32_t sum)
-{
-	HellExactFloat v = {0, 0};
-	if (sum == 0)
-		return v;
-	const std::uint32_t a = static_cast<std::uint32_t>(sum < 0 ? -sum : sum);
-	const int_t k = __builtin_clz(a) - 1;
-	const std::uint32_t n = a << k;                 // in [2^30, 2^31)
-	const std::uint32_t q = static_cast<std::uint32_t>((static_cast<std::uint64_t>(n) * 0xCCCCCCCDu) >> 34); // n / 5
-	const std::uint32_t rem = n - q * 5u;
-	const int_t r = (31 - __builtin_clz(q)) - 23;   // 4 or 5
-	const std::uint32_t half = 1u << (r - 1);
-	const std::uint32_t dropped = q & ((half << 1) - 1u);
-	std::uint32_t kept = q >> r;
-	if (dropped > half || (dropped == half && (rem != 0u || (kept & 1u) != 0u)))
-		++kept;
-	v.m = sum < 0 ? -static_cast<std::int64_t>(kept) : static_cast<std::int64_t>(kept);
-	v.e = r - k - 9;
-	return v;
-}
-
-// trunc(v * 256) as a float to int32 conversion gives it (no clamp reached).
-inline bool hellTimes256(HellExactFloat v, std::int32_t &q)
-{
-	const int_t shift = v.e + 8;
-	const bool negative = v.m < 0;
-	std::uint64_t mag = static_cast<std::uint64_t>(negative ? -v.m : v.m);
-	if (shift >= 0)
-	{
-		if (shift > 6 || mag >= (static_cast<std::uint64_t>(1) << 24))
-			return false;
-		mag <<= shift;
-	}
-	else
-		mag = -shift >= 64 ? 0u : mag >> -shift;
-	if (mag > 8000000u)
-		return false;
-	q = negative ? -static_cast<std::int32_t>(mag) : static_cast<std::int32_t>(mag);
-	return true;
-}
-
-// One lattice point the float way, in exact integers: the selector's blend
-// and the top layers' fade included. False where a value leaves the ranges
-// above (the caller then takes the float path).
 inline bool hellShapeGeneric(std::int32_t s, std::int32_t lowSum, std::int32_t highSum,
-	const HellExactFloat &term, bool fade, const HellExactFloat &fadeKeep, const HellExactFloat &fadeAdd,
+	const Value &term, bool fade, const Value &fadeKeep, const Value &fadeAdd,
 	std::int32_t &q)
 {
 	if (lowSum >= (1 << 24) || lowSum <= -(1 << 24) || highSum >= (1 << 24) || highSum <= -(1 << 24))
 		return false;
-	const HellExactFloat d8 = {lowSum, -17};
-	const HellExactFloat d9 = {highSum, -17};
-	HellExactFloat d6;
+	const Value d8 = {lowSum, -17};
+	const Value d9 = {highSum, -17};
+	Value d6;
 	if (s < -2688)
 		d6 = d8;
 	else if (s > 2688)
 		d6 = d9;
 	else
 	{
-		HellExactFloat d10;
-		const HellExactFloat one = {1, 0};
-		if (!hellAdd(hellSelectorTenth(s), one, d10))
+		Value d10;
+		const Value one = {1, 0};
+		if (!DsiExactOps::add(DsiExactOps::tenthOfQ8(s), one, d10))
 			return false;
 		d10.e -= 1;
 		// d10 against 0 and 1, exactly.
 		if (d10.m < 0)
 			d6 = d8;
-		else if (d10.e >= 0 ? d10.m > 0 && (d10.e > 0 || d10.m > 1)
-			: d10.e > -62 && d10.m > (static_cast<std::int64_t>(1) << -d10.e))
+		else if (DsiExactOps::aboveOne(d10))
 			d6 = d9;
 		else
 		{
-			HellExactFloat diff, part;
-			if (!hellSub(d9, d8, diff))
+			Value diff, part;
+			if (!DsiExactOps::sub(d9, d8, diff))
 				return false;
-			part = hellMul(diff, d10);
-			if (!hellAdd(d8, part, d6))
+			part = DsiExactOps::mul(diff, d10);
+			if (!DsiExactOps::add(d8, part, d6))
 				return false;
 		}
 	}
-	if (!hellSub(d6, term, d6))
+	if (!DsiExactOps::sub(d6, term, d6))
 		return false;
 	if (fade)
 	{
-		HellExactFloat kept = hellMul(d6, fadeKeep);
-		if (!hellAdd(kept, fadeAdd, d6))
+		Value kept = DsiExactOps::mul(d6, fadeKeep);
+		if (!DsiExactOps::add(kept, fadeAdd, d6))
 			return false;
 	}
-	return hellTimes256(d6, q);
+	return DsiExactOps::times256(d6, q);
 }
 #endif
 }
@@ -1046,19 +924,19 @@ void ChunkProviderHell::dsiShapeLattice(const DsiDensityField &field)
 #if !defined(DSI_NTR_BUILD)
 	// The terms and the two faded layers' factors (shapeNoiseField()'s
 	// 1 - d11 and -10 * d11) as exact values.
-	static HellExactFloat termX[17], keepX[17], addX[17];
+	static Value termX[17], keepX[17], addX[17];
 	static bool termXOk[17];
 	static bool exactReady = false;
 	if (!exactReady)
 	{
 		for (int_t y = 0; y < 17; ++y)
 		{
-			termXOk[y] = hellFromFloat(static_cast<float>(terms[y]), termX[y]);
-			keepX[y] = addX[y] = HellExactFloat{0, 0};
+			termXOk[y] = DsiExactOps::fromFloat(static_cast<float>(terms[y]), termX[y]);
+			keepX[y] = addX[y] = Value{0, 0};
 			if (y > 17 - 4)
 			{
 				const float d11 = static_cast<float>(y - (17 - 4)) / 3.0f;
-				termXOk[y] = termXOk[y] && hellFromFloat(1.0f - d11, keepX[y]) && hellFromFloat(-10.0f * d11, addX[y]);
+				termXOk[y] = termXOk[y] && DsiExactOps::fromFloat(1.0f - d11, keepX[y]) && DsiExactOps::fromFloat(-10.0f * d11, addX[y]);
 			}
 		}
 		exactReady = true;

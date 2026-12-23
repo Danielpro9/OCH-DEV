@@ -13,8 +13,56 @@
 #include "WorldChunkManager.h"
 #include "java/Arithmetic.h"
 #include "java/Math.h"
+#include "platform/PlatformCompat.h"
 #include <cstdint>
 #include <cstring>
+#if PLATFORM_DSI
+#include "dsi/world/DsiExactOps.h"
+#endif
+
+#if PLATFORM_DSI
+namespace
+{
+// The first lattice layer whose density is below 0 whatever the noise. Each
+// octave's value is within +-2 (two gradient components of at most 1 each,
+// then convex fade weights), so a 16-octave field's sum is at most
+// 2 * (2^16 - 1) / 512 < 256 density units, the island adds at most 80, and
+// the top fade (1 - fade, -3000 * fade) takes the rest: layer 21 at most
+// (256 - 8 + 80) * 57/64 - 328.125 = -36. A cell whose 8 corners are all at or
+// below 0 is air (interpolateCell()), so the layers above that one shape
+// nothing: their noise is not summed (endSkipLayers()), they are set to a
+// value below 0 (dsiShapeLattice()). That layer itself is worked out as
+// usual (the cell under it can be mixed).
+int_t endFirstAirLayer()
+{
+	for (int_t y = 33 / 2 - 1; y < 33; ++y)
+	{
+		float fade = static_cast<float>(y - (33 / 2 - 2)) / 64.0f;
+		if (fade < 0.0f) fade = 0.0f;
+		if (fade > 1.0f) fade = 1.0f;
+		const float worst = (256.0f + 1.0f - 8.0f + 80.0f) * (1.0f - fade) + -3000.0f * fade;
+		if (worst < -1.0f)
+			return y;
+	}
+	return 33;
+}
+
+// The layers whose noise is never read: 1 (its fade weighs the density 0)
+// and those above endFirstAirLayer().
+std::uint64_t endSkipLayers()
+{
+	static std::uint64_t skip = 0;
+	if (skip == 0)
+	{
+		const int_t air = endFirstAirLayer();
+		const std::uint64_t all = (static_cast<std::uint64_t>(1) << 33) - 1u;
+		const std::uint64_t upToAir = air >= 33 ? all : (static_cast<std::uint64_t>(1) << (air + 1)) - 1u;
+		skip = (static_cast<std::uint64_t>(1) << 1) | (all & ~upToAir);
+	}
+	return skip;
+}
+} // namespace
+#endif
 
 ChunkProviderEnd::ChunkProviderEnd(World *world, long_t seed) :
 	endRNG(seed), noiseGen1(endRNG, 16), noiseGen2(endRNG, 16), noiseGen3(endRNG, 8),
@@ -343,13 +391,18 @@ TerrainNoiseBuffer &ChunkProviderEnd::initializeNoiseField(TerrainNoiseBuffer &v
 		// The integer fields of the stepped generation (same chunk either
 		// way), in an accumulator of their own.
 		DsiDensityField whole;
-		whole.begin(3, 33, 3, static_cast<std::uint64_t>(1) << 1);
+		whole.begin(3, 33, 3, endSkipLayers());
 		int_t densityCursor = 0;
 		while (!dsiDensityStep(whole, x, z, densityCursor))
 		{
 		}
-		whole.finish(noiseData1, noiseData2, noiseData3);
+		// Shaped from the integer sums (dsiShapeLattice()): noiseData1-3
+		// and the float lattice are not needed (interpolateCell() reads
+		// dsiDensityQ).
+		whole.finishCache();
+		dsiShapeLattice(whole, x, z);
 		(void)noiseX; (void)noiseY; (void)noiseZ;
+		return values;
 	}
 	else
 #endif
@@ -392,6 +445,239 @@ bool ChunkProviderEnd::dsiDensityStep(DsiDensityField &field, int_t noiseX, int_
 		static_cast<std::uint32_t>(1368.824 * 65536.0 + 0.5),
 		static_cast<std::uint32_t>(684.412 * 65536.0 + 0.5)};
 	return field.step(noiseGen3, noiseGen1, noiseGen2, noiseX, noiseZ, kScales, cursor);
+}
+#endif
+
+#if PLATFORM_DSI
+namespace
+{
+using DsiExactOps::Value;
+
+// One lattice point the float way: DsiDensityField::finish(), then
+// shapeDensities() and its conversion to 1/256, operation for operation.
+std::int32_t endShapeFloat(std::int32_t selSum, std::int32_t lowSum, std::int32_t highSum, float islandHeight, int_t y)
+{
+	const float c = static_cast<float>(selSum) * (1.0f / 256.0f);
+	const float l = static_cast<float>(lowSum) * (1.0f / 256.0f);
+	const float h = static_cast<float>(highSum) * (1.0f / 256.0f);
+	const float low = l / 512.0f;
+	const float high = h / 512.0f;
+	const float blend = (c / 10.0f + 1.0f) / 2.0f;
+	float density;
+	if (blend < 0.0f)
+		density = low;
+	else if (blend > 1.0f)
+		density = high;
+	else
+		density = low + (high - low) * blend;
+	density -= 8.0f;
+	density += islandHeight;
+	if (y > 33 / 2 - 2)
+	{
+		float fade = static_cast<float>(y - (33 / 2 - 2)) / 64.0f;
+		if (fade < 0.0f) fade = 0.0f;
+		if (fade > 1.0f) fade = 1.0f;
+		density = density * (1.0f - fade) + -3000.0f * fade;
+	}
+	if (y < 8)
+	{
+		const float fade = static_cast<float>(8 - y) / 7.0f;
+		density = density * (1.0f - fade) + -30.0f * fade;
+	}
+	float v = density * 256.0f;
+	if (v > 8000000.0f) v = 8000000.0f;
+	if (v < -8000000.0f) v = -8000000.0f;
+	return static_cast<std::int32_t>(v);
+}
+
+// The same point in exact integers (dsi/world/DsiExactOps.h): every float
+// operation above worked out exactly and rounded as single precision rounds
+// it; false where a value leaves the checked ranges (the float path then).
+// A field's sum is read only where the float result depends on it (the
+// field the selector does not read may be incomplete). 82M host cases
+// against IEEE single, no difference.
+__attribute__((always_inline, flatten)) inline bool endShapeExact(std::int32_t s, std::int32_t lowSum, std::int32_t highSum,
+	const Value &island, bool faded, const Value &keep, const Value &fadeAdd, std::int32_t &q)
+{
+	Value d;
+	if (s < -2688)
+		d = DsiExactOps::round24(Value{lowSum, -17}); // blend < 0 (below -0.025)
+	else if (s > 2688)
+		d = DsiExactOps::round24(Value{highSum, -17}); // blend > 1 (above 1.025)
+	else
+	{
+		Value blend;
+		if (!DsiExactOps::add(DsiExactOps::tenthOfQ8(s), Value{1, 0}, blend))
+			return false;
+		blend.e -= 1;
+		const Value low = DsiExactOps::round24(Value{lowSum, -17});
+		if (blend.m < 0)
+			d = low;
+		else
+		{
+			const Value high = DsiExactOps::round24(Value{highSum, -17});
+			if (DsiExactOps::aboveOne(blend))
+				d = high;
+			else
+			{
+				Value diff;
+				if (!DsiExactOps::sub(high, low, diff) || !DsiExactOps::add(low, DsiExactOps::mul(diff, blend), d))
+					return false;
+			}
+		}
+	}
+	if (!DsiExactOps::sub(d, Value{8, 0}, d) || !DsiExactOps::add(d, island, d))
+		return false;
+	if (faded && !DsiExactOps::add(DsiExactOps::mul(d, keep), fadeAdd, d))
+		return false;
+	return DsiExactOps::times256(d, q);
+}
+} // namespace
+
+// The lattice's ~20 soft-float operations a point (~800 instructions) were a
+// quarter of an End chunk's generation. In integers now, in ARM state on both
+// builds (64-bit work is a helper call per operation in Thumb), the same
+// values:
+// - Fast path (most points: the selector past its blend zone, |field sum|
+//   under 2^24): the exact real value R = (L * 2^-17 - 8 + island) * keep
+//   + add in 64-bit fixed point (2^-24). The float pipeline rounds each step
+//   to 24 bits, |error| <= 2^-24 * (|R1| + 2|R2| + |R3|) (R1 = L * 2^-17 - 8
+//   < 136, R2 = R1 + island < 236, R3 = R in magnitude); where 256 * R is
+//   more than twice that (plus the fixed point's own 2 units) from every
+//   integer, trunc(256 * float result) = trunc(256 * R). Host-tested over
+//   47M cases aimed at the integers: no difference (none with the bound
+//   itself as margin either; a quarter of it does give differences).
+// - Otherwise each float operation exactly (endShapeExact()), and past its
+//   ranges the float path itself.
+// - The layers above endFirstAirLayer(): below 0 whatever the noise, which
+//   is not summed there.
+PLATFORM_DSI_ARM_CODE void ChunkProviderEnd::dsiShapeLattice(const DsiDensityField &field, int_t x, int_t z)
+{
+	if (!dsiLayersReady)
+	{
+		dsiFirstAir = endFirstAirLayer();
+		for (int_t y = 0; y < 33; ++y)
+		{
+			DsiEndLayer &layer = dsiLayers[y];
+			float keep = 1.0f, add = 0.0f;
+			layer.faded = y > 33 / 2 - 2 || y < 8;
+			if (y > 33 / 2 - 2)
+			{
+				float fade = static_cast<float>(y - (33 / 2 - 2)) / 64.0f;
+				if (fade < 0.0f) fade = 0.0f;
+				if (fade > 1.0f) fade = 1.0f;
+				keep = 1.0f - fade;
+				add = -3000.0f * fade;
+			}
+			else if (y < 8)
+			{
+				const float fade = static_cast<float>(8 - y) / 7.0f;
+				keep = 1.0f - fade;
+				add = -30.0f * fade;
+			}
+			layer.keep = keep;
+			layer.add = add;
+			Value keepX, addX;
+			dsiExactOk = dsiExactOk && DsiExactOps::fromFloat(keep, keepX) && DsiExactOps::fromFloat(add, addX);
+			// The fixed-point forms, where exact (a zero factor: any exponent).
+			layer.fastOk = dsiExactOk && (keepX.m == 0 || (keepX.e + 26 >= 0 && keepX.e + 26 <= 3)) &&
+				(addX.m == 0 || (addX.e + 24 >= 0 && addX.e + 24 <= 24));
+			layer.keepQ26 = 0;
+			layer.addQ24 = 0;
+			if (layer.fastOk)
+			{
+				if (keepX.m != 0)
+					layer.keepQ26 = static_cast<std::int32_t>(keepX.m * (static_cast<std::int64_t>(1) << (keepX.e + 26)));
+				if (addX.m != 0)
+					layer.addQ24 = addX.m * (static_cast<std::int64_t>(1) << (addX.e + 24));
+			}
+			// The bound above in 2^-24 of a density, doubled, plus slack:
+			// the result's 2^-16 are those same units (256 * 2^-24).
+			const std::int32_t r3 = layer.faded
+				? static_cast<std::int32_t>(236.0f * (keep < 0.0f ? -keep : keep) + (add < 0.0f ? -add : add)) + 1
+				: 236;
+			const std::int32_t bound = layer.faded ? 136 + 2 * 236 + r3 : 136 + 236;
+			layer.margin = 2 * bound + 16;
+		}
+		// Layer 1 fades with a weight of exactly 1 (7.0f / 7.0f): -30 whatever
+		// the (finite) density -- and the field does not sample it.
+		dsiLayerOneQ = endShapeFloat(0, 0, 0, 0.0f, 1);
+		dsiLayersReady = true;
+	}
+	const bool exactOk = dsiExactOk;
+	const int_t firstAir = dsiFirstAir;
+	const std::int32_t layerOneQ = dsiLayerOneQ;
+	const int_t points = field.pointCount();
+	const std::int32_t *const sel = field.rawSums();
+	const std::int32_t *const low = sel + points;
+	const std::int32_t *const high = low + points;
+	dsiDensityQ.resize(3u * 33u * 3u);
+	std::int32_t *const out = dsiDensityQ.data();
+	for (int_t localX = 0; localX < 3; ++localX)
+	{
+		for (int_t localZ = 0; localZ < 3; ++localZ)
+		{
+			const float worldX = static_cast<float>(JavaArithmetic::intAdd(localX, x));
+			const float worldZ = static_cast<float>(JavaArithmetic::intAdd(localZ, z));
+			float islandHeight = 100.0f - MathHelper::sqrt_float(worldX * worldX + worldZ * worldZ) * 8.0f;
+			if (islandHeight > 80.0f)
+				islandHeight = 80.0f;
+			if (islandHeight < -100.0f)
+				islandHeight = -100.0f;
+			Value island;
+			const bool islandOk = exactOk && DsiExactOps::fromFloat(islandHeight, island);
+			// island - 8 in 2^-24 (|island| <= 100: an integer there unless
+			// under 1/2, then floored, within the slack).
+			std::int64_t islandMinus8Q24 = -(static_cast<std::int64_t>(8) << 24);
+			if (islandOk && island.m != 0)
+				islandMinus8Q24 += island.e + 24 >= 0 ? island.m * (static_cast<std::int64_t>(1) << (island.e + 24))
+					: island.e + 24 > -40 ? island.m >> -(island.e + 24) : (island.m < 0 ? -1 : 0);
+			const int_t base = (localX * 3 + localZ) * 33;
+			for (int_t y = 0; y < 33; ++y)
+			{
+				const int_t n = base + y;
+				if (y == 1)
+				{
+					out[n] = layerOneQ;
+					continue;
+				}
+				if (y > firstAir)
+				{
+					out[n] = -256; // below 0 whatever the noise (not summed)
+					continue;
+				}
+				const std::int32_t s = sel[n];
+				const DsiEndLayer &layer = dsiLayers[y];
+				if (islandOk && layer.fastOk && static_cast<std::uint32_t>(s + 2688) > 5376u)
+				{
+					const std::int32_t sum = s < 0 ? low[n] : high[n];
+					if (static_cast<std::uint32_t>(sum + 0xFFFFFF) < 0x1FFFFFFu) // |sum| < 2^24
+					{
+						std::int64_t v = (static_cast<std::int64_t>(sum) << 7) + islandMinus8Q24;
+						if (layer.faded)
+							v = ((v * layer.keepQ26) >> 26) + layer.addQ24;
+						const std::uint64_t mag = static_cast<std::uint64_t>(v < 0 ? -v : v);
+						const std::uint32_t frac = static_cast<std::uint32_t>(mag) & 0xFFFFu;
+						if (frac > static_cast<std::uint32_t>(layer.margin) && frac < 0x10000u - static_cast<std::uint32_t>(layer.margin))
+						{
+							const std::int32_t whole = static_cast<std::int32_t>(mag >> 16);
+							out[n] = v < 0 ? -whole : whole;
+							continue;
+						}
+					}
+				}
+				if (islandOk)
+				{
+					Value keep, add;
+					DsiExactOps::fromFloat(layer.keep, keep);
+					DsiExactOps::fromFloat(layer.add, add);
+					if (endShapeExact(s, low[n], high[n], island, layer.faded, keep, add, out[n]))
+						continue;
+				}
+				out[n] = endShapeFloat(s, low[n], high[n], islandHeight, y);
+			}
+		}
+	}
 }
 #endif
 
@@ -595,9 +881,11 @@ bool ChunkProviderEnd::advanceGenerationTask()
 		noiseData4 = noiseGen4.getBiomeGenForCoords(noiseData4, nx0, nz0, 3, 3, 1.121, 1.121, 0.5);
 		noiseData5 = noiseGen5.getBiomeGenForCoords(noiseData5, nx0, nz0, 3, 3, 200.0, 200.0, 0.5);
 #endif
+#if !PLATFORM_DSI
 		for (TerrainNoiseBuffer *buffer : {&noiseData1, &noiseData2, &noiseData3})
 			if (buffer->size() != 3u * 33u * 3u)
 				buffer->assign(3u * 33u * 3u, 0);
+#endif
 		task.stage = StageNoise3D;
 		task.cursor = 0;
 		break;
@@ -607,10 +895,10 @@ bool ChunkProviderEnd::advanceGenerationTask()
 		// The selector, then the two fields where it reads them, two octaves
 		// over the whole 3x33x3 lattice a step (dsi/world/DsiDensityField.h).
 		if (task.cursor == 0)
-			dsiDensity.begin(3, 33, 3, static_cast<std::uint64_t>(1) << 1);
+			dsiDensity.begin(3, 33, 3, endSkipLayers());
 		if (dsiDensityStep(dsiDensity, nx0, nz0, task.cursor))
 		{
-			dsiDensity.finish(noiseData1, noiseData2, noiseData3);
+			dsiDensity.finishCache(); // shaped from its sums (StageShape)
 			task.stage = StageShape;
 		}
 		break;
@@ -652,10 +940,14 @@ bool ChunkProviderEnd::advanceGenerationTask()
 	}
 	case StageShape:
 	{
+#if PLATFORM_DSI
+		dsiShapeLattice(dsiDensity, nx0, nz0);
+#else
 		const std::size_t required = checkedNoiseVolumeSize(3, 33, 3);
 		if (densities.size() != required)
 			densities.assign(required, 0);
 		shapeDensities(densities, nx0, nz0, 3, 33, 3);
+#endif
 		task.stage = StageInterp;
 		task.cursor = 0;
 		break;
