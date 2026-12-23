@@ -83,6 +83,55 @@ void ChunkProviderEnd::interpolateCell(byte_t *blocks, int_t cellX, int_t cellZ,
 			std::int32_t v00 = c00[cellY] * 256, v01 = c01[cellY] * 256, v10 = c10[cellY] * 256, v11 = c11[cellY] * 256;
 			const std::int32_t s00 = (c00[cellY + 1] - c00[cellY]) * 64, s01 = (c01[cellY + 1] - c01[cellY]) * 64;
 			const std::int32_t s10 = (c10[cellY + 1] - c10[cellY]) * 64, s11 = (c11[cellY + 1] - c11[cellY]) * 64;
+			if ((reinterpret_cast<std::uintptr_t>(blocks) & 3u) == 0u)
+			{
+				// Column by column: up a column the value is at + subY * up, at
+				// and up the same exact trilinear steps made on the corners and
+				// on their per-layer slopes. Linear, so its sign changes at most
+				// once: a column whose two ends agree is one fill, else the
+				// change is found in two tests. A word store a column for the
+				// four byte stores (and the four steps) of the loop below, same
+				// blocks.
+				typedef std::uint32_t __attribute__((__may_alias__)) BlockWord;
+				static const std::uint32_t kLanes[16] = {
+					0x00000000u, 0x000000ffu, 0x0000ff00u, 0x0000ffffu, 0x00ff0000u, 0x00ff00ffu, 0x00ffff00u, 0x00ffffffu,
+					0xff000000u, 0xff0000ffu, 0xff00ff00u, 0xff00ffffu, 0xffff0000u, 0xffff00ffu, 0xffffff00u, 0xffffffffu};
+				const std::uint32_t stoneWord = 0x01010101u * static_cast<std::uint8_t>(stone);
+				std::int32_t atLeft = v00, atRight = v01, upLeft = s00, upRight = s01;
+				const std::int32_t atLeftStep = (v10 - v00) >> 3, atRightStep = (v11 - v01) >> 3;
+				const std::int32_t upLeftStep = (s10 - s00) >> 3, upRightStep = (s11 - s01) >> 3;
+				for (int_t subX = 0; subX < 8; ++subX)
+				{
+					byte_t *dst = blocks + ((subX + cellX * 8) << 11 | (cellZ * 8) << 7 | (cellY * 4));
+					std::int32_t at = atLeft, up = upLeft;
+					const std::int32_t atStep = (atRight - atLeft) >> 3, upStep = (upRight - upLeft) >> 3;
+					for (int_t subZ = 0; subZ < 8; ++subZ)
+					{
+						// Bit subY of `solid`: block subY of the column is stone.
+						const bool bottom = at > 0;
+						const std::int32_t up2 = up * 2;
+						std::uint32_t solid;
+						if (bottom == ((at + up2 + up) > 0))
+							solid = bottom ? 15u : 0u;
+						else
+						{
+							// The first layer whose side differs from the bottom's.
+							const int_t change = ((at + up2) > 0) != bottom ? (((at + up) > 0) != bottom ? 1 : 2) : 3;
+							const std::uint32_t below = (1u << change) - 1u;
+							solid = bottom ? below : 15u ^ below;
+						}
+						*reinterpret_cast<BlockWord *>(dst) = kLanes[solid] & stoneWord;
+						dst += 128;
+						at += atStep;
+						up += upStep;
+					}
+					atLeft += atLeftStep;
+					atRight += atRightStep;
+					upLeft += upLeftStep;
+					upRight += upRightStep;
+				}
+				continue;
+			}
 			for (int_t subY = 0; subY < 4; ++subY)
 			{
 				std::int32_t a = v00, b = v01;
@@ -277,8 +326,13 @@ TerrainNoiseBuffer &ChunkProviderEnd::initializeNoiseField(TerrainNoiseBuffer &v
 #if PLATFORM_FLOAT_TERRAIN_NOISE
 	terrain_noise_real_t scaleXZ = static_cast<terrain_noise_real_t>(684.412f);
 	const terrain_noise_real_t scaleY = static_cast<terrain_noise_real_t>(684.412f);
+#if PLATFORM_DSI
+	// noiseData4 and noiseData5 (10 and 16 octaves over the columns) shape
+	// nothing (see shapeDensities()): not generated.
+#else
 	noiseData4 = noiseGen4.getBiomeGenForCoordsFloat(noiseData4, x, z, sizeX, sizeZ, 1.121f, 1.121f, 0.5f);
 	noiseData5 = noiseGen5.getBiomeGenForCoordsFloat(noiseData5, x, z, sizeX, sizeZ, 200.0f, 200.0f, 0.5f);
+#endif
 	scaleXZ *= static_cast<terrain_noise_real_t>(2.0f);
 	const terrain_coord_real_t noiseX = static_cast<terrain_coord_real_t>(x);
 	const terrain_coord_real_t noiseY = static_cast<terrain_coord_real_t>(y);
@@ -344,11 +398,26 @@ bool ChunkProviderEnd::dsiDensityStep(DsiDensityField &field, int_t noiseX, int_
 void ChunkProviderEnd::shapeDensities(TerrainNoiseBuffer &values, int_t x, int_t z, int_t sizeX, int_t sizeY, int_t sizeZ)
 {
 	int_t noiseIndex = 0;
+#if !PLATFORM_DSI
 	int_t columnIndex = 0;
+#endif
 	for (int_t localX = 0; localX < sizeX; ++localX)
 	{
 		for (int_t localZ = 0; localZ < sizeZ; ++localZ)
 		{
+#if PLATFORM_DSI
+			// The stock code also works out var16 and var18 here from
+			// noiseData4 and noiseData5, but var18 ends up 0 and var16 only
+			// feeds verticalDistance, which shapes nothing: left out, and the
+			// two fields are not generated.
+			const float worldX = static_cast<float>(JavaArithmetic::intAdd(localX, x));
+			const float worldZ = static_cast<float>(JavaArithmetic::intAdd(localZ, z));
+			float islandHeight = 100.0f - MathHelper::sqrt_float(worldX * worldX + worldZ * worldZ) * 8.0f;
+			if (islandHeight > 80.0f)
+				islandHeight = 80.0f;
+			if (islandHeight < -100.0f)
+				islandHeight = -100.0f;
+#else
 			terrain_noise_real_t var16 = (noiseData4[columnIndex] + static_cast<terrain_noise_real_t>(256.0)) / static_cast<terrain_noise_real_t>(512.0);
 			if (var16 > static_cast<terrain_noise_real_t>(1.0))
 				var16 = static_cast<terrain_noise_real_t>(1.0);
@@ -375,11 +444,14 @@ void ChunkProviderEnd::shapeDensities(TerrainNoiseBuffer &values, int_t x, int_t
 			var18 = var18 * static_cast<terrain_noise_real_t>(sizeY) / static_cast<terrain_noise_real_t>(16.0);
 			++columnIndex;
 			const terrain_noise_real_t centerY = static_cast<terrain_noise_real_t>(sizeY) / static_cast<terrain_noise_real_t>(2.0);
+#endif
 
 			for (int_t localY = 0; localY < sizeY; ++localY)
 			{
 				terrain_noise_real_t density;
+#if !PLATFORM_DSI
 				const terrain_noise_real_t verticalDistance = std::abs((static_cast<terrain_noise_real_t>(localY) - centerY) * static_cast<terrain_noise_real_t>(8.0) / var16);
+#endif
 				const terrain_noise_real_t low = noiseData2[noiseIndex] / static_cast<terrain_noise_real_t>(512.0);
 				const terrain_noise_real_t high = noiseData3[noiseIndex] / static_cast<terrain_noise_real_t>(512.0);
 				const terrain_noise_real_t blend = (noiseData1[noiseIndex] / static_cast<terrain_noise_real_t>(10.0) + static_cast<terrain_noise_real_t>(1.0)) / static_cast<terrain_noise_real_t>(2.0);
@@ -407,7 +479,9 @@ void ChunkProviderEnd::shapeDensities(TerrainNoiseBuffer &values, int_t x, int_t
 					density = density * (static_cast<terrain_noise_real_t>(1.0) - fade) + static_cast<terrain_noise_real_t>(-30.0) * fade;
 				}
 
+#if !PLATFORM_DSI
 				(void)verticalDistance;
+#endif
 				values[noiseIndex++] = density;
 			}
 		}
@@ -512,7 +586,9 @@ bool ChunkProviderEnd::advanceGenerationTask()
 		break;
 	}
 	case StageNoise2D:
-#if PLATFORM_FLOAT_TERRAIN_NOISE
+#if PLATFORM_DSI
+		// noiseData4 and noiseData5: not generated (see shapeDensities()).
+#elif PLATFORM_FLOAT_TERRAIN_NOISE
 		noiseData4 = noiseGen4.getBiomeGenForCoordsFloat(noiseData4, nx0, nz0, 3, 3, 1.121f, 1.121f, 0.5f);
 		noiseData5 = noiseGen5.getBiomeGenForCoordsFloat(noiseData5, nx0, nz0, 3, 3, 200.0f, 200.0f, 0.5f);
 #else

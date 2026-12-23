@@ -132,6 +132,68 @@ void ChunkProviderHell::interpolateHellTerrain(byte_t *abyte0, int_t slabBegin, 
 					std::int32_t v1 = c00[k1] * 128, v2 = c01[k1] * 128, v3 = c10[k1] * 128, v4 = c11[k1] * 128;
 					const std::int32_t s1 = (c00[k1 + 1] - c00[k1]) * 16, s2 = (c01[k1 + 1] - c01[k1]) * 16;
 					const std::int32_t s3 = (c10[k1 + 1] - c10[k1]) * 16, s4 = (c11[k1 + 1] - c11[k1]) * 16;
+					if ((reinterpret_cast<std::uintptr_t>(abyte0) & 3u) == 0u)
+					{
+						// Column by column: up a column the value is at + l1 * up,
+						// at and up the same exact trilinear steps made on the
+						// corners and on their per-layer slopes. Linear, so its
+						// sign changes at most once: a column whose two ends agree
+						// is one fill, else the change is found in three tests.
+						// Two word stores a column for the eight byte stores (and
+						// the eight steps) of the loop below, same blocks.
+						typedef std::uint32_t __attribute__((__may_alias__)) BlockWord;
+						static const std::uint32_t kLanes[16] = {
+							0x00000000u, 0x000000ffu, 0x0000ff00u, 0x0000ffffu, 0x00ff0000u, 0x00ff00ffu, 0x00ffff00u, 0x00ffffffu,
+							0xff000000u, 0xff0000ffu, 0xff00ff00u, 0xff00ffffu, 0xffff0000u, 0xffff00ffu, 0xffffff00u, 0xffffffffu};
+						const std::uint32_t openWord = 0x01010101u * static_cast<std::uint8_t>(open);
+						const std::uint32_t flipWord = (0x01010101u * static_cast<std::uint8_t>(rock)) ^ openWord;
+						std::int32_t atLeft = v1, atRight = v2, upLeft = s1, upRight = s2;
+						const std::int32_t atLeftStep = (v3 - v1) >> 2, atRightStep = (v4 - v2) >> 2;
+						const std::int32_t upLeftStep = (s3 - s1) >> 2, upRightStep = (s4 - s2) >> 2;
+						for (int_t i2 = 0; i2 < 4; i2++)
+						{
+							byte_t *dst = abyte0 + ((i2 + i1 * 4) << 11 | (j1 * 4) << 7 | (k1 * 8));
+							std::int32_t at = atLeft, up = upLeft;
+							const std::int32_t atStep = (atRight - atLeft) >> 2, upStep = (upRight - upLeft) >> 2;
+							for (int_t k2 = 0; k2 < 4; k2++)
+							{
+								// Bit l1 of `solid`: block l1 of the column is rock.
+								const bool bottom = at > 0;
+								const std::int32_t up2 = up * 2, up4 = up * 4;
+								const std::int32_t top = at + up4 + up2 + up;
+								std::uint32_t solid;
+								if (bottom == (top > 0))
+									solid = bottom ? 0xffu : 0u;
+								else
+								{
+									// The first layer whose side differs from the bottom's.
+									int_t change;
+									if (((at + up4) > 0) != bottom)
+									{
+										if (((at + up2) > 0) != bottom)
+											change = ((at + up) > 0) != bottom ? 1 : 2;
+										else
+											change = ((at + up2 + up) > 0) != bottom ? 3 : 4;
+									}
+									else
+										change = ((at + up4 + up2) > 0) != bottom ? (((at + up4 + up) > 0) != bottom ? 5 : 6) : 7;
+									const std::uint32_t below = (1u << change) - 1u;
+									solid = bottom ? below : 0xffu ^ below;
+								}
+								BlockWord *const words = reinterpret_cast<BlockWord *>(dst);
+								words[0] = openWord ^ (kLanes[solid & 15u] & flipWord);
+								words[1] = openWord ^ (kLanes[solid >> 4] & flipWord);
+								dst += 128;
+								at += atStep;
+								up += upStep;
+							}
+							atLeft += atLeftStep;
+							atRight += atRightStep;
+							upLeft += upLeftStep;
+							upRight += upRightStep;
+						}
+						continue;
+					}
 					for (int_t l1 = 0; l1 < 8; l1++)
 					{
 						std::int32_t a = v1, b = v2;
@@ -332,9 +394,14 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 					column[k1] = byte2;
 				}
 			};
-			// The layers a bedrock draw can reach, as the per-block loop.
+			// The layers a bedrock draw can reach, as the per-block loop. The
+			// draws go through a local copy of the generator, written back
+			// after the column: a member's seed was stored and reloaded around
+			// every block store (a byte store may alias it), ~4 instructions of
+			// each of the ~17 draws a column.
+			Random edgeRandom = hellRNG;
 			const auto edge = [&](int_t k1) {
-				if (k1 >= 127 - hellRNG.nextInt5Inline() || k1 <= hellRNG.nextInt5Inline())
+				if (k1 >= 127 - edgeRandom.nextInt5Inline() || k1 <= edgeRandom.nextInt5Inline())
 				{
 					column[k1] = bedrock;
 					return;
@@ -359,16 +426,21 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 				}
 				else if (id != rock)
 					--k1;
-				else if (j1 == -1 || j1 > 0)
+				else if (j1 == -1 || (j1 > 0 && byte2 != rock))
 					surface(k1--);
 				else
 				{
-					// Nothing under the surface layers changes before the next opening.
+					// Nothing under the surface layers changes before the next
+					// opening. So it is with layers still to count (j1 > 0) that
+					// turn rock into rock: only an opening ends them, as it ends
+					// j1 == 0 (byte2 only changes at the first block under one).
+					j1 = 0;
 					k1 = DsiSurface::skipDown(column, k1 - 1, true);
 				}
 			}
 			for (k1 = 4; k1 >= 0; k1--)
 				edge(k1);
+			hellRNG = edgeRandom;
 		}
 	}
 #else
@@ -577,8 +649,14 @@ TerrainNoiseBuffer &ChunkProviderHell::generateNoiseField(TerrainNoiseBuffer &ad
 	const terrain_coord_real_t noiseX = static_cast<terrain_coord_real_t>(i);
 	const terrain_coord_real_t noiseY = static_cast<terrain_coord_real_t>(j);
 	const terrain_coord_real_t noiseZ = static_cast<terrain_coord_real_t>(k);
+#if PLATFORM_DSI
+	// field_4172_f and field_4171_g (10 and 16 octaves over the 5x5 columns)
+	// only feed shapeNoiseField()'s d3 and d5, which shape nothing in the
+	// Nether: not generated (see shapeNoiseField()).
+#else
 	field_4172_f = field_4177_a.generateNoiseOctavesFloat(field_4172_f, noiseX, noiseY, noiseZ, l, 1, j1, 1.0f, 0.0f, 1.0f);
 	field_4171_g = field_4176_b.generateNoiseOctavesFloat(field_4171_g, noiseX, noiseY, noiseZ, l, 1, j1, 100.0f, 0.0f, 100.0f);
+#endif
 #if PLATFORM_DSI
 	if (l == 5 && i1 == 17 && j1 == 5 && j == 0)
 	{
@@ -592,7 +670,11 @@ TerrainNoiseBuffer &ChunkProviderHell::generateNoiseField(TerrainNoiseBuffer &ad
 		while (!dsiDensityStep(whole, i, k, densityCursor))
 		{
 		}
-		whole.finish(field_4175_c, field_4174_d, field_4173_e);
+		// Shaped straight from the sums: the float fields and `ad` are not
+		// filled (interpolateHellTerrain() reads dsiDensityQ).
+		whole.finishCache();
+		dsiShapeLattice(whole);
+		return ad;
 	}
 	else
 #endif
@@ -631,13 +713,196 @@ bool ChunkProviderHell::dsiDensityStep(DsiDensityField &field, int_t noiseX, int
 }
 #endif
 
+#if PLATFORM_DSI
+// shapeNoiseField()'s per-layer term (ad1): it only depends on the layer count.
+static void hellLayerTerms(terrain_noise_real_t *ad1, int_t i1)
+{
+	for (int_t i2 = 0; i2 < i1; i2++)
+	{
+#if PLATFORM_FLOAT_TERRAIN_NOISE
+		ad1[i2] = std::cos((static_cast<float>(i2) * 3.1415927f * 6.0f) / static_cast<float>(i1)) * 2.0f;
+		terrain_noise_real_t d2 = static_cast<float>(i2);
+#else
+		ad1[i2] = JavaMath::cos(((double)i2 * 3.1415926535897931 * 6.0) / (double)i1) * 2.0;
+		terrain_noise_real_t d2 = static_cast<double>(i2);
+#endif
+		if (i2 > i1 / 2) d2 = static_cast<terrain_noise_real_t>(i1 - 1 - i2);
+		if (d2 < static_cast<terrain_noise_real_t>(4.0))
+		{
+			d2 = static_cast<terrain_noise_real_t>(4.0) - d2;
+			ad1[i2] -= d2 * d2 * d2 * static_cast<terrain_noise_real_t>(10.0);
+		}
+	}
+}
+
+// The 17-layer lattice's terms, worked out once (17 float cos() a chunk).
+static const terrain_noise_real_t *hellLatticeLayerTerms()
+{
+	static terrain_noise_real_t terms[17];
+	static bool ready = false;
+	if (!ready)
+	{
+		hellLayerTerms(terms, 17);
+		ready = true;
+	}
+	return terms;
+}
+#endif
+
+#if PLATFORM_DSI
+namespace
+{
+// One point of the lattice in 1/256 from its three sums (1/256), the way
+// finish() then shapeNoiseField() work it out in float: the same operations
+// in the same order. d7 is the layer's term, l2 the layer.
+std::int32_t hellShapeFloat(std::int32_t selSum, std::int32_t lowSum, std::int32_t highSum, float d7, int_t l2)
+{
+	const float c10 = static_cast<float>(selSum) * (1.0f / 256.0f);
+	const float d8 = static_cast<float>(lowSum) * (1.0f / 256.0f) / 512.0f;
+	const float d9 = static_cast<float>(highSum) * (1.0f / 256.0f) / 512.0f;
+	float d6;
+	if (c10 < -10.5f)      d6 = d8;
+	else if (c10 > 10.5f)  d6 = d9;
+	else
+	{
+		const float d10 = (c10 / 10.0f + 1.0f) / 2.0f;
+		if (d10 < 0.0f)       d6 = d8;
+		else if (d10 > 1.0f)  d6 = d9;
+		else                  d6 = d8 + (d9 - d8) * d10;
+	}
+	d6 -= d7;
+	if (l2 > 17 - 4)
+	{
+		const float d11 = static_cast<float>(l2 - (17 - 4)) / 3.0f;
+		d6 = d6 * (1.0f - d11) + -10.0f * d11;
+	}
+	float v = d6 * 256.0f;
+	if (v > 8000000.0f) v = 8000000.0f;
+	if (v < -8000000.0f) v = -8000000.0f;
+	return static_cast<std::int32_t>(v);
+}
+
+// The same for a point whose selector reads one field outright, on a layer
+// without the top fade: d6 = field / 512 - d7, then trunc(d6 * 256). The
+// field's float is sum / 2^17 exactly (a sum under 2^24 converts exactly;
+// the scalings are powers of two), d7 is a whole number of 2^-26 (term26),
+// so the difference is exact in 2^-26 as an int64; it is rounded to the 24
+// bits of a float as the subtraction rounds it (to nearest, ties to even).
+// False (no answer) for a sum the float conversion would round.
+inline bool hellShapeExact(std::int32_t sum, std::int64_t term26, std::int32_t &q)
+{
+	if (sum >= (1 << 24) || sum <= -(1 << 24))
+		return false;
+	const std::int64_t x = static_cast<std::int64_t>(sum) * 512 - term26;
+	std::uint64_t m = static_cast<std::uint64_t>(x < 0 ? -x : x);
+	if (m >> 40)
+		return false;
+	const std::uint32_t mHigh = static_cast<std::uint32_t>(m >> 32);
+	const int_t lead = mHigh != 0u ? 63 - __builtin_clz(mHigh)
+		: (m != 0u ? 31 - __builtin_clz(static_cast<std::uint32_t>(m)) : 0);
+	if (lead > 23)
+	{
+		const int_t r = lead - 23;
+		const std::uint64_t half = static_cast<std::uint64_t>(1) << (r - 1);
+		const std::uint64_t rest = m & ((half << 1) - 1u);
+		m >>= r;
+		if (rest > half || (rest == half && (m & 1u) != 0u))
+			++m;
+		m <<= r;
+	}
+	// * 256, then toward zero: 2^-26 * 2^8 = 2^-18. Far inside the +-8e6 clamp.
+	const std::int32_t magnitude = static_cast<std::int32_t>(m >> 18);
+	q = x < 0 ? -magnitude : magnitude;
+	return true;
+}
+}
+
+// finish() turned the three sums into floats and shapeNoiseField() shaped
+// them, ~5 soft-float operations a point and three conversions (~600
+// instructions). A point whose selector is beyond +-10.5 (sum beyond 2688)
+// reads one field outright; below the faded top layers it is worked out in
+// integers (hellShapeExact()), the rest the float way (hellShapeFloat()).
+// Same lattice.
+void ChunkProviderHell::dsiShapeLattice(const DsiDensityField &field)
+{
+	const terrain_noise_real_t *const terms = hellLatticeLayerTerms();
+	// Each layer's term in 2^-26 (all are whole numbers of 2^-26: the
+	// smallest in magnitude, 2 cos(7 * 6 pi / 17), is above 0.18).
+	static std::int64_t term26[17];
+	static bool termExact[17];
+	static bool termsReady = false;
+	if (!termsReady)
+	{
+		for (int_t y = 0; y < 17; ++y)
+		{
+			const float t = static_cast<float>(terms[y]);
+			std::uint32_t bits;
+			std::memcpy(&bits, &t, sizeof bits);
+			const int_t exponent = static_cast<int_t>((bits >> 23) & 0xffu);
+			const std::uint32_t mantissa = (bits & 0x7fffffu) | (exponent != 0 ? 0x800000u : 0u);
+			const int_t shift = exponent - 124; // value = mantissa * 2^(exponent - 150)
+			std::int64_t fixed = 0;
+			bool exact = true;
+			if (mantissa == 0u)
+				fixed = 0;
+			else if (exponent == 0 || exponent == 255 || shift > 20)
+				exact = false;
+			else if (shift >= 0)
+				fixed = static_cast<std::int64_t>(mantissa) << shift;
+			else if (shift > -24 && (mantissa & ((1u << -shift) - 1u)) == 0u)
+				fixed = static_cast<std::int64_t>(mantissa >> -shift);
+			else
+				exact = false;
+			term26[y] = (bits >> 31) != 0u ? -fixed : fixed;
+			termExact[y] = exact;
+		}
+		termsReady = true;
+	}
+	// The top layer's fade has a weight of exactly 1 (3.0f / 3.0f): d6 * 0
+	// + -10 * 1 is -10 whatever the (finite) d6, so one value.
+	static const std::int32_t topQ = hellShapeFloat(0, 0, 0, static_cast<float>(terms[16]), 16);
+	const int_t points = field.pointCount();
+	const std::int32_t *const sel = field.rawSums();
+	const std::int32_t *const low = sel + points;
+	const std::int32_t *const high = sel + points * 2;
+	dsiDensityQ.resize(5u * 17u * 5u);
+	std::int32_t *const out = dsiDensityQ.data();
+	for (int_t n = 0, c = 0; c < 25; ++c)
+	{
+		for (int_t y = 0; y < 17; ++y, ++n)
+		{
+			// The field read outright: the selector's side, or either when
+			// both are the same (d8 + (d9 - d8) * d10 is then d8: the unread
+			// bottom layer, all three sums 0).
+			const std::int32_t s = sel[n];
+			if (y <= 17 - 4 && termExact[y] && (s < -2688 || s > 2688 || low[n] == high[n])
+				&& hellShapeExact(s < 0 ? low[n] : high[n], term26[y], out[n]))
+				continue;
+			out[n] = y == 16 ? topQ : hellShapeFloat(s, low[n], high[n], static_cast<float>(terms[y]), y);
+		}
+	}
+}
+#endif
+
 // The second half of generateNoiseField(): turns the five raw noise octave
 // fields into the shaped 5x17x5 density grid in `ad`.
 void ChunkProviderHell::shapeNoiseField(TerrainNoiseBuffer &ad, int_t i1, int_t l, int_t j1)
 {
 	int_t k1 = 0;
+#if !PLATFORM_DSI
 	int_t l1 = 0;
+#endif
 
+#if PLATFORM_DSI
+	std::vector<terrain_noise_real_t> ad1Other;
+	const terrain_noise_real_t *ad1 = hellLatticeLayerTerms();
+	if (i1 != 17)
+	{
+		ad1Other.resize(static_cast<std::size_t>(i1));
+		hellLayerTerms(ad1Other.data(), i1);
+		ad1 = ad1Other.data();
+	}
+#else
 	std::vector<terrain_noise_real_t> ad1(i1);
 	for (int_t i2 = 0; i2 < i1; i2++)
 	{
@@ -655,11 +920,17 @@ void ChunkProviderHell::shapeNoiseField(TerrainNoiseBuffer &ad, int_t i1, int_t 
 			ad1[i2] -= d2 * d2 * d2 * static_cast<terrain_noise_real_t>(10.0);
 		}
 	}
+#endif
 
 	for (int_t j2 = 0; j2 < l; j2++)
 	{
 		for (int_t k2 = 0; k2 < j1; k2++)
 		{
+#if PLATFORM_DSI
+			// The stock code works out d3 and d5 here from the two 2D fields,
+			// but they shape nothing, and d4 is 0, so no layer gets the fade
+			// it sets: all left out, and the two fields are not generated.
+#else
 			terrain_noise_real_t d3 = (field_4172_f[l1] + static_cast<terrain_noise_real_t>(256.0)) / static_cast<terrain_noise_real_t>(512.0);
 			if (d3 > static_cast<terrain_noise_real_t>(1.0)) d3 = static_cast<terrain_noise_real_t>(1.0);
 			terrain_noise_real_t d4 = static_cast<terrain_noise_real_t>(0.0);
@@ -682,6 +953,7 @@ void ChunkProviderHell::shapeNoiseField(TerrainNoiseBuffer &ad, int_t i1, int_t 
 			d3 += static_cast<terrain_noise_real_t>(0.5);
 			d5 = (d5 * static_cast<terrain_noise_real_t>(i1)) / static_cast<terrain_noise_real_t>(16.0);
 			l1++;
+#endif
 
 			for (int_t l2 = 0; l2 < i1; l2++)
 			{
@@ -716,6 +988,7 @@ void ChunkProviderHell::shapeNoiseField(TerrainNoiseBuffer &ad, int_t i1, int_t 
 					terrain_noise_real_t d11 = (float)(l2 - (i1 - 4)) / 3.0f;
 					d6 = d6 * (static_cast<terrain_noise_real_t>(1.0) - d11) + static_cast<terrain_noise_real_t>(-10.0) * d11;
 				}
+#if !PLATFORM_DSI
 				if (static_cast<terrain_noise_real_t>(l2) < d4)
 				{
 					terrain_noise_real_t d12 = (d4 - static_cast<terrain_noise_real_t>(l2)) / static_cast<terrain_noise_real_t>(4.0);
@@ -723,6 +996,7 @@ void ChunkProviderHell::shapeNoiseField(TerrainNoiseBuffer &ad, int_t i1, int_t 
 					if (d12 > static_cast<terrain_noise_real_t>(1.0)) d12 = static_cast<terrain_noise_real_t>(1.0);
 					d6 = d6 * (static_cast<terrain_noise_real_t>(1.0) - d12) + static_cast<terrain_noise_real_t>(-10.0) * d12;
 				}
+#endif
 				ad[k1] = static_cast<terrain_noise_real_t>(d6);
 				k1++;
 			}
@@ -1049,7 +1323,9 @@ bool ChunkProviderHell::advanceGenerationTask()
 	case StageNoise2D:
 	{
 		// The two small 2D fields (5x1x5): cheap, one step.
-#if PLATFORM_FLOAT_TERRAIN_NOISE
+#if PLATFORM_DSI
+		// Not generated: nothing reads them (see shapeNoiseField()).
+#elif PLATFORM_FLOAT_TERRAIN_NOISE
 		const terrain_coord_real_t nx = static_cast<terrain_coord_real_t>(cx * 4);
 		const terrain_coord_real_t nz = static_cast<terrain_coord_real_t>(cz * 4);
 		field_4172_f = field_4177_a.generateNoiseOctavesFloat(field_4172_f, nx, 0.0f, nz, 5, 1, 5, 1.0f, 0.0f, 1.0f);
@@ -1077,7 +1353,8 @@ bool ChunkProviderHell::advanceGenerationTask()
 		}
 		if (dsiDensityStep(dsiDensity, cx * 4, cz * 4, task.cursor))
 		{
-			dsiDensity.finish(field_4175_c, field_4174_d, field_4173_e);
+			// The sums stay in dsiDensity for StageShape (dsiShapeLattice()).
+			dsiDensity.finishCache();
 			task.stage = StageShape;
 		}
 		break;
@@ -1121,7 +1398,11 @@ bool ChunkProviderHell::advanceGenerationTask()
 	}
 
 	case StageShape:
+#if PLATFORM_DSI
+		dsiShapeLattice(dsiDensity);
+#else
 		shapeNoiseField(field_4163_o, 17, 5, 5);
+#endif
 		task.stage = StageInterp;
 		task.cursor = 0;
 		break;

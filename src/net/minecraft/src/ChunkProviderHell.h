@@ -141,6 +141,9 @@ private:
 	// The shaped 5x17x5 density lattice in 1/256 (interpolateHellTerrain()).
 	std::vector<std::int32_t> dsiDensityQ;
 	bool dsiDensityStep(DsiDensityField &field, int_t noiseX, int_t noiseZ, int_t &cursor);
+	// dsiDensityQ shaped straight from the field's integer sums: the same
+	// lattice as finish() then shapeNoiseField(), most points in integers.
+	void dsiShapeLattice(const DsiDensityField &field);
 	struct HellPopulateTask
 	{
 		bool active = false;
