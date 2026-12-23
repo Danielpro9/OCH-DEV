@@ -43,6 +43,14 @@ public:
 	// The state, to take a few draws again.
 	long_t currentState() const { return seed; }
 	void restoreState(long_t state) { seed = state; }
+	// The whole state a setSeed() and some draws left, `state` being
+	// currentState() after them: the same seed, no Gaussian pending.
+	void restoreSeededState(long_t state)
+	{
+		seed = state;
+		haveNextNextGaussian = false;
+		nextNextGaussian = 0.0;
+	}
 #endif
 
 	bool nextBoolean();

@@ -923,8 +923,10 @@
 6 .text._ZN15MapGenMineshaft25canSpawnStructureAtCoordsEii
 6 .text._ZN15MapGenStructure13generateChunkEP5WorldiiiiPa
 6 .text._ZN15MapGenStructure16settledSourceRowEiii
+6 .text._ZN15MapGenStructure17addStructureStartEyii
 6 .text._ZN15MapGenStructure17focusSourceWindowEii
 6 .text._ZN15MapGenStructure17markSourceSettledEyb
+6 .text._ZN15MapGenStructure18rebuildStartFilterEv
 6 .text._ZN15MapGenStructure19trimStructureStartsEiiii.part
 6 .text._ZN15MapGenStructure21sourceNeedsGenerationEii
 6 .text._ZN15MapGenStructure22dsiPlaceStructuresStepEP5WorldR6RandomiiRb.constprop
@@ -1604,6 +1606,7 @@
 6 .text._ZNK14BiomeGenJungle26isReusableWorldGenForTreesEPK14WorldGenerator
 6 .text._ZNK14EntityTameable12getOwnerNameEv
 26 .text._ZNK14EntityTameable8getOwnerEv
+6 .text._ZNK15MapGenStructure20sourceHasStartLookupEy
 6 .text._ZNK15MapGenStructure22isNegativeSourceCachedEy
 2 .text._ZNK16DsiTexturePixels2atEj
 6 .text._ZNK16EntityMoveHelper10limitAngleEfff.isra

@@ -156,22 +156,34 @@ bool MapGenBase::generateRangeShared(World *world, int_t chunkX, int_t chunkZ, b
     const bool rowMasks = axis <= 32 && generatorCount <= kMaskedGenerators;
     const std::uint32_t fullRow = axis >= 32 ? 0xffffffffu : ((1u << axis) - 1u);
     std::uint32_t settled[kMaskedGenerators] = {0u, 0u, 0u, 0u};
+    // The row's columns at least one generator has not settled.
+    std::uint32_t pending = 0u;
     int_t maskRow = -1;
     while (cursor < columnCount && (sourceBudget <= 0 || generated < sourceBudget))
     {
-        if (rowMasks && maskRow != cursorRow)
+        if (rowMasks)
         {
-            maskRow = cursorRow;
-            const int_t rowX = JavaArithmetic::intAdd(minSourceX, cursorRow);
-            std::uint32_t all = fullRow;
-            for (int_t index = 0; index < generatorCount; ++index)
+            if (maskRow != cursorRow)
             {
-                settled[index] = generators[index]->settledSourceRow(rowX, minSourceZ, axis) & fullRow;
-                all &= settled[index];
+                maskRow = cursorRow;
+                const int_t rowX = JavaArithmetic::intAdd(minSourceX, cursorRow);
+                std::uint32_t all = fullRow;
+                for (int_t index = 0; index < generatorCount; ++index)
+                {
+                    settled[index] = generators[index]->settledSourceRow(rowX, minSourceZ, axis) & fullRow;
+                    all &= settled[index];
+                }
+                pending = fullRow & ~all;
             }
-            if (all == fullRow)
+            // A column every generator has settled does nothing but count:
+            // the run of them up to the next column that is not (or the end
+            // of the row) is counted in one go, within the budget, as the
+            // visits one by one did. (Most of a sweep's columns: ~2/3 of
+            // those in rows that are not settled whole.)
+            const std::uint32_t ahead = pending >> cursorColumn;
+            if ((ahead & 1u) == 0u)
             {
-                int_t skip = axis - cursorColumn;
+                int_t skip = ahead == 0u ? axis - cursorColumn : __builtin_ctz(ahead);
                 if (sourceBudget > 0 && skip > sourceBudget - generated)
                     skip = sourceBudget - generated;
                 cursor = JavaArithmetic::intAdd(cursor, skip);

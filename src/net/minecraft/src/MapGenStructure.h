@@ -109,6 +109,20 @@ private:
 	bool isNegativeSourceCached(ulong_t key) const;
 	bool isNegativeSourceCachedSlow(ulong_t key) const;
 	void cacheNegativeSource(ulong_t key);
+	bool sourceHasStart(ulong_t key) const;
+	bool sourceHasStartLookup(ulong_t key) const;
+	void addStructureStart(ulong_t key, int_t sourceChunkX, int_t sourceChunkZ);
+	static std::uint32_t startFilterBit(ulong_t key)
+	{
+		const std::uint32_t x = static_cast<std::uint32_t>(key);
+		const std::uint32_t z = static_cast<std::uint32_t>(key >> 32);
+		return (x * 0x9E3779B1u ^ z * 0x85EBCA77u) >> 26;
+	}
+	void rebuildStartFilter();
+	// One bit (startFilterBit()) for each key of coordMap, kept a superset:
+	// a key whose bit is clear has no start, known without the hash map
+	// lookup (a library division per question).
+	std::uint32_t startKeyFilter[2] = {0u, 0u};
 
 	std::array<ulong_t, NEGATIVE_SOURCE_CACHE_SIZE> negativeSourceCache{};
 	std::array<std::uint32_t, NEGATIVE_SOURCE_CACHE_VALID_WORDS> negativeSourceCacheValid{};

@@ -51,7 +51,7 @@ MapGenStructure::~MapGenStructure()
 		delete entry.second;
 }
 
-std::size_t MapGenStructure::negativeSourceCacheSet(ulong_t key) const
+PLATFORM_NTR_ARM_CODE std::size_t MapGenStructure::negativeSourceCacheSet(ulong_t key) const
 {
 	const std::uint32_t chunkX = static_cast<std::uint32_t>(key);
 	const std::uint32_t chunkZ = static_cast<std::uint32_t>(key >> 32);
@@ -60,7 +60,7 @@ std::size_t MapGenStructure::negativeSourceCacheSet(ulong_t key) const
 	return static_cast<std::size_t>(hash) & (NEGATIVE_SOURCE_CACHE_SET_COUNT - 1);
 }
 
-void MapGenStructure::focusSourceWindow(int_t chunkX, int_t chunkZ)
+PLATFORM_NTR_ARM_CODE void MapGenStructure::focusSourceWindow(int_t chunkX, int_t chunkZ)
 {
 	const int_t reach = sourceRange + 1;
 	if (sourceWindowValid && chunkX - reach >= sourceWindowX && chunkX + reach < sourceWindowX + SOURCE_WINDOW &&
@@ -72,7 +72,7 @@ void MapGenStructure::focusSourceWindow(int_t chunkX, int_t chunkZ)
 	sourceWindowValid = true;
 }
 
-bool MapGenStructure::isNegativeSourceCached(ulong_t key) const
+PLATFORM_NTR_ARM_CODE bool MapGenStructure::isNegativeSourceCached(ulong_t key) const
 {
 	const int_t wx = static_cast<int_t>(static_cast<std::uint32_t>(key)) - sourceWindowX;
 	const int_t wz = static_cast<int_t>(static_cast<std::uint32_t>(key >> 32)) - sourceWindowZ;
@@ -88,24 +88,20 @@ bool MapGenStructure::isNegativeSourceCached(ulong_t key) const
 	return true;
 }
 
-bool MapGenStructure::isNegativeSourceCachedSlow(ulong_t key) const
+// A set's ways are consecutive slots: their valid bits are four bits of one
+// word, read once.
+PLATFORM_NTR_ARM_CODE bool MapGenStructure::isNegativeSourceCachedSlow(ulong_t key) const
 {
+	static_assert(NEGATIVE_SOURCE_CACHE_WAYS == 4, "four ways");
 	const std::size_t set = negativeSourceCacheSet(key);
 	const std::size_t firstSlot = set * NEGATIVE_SOURCE_CACHE_WAYS;
-	for (std::size_t way = 0; way < NEGATIVE_SOURCE_CACHE_WAYS; ++way)
-	{
-		const std::size_t slot = firstSlot + way;
-		const std::uint32_t mask = 1u << (slot & 31);
-		if ((negativeSourceCacheValid[slot >> 5] & mask) != 0 &&
-			negativeSourceCache[slot] == key)
-		{
-			return true;
-		}
-	}
-	return false;
+	const std::uint32_t valid = negativeSourceCacheValid[firstSlot >> 5] >> (firstSlot & 31);
+	const ulong_t *ways = &negativeSourceCache[firstSlot];
+	return ((valid & 1u) != 0u && ways[0] == key) || ((valid & 2u) != 0u && ways[1] == key) ||
+		((valid & 4u) != 0u && ways[2] == key) || ((valid & 8u) != 0u && ways[3] == key);
 }
 
-void MapGenStructure::markSourceSettled(ulong_t key, bool settled)
+PLATFORM_NTR_ARM_CODE void MapGenStructure::markSourceSettled(ulong_t key, bool settled)
 {
 	const int_t wx = static_cast<int_t>(static_cast<std::uint32_t>(key)) - sourceWindowX;
 	const int_t wz = static_cast<int_t>(static_cast<std::uint32_t>(key >> 32)) - sourceWindowZ;
@@ -120,7 +116,7 @@ void MapGenStructure::markSourceSettled(ulong_t key, bool settled)
 	}
 }
 
-std::uint32_t MapGenStructure::settledSourceRow(int_t sourceX, int_t minSourceZ, int_t count)
+PLATFORM_NTR_ARM_CODE std::uint32_t MapGenStructure::settledSourceRow(int_t sourceX, int_t minSourceZ, int_t count)
 {
 	const int_t wx = sourceX - sourceWindowX;
 	const int_t wz = minSourceZ - sourceWindowZ;
@@ -137,24 +133,22 @@ std::uint32_t MapGenStructure::settledSourceRow(int_t sourceX, int_t minSourceZ,
 	return bits & mask;
 }
 
-void MapGenStructure::cacheNegativeSource(ulong_t key)
+PLATFORM_NTR_ARM_CODE void MapGenStructure::cacheNegativeSource(ulong_t key)
 {
 	markSourceSettled(key, true);
 	const std::size_t set = negativeSourceCacheSet(key);
 	const std::size_t firstSlot = set * NEGATIVE_SOURCE_CACHE_WAYS;
 	std::size_t slot = firstSlot;
 
-	for (std::size_t way = 0; way < NEGATIVE_SOURCE_CACHE_WAYS; ++way)
+	// The first free way, in way order.
+	std::uint32_t &validWord = negativeSourceCacheValid[firstSlot >> 5];
+	const std::uint32_t free = ~(validWord >> (firstSlot & 31)) & 0xfu;
+	if (free != 0u)
 	{
-		const std::size_t candidate = firstSlot + way;
-		const std::uint32_t mask = 1u << (candidate & 31);
-		if ((negativeSourceCacheValid[candidate >> 5] & mask) == 0)
-		{
-			slot = candidate;
-			negativeSourceCache[slot] = key;
-			negativeSourceCacheValid[slot >> 5] |= mask;
-			return;
-		}
+		slot = firstSlot + static_cast<std::size_t>(__builtin_ctz(free));
+		negativeSourceCache[slot] = key;
+		validWord |= 1u << (slot & 31);
+		return;
 	}
 
 	const std::size_t way = negativeSourceCacheNextWay[set] & (NEGATIVE_SOURCE_CACHE_WAYS - 1);
@@ -163,7 +157,41 @@ void MapGenStructure::cacheNegativeSource(ulong_t key)
 	negativeSourceCache[slot] = key;
 }
 
-bool MapGenStructure::sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChunkZ)
+// Whether coordMap holds a start for the key: the filter first, the hash
+// map lookup (long code, out of line) only when its bit is set.
+__attribute__((always_inline)) inline bool MapGenStructure::sourceHasStart(ulong_t key) const
+{
+	const std::uint32_t bit = startFilterBit(key);
+	return ((startKeyFilter[bit >> 5] >> (bit & 31)) & 1u) != 0u && sourceHasStartLookup(key);
+}
+
+__attribute__((noinline)) bool MapGenStructure::sourceHasStartLookup(ulong_t key) const
+{
+	return !coordMap.empty() && coordMap.find(key) != coordMap.end();
+}
+
+void MapGenStructure::rebuildStartFilter()
+{
+	startKeyFilter[0] = startKeyFilter[1] = 0u;
+	for (const auto &entry : coordMap)
+	{
+		const std::uint32_t bit = startFilterBit(entry.first);
+		startKeyFilter[bit >> 5] |= 1u << (bit & 31);
+	}
+}
+
+__attribute__((noinline)) void MapGenStructure::addStructureStart(ulong_t key, int_t sourceChunkX, int_t sourceChunkZ)
+{
+	coordMap.emplace(key, getStructureStart(sourceChunkX, sourceChunkZ));
+	const std::uint32_t bit = startFilterBit(key);
+	startKeyFilter[bit >> 5] |= 1u << (bit & 31);
+	coordOrder.add(key);
+	markSourceSettled(key, true);
+}
+
+// The DS builds this file in Thumb: the source questions and the negative
+// cache (64-bit keys, bit masks) are ARM there, ~600 of them a chunk.
+PLATFORM_NTR_ARM_CODE bool MapGenStructure::sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChunkZ)
 {
 	const ulong_t key = ChunkCoordIntPair::chunkXZ2Long(sourceChunkX, sourceChunkZ);
 	// Negative cache first: a key is in at most one of the two, nearly every
@@ -173,7 +201,7 @@ bool MapGenStructure::sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChun
 	// generators of 17x17 source columns per generated chunk.
 	// An empty map answers without hashing (a 64-bit modulo, a library call).
 	const bool cachedNegative = isNegativeSourceCached(key);
-	const bool started = !cachedNegative && !coordMap.empty() && coordMap.find(key) != coordMap.end();
+	const bool started = !cachedNegative && sourceHasStart(key);
 	if (started)
 		markSourceSettled(key, true); // a start there: nothing to do until it is trimmed
 	const bool needs = !cachedNegative && !started;
@@ -184,26 +212,20 @@ bool MapGenStructure::sourceNeedsGeneration(int_t sourceChunkX, int_t sourceChun
 	return needs;
 }
 
-void MapGenStructure::generateChunk(World *world, int_t sourceChunkX, int_t sourceChunkZ,
+PLATFORM_NTR_ARM_CODE void MapGenStructure::generateChunk(World *world, int_t sourceChunkX, int_t sourceChunkZ,
                                     int_t, int_t, byte_t *)
 {
 	const ulong_t key = ChunkCoordIntPair::chunkXZ2Long(sourceChunkX, sourceChunkZ);
 	const bool confirmed = confirmedSourceValid && confirmedSourceKey == key;
 	confirmedSourceValid = false;
-	if (!confirmed && (isNegativeSourceCached(key) || (!coordMap.empty() && coordMap.find(key) != coordMap.end())))
+	if (!confirmed && (isNegativeSourceCached(key) || sourceHasStart(key)))
 		return;
 
 	rand.nextInt();
 	if (canSpawnStructureAtCoords(sourceChunkX, sourceChunkZ))
-	{
-		coordMap.emplace(key, getStructureStart(sourceChunkX, sourceChunkZ));
-		coordOrder.add(key);
-		markSourceSettled(key, true);
-	}
+		addStructureStart(key, sourceChunkX, sourceChunkZ);
 	else
-	{
 		cacheNegativeSource(key);
-	}
 }
 
 bool MapGenStructure::generateStructuresInChunk(World *world, Random &random,
@@ -350,6 +372,7 @@ void MapGenStructure::trimStructureStarts(int_t minBlockX, int_t minBlockZ, int_
 	if (structureIterationDepth > 0)
 		return;
 
+	bool erased = false;
 	for (auto it = coordMap.begin(); it != coordMap.end(); )
 	{
 		StructureStart *start = it->second;
@@ -365,7 +388,10 @@ void MapGenStructure::trimStructureStarts(int_t minBlockX, int_t minBlockZ, int_
 		markSourceSettled(it->first, false); // found again by the next sweep that reaches it
 		delete start;
 		it = coordMap.erase(it);
+		erased = true;
 	}
+	if (erased)
+		rebuildStartFilter();
 }
 
 void MapGenStructure::appendIntersectingComponentBounds(
