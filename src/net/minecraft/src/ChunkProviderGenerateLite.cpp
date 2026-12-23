@@ -651,8 +651,36 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 		const std::int32_t fractionXQ16 = (l & ((1 << latticeShift) - 1)) * 16384;
 #if Q16_PERLIN_PARTS
 		std::int32_t columnContinental[16], columnDetail[16];
+		DsiHeightmap::ColumnShape columnShapes[16];
 		if (latticeFits)
+		{
 			noise->surfaceNoiseColumnQ16(l, lightNoise, columnContinental, columnDetail);
+			// The lattice part of the surface formula for the column's 16
+			// rows, a 4-row cell at a time. Where the cell's four corner
+			// shapes are one shape (one biome around: most cells), the
+			// bilinear sum is 16 times it and >> 4 gives it back exactly, so
+			// every row of the cell has that shape's ColumnShape: worked out
+			// once instead of four times, the same values.
+			for (int_t cellZ = 0; cellZ < 4; ++cellZ)
+			{
+				const DsiHeightmap::Shape &s00 = latticeQ16[latticeX][cellZ];
+				const DsiHeightmap::Shape &s10 = latticeQ16[latticeX + 1][cellZ];
+				const DsiHeightmap::Shape &s01 = latticeQ16[latticeX][cellZ + 1];
+				const DsiHeightmap::Shape &s11 = latticeQ16[latticeX + 1][cellZ + 1];
+				DsiHeightmap::ColumnShape *cell = columnShapes + cellZ * 4;
+				const bool uniform = ((s00.baseHeight ^ s10.baseHeight) | (s00.baseHeight ^ s01.baseHeight) |
+					(s00.baseHeight ^ s11.baseHeight) | (s00.heightVariation ^ s10.heightVariation) |
+					(s00.heightVariation ^ s01.heightVariation) | (s00.heightVariation ^ s11.heightVariation)) == 0;
+				const int_t worked = uniform ? 1 : 4;
+#pragma GCC unroll 1
+				for (int_t row = 0; row < worked; ++row)
+					cell[row] = DsiHeightmap::columnShapeLatticeQ16(s00, s10, s01, s11, l & 3, row,
+						PLATFORM_HEIGHTMAP_BASE_HEIGHT, PLATFORM_HEIGHTMAP_AMPLITUDE);
+#pragma GCC unroll 1
+				for (int_t row = worked; row < 4; ++row)
+					cell[row] = cell[0];
+			}
+		}
 #endif
 		for (int_t k = 0; k < 16; k++)
 		{
@@ -664,13 +692,11 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 			if (latticeFits)
 			{
 				// The same height as below: the lattice part of the surface
-				// formula in 32-bit products, the noise from gradient parts.
-				const DsiHeightmap::ColumnShape shape = DsiHeightmap::columnShapeLatticeQ16(
-					latticeQ16[latticeX][latticeZ], latticeQ16[latticeX + 1][latticeZ],
-					latticeQ16[latticeX][latticeZ + 1], latticeQ16[latticeX + 1][latticeZ + 1],
-					l & 3, k & 3, PLATFORM_HEIGHTMAP_BASE_HEIGHT, PLATFORM_HEIGHTMAP_AMPLITUDE);
+				// formula in 32-bit products (above), the noise from gradient
+				// parts.
 				detailQ16 = columnDetail[k];
-				heightQ16 = DsiHeightmap::surfaceFromShapeQ16(columnContinental[k], detailQ16, shape, PLATFORM_HEIGHTMAP_AMPLITUDE);
+				heightQ16 = DsiHeightmap::surfaceFromShapeQ16(columnContinental[k], detailQ16, columnShapes[k],
+					PLATFORM_HEIGHTMAP_AMPLITUDE);
 			}
 			else
 #endif
@@ -886,6 +912,119 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(int_t chunkX, int_t c
 	const byte_t sandId = static_cast<byte_t>(Block::sand->blockID);
 	const byte_t sandstoneId = static_cast<byte_t>(Block::sandStone->blockID);
 
+#if defined(DSI_PLATFORM)
+	// The same draws in the same order as the loop in the #else branch, on a
+	// copy of the state held in registers: the byte stores may alias the
+	// member, which made the compiler load and store it around every draw
+	// (the five bedrock draws a column were 41% of this pass on the DS).
+	// Written back at the end.
+	Random draws = rand;
+	for (int_t localX = 0; localX < 16; ++localX)
+	{
+		for (int_t localZ = 0; localZ < 16; ++localZ)
+		{
+			const BiomeGenBase *biome = biomes[localZ + localX * 16];
+			const int_t columnIndex = localZ * 16 + localX;
+			const int_t base = columnIndex * 128;
+			const int_t surfaceY = liteTerrainHeight[columnIndex] & 0xff;
+
+			// depthRandom = nextDoubleFloat(): its two draws here, its float only
+			// where the integer depth below cannot decide (taken again from the
+			// state before them).
+			const long_t depthState = draws.currentState();
+			const std::uint32_t drawHigh = static_cast<std::uint32_t>(draws.nextInline(26));
+			const std::uint32_t drawLow = static_cast<std::uint32_t>(draws.nextInline(27));
+			int_t depth = 0;
+			bool depthDone = false;
+			// stoneNoise is exactly 3d / 32768 (d: liteDetailQ16, 3d within 24
+			// bits), so the float path's / 3 and + 3 are exact: b = (d + 98304)
+			// / 32768. Only + depthRandom / 4 rounds, and it can only change the
+			// truncated result when the sum lies within half an ulp below an
+			// integer: there (a 2^-19 margin) the float expression decides.
+			// Five soft-float operations a column otherwise.
+			if (std::is_same<terrain_noise_real_t, float>::value)
+			{
+				const std::int32_t d = liteDetailQ16[columnIndex];
+				if (d > -98304 && d < 163840) // 0 < b < 8: an ulp of the sum is at most 2^-21
+				{
+					const std::uint32_t b = static_cast<std::uint32_t>(d + 98304);
+					const std::uint32_t whole = b >> 15, frac15 = b & 32767u;
+					// depthRandom / 4 in Q32 from the draws' 53-bit fraction f:
+					// floor(f / 2^23), within 33 of floor(float(f / 2^53) * 2^30)
+					// (the float keeps 24 bits: off by at most 2^7 in Q32), so
+					// with 64 more margin on both sides the sum lands on the
+					// same side as the exact test (< 2^32 - 2^13, >= 2^32).
+					// Host check against the float expression: 24 million
+					// decided columns, 5 million at the margins, all the same.
+					const std::uint32_t rQ30 = (drawHigh << 4) | (drawLow >> 23);
+					const std::uint64_t fracQ32 = (static_cast<std::uint64_t>(frac15) << 17) + rQ30;
+					const std::uint64_t one = 1ull << 32;
+					if (fracQ32 < one - (1u << 13) - 64u || fracQ32 >= one + 64u)
+					{
+						depth = static_cast<int_t>(whole + (fracQ32 >= one ? 1u : 0u));
+						depthDone = true;
+					}
+				}
+			}
+			if (!depthDone)
+			{
+				Random again = draws;
+				again.restoreState(depthState);
+				const terrain_noise_real_t depthRandom = static_cast<terrain_noise_real_t>(again.nextDoubleFloat());
+				stoneNoise[columnIndex] = static_cast<terrain_noise_real_t>(
+					static_cast<float>(liteDetailQ16[columnIndex]) * (6.0f / 65536.0f));
+				depth = JavaArithmetic::floatToInt(
+					stoneNoise[columnIndex] / static_cast<terrain_noise_real_t>(3.0f)
+					+ static_cast<terrain_noise_real_t>(3.0f)
+					+ depthRandom * static_cast<terrain_noise_real_t>(0.25f));
+			}
+
+			byte_t topBlock = biome->topBlock;
+			byte_t fillerBlock = biome->fillerBlock;
+
+			if (surfaceY >= 1 && blocks[base + surfaceY] == stoneId)
+			{
+				if (depth <= 0)
+				{
+					topBlock = 0;
+					fillerBlock = stoneId;
+				}
+
+				if (surfaceY < seaLevel && topBlock == 0)
+					topBlock = biome->getFloatTemperature() < 0.15f ? iceId : waterId;
+
+				blocks[base + surfaceY] = surfaceY >= seaLevel - 1 ? topBlock : fillerBlock;
+
+				// The filler, `depth` blocks down from the top (as far as y = 1),
+				// a run at a time; where it ran out as sand, nextInt(4) more of
+				// sandstone (next(31) >> 29) -- drawn even with no room left.
+				int_t room = surfaceY - 1;
+				if (depth > 0 && room >= 1)
+				{
+					byte_t *at = blocks + base + room;
+					const int_t run = depth < room ? depth : room;
+					for (int_t i = 0; i < run; ++i)
+						*at-- = fillerBlock;
+					room -= run;
+					if (run == depth && fillerBlock == sandId)
+					{
+						const int_t extra = static_cast<int_t>(static_cast<std::uint32_t>(draws.nextInline(31)) >> 29);
+						const int_t sandstoneRun = extra < room ? extra : room;
+						for (int_t i = 0; i < sandstoneRun; ++i)
+							*at-- = sandstoneId;
+					}
+				}
+			}
+
+			for (int_t y = 4; y >= 0; --y)
+			{
+				if (y <= draws.nextInt5Inline())
+					blocks[base + y] = bedrockId;
+			}
+		}
+	}
+	rand = draws;
+#else
 	for (int_t localX = 0; localX < 16; ++localX)
 	{
 		for (int_t localZ = 0; localZ < 16; ++localZ)
@@ -899,45 +1038,6 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(int_t chunkX, int_t c
 			terrain_noise_real_t depthRandom = static_cast<terrain_noise_real_t>(0.0f);
 			int_t depth;
 			depthRandom = static_cast<terrain_noise_real_t>(rand.nextDoubleFloat());
-#if defined(DSI_PLATFORM)
-			// stoneNoise is exactly 3d / 32768 (d: liteDetailQ16, 3d within 24
-			// bits), so the float path's / 3 and + 3 are exact: b = (d + 98304)
-			// / 32768. Only + depthRandom / 4 rounds, and it can only change the
-			// truncated result when the sum lies within half an ulp below an
-			// integer: there (a 2^-19 margin) the float expression decides.
-			// Five soft-float operations a column otherwise.
-			bool depthDone = false;
-			if (std::is_same<terrain_noise_real_t, float>::value)
-			{
-				const std::int32_t d = liteDetailQ16[columnIndex];
-				if (d > -98304 && d < 163840) // 0 < b < 8: an ulp of the sum is at most 2^-21
-				{
-					const std::uint32_t b = static_cast<std::uint32_t>(d + 98304);
-					const std::uint32_t whole = b >> 15, frac15 = b & 32767u;
-					const float r = static_cast<float>(depthRandom);
-					std::uint32_t bits;
-					std::memcpy(&bits, &r, sizeof(bits));
-					std::uint64_t rQ32 = 0; // floor(r * 2^32), r in [0, 1)
-					if ((bits & 0x7fffffffu) != 0u && (bits >> 31) == 0u)
-					{
-						const int shift = static_cast<int>(bits >> 23) - 127 + 32 - 23;
-						const std::uint64_t m = (bits & 0x7fffffu) | 0x800000u;
-						rQ32 = shift >= 0 ? (m << shift) : (shift > -40 ? (m >> -shift) : 0u);
-					}
-					const std::uint64_t fracQ32 = (static_cast<std::uint64_t>(frac15) << 17) + (rQ32 >> 2);
-					const std::uint64_t one = 1ull << 32;
-					if (fracQ32 < one - (1u << 13) || fracQ32 >= one)
-					{
-						depth = static_cast<int_t>(whole + (fracQ32 >= one ? 1u : 0u));
-						depthDone = true;
-					}
-				}
-			}
-			if (!depthDone)
-				stoneNoise[columnIndex] = static_cast<terrain_noise_real_t>(
-					static_cast<float>(liteDetailQ16[columnIndex]) * (6.0f / 65536.0f));
-			if (!depthDone)
-#endif
 			depth = JavaArithmetic::floatToInt(
 				stoneNoise[columnIndex] / static_cast<terrain_noise_real_t>(3.0f)
 				+ static_cast<terrain_noise_real_t>(3.0f)
@@ -984,6 +1084,7 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(int_t chunkX, int_t c
 			}
 		}
 	}
+#endif
 #if PLATFORM_DSI
 	caveWaterSummary(chunkX, chunkZ, blocks);
 #else
