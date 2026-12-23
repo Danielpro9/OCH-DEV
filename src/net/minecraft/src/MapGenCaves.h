@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "MapGenBase.h"
@@ -240,6 +241,18 @@ private:
         std::int16_t x, z, twiceRadius, unused;
     };
     std::vector<CaveNodeBox> boxScratch;
+    // The walk's outputs (system/DsiCaveWalkKernel.s writes them): the
+    // record's node boxes, from *box on; walkedNodes()' whole nodes, into a
+    // buffer the walk grows to its step count.
+    struct CaveBoxEmit
+    {
+        CaveNodeBox *&box;
+    };
+    struct CaveRecordEmit
+    {
+        std::unique_ptr<CaveNodeRecord[]> &nodes;
+        std::size_t &capacity;
+    };
 #endif
     // Nodes of recently walked fixed-point segments: one segment is replayed
     // for every target chunk it can reach and again on every resume of a
@@ -255,7 +268,15 @@ private:
         std::int32_t startX = 0, startY = 0, startZ = 0, startYaw = 0, startPitch = 0;
         std::int32_t widthBits = 0;
         std::int16_t startStep = 0, endStep = 0;
+#if defined(DSI_PLATFORM)
+        // Written in place by the walk kernel, at most a node a step (a
+        // vector's resize zeroed them first, in code loaded from the
+        // cartridge on the plain DS).
+        std::unique_ptr<CaveNodeRecord[]> nodes;
+        std::size_t nodeCapacity = 0;
+#else
         std::vector<CaveNodeRecord> nodes;
+#endif
     };
     std::vector<CaveWalkCacheEntry> walkCache;
     unsigned walkCacheClock = 0;

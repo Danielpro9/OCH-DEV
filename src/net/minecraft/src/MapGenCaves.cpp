@@ -20,7 +20,9 @@ extern "C" int dsiFixedCaves(void);
 #endif
 
 #include <cmath>
+#include <cstddef>
 #include <limits>
+#include <type_traits>
 
 namespace
 {
@@ -762,12 +764,82 @@ inline int_t sineIndexOfQ16(std::int32_t angle)
 std::int32_t g_caveSine[258];
 bool g_caveSineReady = false;
 
+#if defined(DSI_PLATFORM) && !defined(DSI_NTR_BUILD)
+// DSi: caveSinQ16() over the whole turn without the quadrant fold and sign,
+// for the walk kernel. Entry i (index >> 6) holds, for the sine and for the
+// cosine (the sine at i + 256), 64 * the value at its start plus the
+// rounding, and the slope: the value is (base + slope * (index & 63)) >> 6.
+// Where the fold reads the quarter table backwards (quadrants 1 and 3) the
+// slope is the backward one, which floors the same (T[a] + floor(d (64 - f)
+// / 64) = T[a + 1] + floor(-d f / 64)); where it negates (quadrants 2 and
+// 3), -(a + floor(y / 64)) is -a + floor((63 - y) / 64): the 63 is in the
+// base. Host check: every index of the turn, the same values. 16 KB (the
+// plain DS folds from the 1 KB quarter table).
+#define CAVE_SINE_TURN 1
+struct CaveSineTurn
+{
+    std::int32_t sinBase, sinSlope, cosBase, cosSlope;
+};
+CaveSineTurn g_caveSineTurn[1024];
+#else
+#define CAVE_SINE_TURN 0
+#endif
+
 void prepareCaveSine()
 {
     for (int i = 0; i < 258; ++i)
         g_caveSine[i] = static_cast<std::int32_t>(std::sin(i * (3.14159265358979323846 / 512.0)) * 65536.0 + 0.5);
+#if CAVE_SINE_TURN
+    const std::int32_t *const t = g_caveSine;
+    for (int i = 0; i < 1024; ++i)
+    {
+        std::int32_t base[2], slope[2];
+        for (int part = 0; part < 2; ++part)
+        {
+            const int entry = (i + part * 256) & 1023; // the cosine: a quarter turn on
+            const int k = entry & 255;
+            std::int32_t value, delta, rounding;
+            switch (entry >> 8)
+            {
+            case 0: value = t[k]; delta = t[k + 1] - t[k]; rounding = 0; break;
+            case 1: value = t[256 - k]; delta = t[255 - k] - t[256 - k]; rounding = 0; break;
+            case 2: value = -t[k]; delta = t[k] - t[k + 1]; rounding = 63; break;
+            default: value = -t[256 - k]; delta = t[256 - k] - t[255 - k]; rounding = 63; break;
+            }
+            base[part] = value * 64 + rounding;
+            slope[part] = delta;
+        }
+        g_caveSineTurn[i] = CaveSineTurn{base[0], slope[0], base[1], slope[1]};
+    }
+#endif
     g_caveSineReady = true;
 }
+
+#if defined(DSI_PLATFORM)
+// system/DsiCaveWalkKernel.s: the walk's steps (its layout is the kernel's).
+extern "C" {
+struct DsiCaveWalk
+{
+    std::int32_t x, y, z, yaw, pitch, yawVelocity, pitchVelocity;
+    std::uint32_t lcgLow, lcgHigh;
+    std::int32_t step, endStep, branchAt, pitchDecay;
+    std::uint32_t radiusStepScale;
+    std::int32_t widthQ16, skipDraws;
+    const void *sine;
+    void *out;
+    std::int32_t stepShift;
+    std::int32_t records; // dsiCaveWalkQ: whole nodes, not boxes
+};
+int dsiCaveWalkBoxes0(DsiCaveWalk *walk);
+int dsiCaveWalkBoxes1(DsiCaveWalk *walk);
+int dsiCaveWalkNodes0(DsiCaveWalk *walk);
+int dsiCaveWalkNodes1(DsiCaveWalk *walk);
+int dsiCaveWalkQ(DsiCaveWalk *walk);
+}
+static_assert(offsetof(DsiCaveWalk, pitchDecay) == 48 && offsetof(DsiCaveWalk, out) == 68 &&
+                  offsetof(DsiCaveWalk, records) == 76,
+              "DsiCaveWalkKernel.s reads this layout");
+#endif
 
 __attribute__((always_inline)) inline std::int32_t caveSinQ16(int_t index)
 {
@@ -782,32 +854,6 @@ __attribute__((always_inline)) inline std::int32_t caveSinQ16(int_t index)
     return quadrant >= 2 ? -v : v;
 }
 
-#if defined(DSI_PLATFORM)
-// caveSinQ16(index) and caveSinQ16(index + 16384) together: the cosine's
-// folded offset within its quadrant is 0x4000 minus the sine's, so the fold
-// is done once. The same table reads and arithmetic, the same values.
-__attribute__((always_inline)) inline void caveSinCosQ16(int_t index, std::int32_t &sine, std::int32_t &cosine)
-{
-    const int_t raw = index & 0x3fff;
-    const int_t js = (index & 0x4000) != 0 ? 0x4000 - raw : raw;
-    const int_t jc = 0x4000 - js;
-    const std::int32_t *const ts = g_caveSine + (js >> 6);
-    const std::int32_t vs = ts[0] + (((ts[1] - ts[0]) * (js & 63)) >> 6);
-    const std::int32_t *const tc = g_caveSine + (jc >> 6);
-    const std::int32_t vc = tc[0] + (((tc[1] - tc[0]) * (jc & 63)) >> 6);
-    sine = (index & 0x8000) != 0 ? -vs : vs;
-    cosine = ((index + 0x4000) & 0x8000) != 0 ? -vc : vc;
-}
-
-// caveSinQ16(index) for 0 <= index < 0x8000 (the first half turn: no sign).
-__attribute__((always_inline)) inline std::int32_t caveSinHalfTurnQ16(int_t index)
-{
-    const int_t raw = index & 0x3fff;
-    const int_t j = (index & 0x4000) != 0 ? 0x4000 - raw : raw;
-    const std::int32_t *const t = g_caveSine + (j >> 6);
-    return t[0] + (((t[1] - t[0]) * (j & 63)) >> 6);
-}
-#endif
 
 inline std::int32_t mulQ16(std::int32_t a, std::int32_t b)
 {
@@ -959,92 +1005,85 @@ bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t
     const std::uint32_t radiusStepScale = endStep > 0 ? 0x80000000u / static_cast<std::uint32_t>(endStep) : 0u;
     const std::int32_t widthQ16 = floatToQ16(width);
 #if defined(DSI_PLATFORM)
-    // The LCG state held shifted left by 16 bits: the 48-bit wrap becomes the
-    // 64-bit one (no mask), next(24) is the top 24 bits (one shift) and
-    // next(31) >> 29 the top two. The same states, the same draws; the
-    // Random gets the state back where it is drawn from again (a branch).
+    // The steps: system/DsiCaveWalkKernel.s, the loop below (the other
+    // platforms') with the walk's state in registers -- the same arithmetic,
+    // draws and nodes. The LCG state is held shifted left by 16 bits (the
+    // 48-bit wrap becomes the 64-bit one, next(24) is the top 24 bits,
+    // next(31) >> 29 the top two); the Random gets it back where it is drawn
+    // from again (a branch).
     std::uint64_t lcg = static_cast<std::uint64_t>(nodeRandom.currentState()) << 16;
-    constexpr std::uint64_t kLcgMul = 0x5DEECE66DULL;
-    constexpr std::uint64_t kLcgAdd = 0xBULL << 16;
-    const bool skipDraws = !breeze && !isLargeNode;
-    const int_t branchAt = !isLargeNode && width > 1.0f && endStep > 0 ? branchStep : -1;
-    for (; startStep < endStep; ++startStep)
+    DsiCaveWalk walk;
+    walk.x = x;
+    walk.y = y;
+    walk.z = z;
+    walk.yaw = yaw;
+    walk.pitch = pitch;
+    walk.yawVelocity = yawVelocity;
+    walk.pitchVelocity = pitchVelocity;
+    walk.lcgLow = static_cast<std::uint32_t>(lcg);
+    walk.lcgHigh = static_cast<std::uint32_t>(lcg >> 32);
+    walk.step = startStep;
+    walk.endStep = endStep;
+    walk.branchAt = !isLargeNode && width > 1.0f && endStep > 0 ? branchStep : -1;
+    walk.pitchDecay = pitchDecay;
+    walk.radiusStepScale = radiusStepScale;
+    walk.widthQ16 = widthQ16;
+    walk.skipDraws = !breeze && !isLargeNode ? 1 : 0;
+#if CAVE_SINE_TURN
+    walk.sine = g_caveSineTurn;
+#else
+    walk.sine = g_caveSine;
+#endif
+    walk.stepShift = stepShift;
+    bool atBranch;
+    if constexpr (std::is_same<Emit, CaveBoxEmit>::value)
     {
-        std::int32_t sinPitch, cosPitch, sinYaw, cosYaw;
-        caveSinCosQ16(sineIndexOfQ16(pitch), sinPitch, cosPitch);
-        caveSinCosQ16(sineIndexOfQ16(yaw), sinYaw, cosYaw);
-        x += mulQ16(cosYaw, cosPitch) << stepShift;
-        y += sinPitch << stepShift;
-        z += mulQ16(sinYaw, cosPitch) << stepShift;
-
-        pitch = mulQ16(pitch, pitchDecay);
-        pitch += mulQ16(pitchVelocity, 6554) << stepShift;
-        yaw += mulQ16(yawVelocity, 6554) << stepShift;
-        pitchVelocity = mulQ16(pitchVelocity, 58982);
-        // mulQ16(v, 49152) is floor(3v / 4): |yawVelocity| stays under 2^21
-        // (it gains under 2^18 a step and keeps 3/4), so 3v fits.
-        yawVelocity = (yawVelocity * 3) >> 2;
-        {
-            lcg = lcg * kLcgMul + kLcgAdd;
-            std::int32_t difference = static_cast<std::int32_t>(lcg >> 40);
-            lcg = lcg * kLcgMul + kLcgAdd;
-            difference -= static_cast<std::int32_t>(lcg >> 40);
-            lcg = lcg * kLcgMul + kLcgAdd;
-            pitchVelocity += static_cast<std::int32_t>(
-                (static_cast<std::int64_t>(difference) * static_cast<std::int32_t>(lcg >> 40)) >> 31);
-        }
-        {
-            lcg = lcg * kLcgMul + kLcgAdd;
-            std::int32_t difference = static_cast<std::int32_t>(lcg >> 40);
-            lcg = lcg * kLcgMul + kLcgAdd;
-            difference -= static_cast<std::int32_t>(lcg >> 40);
-            lcg = lcg * kLcgMul + kLcgAdd;
-            yawVelocity += static_cast<std::int32_t>(
-                (static_cast<std::int64_t>(difference) * static_cast<std::int32_t>(lcg >> 40)) >> 30);
-        }
-
-        if (startStep == branchAt)
-        {
-            nodeRandom.restoreState(static_cast<long_t>(lcg >> 16));
-            branch.leftSeed = nodeRandom.nextLong();
-            branch.leftWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
-            branch.rightSeed = nodeRandom.nextLong();
-            branch.rightWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
-            branch.x = x;
-            branch.y = y;
-            branch.z = z;
-            branch.yaw = yaw;
-            branch.pitch = pitch;
-            branch.step = startStep;
-            branch.endStep = endStep;
-            return true;
-        }
-
-        // nextInt(4) == 0: next(31) >> 29, the state's top two bits.
-        if (skipDraws)
-        {
-            lcg = lcg * kLcgMul + kLcgAdd;
-            if ((lcg >> 62) == 0)
-                continue;
-        }
-
-        // 1.5 + sin(step * pi / endStep) * width; pi is index 32768. The
-        // product fits 32 bits: step < endStep and the scale is 2^31 / endStep.
-        const std::int32_t sine = caveSinHalfTurnQ16(
-            static_cast<int_t>((static_cast<std::uint32_t>(startStep) * radiusStepScale) >> 16));
-        const std::int32_t radiusQ16 = 98304 + mulQ16(sine, widthQ16);
-        CaveNodeRecord node;
-        node.xq = x; // relative to the source column's origin
-        node.yq = y;
-        node.zq = z;
-        node.radiusQ = radiusQ16;
-        node.remaining = static_cast<std::int16_t>(JavaArithmetic::intSub(endStep, startStep) << stepShift);
-        node.relBlockX = static_cast<std::int16_t>(x >> 16);
-        node.relBlockZ = static_cast<std::int16_t>(z >> 16);
-        node.twiceRadius = static_cast<std::int16_t>(radiusQ16 >> 15);
-        emit(node);
+        walk.out = emit.box;
+#if CAVE_SINE_TURN
+        atBranch = (breeze ? dsiCaveWalkBoxes1(&walk) : dsiCaveWalkBoxes0(&walk)) != 0;
+#else
+        walk.records = 0;
+        atBranch = dsiCaveWalkQ(&walk) != 0;
+#endif
+        emit.box = static_cast<CaveNodeBox *>(walk.out);
     }
-    return false;
+    else
+    {
+        static_assert(std::is_same<Emit, CaveRecordEmit>::value, "the kernel writes boxes or records");
+        static_assert(sizeof(CaveNodeRecord) == 24 && offsetof(CaveNodeRecord, remaining) == 16 &&
+                          offsetof(CaveNodeRecord, relBlockX) == 18 && offsetof(CaveNodeRecord, twiceRadius) == 22,
+                      "DsiCaveWalkKernel.s writes this layout");
+        // At most a node a step.
+        const std::size_t most = endStep > startStep ? static_cast<std::size_t>(endStep - startStep) : 0u;
+        if (emit.capacity < most)
+        {
+            emit.nodes.reset(new CaveNodeRecord[most]);
+            emit.capacity = most;
+        }
+        walk.out = emit.nodes.get();
+#if CAVE_SINE_TURN
+        atBranch = (breeze ? dsiCaveWalkNodes1(&walk) : dsiCaveWalkNodes0(&walk)) != 0;
+#else
+        walk.records = 1;
+        atBranch = dsiCaveWalkQ(&walk) != 0;
+#endif
+    }
+    if (!atBranch)
+        return false;
+    lcg = (static_cast<std::uint64_t>(walk.lcgHigh) << 32) | walk.lcgLow;
+    nodeRandom.restoreState(static_cast<long_t>(lcg >> 16));
+    branch.leftSeed = nodeRandom.nextLong();
+    branch.leftWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
+    branch.rightSeed = nodeRandom.nextLong();
+    branch.rightWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
+    branch.x = walk.x;
+    branch.y = walk.y;
+    branch.z = walk.z;
+    branch.yaw = walk.yaw;
+    branch.pitch = walk.pitch;
+    branch.step = walk.step;
+    branch.endStep = endStep;
+    return true;
 }
 #else
     for (; startStep < endStep; ++startStep)
@@ -1175,12 +1214,7 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
     }
     CaveNodeBox *box = boxScratch.data();
     const bool branched = walkCaveSegmentFixed(seed, x, y, z, width, yaw, pitch, startStep, endStep, isLargeNode,
-        branch, [&box](const CaveNodeRecord &node) {
-            box->x = node.relBlockX;
-            box->z = node.relBlockZ;
-            box->twiceRadius = node.twiceRadius;
-            ++box;
-        });
+        branch, CaveBoxEmit{box});
     nodeCount = static_cast<std::uint32_t>(box - boxScratch.data());
     {
         // In source-relative blocks, the origin added once at the end.
@@ -1574,15 +1608,25 @@ const MapGenCaves::CaveNodeRecord *MapGenCaves::walkedNodes(const CaveSegmentRec
             e.widthBits == widthBits && e.startStep == segment.startStep && e.endStep == segment.endStep)
         {
             e.lastUse = ++walkCacheClock;
+#if defined(DSI_PLATFORM)
+            return e.nodes.get();
+#else
             return e.nodes.data();
+#endif
         }
         if (slot == nullptr || !e.valid || (slot->valid && e.lastUse < slot->lastUse))
             slot = &e;
     }
     slot->valid = false;
-    slot->nodes.clear();
     bool isLargeNode = false;
     CaveFixedBranch branch;
+#if defined(DSI_PLATFORM)
+    // The kernel writes the nodes in place (the walk grows the buffer).
+    walkCaveSegmentFixed(segment.seed, segment.startX, segment.startY, segment.startZ, segment.width,
+        segment.startYaw, segment.startPitch, segment.startStep, segment.endStep, isLargeNode, branch,
+        CaveRecordEmit{slot->nodes, slot->nodeCapacity});
+#else
+    slot->nodes.clear();
     std::vector<CaveNodeRecord> &out = slot->nodes;
     // At most a node a step: one allocation, no growth copies.
     if (segment.endStep > segment.startStep)
@@ -1590,6 +1634,7 @@ const MapGenCaves::CaveNodeRecord *MapGenCaves::walkedNodes(const CaveSegmentRec
     walkCaveSegmentFixed(segment.seed, segment.startX, segment.startY, segment.startZ, segment.width,
         segment.startYaw, segment.startPitch, segment.startStep, segment.endStep, isLargeNode, branch,
         [&out](const CaveNodeRecord &node) { out.push_back(node); });
+#endif
     slot->seed = segment.seed;
     slot->startX = segment.startX;
     slot->startY = segment.startY;
@@ -1601,7 +1646,11 @@ const MapGenCaves::CaveNodeRecord *MapGenCaves::walkedNodes(const CaveSegmentRec
     slot->endStep = segment.endStep;
     slot->valid = true;
     slot->lastUse = ++walkCacheClock;
-    return out.data();
+#if defined(DSI_PLATFORM)
+    return slot->nodes.get();
+#else
+    return slot->nodes.data();
+#endif
 }
 
 template <class OverBudget>
