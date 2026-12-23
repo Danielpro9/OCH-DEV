@@ -25,6 +25,11 @@ u32 dsiGetHeapCeiling();
 // it -- see dsiGetHeapInUse().
 u32 dsiGetHeapCommitted();
 
+// The main thread's stack in DTCM: its size, and the most of it used so far
+// (equal to the size: it went past it, into main RAM).
+u32 dsiGetStackBytes();
+u32 dsiGetStackDeepest();
+
 // Bytes the allocator has actually handed out and not had back (mallinfo()
 // uordblks), and the free bytes sitting inside the committed range (fordblks)
 // with the number of pieces they are in. All three are 0 if the C library

@@ -164,12 +164,15 @@ void unhookStub(std::uint32_t index)
 	writeStub(index, kInsMovIpPc, b);
 }
 
-[[noreturn]] void fail(const char *what)
+[[noreturn]] void fail(const char *what, bool reading = true)
 {
 	g_failed = true;
 	MC_LOG_ERROR("dsi", "code cache: %s\n", what);
 	consoleDemoInit();
-	printf("\n OptiCraft could not read its\n code from the ROM file:\n\n %s\n\n %s\n", g_path, what);
+	if (reading)
+		printf("\n OptiCraft could not read its\n code from the ROM file:\n\n %s\n\n %s\n", g_path, what);
+	else
+		printf("\n OptiCraft stopped: an error in\n the game, not in the card.\n\n %s\n", what);
 	for (;;)
 		swiWaitForVBlank();
 }
@@ -513,6 +516,15 @@ void relocate(std::uint8_t *base, std::int32_t delta, const std::uint32_t *fix, 
 	}
 }
 
+#if defined(DSI_EMU_TEST)
+} // namespace
+extern "C" volatile int g_emuStage; // DsiEmuAutopilot.cpp
+extern "C" std::uint16_t g_ccLoads[8][512];
+std::uint16_t g_ccLoads[8][512]; // loads of each module in each stage, read by the debugger
+namespace
+{
+#endif
+
 void load(std::uint32_t m)
 {
 	const Module &md = g_mods[m];
@@ -556,6 +568,9 @@ void load(std::uint32_t m)
 	if (g_inUse > g_peakBytes)
 		g_peakBytes = g_inUse;
 	++g_loads;
+#if defined(DSI_EMU_TEST)
+	++g_ccLoads[g_emuStage & 7][m];
+#endif
 	g_loadBytes += raw;
 	g_loadMicros += static_cast<std::uint32_t>(PlatformCompat::getMonotonicMicros() - t0);
 }
@@ -565,12 +580,23 @@ extern "C" std::uint32_t dsiCodeCacheResolve(std::uint32_t *stub)
 {
 	// Only the main thread may come here (the stack scan covers its stack
 	// alone), and never from inside a load: anything else is a function that
-	// should have stayed resident (ld/ds_codecache_resident.txt).
+	// should have stayed resident (ld/ds_codecache_resident.txt). The other
+	// stacks are above the main one in DTCM (interrupts, libnds's threads) or
+	// in the heap, 0x02400000 down; the main one starts in DTCM and goes on
+	// into the main RAM mirror right below it. A deep frame is not another
+	// thread: 16 KB was the limit here, and reading any file through a 16 KB
+	// local buffer stopped the game (log 1c543a0b).
 	std::uint32_t here;
 	const std::uintptr_t sp = reinterpret_cast<std::uintptr_t>(&here);
 	const std::uintptr_t top = reinterpret_cast<std::uintptr_t>(__sp_usr);
-	if (sp >= top || sp < top - 0x4000u || g_busy)
-		fail(g_busy ? "code loaded while code was loading" : "code loaded outside the main thread");
+	if (sp >= top || sp < top - 0x10000u || g_busy)
+	{
+		static char what[96];
+		std::snprintf(what, sizeof(what), "%s (stack %08lx, stub %lu)",
+			g_busy ? "code loaded while loading code" : "code loaded outside the main thread",
+			static_cast<unsigned long>(sp), static_cast<unsigned long>((stub - g_ccStubs) / 2));
+		fail(what, false);
+	}
 	g_busy = true;
 	if (!g_ready)
 		init();

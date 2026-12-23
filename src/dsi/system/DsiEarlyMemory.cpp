@@ -9,10 +9,26 @@
 #include <malloc.h>
 #include <cstdlib>
 
+extern "C" char __dtcm_start[]; // the main thread's stack: from __sp_usr down to here
+extern "C" char __sp_usr[];
+
 namespace
 {
 u32 g_heapCeiling = 0;
 u8* g_heapStart = nullptr;
+
+// The stack is the ~8 KB of DTCM below __sp_usr. Past them it goes on, without
+// a fault, into the main RAM mirror right below, uncached and (on a plain DS)
+// where the end of the heap is. The unused part is painted at start-up, so the
+// log can tell how deep it really went (dsiGetStackDeepest()).
+constexpr u32 kStackPaint = 0xc5a5c5a5u;
+
+void paintStack()
+{
+	u32 here;
+	for (u32 *w = reinterpret_cast<u32 *>(__dtcm_start); w < &here - 64; ++w)
+		*const_cast<volatile u32 *>(w) = kStackPaint;
+}
 }
 
 // -----------------------------------------------------------------------------
@@ -68,6 +84,7 @@ void captureInitialState()
 	if (g_heapCeiling != 0)
 		return;
 
+	paintStack();
 	dsiSpareRamClaimTop(); // plain DS: the bootstub's 40 KB to the heap when no loader left one
 	g_heapStart = getHeapStart();
 	u32 ceilingBytes = static_cast<u32>(getHeapLimit() - g_heapStart);
@@ -91,6 +108,20 @@ u32 dsiGetHeapCeiling()
 {
 	DsiEarlyMemory::captureInitialState();
 	return g_heapCeiling;
+}
+
+u32 dsiGetStackBytes()
+{
+	return static_cast<u32>(__sp_usr - __dtcm_start);
+}
+
+u32 dsiGetStackDeepest()
+{
+	const u32 *w = reinterpret_cast<const u32 *>(__dtcm_start);
+	const u32 *const top = reinterpret_cast<const u32 *>(__sp_usr);
+	while (w < top && *w == kStackPaint)
+		++w;
+	return static_cast<u32>(top - w) * sizeof(u32);
 }
 
 u32 dsiGetHeapCommitted()

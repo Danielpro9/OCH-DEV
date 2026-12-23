@@ -2704,7 +2704,7 @@ void Minecraft::runTick()
                 // for the rest of the session (log 6df9b222).
                 extern unsigned g_dsiModelFrame;
                 const unsigned dsiModelKb = ModelRenderer::dsiReleaseIdleModels(g_dsiModelFrame, 1800u) / 1024u;
-                MC_LOG_INFO("dsi.perf", "memtrend modelKB=%u heap=%u/%uKB inUse=%uKB meshKB=%u arena=%u/%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u maxBlock=%uKB meshDrops=%u stackLow=0x%08lx(%s)\n",
+                MC_LOG_INFO("dsi.perf", "memtrend modelKB=%u heap=%u/%uKB inUse=%uKB meshKB=%u arena=%u/%uKB vram=%u/512KB chunks=%d entities=%u tileEntities=%u rebuilds=%u restarts=%u maxBlock=%uKB meshDrops=%u stack=%u/%uB stackLow=0x%08lx(%s)\n",
                     dsiModelKb, (unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
                     s_dsiInUseKb,
                     (unsigned)((renderGlobal != nullptr ? renderGlobal->dsiMeshRamBytes() : 0u) / 1024u),
@@ -2716,6 +2716,7 @@ void Minecraft::runTick()
                     dsiGetTotalRendererRebuilds(),
                     dsiGetTotalBuildRestarts(),
                     s_dsiMaxBlockKb, g_dsiMeshOomDrops,
+                    (unsigned)dsiGetStackDeepest(), (unsigned)dsiGetStackBytes(),
                     dsiGetStackLowWater(), dsiGetStackLowSite());
                 if (s_dsiMemtrendCount % 10 == 1)
                 {

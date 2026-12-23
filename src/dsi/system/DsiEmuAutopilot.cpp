@@ -5,10 +5,14 @@
 
 #include "dsi/system/DsiEmuAutopilot.h"
 
+#include <string>
+
 #include <nds.h>
 
 #include "client/Minecraft.h"
 #include "net/minecraft/src/EntityPlayerSP.h"
+#include "net/minecraft/src/GuiMainMenu.h"
+#include "net/minecraft/src/GuiSelectWorld.h"
 #include "net/minecraft/src/PlayerControllerCreative.h"
 #include "net/minecraft/src/PlayerControllerSP.h"
 #include "net/minecraft/src/World.h"
@@ -24,7 +28,12 @@ volatile int g_emuTerrain = -1;      // WorldGenProfile::k*, -1 = the default fo
 volatile int g_emuSeed = 12345;
 volatile int g_emuCreative = 1;
 volatile int g_emuFrame = 0;         // frames since boot (read by the debugger)
-volatile int g_emuStage = 0;         // 0 boot, 1 world started, 2 playing
+volatile int g_emuStage = 0;         // 0 boot, 1 world started, 2 playing, 3 title again, 4 world list
+// > 0: after this many frames of play, leave to the title, open the world list
+// and go on -- into the saved world, then a new one, and so on (what a player
+// does; every file of the save is then read back).
+volatile int g_emuLeaveAfter = 0;
+volatile int g_emuVisits = 0;        // worlds entered
 }
 
 namespace
@@ -35,6 +44,27 @@ int g_menuFrames = 0;
 int g_playFrames = 0;
 double g_lastX = 0.0, g_lastZ = 0.0;
 int g_stuckFrames = 0;
+
+void startWorld(Minecraft *mc)
+{
+	const bool saved = (g_emuVisits & 1) != 0; // the one the last visit made
+	const std::string name = "emutest" + std::to_string(g_emuVisits / 2);
+	MC_LOG_INFO("emu", "autopilot: %s world %s seed=%d terrain=%d creative=%d", saved ? "loading" : "starting",
+		name.c_str(), g_emuSeed, g_emuTerrain, g_emuCreative);
+#if defined(DSI_CC_PROFILE)
+	DsiCodeCache::setPhase(1);
+#endif
+	delete mc->playerController;
+	if (g_emuCreative)
+		mc->playerController = new PlayerControllerCreative(mc);
+	else
+		mc->playerController = new PlayerControllerSP(mc);
+	WorldSettings settings(g_emuSeed + g_emuVisits / 2, g_emuCreative ? 1 : 0, true, false, WorldType::DEFAULT, false);
+	settings.setTerrainGenerator(g_emuTerrain >= 0 ? g_emuTerrain : WorldGenProfile::defaultForNewWorlds());
+	++g_emuVisits;
+	mc->startWorld(name, name, saved ? static_cast<WorldSettings *>(nullptr) : &settings);
+	mc->displayGuiScreen(nullptr);
+}
 }
 
 void dsiEmuAutopilotFrame()
@@ -43,24 +73,22 @@ void dsiEmuAutopilotFrame()
 	const std::uint32_t real = keysHeld();
 	std::uint32_t scripted = 0;
 	Minecraft *mc = Minecraft::getMinecraft();
-	if (mc != nullptr && g_emuStage == 0)
+	if (mc != nullptr && (g_emuStage == 0 || g_emuStage == 3 || g_emuStage == 4))
 	{
 		if (mc->theWorld == nullptr && mc->currentScreen != nullptr && ++g_menuFrames == 120)
 		{
-			g_emuStage = 1;
-			MC_LOG_INFO("emu", "autopilot: starting world seed=%d terrain=%d creative=%d", g_emuSeed, g_emuTerrain, g_emuCreative);
-#if defined(DSI_CC_PROFILE)
-			DsiCodeCache::setPhase(1);
-#endif
-			delete mc->playerController;
-			if (g_emuCreative)
-				mc->playerController = new PlayerControllerCreative(mc);
+			g_menuFrames = 0;
+			if (g_emuStage == 3)
+			{
+				g_emuStage = 4;
+				MC_LOG_INFO("emu", "autopilot: world list");
+				mc->displayGuiScreen(new GuiSelectWorld(new GuiMainMenu()));
+			}
 			else
-				mc->playerController = new PlayerControllerSP(mc);
-			WorldSettings settings(g_emuSeed, g_emuCreative ? 1 : 0, true, false, WorldType::DEFAULT, false);
-			settings.setTerrainGenerator(g_emuTerrain >= 0 ? g_emuTerrain : WorldGenProfile::defaultForNewWorlds());
-			mc->startWorld("emutest", "emutest", &settings);
-			mc->displayGuiScreen(nullptr);
+			{
+				g_emuStage = 1;
+				startWorld(mc);
+			}
 		}
 	}
 	else if (mc != nullptr && mc->theWorld != nullptr && mc->thePlayer != nullptr && mc->currentScreen == nullptr)
@@ -71,6 +99,17 @@ void dsiEmuAutopilotFrame()
 			MC_LOG_INFO("emu", "autopilot: playing");
 		}
 		++g_playFrames;
+		if (g_emuLeaveAfter > 0 && g_playFrames >= g_emuLeaveAfter)
+		{
+			// GuiIngameMenu's "save and quit to title".
+			MC_LOG_INFO("emu", "autopilot: back to the title");
+			g_playFrames = 0;
+			g_menuFrames = 0;
+			g_emuStage = 3;
+			mc->changeWorld1(nullptr);
+			mc->displayGuiScreen(new GuiMainMenu());
+			return;
+		}
 #if defined(DSI_CC_PROFILE)
 		// Play proper: what runs from here on is what a world needs.
 		if (g_playFrames >= 120 && (g_playFrames - 120) % 300 == 0)

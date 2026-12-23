@@ -364,6 +364,22 @@ void RegionFile::flushPendingHeader()
     flushHeaderLocked();
 }
 
+// One 4 KB header table (big-endian in the file, native here) in one write.
+// Turned around in place and back: a copy would be half the DS's stack.
+template <class Stream>
+static void writeHeaderTable(Stream &file, int_t at, int_t (&table)[1024])
+{
+    const auto turn = [&table] {
+        for (int_t &word : table)
+            word = static_cast<int_t>(__builtin_bswap32(static_cast<std::uint32_t>(word)));
+    };
+    file.clear();
+    file.seekp(at);
+    turn();
+    file.write(reinterpret_cast<const char *>(table), 4096);
+    turn();
+}
+
 // Real-hardware logs 54293f98/83c6c902/ab9a0d9c: "anvil save write" stayed at
 // 320-560ms per chunk even after the data went out as one sector-aligned
 // write. Each save still touched the card in separate places -- the chunk's
@@ -376,17 +392,7 @@ void RegionFile::flushHeaderLocked()
     flushAppendLocked();
     if (pendingHeaderUpdates == 0 && pendingFreeSectors.empty())
         return;
-    byte_t table[4096];
-    for (int_t i = 0; i < 1024; ++i)
-    {
-        table[i * 4 + 0] = static_cast<byte_t>((offsets[i] >> 24) & 0xff);
-        table[i * 4 + 1] = static_cast<byte_t>((offsets[i] >> 16) & 0xff);
-        table[i * 4 + 2] = static_cast<byte_t>((offsets[i] >> 8) & 0xff);
-        table[i * 4 + 3] = static_cast<byte_t>(offsets[i] & 0xff);
-    }
-    dataFile.clear();
-    dataFile.seekp(0);
-    dataFile.write(reinterpret_cast<const char *>(table), 4096);
+    writeHeaderTable(dataFile, 0, offsets);
     if (!dataFile)
         return; // keep the old sectors reserved; retried on the next flush
     // The header on disk now points at the new runs: the old ones may be reused.
@@ -1109,17 +1115,7 @@ void RegionFile::close()
         // See timestampsDirty (RegionFile.h): the deferred timestamp table.
         if (!readOnly && timestampsDirty)
         {
-            byte_t table[4096];
-            for (int_t i = 0; i < 1024; ++i)
-            {
-                table[i * 4 + 0] = static_cast<byte_t>((timestamps[i] >> 24) & 0xff);
-                table[i * 4 + 1] = static_cast<byte_t>((timestamps[i] >> 16) & 0xff);
-                table[i * 4 + 2] = static_cast<byte_t>((timestamps[i] >> 8) & 0xff);
-                table[i * 4 + 3] = static_cast<byte_t>(timestamps[i] & 0xff);
-            }
-            dataFile.clear();
-            dataFile.seekp(4096);
-            dataFile.write(reinterpret_cast<const char *>(table), 4096);
+            writeHeaderTable(dataFile, 4096, timestamps);
             timestampsDirty = false;
         }
 #endif

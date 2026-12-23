@@ -176,15 +176,34 @@ bool posixReadFile(const std::string& path, std::vector<unsigned char>& out)
     if (input == nullptr)
         return false;
 
-    unsigned char buffer[16384];
+    // Straight into `out`, sized from the file: no buffer on the stack (it was
+    // 16 KB, the whole of the DS's DTCM) and no copies as the vector grows.
+    // The loop then takes whatever a size that could not be read left behind.
+    if (std::fseek(input, 0, SEEK_END) == 0)
+    {
+        const long size = std::ftell(input);
+        if (size > 0)
+            out.resize(static_cast<std::size_t>(size));
+    }
+    std::rewind(input);
+    std::size_t length = 0;
     for (;;)
     {
-        const std::size_t count = std::fread(buffer, 1, sizeof(buffer), input);
-        if (count > 0)
-            out.insert(out.end(), buffer, buffer + count);
-        if (count < sizeof(buffer))
+        if (length == out.size())
+        {
+            const int next = std::fgetc(input);
+            if (next == EOF)
+                break;
+            out.resize(length + 1024);
+            out[length++] = static_cast<unsigned char>(next);
+        }
+        const std::size_t wanted = out.size() - length;
+        const std::size_t count = std::fread(out.data() + length, 1, wanted, input);
+        length += count;
+        if (count < wanted)
             break;
     }
+    out.resize(length);
 
     const bool ok = std::ferror(input) == 0;
     std::fclose(input);

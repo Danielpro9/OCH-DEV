@@ -259,8 +259,11 @@ DSI_MENU_CODE void AnvilSaveConverter::convertRegionFile(const std::string &inpu
                                             int_t completedRegions, int_t totalRegions,
                                             IProgressUpdate *progress)
 {
-    RegionFile input(inputPath);
-    RegionFile output(replaceRegionExtension(inputPath));
+    // On the heap: each holds its two 4 KB tables, too much for the DS's stack.
+    const std::unique_ptr<RegionFile> inputFile(new RegionFile(inputPath));
+    const std::unique_ptr<RegionFile> outputFile(new RegionFile(replaceRegionExtension(inputPath)));
+    RegionFile &input = *inputFile;
+    RegionFile &output = *outputFile;
     std::vector<byte_t> raw;
 
     for (int_t localX = 0; localX < 32; ++localX)
