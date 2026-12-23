@@ -3,10 +3,10 @@
 #include "CraftingManager.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <iostream>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "Block.h"
@@ -34,16 +34,26 @@ CraftingManager *CraftingManager::getInstance()
 	return instance;
 }
 
-// Builds a one-element ItemStack from any RecipeArg payload — mirrors the Java
-// instanceof ladder inside addRecipe / addShapelessRecipe.
-static ItemStack *argToStack(const RecipeArg &arg)
+// The ingredient a RecipeArg names, as the ItemStack Java built from it held
+// it (mirrors the instanceof ladder inside addRecipe / addShapelessRecipe): an
+// Item with damage 0, a Block with `blockDamage` (shaped recipes: -1, any; the
+// shapeless ones: 0), an ItemStack with its own. That ItemStack is not freed:
+// RecipesIngots passes one recipe's output stack as another's ingredient.
+static RecipeCell recipeCell(int_t id, int_t damage)
+{
+	if (id < 1 || id > INT16_MAX || damage < INT16_MIN || damage > INT16_MAX)
+		throw std::runtime_error("Recipe ingredient out of range");
+	return RecipeCell{static_cast<std::int16_t>(id), static_cast<std::int16_t>(damage)};
+}
+
+static bool argToCell(const RecipeArg &arg, int_t blockDamage, RecipeCell &out)
 {
 	switch (arg.kind)
 	{
-		case RecipeArg::KIND_ITEM:  return new ItemStack(arg.item);
-		case RecipeArg::KIND_BLOCK: return new ItemStack(arg.block, 1, -1);
-		case RecipeArg::KIND_STACK: return arg.stack;
-		default:                    return nullptr;
+		case RecipeArg::KIND_ITEM:  out = recipeCell(arg.item->shiftedIndex, 0); return true;
+		case RecipeArg::KIND_BLOCK: out = recipeCell(arg.block->blockID, blockDamage); return true;
+		case RecipeArg::KIND_STACK: out = recipeCell(arg.stack->itemID, arg.stack->getItemDamage()); return true;
+		default: return false;
 	}
 }
 
@@ -158,8 +168,13 @@ DSI_BOOT_CODE void CraftingManager::addRecipe(ItemStack *itemstack, std::initial
 		++it;
 	}
 
-	// Remainder is a sequence of (Character, Item|Block|ItemStack) pairs.
-	std::unordered_map<char, ItemStack *> symbols;
+	// Remainder is a sequence of (Character, Item|Block|ItemStack) pairs. A
+	// key given twice takes the later value, as the Java HashMap did.
+	if (width * height > 9)
+		throw std::runtime_error("Invalid shaped recipe: larger than 3x3");
+	char keys[9];
+	RecipeCell values[9];
+	int_t keyCount = 0;
 	while (it != end)
 	{
 		if (it->kind != RecipeArg::KIND_CHAR)
@@ -168,40 +183,48 @@ DSI_BOOT_CODE void CraftingManager::addRecipe(ItemStack *itemstack, std::initial
 		++it;
 		if (it == end)
 			throw std::runtime_error("Invalid shaped recipe: missing value for key");
-		symbols[key] = argToStack(*it);
+		int_t slot = 0;
+		while (slot < keyCount && keys[slot] != key)
+			slot++;
+		if (slot == keyCount)
+		{
+			if (keyCount == 9)
+				throw std::runtime_error("Invalid shaped recipe: too many keys");
+			keys[keyCount++] = key;
+		}
+		if (!argToCell(*it, -1, values[slot]))
+			values[slot] = RecipeCell{0, 0};
 		++it;
 	}
 
-	ItemStack **items = new ItemStack *[static_cast<size_t>(width) * static_cast<size_t>(height)]();
+	RecipeCell cells[9] = {};
 	for (int_t i = 0; i < width * height; i++)
 	{
-		char c = shape[static_cast<size_t>(i)];
-		auto found = symbols.find(c);
-		if (found != symbols.end() && found->second != nullptr)
-			items[i] = found->second->copy();
-		else
-			items[i] = nullptr;
+		const char c = shape[static_cast<size_t>(i)];
+		for (int_t slot = 0; slot < keyCount; slot++)
+			if (keys[slot] == c)
+			{
+				cells[i] = values[slot];
+				break;
+			}
 	}
 
-	recipes.push_back(new ShapedRecipes(width, height, items, itemstack));
+	recipes.push_back(new ShapedRecipes(width, height, cells, itemstack));
 }
 
 DSI_BOOT_CODE void CraftingManager::addShapelessRecipe(ItemStack *itemstack, std::initializer_list<RecipeArg> args)
 {
-	std::vector<ItemStack *> ingredients;
-	ingredients.reserve(args.size());
+	if (args.size() > 9)
+		throw std::runtime_error("Invalid shapeless recipy!");
+	RecipeCell cells[9];
+	int_t count = 0;
 	for (const RecipeArg &arg : args)
 	{
-		switch (arg.kind)
-		{
-			case RecipeArg::KIND_STACK: ingredients.push_back(arg.stack->copy()); break;
-			case RecipeArg::KIND_ITEM:  ingredients.push_back(new ItemStack(arg.item)); break;
-			case RecipeArg::KIND_BLOCK: ingredients.push_back(new ItemStack(arg.block)); break;
-			default:
-				throw std::runtime_error("Invalid shapeless recipy!");
-		}
+		if (!argToCell(arg, 0, cells[count]))
+			throw std::runtime_error("Invalid shapeless recipy!");
+		count++;
 	}
-	recipes.push_back(new ShapelessRecipes(itemstack, ingredients));
+	recipes.push_back(new ShapelessRecipes(itemstack, cells, count));
 }
 
 ItemStack *CraftingManager::findMatchingRecipe(InventoryCrafting *inventorycrafting)

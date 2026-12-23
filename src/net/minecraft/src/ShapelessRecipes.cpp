@@ -3,19 +3,19 @@
 #include "ItemStack.h"
 #include "InventoryCrafting.h"
 
-ShapelessRecipes::ShapelessRecipes(ItemStack *output, std::vector<ItemStack*> items) :
+#include <algorithm>
+
+ShapelessRecipes::ShapelessRecipes(ItemStack *output, const RecipeCell *cells, int_t count) :
     recipeOutput(output),
-    recipeItems(items)
+    recipeCount(static_cast<std::uint8_t>(count)),
+    recipeItems{}
 {
+    std::copy(cells, cells + count, recipeItems);
 }
 
 ShapelessRecipes::~ShapelessRecipes()
 {
     delete recipeOutput;
-    for (ItemStack *stack : recipeItems)
-    {
-        delete stack;
-    }
 }
 
 ItemStack* ShapelessRecipes::getRecipeOutput()
@@ -25,7 +25,11 @@ ItemStack* ShapelessRecipes::getRecipeOutput()
 
 bool ShapelessRecipes::matches(InventoryCrafting *inventorycrafting)
 {
-    std::vector<ItemStack*> remaining(recipeItems);
+    // The ingredients not matched yet, in order (a copy on the stack: this
+    // runs for every recipe at every change of the crafting grid).
+    RecipeCell remaining[9];
+    int_t remainingCount = recipeCount;
+    std::copy(recipeItems, recipeItems + recipeCount, remaining);
 
     for (int_t i = 0; i < 3; i++)
     {
@@ -36,14 +40,15 @@ bool ShapelessRecipes::matches(InventoryCrafting *inventorycrafting)
                 continue;
 
             bool found = false;
-            for (auto it = remaining.begin(); it != remaining.end(); ++it)
+            for (int_t r = 0; r < remainingCount; ++r)
             {
-                ItemStack *required = *it;
-                if (present->itemID == required->itemID &&
-                    (required->getItemDamage() == -1 || present->getItemDamage() == required->getItemDamage()))
+                const RecipeCell &required = remaining[r];
+                if (present->itemID == required.id &&
+                    (required.damage == -1 || present->getItemDamage() == required.damage))
                 {
                     found = true;
-                    remaining.erase(it);
+                    std::copy(remaining + r + 1, remaining + remainingCount, remaining + r);
+                    --remainingCount;
                     break;
                 }
             }
@@ -53,7 +58,7 @@ bool ShapelessRecipes::matches(InventoryCrafting *inventorycrafting)
         }
     }
 
-    return remaining.empty();
+    return remainingCount == 0;
 }
 
 ItemStack* ShapelessRecipes::getCraftingResult(InventoryCrafting *inventorycrafting)
@@ -63,5 +68,5 @@ ItemStack* ShapelessRecipes::getCraftingResult(InventoryCrafting *inventorycraft
 
 int_t ShapelessRecipes::getRecipeSize()
 {
-    return (int_t)recipeItems.size();
+    return (int_t)recipeCount;
 }

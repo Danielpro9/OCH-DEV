@@ -3,24 +3,21 @@
 #include "ItemStack.h"
 #include "InventoryCrafting.h"
 
-ShapedRecipes::ShapedRecipes(int_t width, int_t height, ItemStack **items, ItemStack *output) :
+#include <algorithm>
+
+ShapedRecipes::ShapedRecipes(int_t width, int_t height, const RecipeCell *cells, ItemStack *output) :
     recipeOutputItemID(output->itemID),
-    recipeWidth(width),
-    recipeHeight(height),
-    recipeItems(items),
-    recipeOutput(output)
+    recipeOutput(output),
+    recipeWidth(static_cast<std::uint8_t>(width)),
+    recipeHeight(static_cast<std::uint8_t>(height)),
+    recipeItems{}
 {
+    std::copy(cells, cells + width * height, recipeItems);
 }
 
 ShapedRecipes::~ShapedRecipes()
 {
     delete recipeOutput;
-    int total = recipeWidth * recipeHeight;
-    for (int i = 0; i < total; i++)
-    {
-        delete recipeItems[i];
-    }
-    delete[] recipeItems;
 }
 
 ItemStack* ShapedRecipes::getRecipeOutput()
@@ -51,14 +48,16 @@ bool ShapedRecipes::checkMatch(InventoryCrafting *inventorycrafting, int_t offX,
         {
             int_t i1 = k - offX;
             int_t j1 = l - offY;
-            ItemStack *required = nullptr;
+            const RecipeCell *required = nullptr;
 
             if (i1 >= 0 && j1 >= 0 && i1 < recipeWidth && j1 < recipeHeight)
             {
                 if (mirror)
-                    required = recipeItems[(recipeWidth - i1 - 1) + j1 * recipeWidth];
+                    required = &recipeItems[(recipeWidth - i1 - 1) + j1 * recipeWidth];
                 else
-                    required = recipeItems[i1 + j1 * recipeWidth];
+                    required = &recipeItems[i1 + j1 * recipeWidth];
+                if (required->id == 0)
+                    required = nullptr;
             }
 
             ItemStack *present = inventorycrafting->getStackAt(k, l);
@@ -67,9 +66,9 @@ bool ShapedRecipes::checkMatch(InventoryCrafting *inventorycrafting, int_t offX,
                 continue;
             if (present == nullptr || required == nullptr)
                 return false;
-            if (required->itemID != present->itemID)
+            if (required->id != present->itemID)
                 return false;
-            if (required->getItemDamage() != -1 && required->getItemDamage() != present->getItemDamage())
+            if (required->damage != -1 && required->damage != present->getItemDamage())
                 return false;
         }
     }

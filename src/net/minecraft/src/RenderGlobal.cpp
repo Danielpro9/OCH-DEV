@@ -453,8 +453,12 @@ RenderGlobal::RenderGlobal(Minecraft *minecraft, RenderEngine *renderengine)
 	renderStaticMeshCreate(skyMesh);
 	renderStaticMeshCreate(skyMesh2);
 #ifdef DSI_PLATFORM
+	// The cloud grid itself is built the first time clouds are drawn
+	// (renderClouds()): they are off by default on DS and DSi
+	// (GameDefaults.cpp), and the grid held ~72 KB from start-up on -- its
+	// float capture and the repack copy, which only finishes while clouds
+	// are being drawn.
 	renderStaticMeshCreate(cloudMesh);
-	buildCloudMesh();
 #endif
 
 #if !PLATFORM_PS2 || PS2_ENABLE_SKY_STARS
@@ -2678,7 +2682,7 @@ void RenderGlobal::renderClouds(float f)
 	float f11 = static_cast<float>(cloudLocalZ * static_cast<tess_coord_t>(f6));
 
 #ifdef DSI_PLATFORM
-	// Static grid built once in the constructor (buildCloudMesh()); height
+	// Static grid built once, here the first time (buildCloudMesh()); height
 	// and scroll are the only per-frame-varying quantities, applied here via
 	// a modelview translate and a texture-matrix translate instead of
 	// rebuilding all ~1024 vertices every frame.
@@ -2689,7 +2693,13 @@ void RenderGlobal::renderClouds(float f)
 	renderTranslate(f10, f11, 0.0f);
 	renderMatrixMode(RenderMatrixMode::ModelView);
 
-	dsiAdvanceMeshRepack(cloudMeshRepack, cloudMesh, false);
+	if (!cloudMeshBuilt)
+	{
+		cloudMeshBuilt = true;
+		buildCloudMesh();
+	}
+	else
+		dsiAdvanceMeshRepack(cloudMeshRepack, cloudMesh, false);
 
 	renderPushMatrix();
 	renderTranslate(0.0f, f9, 0.0f);

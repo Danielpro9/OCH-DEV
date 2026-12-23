@@ -234,6 +234,7 @@ private:
 	// buildCloudMesh()/renderClouds()). PS2/WII keep the original per-frame
 	// tessellation path unchanged; this is DSi-only.
 	RenderStaticMesh cloudMesh;
+	bool cloudMeshBuilt = false; // buildCloudMesh() runs at the first cloud draw
 	// Drives cloudMesh's v16/t16 + compiled GX FIFO command list repack
 	// across the first few frames after buildCloudMesh() -- see
 	// dsiAdvanceMeshRepack()'s own comment (DsiCapturedMeshRepack.h, shared

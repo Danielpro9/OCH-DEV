@@ -1,7 +1,6 @@
 #pragma once
 
 #include "IRecipe.h"
-#include <vector>
 
 class ItemStack;
 
@@ -9,7 +8,8 @@ class ItemStack;
 class ShapelessRecipes : public IRecipe
 {
 public:
-    ShapelessRecipes(ItemStack *output, std::vector<ItemStack*> items);
+    // At most 9 ingredients (copied).
+    ShapelessRecipes(ItemStack *output, const RecipeCell *cells, int_t count);
     ~ShapelessRecipes();
 
     ItemStack* getRecipeOutput() override;
@@ -19,5 +19,6 @@ public:
 
 private:
     ItemStack *recipeOutput;
-    std::vector<ItemStack*> recipeItems;
+    std::uint8_t recipeCount;
+    RecipeCell recipeItems[9];
 };

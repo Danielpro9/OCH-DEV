@@ -9,7 +9,8 @@ class ItemStack;
 class ShapedRecipes : public IRecipe
 {
 public:
-    ShapedRecipes(int_t width, int_t height, ItemStack **items, ItemStack *output);
+    // `cells`: the width * height ingredients, row by row (copied).
+    ShapedRecipes(int_t width, int_t height, const RecipeCell *cells, ItemStack *output);
     ~ShapedRecipes();
 
     ItemStack* getRecipeOutput() override;
@@ -22,8 +23,8 @@ public:
 private:
     bool checkMatch(InventoryCrafting *inventorycrafting, int_t offX, int_t offY, bool mirror);
 
-    int_t recipeWidth;
-    int_t recipeHeight;
-    ItemStack **recipeItems;
     ItemStack *recipeOutput;
+    std::uint8_t recipeWidth;
+    std::uint8_t recipeHeight;
+    RecipeCell recipeItems[9];
 };
