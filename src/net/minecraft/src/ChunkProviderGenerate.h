@@ -456,6 +456,12 @@ private:
 	// noise preparation, the RNG), so a task caught between those stages
 	// restarts from BaseTerrain instead of finishing on the other chunk's data.
 	bool generationSharedStateClobbered = false;
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+	// Before a synchronous generation or populate decorates: a task caught
+	// mid-vegetation holds the biome's decorator and the world's chunk-local
+	// binding (both single, shared); its pass is run to the end first.
+	void settleGenerationTaskDecoration();
+#endif
 #endif
 
 #if PLATFORM_INCREMENTAL_POPULATE

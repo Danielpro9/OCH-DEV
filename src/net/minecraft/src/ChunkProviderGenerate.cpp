@@ -580,10 +580,16 @@ void ChunkProviderGenerate::generateCaves(int_t chunkX, int_t chunkZ, byte_t *bl
 #if !PLATFORM_SKIP_CAVE_GENERATION
 	WorldLoadTrace::step("caves");
 #if PLATFORM_DSI
-	if (WorldGenProfile::breezeTerrain())
 	{
-		// Breeze: the same integer walk as the stepped task (generate() takes
-		// the float one), so a chunk is the same whichever path builds it.
+		// Every world: the same walk as the stepped task (generateCavesStep()),
+		// so a chunk is the same whichever path builds it. generate() took the
+		// float walk, where the task carves in integers wherever
+		// dsiFixedCaves() says so: an OptiCraft chunk built here (spawn, a
+		// neighbour a population needed at once) had other caves than the
+		// same chunk built by the task (lab: 5 chunks of 5 differed), and its
+		// float walk cost the DS up to 4.6M instructions a chunk where caves
+		// are dense. Legacy simplified worlds get the float walk from it, as
+		// from the task.
 		int_t cursor = 0;
 		while (!caveGenerator->generateRangeTimed(worldObj, chunkX, chunkZ, blocks, cursor, 0, 1LL << 60))
 		{
@@ -811,6 +817,9 @@ Chunk *ChunkProviderGenerate::finishAsyncChunkData(int_t chunkX, int_t chunkZ, s
 	byte_t *blocks = data.data();
 	const byte_t *biomeIds = data.data() + blockCount;
 	WorldGenProfile::GenerationScope generationScope;
+#if PLATFORM_INCREMENTAL_CHUNK_GENERATION && PLATFORM_CHUNK_LOCAL_DECORATION
+	settleGenerationTaskDecoration();
+#endif
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	byte_t *asyncMeta = nullptr;
 #endif
@@ -995,6 +1004,32 @@ void ChunkProviderGenerate::ntrReleaseSyncScratch()
 }
 #endif
 
+#if PLATFORM_INCREMENTAL_CHUNK_GENERATION && PLATFORM_CHUNK_LOCAL_DECORATION
+// A synchronous generation (the player's own chunk not there yet) or a
+// synchronous populate decorates through the same BiomeDecorator (one per
+// biome) and the same World::chunkLocalDecoration binding (one per world) as
+// the stepped task, whose vegetation pass keeps both between its slices: the
+// decorator answered "Already decorating!!" (terminate() in an emulated
+// flight), and another biome's chunk would have rebound the world under the
+// task. The task's pass runs to its end here, on its own buffers and random,
+// exactly as its next slices would have; the task then goes on with BuildChunk.
+void ChunkProviderGenerate::settleGenerationTaskDecoration()
+{
+	if (!generationTask.active || generationTask.stage != GenerationStage::Decorate ||
+		!generationTask.decorateVegetationActive)
+		return;
+	const int_t savedTopBound = decorationTopBound;
+	decorationTopBound = generationTask.columnTopBound;
+	while (!decorateChunkLocalStep(generationTask.chunkX, generationTask.chunkZ, generationTask.blocks.data(),
+			generationTask.metadata.data(), generationTask.biomeIds, generationTask.decorateRandom,
+			generationTask.decorateStructureBounds, generationTask.decorateVegetationActive, INT32_MAX))
+	{
+	}
+	decorationTopBound = savedTopBound;
+	generationTask.stage = GenerationStage::BuildChunk;
+}
+#endif
+
 Chunk *ChunkProviderGenerate::provideChunk(int_t chunkX, int_t chunkZ)
 {
 	WORLD_LOAD_STAGE("provideChunk");
@@ -1006,6 +1041,9 @@ Chunk *ChunkProviderGenerate::provideChunk(int_t chunkX, int_t chunkZ)
 #if PLATFORM_INCREMENTAL_CHUNK_GENERATION
 	if (generationTask.active)
 		generationSharedStateClobbered = true;
+#if PLATFORM_CHUNK_LOCAL_DECORATION
+	settleGenerationTaskDecoration();
+#endif
 #endif
 #if PLATFORM_DSI && PLATFORM_INCREMENTAL_CHUNK_GENERATION
 	byte_t *scratchBlocks = nullptr;
@@ -1112,12 +1150,12 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 	if (generationSharedStateClobbered)
 	{
 		generationSharedStateClobbered = false;
-		// Breeze: the synchronous chunk's caves ran through the cave
-		// generator's stepped state (generateCaves()): a task caught in its
-		// Caves stage starts over from its terrain.
+		// The synchronous chunk's caves ran through the cave generator's
+		// stepped state (generateCaves()): a task caught in its Caves stage
+		// starts over from its terrain.
 		const bool cavesClobbered =
 #if PLATFORM_DSI
-			WorldGenProfile::breezeTerrain() && generationTask.stage == GenerationStage::Caves;
+			generationTask.stage == GenerationStage::Caves;
 #else
 			false;
 #endif
@@ -1779,6 +1817,9 @@ void ChunkProviderGenerate::populate(IChunkProvider *ichunkprovider, int_t i, in
 		// Vegetation and ores were written at generation; only the springs are left.
 		if (biome->biomeDecorator != nullptr)
 		{
+#if PLATFORM_INCREMENTAL_CHUNK_GENERATION
+			settleGenerationTaskDecoration();
+#endif
 			biome->biomeDecorator->beginDecoration(worldObj, rand, blockX, blockZ,
 				BiomeDecorator::DecorationPass::Springs);
 			try

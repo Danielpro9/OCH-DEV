@@ -147,9 +147,9 @@ bool ChunkProviderGenerate::advancePopulateTask()
                 if (yielded)
                     break; // same stage on the next step
                 task.index = 0;
-                // Breeze: the region's desert temple, jungle temple, swamp
-                // hut or igloo, if this is its chunk (vanilla's fourth
-                // structure after mineshaft, village and stronghold).
+                // Breeze: the region's jungle temple, swamp hut or igloo, if
+                // this is its chunk (vanilla's fourth structure after
+                // mineshaft, village and stronghold).
                 if (WorldGenProfile::breezeTerrain() && !task.villageGenerated)
                     ComponentBreezeTemple::generateIfHere(worldObj, task.chunkX, task.chunkZ, task.biome);
             }

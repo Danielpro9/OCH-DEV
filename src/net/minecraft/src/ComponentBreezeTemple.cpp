@@ -24,14 +24,12 @@ constexpr int_t kSpread = 12;
 // Breeze fills water to y = 62 (ChunkProviderGenerateBreeze.cpp).
 constexpr int_t kWaterTop = 62;
 
-constexpr int_t kBiomeDesert = 2;
 constexpr int_t kBiomeSwamp = 6;
 constexpr int_t kBiomeIcePlains = 12;
 constexpr int_t kBiomeJungle = 21;
 
 // Wool and block variants (1.2.5 metadata).
-constexpr int_t kWoolWhite = 0, kWoolOrange = 1, kWoolBlue = 11;
-constexpr int_t kSandstoneChiseled = 1, kSandstoneSmooth = 2;
+constexpr int_t kWoolWhite = 0;
 constexpr int_t kStoneBrickMossy = 1, kStoneBrickChiseled = 3;
 constexpr int_t kPlanksSpruce = 1;
 constexpr int_t kTorchStanding = 5;
@@ -76,7 +74,6 @@ bool ComponentBreezeTemple::generateIfHere(World *world, int_t chunkX, int_t chu
 	int_t sizeX, sizeY, sizeZ;
 	switch (biome->biomeID)
 	{
-	case kBiomeDesert: kind = kDesertTemple; sizeX = 15; sizeY = 14; sizeZ = 15; break;
 	case kBiomeJungle: kind = kJungleTemple; sizeX = 11; sizeY = 11; sizeZ = 13; break;
 	case kBiomeSwamp: kind = kSwampHut; sizeX = 7; sizeY = 6; sizeZ = 9; break;
 	case kBiomeIcePlains: kind = kIgloo; sizeX = 9; sizeY = 5; sizeZ = 9; break;
@@ -148,7 +145,6 @@ bool ComponentBreezeTemple::addComponentParts(World *world, Random &random, cons
 {
 	switch (kind)
 	{
-	case kDesertTemple: buildDesertTemple(world, random, chunkBounds); break;
 	case kJungleTemple: buildJungleTemple(world, random, chunkBounds); break;
 	case kSwampHut: buildSwampHut(world, random, chunkBounds); break;
 	case kIgloo: buildIgloo(world, random, chunkBounds); break;
@@ -199,7 +195,7 @@ void ComponentBreezeTemple::fill(World *world, const StructureBoundingBox &cb, i
 
 // Column by column, the old ids read from the chunk itself: a read through
 // World::getBlockId() was ~145 instructions, three times a write's share of
-// a 15 x 13 x 15 desert temple.
+// a temple.
 void ComponentBreezeTemple::clear(World *world, const StructureBoundingBox &cb, int_t x1, int_t y1, int_t z1, int_t x2,
                                   int_t y2, int_t z2) const
 {
@@ -234,110 +230,6 @@ void ComponentBreezeTemple::setFacing(World *world, const StructureBoundingBox &
 		return;
 	world->setBlockAndMetadata(worldX, worldY, worldZ, id, meta);
 	world->setBlockMetadata(worldX, worldY, worldZ, meta);
-}
-
-// ------------------------------------------------------------ desert temple
-//
-// A stepped sandstone pyramid on a 15 x 15 base: a hall under a hollow roof,
-// doors on three sides, the orange and blue wool floor mark, and under it a
-// shaft to the treasure room -- four chests in the walls and a pressure plate
-// over five TNT, the plate under the shaft.
-void ComponentBreezeTemple::buildDesertTemple(World *world, Random &random, const StructureBoundingBox &cb)
-{
-	const int_t sand = Block::sandStone->blockID;
-	const int_t air = 0;
-	clear(world, cb, 0, 1, 0, 14, 13, 14);
-	for (int_t x = 0; x <= 14; ++x)
-		for (int_t z = 0; z <= 14; ++z)
-			clearCurrentPositionBlocksUpwards(world, x, 14, z, cb);
-
-	// Foundation (whatever hollow lies under it) and hall floor.
-	for (int_t x = 0; x <= 14; ++x)
-		for (int_t z = 0; z <= 14; ++z)
-			fillCurrentPositionBlocksDownwards(world, sand, 0, x, -1, z, cb);
-	fill(world, cb, 0, 0, 0, 14, 0, 14, sand, kSandstoneSmooth);
-
-	// Walls (y 1..5) and the stepped hollow roof (y 5..12): a ring a layer,
-	// one block further in each time, closed by the last two.
-	for (int_t k = 0; k <= 7; ++k)
-	{
-		const int_t y = 5 + k;
-		if (k >= 6)
-		{
-			fill(world, cb, k, y, k, 14 - k, y, 14 - k, sand);
-			continue;
-		}
-		fill(world, cb, k, y, k, 14 - k, y, k, sand);
-		fill(world, cb, k, y, 14 - k, 14 - k, y, 14 - k, sand);
-		fill(world, cb, k, y, k + 1, k, y, 13 - k, sand);
-		fill(world, cb, 14 - k, y, k + 1, 14 - k, y, 13 - k, sand);
-	}
-	fill(world, cb, 0, 1, 0, 14, 4, 0, sand);
-	fill(world, cb, 0, 1, 14, 14, 4, 14, sand);
-	fill(world, cb, 0, 1, 0, 0, 4, 14, sand);
-	fill(world, cb, 14, 1, 0, 14, 4, 14, sand);
-	set(world, cb, 7, 12, 7, sand, kSandstoneChiseled);
-
-	// Corner pillars and a band of orange wool with blue over the doors.
-	for (int_t x : {0, 14})
-		for (int_t z : {0, 14})
-			fill(world, cb, x, 1, z, x, 6, z, sand, kSandstoneChiseled);
-	for (int_t i = 2; i <= 12; i += 2)
-	{
-		set(world, cb, i, 3, 0, Block::cloth->blockID, kWoolOrange);
-		set(world, cb, i, 3, 14, Block::cloth->blockID, kWoolOrange);
-		set(world, cb, 0, 3, i, Block::cloth->blockID, kWoolOrange);
-		set(world, cb, 14, 3, i, Block::cloth->blockID, kWoolOrange);
-	}
-
-	// Doors: the front (z 0) three wide, the sides one wide.
-	fill(world, cb, 6, 1, 0, 8, 3, 0, air);
-	set(world, cb, 7, 4, 0, Block::cloth->blockID, kWoolBlue);
-	fill(world, cb, 0, 1, 7, 0, 2, 7, air);
-	fill(world, cb, 14, 1, 7, 14, 2, 7, air);
-
-	// Hall: four pillars and the floor mark.
-	for (int_t x : {4, 10})
-		for (int_t z : {4, 10})
-			fill(world, cb, x, 1, z, x, 4, z, sand, kSandstoneChiseled);
-	set(world, cb, 7, 0, 7, Block::cloth->blockID, kWoolBlue);
-	static const int_t kMark[8][2] = {{7, 5}, {7, 9}, {5, 7}, {9, 7}, {6, 6}, {8, 8}, {6, 8}, {8, 6}};
-	for (const auto &m : kMark)
-		set(world, cb, m[0], 0, m[1], Block::cloth->blockID, kWoolOrange);
-
-	// The shaft under the blue wool, lined so the sand around it stays put.
-	for (int_t x = 6; x <= 8; ++x)
-		for (int_t z = 6; z <= 8; ++z)
-			if (x != 7 || z != 7)
-				fill(world, cb, x, -8, z, x, -1, z, sand);
-	fill(world, cb, 7, -9, 7, 7, -1, 7, air);
-
-	// Treasure room: 5 x 5 x 3 inside (y -12 .. -10) in a sandstone shell.
-	fill(world, cb, 4, -13, 4, 10, -13, 10, sand);
-	fill(world, cb, 4, -9, 4, 10, -9, 10, sand);
-	fill(world, cb, 4, -12, 4, 10, -10, 4, sand);
-	fill(world, cb, 4, -12, 10, 10, -10, 10, sand);
-	fill(world, cb, 4, -12, 5, 4, -10, 9, sand);
-	fill(world, cb, 10, -12, 5, 10, -10, 9, sand);
-	clear(world, cb, 5, -12, 5, 9, -10, 9);
-	set(world, cb, 7, -9, 7, air);
-	for (int_t i = 5; i <= 9; ++i)
-	{
-		set(world, cb, i, -10, 4, Block::cloth->blockID, kWoolOrange);
-		set(world, cb, i, -10, 10, Block::cloth->blockID, kWoolOrange);
-		set(world, cb, 4, -10, i, Block::cloth->blockID, kWoolOrange);
-		set(world, cb, 10, -10, i, Block::cloth->blockID, kWoolOrange);
-	}
-	set(world, cb, 7, -13, 7, sand, kSandstoneChiseled);
-	set(world, cb, 7, -12, 7, Block::pressurePlateStone->blockID, 0);
-	set(world, cb, 7, -14, 7, Block::tnt->blockID, 0);
-	set(world, cb, 6, -14, 7, Block::tnt->blockID, 0);
-	set(world, cb, 8, -14, 7, Block::tnt->blockID, 0);
-	set(world, cb, 7, -14, 6, Block::tnt->blockID, 0);
-	set(world, cb, 7, -14, 8, Block::tnt->blockID, 0);
-	static const int_t kChests[4][2] = {{7, 4}, {7, 10}, {4, 7}, {10, 7}};
-	for (const auto &c : kChests)
-		createTreasureChestAtCurrentPosition(world, cb, random, c[0], -12, c[1], templeLoot(), 2 + random.nextInt(5));
 }
 
 // ------------------------------------------------------------ jungle temple
