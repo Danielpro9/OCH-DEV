@@ -97,7 +97,7 @@ ifeq ($(NDS_ORIGINAL),1)
 C_FILES		:= main_arm7.c
 # The plain-DS core fits in the ARM7's own 64 KB (about 18 KB, 46 KB with
 # Wi-Fi), so it is linked there and not into the 32 KB of shared WRAM: the
-# ARM9 takes all of that (system/DsiSharedWram.cpp).
+# ARM9 takes all of that (system/DsiSpareRam.cpp).
 SHARED_WRAM_LDFLAGS := -Wl,--defsym=__shared_wram_size=0
 else
 C_FILES		:= $(foreach dir,$(SOURCEDIRS),$(wildcard $(dir)/*.c)) $(ZLIB_SOURCES)

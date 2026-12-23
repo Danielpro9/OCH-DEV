@@ -17,7 +17,7 @@
 
 #include "client/Minecraft.h"
 #include "dsi/DsiEarlyInit.h"
-#include "dsi/system/DsiSharedWram.h"
+#include "dsi/system/DsiSpareRam.h"
 #include "dsi/minecraft/DsiBottomCanvas.h"
 #include "dsi/minecraft/DsiBottomIcons.h"
 #include "net/minecraft/src/TextureFX.h"
@@ -109,7 +109,7 @@ int g_bg = -1;
 int g_framesSinceHud = 0;
 
 // The strip's pixels, the colour map and the icons below: shared WRAM on a DS
-// (system/DsiSharedWram.h), the heap elsewhere; made by ensureReady().
+// (system/DsiSpareRam.h), the heap elsewhere; made by ensureReady().
 std::uint8_t (*g_pixels)[kWidth] = nullptr;
 
 std::uint16_t g_palette[256];
@@ -363,9 +363,9 @@ bool ensureReady()
 	if (g_ready)
 		return g_bg >= 0;
 	g_ready = true;
-	g_pixels = dsiSharedWramRows<std::uint8_t, kWidth>(kHeight);
-	g_icons = dsiSharedWramRows<std::uint16_t, kIconSize * kIconSize>(kSlots);
-	g_colourKey = dsiSharedWramArray<std::uint16_t>(kColourKeys);
+	g_pixels = dsiSpareRamRows<std::uint8_t, kWidth>(kHeight);
+	g_icons = dsiSpareRamRows<std::uint16_t, kIconSize * kIconSize>(kSlots);
+	g_colourKey = dsiSpareRamArray<std::uint16_t>(kColourKeys);
 
 	// Bank H (32KB) is the only sub-engine background bank not taken: A-D
 	// are the 3D engine's texture image banks and E its palette bank

@@ -31,6 +31,7 @@
 #include "dsi/net/DsiLocalLink.h"
 #include "dsi/system/DsiHeapProfile.h"
 #include "dsi/system/DsiMenuCode.h"
+#include "dsi/system/DsiSpareRam.h"
 #include "net/minecraft/src/CraftingManager.h"
 #include "dsi/system/DsiSampleProfiler.h"
 #include "dsi/net/DsiNetworkSocket.h"
@@ -992,6 +993,7 @@ void Minecraft::shutdownMinecraftApplet()
     if (!hasCrashed)
     {
 #if PLATFORM_DSI
+        dsiSpareRamBeforeExit();
         MC_LOG_INFO("client.exit", "quit: %s\n",
             __system_bootstub->bootsig == BOOTSIG ? "back to the loader (bootstub)"
             : (isDSiMode() ? "no loader: rebooting to the DSi Menu" : "no loader: powering off"));

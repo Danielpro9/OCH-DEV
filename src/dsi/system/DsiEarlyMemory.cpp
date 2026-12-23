@@ -3,6 +3,7 @@
 #include "platform/Log.h"
 #include "dsi/system/DsiEarlyMemory.h"
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/system/DsiSpareRam.h"
 
 #include <nds.h>
 #include <malloc.h>
@@ -67,6 +68,7 @@ void captureInitialState()
 	if (g_heapCeiling != 0)
 		return;
 
+	dsiSpareRamClaimTop(); // plain DS: the bootstub's 40 KB to the heap when no loader left one
 	g_heapStart = getHeapStart();
 	u32 ceilingBytes = static_cast<u32>(getHeapLimit() - g_heapStart);
 

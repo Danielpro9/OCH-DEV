@@ -11,7 +11,7 @@
 
 #include "client/Minecraft.h"
 #include "dsi/DsiEarlyInit.h"
-#include "dsi/system/DsiSharedWram.h"
+#include "dsi/system/DsiSpareRam.h"
 #include "java/BufferedImage.h"
 #include "net/minecraft/src/RenderEngine.h"
 
@@ -31,7 +31,7 @@ bool g_writing = false;
 int g_front = 0;        // page on screen
 int g_scale = 1;
 int g_tileCount = 0;
-// g_cellTile and g_mask: shared WRAM on a DS (system/DsiSharedWram.h), the
+// g_cellTile and g_mask: shared WRAM on a DS (system/DsiSpareRam.h), the
 // heap elsewhere; made by initOnce().
 std::uint16_t (*g_cellTile)[kCols] = nullptr;
 std::uint16_t g_colours[16]; // RGB15 of palette entries 1-15
@@ -53,8 +53,8 @@ void initOnce()
 	if (g_init)
 		return;
 	g_init = true;
-	g_cellTile = dsiSharedWramRows<std::uint16_t, kCols>(kRows);
-	g_mask = dsiSharedWramRows<std::uint8_t, 8>(256);
+	g_cellTile = dsiSpareRamRows<std::uint16_t, kCols>(kRows);
+	g_mask = dsiSpareRamRows<std::uint8_t, 8>(256);
 	vramSetBankF(VRAM_F_MAIN_BG_0x06000000);
 	vramSetBankG(VRAM_G_MAIN_BG_0x06004000);
 	for (int p = 0; p < 2; ++p)
