@@ -3,12 +3,15 @@
 #include "AnvilChunkLoader.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <dirent.h>
 #include <memory>
 #include <streambuf>
 #include <stdexcept>
 #include <utility>
 
 #include "platform/Log.h"
+#include "platform/PlatformCompat.h"
 #include "platform/chunks/ChunkMemoryPolicy.h"
 #include "Block.h"
 #include "AnvilChunkLoaderPending.h"
@@ -57,15 +60,194 @@
 namespace
 {
 #if defined(DSI_NTR_BUILD)
-// Plain-DS saves, as the OptiCraft DS fork keeps them: one file per chunk
-// under ntr_chunks/, the chunk's NBT uncompressed. No zlib state, no region
-// header tables, no append buffers in the 4 MB; written to .tmp and renamed,
-// so a power cut mid-write leaves the previous file (or the .tmp) whole.
-// Region files of a world copied over from the DSi are still read.
+// Plain-DS saves: one file per chunk, no region header tables or append
+// buffers in the 4 MB; written to a .TMP and renamed, so a power cut mid-write
+// leaves the previous file (or the .TMP) whole. Region files of a world copied
+// over from the DSi are still read.
+//
+// The files are in a directory per 8x8 chunks, with short (8.3) names:
+//   ntr_chunks/<area>/C<lx><lz>
+// <area> is x >> 3 and z >> 3 as four base-32 digits each (20 bits, the whole
+// +-30M world), lx and lz the chunk in it (0-7). They were all in ntr_chunks/
+// itself as c.<x>.<z>: one more file for every chunk ever generated, and long
+// names (several directory entries each). FAT has no index: every open,
+// create, remove and rename reads the directory entry by entry, eight of them
+// for each new chunk (two failed opens before generating it; create, remove,
+// rename when saving it). An emulated 15-minute flight took a save's
+// close+rename from 6 to 100 ms, and growing; on the SD of a real console each
+// of those directory sectors is a card read. A slower save each time is a
+// longer queue of unloaded chunks waiting for it, each with its ~16 KB of
+// blocks still in RAM. Now a directory holds at most 64 files, one entry each.
+// Worlds saved the old way are still read (ntrLegacy*), and a chunk saved
+// again leaves the old directory.
+constexpr char kNtrDigits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUV";
+
+std::string ntrAreaDir(const std::string &worldDir, int_t x, int_t z)
+{
+    const std::uint32_t ax = static_cast<std::uint32_t>(JavaArithmetic::intShr(x, 3)) & 0xFFFFFu;
+    const std::uint32_t az = static_cast<std::uint32_t>(JavaArithmetic::intShr(z, 3)) & 0xFFFFFu;
+    char name[9];
+    for (int i = 0; i < 4; ++i)
+    {
+        name[i] = kNtrDigits[(ax >> (15 - 5 * i)) & 31u];
+        name[4 + i] = kNtrDigits[(az >> (15 - 5 * i)) & 31u];
+    }
+    name[8] = 0;
+    return PlatformStorage::join(PlatformStorage::join(worldDir, "ntr_chunks"), name);
+}
+
 std::string ntrChunkPath(const std::string &worldDir, int_t x, int_t z)
+{
+    const char name[4] = {'C', kNtrDigits[x & 7], kNtrDigits[z & 7], 0};
+    return PlatformStorage::join(ntrAreaDir(worldDir, x, z), name);
+}
+
+std::string ntrTmpPath(const std::string &path)
+{
+    return path + ".TMP";
+}
+
+// The area directory a save is about to write into, made once a session:
+// the few last ones are remembered (a save goes to the area the player is
+// in or next to), the rest made again (mkdirs() on one that exists only reads).
+void ntrEnsureAreaDir(const std::string &worldDir, int_t x, int_t z)
+{
+    struct Area { std::int32_t ax, az; bool valid; };
+    static std::string s_world;
+    static Area s_areas[8] = {};
+    static unsigned s_next = 0;
+    if (s_world != worldDir)
+    {
+        s_world = worldDir;
+        for (Area &a : s_areas)
+            a.valid = false;
+    }
+    const std::int32_t ax = JavaArithmetic::intShr(x, 3), az = JavaArithmetic::intShr(z, 3);
+    for (const Area &a : s_areas)
+        if (a.valid && a.ax == ax && a.az == az)
+            return;
+    PlatformStorage::mkdirs(ntrAreaDir(worldDir, x, z));
+    s_areas[s_next++ & 7u] = Area{ax, az, true};
+}
+
+// The old layout (ntr_chunks/c.<x>.<z>). Read once a world is opened: whether
+// there are any such files, and which chunks, in a 16 Kbit Bloom filter
+// (~3% false positives at 2000 files), so a chunk the old directory does not
+// hold -- every chunk generated new -- is not looked for there.
+struct NtrLegacy
+{
+    std::string world;
+    bool scanned = false;
+    std::vector<std::uint8_t> bloom; // empty: no old files
+};
+NtrLegacy g_ntrLegacy;
+
+void ntrLegacyHashes(std::int32_t x, std::int32_t z, std::uint32_t h[3])
+{
+    std::uint32_t a = static_cast<std::uint32_t>(x) * 0x9E3779B1u ^ static_cast<std::uint32_t>(z) * 0x85EBCA77u;
+    a ^= a >> 15;
+    a *= 0x2C1B3C6Du;
+    a ^= a >> 12;
+    const std::uint32_t b = (a * 0x297A2D39u) | 1u;
+    for (int i = 0; i < 3; ++i)
+        h[i] = (a + static_cast<std::uint32_t>(i) * b) & 16383u;
+}
+
+bool ntrParseLegacyName(const char *name, std::int32_t &x, std::int32_t &z)
+{
+    if (name[0] != 'c' || name[1] != '.')
+        return false;
+    char *end = nullptr;
+    const long lx = std::strtol(name + 2, &end, 10);
+    if (end == name + 2 || *end != '.')
+        return false;
+    const char *zs = end + 1;
+    const long lz = std::strtol(zs, &end, 10);
+    if (end == zs || (*end != 0 && *end != '.'))
+        return false;
+    x = static_cast<std::int32_t>(lx);
+    z = static_cast<std::int32_t>(lz);
+    return true;
+}
+
+const NtrLegacy &ntrLegacy(const std::string &worldDir)
+{
+    NtrLegacy &l = g_ntrLegacy;
+    if (l.scanned && l.world == worldDir)
+        return l;
+    l.world = worldDir;
+    l.scanned = true;
+    l.bloom.clear();
+    l.bloom.shrink_to_fit();
+    DIR *dir = opendir(PlatformStorage::join(worldDir, "ntr_chunks").c_str());
+    if (dir == nullptr)
+        return l;
+    unsigned files = 0;
+    while (struct dirent *entry = readdir(dir))
+    {
+        std::int32_t x = 0, z = 0;
+        if (!ntrParseLegacyName(entry->d_name, x, z))
+            continue;
+        if (l.bloom.empty())
+            l.bloom.assign(2048, 0);
+        std::uint32_t h[3];
+        ntrLegacyHashes(x, z, h);
+        for (std::uint32_t bit : h)
+            l.bloom[bit >> 3] = static_cast<std::uint8_t>(l.bloom[bit >> 3] | (1u << (bit & 7u)));
+        ++files;
+    }
+    closedir(dir);
+    if (files != 0)
+        MC_LOG_INFO("chunk", "ntr saves: %u chunk files in the old single directory\n", files);
+    return l;
+}
+
+bool ntrLegacyMayHave(const std::string &worldDir, int_t x, int_t z)
+{
+    const NtrLegacy &l = ntrLegacy(worldDir);
+    if (l.bloom.empty())
+        return false;
+    std::uint32_t h[3];
+    ntrLegacyHashes(static_cast<std::int32_t>(x), static_cast<std::int32_t>(z), h);
+    for (std::uint32_t bit : h)
+        if ((l.bloom[bit >> 3] & (1u << (bit & 7u))) == 0)
+            return false;
+    return true;
+}
+
+std::string ntrLegacyChunkPath(const std::string &worldDir, int_t x, int_t z)
 {
     return PlatformStorage::join(PlatformStorage::join(worldDir, "ntr_chunks"),
         "c." + std::to_string(x) + "." + std::to_string(z));
+}
+
+// The chunk's save, whichever layout and whichever of the file and its
+// .tmp holds it; nullptr when it was never saved.
+std::FILE *ntrOpenChunk(const std::string &worldDir, int_t x, int_t z)
+{
+    const std::string path = ntrChunkPath(worldDir, x, z);
+    std::FILE *file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr)
+        file = std::fopen(ntrTmpPath(path).c_str(), "rb");
+    if (file == nullptr && ntrLegacyMayHave(worldDir, x, z))
+    {
+        const std::string legacy = ntrLegacyChunkPath(worldDir, x, z);
+        file = std::fopen(legacy.c_str(), "rb");
+        if (file == nullptr)
+            file = std::fopen((legacy + ".tmp").c_str(), "rb");
+    }
+    return file;
+}
+
+bool ntrChunkSaved(const std::string &worldDir, int_t x, int_t z)
+{
+    const std::string path = ntrChunkPath(worldDir, x, z);
+    if (PlatformStorage::exists(path) || PlatformStorage::exists(ntrTmpPath(path)))
+        return true;
+    if (!ntrLegacyMayHave(worldDir, x, z))
+        return false;
+    const std::string legacy = ntrLegacyChunkPath(worldDir, x, z);
+    return PlatformStorage::exists(legacy) || PlatformStorage::exists(legacy + ".tmp");
 }
 
 bool ntrRegionExists(const std::string &worldDir, int_t x, int_t z)
@@ -76,10 +258,7 @@ bool ntrRegionExists(const std::string &worldDir, int_t x, int_t z)
 
 bool ntrReadChunk(const std::string &worldDir, int_t x, int_t z, std::vector<byte_t> &out)
 {
-    const std::string path = ntrChunkPath(worldDir, x, z);
-    std::FILE *file = std::fopen(path.c_str(), "rb");
-    if (file == nullptr)
-        file = std::fopen((path + ".tmp").c_str(), "rb");
+    std::FILE *file = ntrOpenChunk(worldDir, x, z);
     if (file == nullptr)
         return false;
     bool ok = std::fseek(file, 0, SEEK_END) == 0;
@@ -145,18 +324,66 @@ bool ntrReadChunk(const std::string &worldDir, int_t x, int_t z, std::vector<byt
     return ok;
 }
 
+// The DS chunk files' deflate: run-length matching in a 512-byte window, a
+// Huffman tree every 1024 symbols (memLevel 4). With one every 128 (memLevel
+// 1) building the trees was ~45% of a save's deflate time and the output
+// ~17% larger; the hash chains, a quarter more, are gone for this strategy
+// (external/zlib/deflate.c). ~12 KB of state while a chunk is saved.
+constexpr int kNtrDeflateMemLevel = 4;
+
+// What a DS chunk save costs, by part (serialize, deflate, SD writes, the
+// close and rename), summed over the saves of the last report: one log line per
+// 16 saves, so a real-hardware log says where a save's time goes.
+struct NtrSaveStats
+{
+    unsigned saves = 0, calls = 0;
+    std::uint64_t serializeUs = 0, deflateUs = 0, writeUs = 0, closeUs = 0, outBytes = 0, rawBytes = 0;
+    std::uint32_t worstCallUs = 0;
+};
+NtrSaveStats g_ntrSaveStats;
+
+void ntrSaveStatsCall(std::uint64_t startUs)
+{
+    const std::uint64_t us = PlatformCompat::getMonotonicMicros() - startUs;
+    ++g_ntrSaveStats.calls;
+    if (us > g_ntrSaveStats.worstCallUs)
+        g_ntrSaveStats.worstCallUs = static_cast<std::uint32_t>(us);
+}
+
+void ntrSaveStatsDone()
+{
+    NtrSaveStats &t = g_ntrSaveStats;
+    if (++t.saves < 16u)
+        return;
+    MC_LOG_INFO("dsi.perf", "ntr saves (%u): per save calls=%u serialize=%uus deflate=%uus sd write=%uus close+rename=%uus out=%uB raw=%uB, worst call=%uus\n",
+        t.saves, t.calls / t.saves, (unsigned)(t.serializeUs / t.saves), (unsigned)(t.deflateUs / t.saves),
+        (unsigned)(t.writeUs / t.saves), (unsigned)(t.closeUs / t.saves), (unsigned)(t.outBytes / t.saves),
+        (unsigned)(t.rawBytes / t.saves), (unsigned)t.worstCallUs);
+    t = NtrSaveStats{};
+}
+
 void ntrCommitChunk(const std::string &worldDir, int_t x, int_t z)
 {
     const std::string path = ntrChunkPath(worldDir, x, z);
     PlatformStorage::removeFile(path);
-    if (!PlatformStorage::renameFile(path + ".tmp", path))
+    if (!PlatformStorage::renameFile(ntrTmpPath(path), path))
+    {
         MC_LOG_WARN("chunk", "ntr save: rename failed for %d,%d\n", (int)x, (int)z);
+        return;
+    }
+    // Saved the new way: the old directory's copy (read before this) goes.
+    if (ntrLegacyMayHave(worldDir, x, z))
+    {
+        const std::string legacy = ntrLegacyChunkPath(worldDir, x, z);
+        PlatformStorage::removeFile(legacy);
+        PlatformStorage::removeFile(legacy + ".tmp");
+    }
 }
 
 void ntrWriteChunk(const std::string &worldDir, int_t x, int_t z, const byte_t *data, std::size_t size)
 {
-    PlatformStorage::mkdirs(PlatformStorage::join(worldDir, "ntr_chunks"));
-    if (PlatformStorage::writeFile(ntrChunkPath(worldDir, x, z) + ".tmp", data, size))
+    ntrEnsureAreaDir(worldDir, x, z);
+    if (PlatformStorage::writeFile(ntrTmpPath(ntrChunkPath(worldDir, x, z)), data, size))
         ntrCommitChunk(worldDir, x, z);
     else
         MC_LOG_WARN("chunk", "ntr save: write failed for %d,%d\n", (int)x, (int)z);
@@ -317,10 +544,7 @@ char NtrMemInflateBuffer::s_out[NtrMemInflateBuffer::kOut];
 // 1: read into root; 0: no such file; -1: the file is there but unreadable.
 static int ntrReadChunkCompound(const std::string &worldDir, int_t x, int_t z, std::unique_ptr<NBTTagCompound> &root)
 {
-    const std::string path = ntrChunkPath(worldDir, x, z);
-    std::FILE *file = std::fopen(path.c_str(), "rb");
-    if (file == nullptr)
-        file = std::fopen((path + ".tmp").c_str(), "rb");
+    std::FILE *file = ntrOpenChunk(worldDir, x, z);
     if (file == nullptr)
         return 0;
     struct Closer { std::FILE *f; ~Closer() { std::fclose(f); } } closer{file};
@@ -822,8 +1046,7 @@ bool AnvilChunkLoader::isChunkSaved(int_t x, int_t z)
 
 #if defined(DSI_NTR_BUILD)
     {
-        const std::string path = ntrChunkPath(worldDir, x, z);
-        if (PlatformStorage::exists(path) || PlatformStorage::exists(path + ".tmp"))
+        if (ntrChunkSaved(worldDir, x, z))
             return true;
         if (!ntrRegionExists(worldDir, x, z))
             return false;
@@ -958,14 +1181,14 @@ bool AnvilChunkLoader::ntrSaveChunkStreamed(World *world, Chunk *chunk)
         return true;
     }
     const int_t cx = chunk->xPosition, cz = chunk->zPosition;
-    const std::string tmp = ntrChunkPath(worldDir, cx, cz) + ".tmp";
-    PlatformStorage::mkdirs(PlatformStorage::join(worldDir, "ntr_chunks"));
+    const std::string tmp = ntrTmpPath(ntrChunkPath(worldDir, cx, cz));
+    ntrEnsureAreaDir(worldDir, cx, cz);
     std::FILE *file = std::fopen(tmp.c_str(), "wb");
     if (file == nullptr)
         return false;
     z_stream zs;
     std::memset(&zs, 0, sizeof(zs));
-    if (deflateInit2(&zs, 1, Z_DEFLATED, 9, 1, Z_RLE) != Z_OK)
+    if (deflateInit2(&zs, 1, Z_DEFLATED, 9, kNtrDeflateMemLevel, Z_RLE) != Z_OK)
     {
         std::fclose(file);
         PlatformStorage::removeFile(tmp);
@@ -1114,7 +1337,9 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
         // often not there (log 54c99fef: 13 chunks in a row "Failed to queue ... bad_alloc"
         // and never saved). The bytes written are the same NBT.
         slicedSave.rawNbt.reserve(12 * 1024);
+        const std::uint64_t part0Us = PlatformCompat::getMonotonicMicros();
         writeChunkNbtDirect(chunk, world, slicedSave.rawNbt, 0);
+        g_ntrSaveStats.serializeUs += PlatformCompat::getMonotonicMicros() - part0Us;
         if (slicedSave.rawNbt.empty())
             return false;
 #else
@@ -1139,11 +1364,11 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
         slicedSave.active = true;
 
 #if defined(DSI_NTR_BUILD)
-        PlatformStorage::mkdirs(PlatformStorage::join(worldDir, "ntr_chunks"));
+        ntrEnsureAreaDir(worldDir, chunk->xPosition, chunk->zPosition);
         slicedSave.ntrWritten = 0;
         slicedSave.ntrPart = 0;
         slicedSave.ntrFile = std::fopen(
-            (ntrChunkPath(worldDir, chunk->xPosition, chunk->zPosition) + ".tmp").c_str(), "wb");
+            ntrTmpPath(ntrChunkPath(worldDir, chunk->xPosition, chunk->zPosition)).c_str(), "wb");
         if (slicedSave.ntrFile == nullptr)
         {
             slicedSave.active = false;
@@ -1162,7 +1387,7 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
         slicedSave.compressedOut.clear();
         std::memset(&slicedSave.zs, 0, sizeof(slicedSave.zs));
         slicedSave.streamInitialized =
-            deflateInit2(&slicedSave.zs, 1, Z_DEFLATED, 9, 1, Z_RLE) == Z_OK;
+            deflateInit2(&slicedSave.zs, 1, Z_DEFLATED, 9, kNtrDeflateMemLevel, Z_RLE) == Z_OK;
         return true;
 #endif
 
@@ -1239,6 +1464,12 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
             // One piece of the NBT a step: written out, then the next one serialized
             // (the part count is SECTION_COUNT + 2: header, sections, tail).
             const long_t startNs = System::nanoTime();
+            const std::uint64_t callStartUs = PlatformCompat::getMonotonicMicros();
+            struct CallStat
+            {
+                std::uint64_t at;
+                ~CallStat() { ntrSaveStatsCall(at); }
+            } callStat{callStartUs};
             bool failed = false;
             const int kParts = Chunk::SECTION_COUNT + 2;
             if (slicedSave.streamInitialized)
@@ -1260,7 +1491,9 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                             slicedSave.ntrFinishing = true;
                         else
                         {
+                            const std::uint64_t partUs = PlatformCompat::getMonotonicMicros();
                             writeChunkNbtDirect(slicedSave.chunk, slicedSave.world, slicedSave.rawNbt, slicedSave.ntrPart);
+                            g_ntrSaveStats.serializeUs += PlatformCompat::getMonotonicMicros() - partUs;
                             if (slicedSave.rawNbt.empty())
                                 continue;
                         }
@@ -1282,7 +1515,9 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                         zs.next_in = reinterpret_cast<Bytef *>(slicedSave.rawNbt.data()) + slicedSave.ntrWritten;
                         zs.avail_in = static_cast<uInt>(fed);
                     }
+                    const std::uint64_t deflateStartUs = PlatformCompat::getMonotonicMicros();
                     const int rc = deflate(&zs, flush);
+                    g_ntrSaveStats.deflateUs += PlatformCompat::getMonotonicMicros() - deflateStartUs;
                     if (rc != Z_OK && rc != Z_STREAM_END && rc != Z_BUF_ERROR)
                     {
                         failed = true;
@@ -1294,6 +1529,14 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                     slicedSave.ntrOutLen = kOut - zs.avail_out;
                     if (rc == Z_STREAM_END)
                     {
+                        const std::uint64_t lastWriteUs = PlatformCompat::getMonotonicMicros();
+                        g_ntrSaveStats.outBytes += slicedSave.ntrOutLen + 4u;
+                        g_ntrSaveStats.rawBytes += slicedSave.ntrRaw;
+                        struct LastWrite
+                        {
+                            std::uint64_t at;
+                            ~LastWrite() { g_ntrSaveStats.writeUs += PlatformCompat::getMonotonicMicros() - at; }
+                        } lastWrite{lastWriteUs};
                         const std::size_t raw = slicedSave.ntrRaw;
                         unsigned char trailer[4] = {static_cast<unsigned char>(raw & 0xff),
                             static_cast<unsigned char>((raw >> 8) & 0xff), static_cast<unsigned char>((raw >> 16) & 0xff),
@@ -1307,7 +1550,11 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                     }
                     if (slicedSave.ntrOutLen >= kOut)
                     {
-                        if (std::fwrite(out.data(), 1, kOut, slicedSave.ntrFile) != kOut)
+                        const std::uint64_t writeStartUs = PlatformCompat::getMonotonicMicros();
+                        const bool wrote = std::fwrite(out.data(), 1, kOut, slicedSave.ntrFile) == kOut;
+                        g_ntrSaveStats.writeUs += PlatformCompat::getMonotonicMicros() - writeStartUs;
+                        g_ntrSaveStats.outBytes += kOut;
+                        if (!wrote)
                         {
                             failed = true;
                             break;
@@ -1319,6 +1566,7 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                         return false;
                 }
                 endSlicedDeflateStream();
+                const std::uint64_t closeStartUs = PlatformCompat::getMonotonicMicros();
                 const bool closedOk = std::fclose(slicedSave.ntrFile) == 0;
                 slicedSave.ntrFile = nullptr;
                 if (!failed && closedOk)
@@ -1327,9 +1575,11 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                 {
                     MC_LOG_WARN("chunk", "ntr save: write failed for %d,%d\n",
                         (int)slicedSave.chunk->xPosition, (int)slicedSave.chunk->zPosition);
-                    PlatformStorage::removeFile(ntrChunkPath(worldDir, slicedSave.chunk->xPosition,
-                        slicedSave.chunk->zPosition) + ".tmp");
+                    PlatformStorage::removeFile(ntrTmpPath(ntrChunkPath(worldDir, slicedSave.chunk->xPosition,
+                        slicedSave.chunk->zPosition)));
                 }
+                g_ntrSaveStats.closeUs += PlatformCompat::getMonotonicMicros() - closeStartUs;
+                ntrSaveStatsDone();
                 slicedSave.compressedOut.clear();
                 slicedSave.compressedOut.shrink_to_fit();
                 slicedSave.finished = true;
@@ -1469,7 +1719,7 @@ void AnvilChunkLoader::cancelSlicedSave()
         std::fclose(slicedSave.ntrFile);
         slicedSave.ntrFile = nullptr;
         if (slicedSave.chunk != nullptr)
-            PlatformStorage::removeFile(ntrChunkPath(worldDir, slicedSave.chunk->xPosition, slicedSave.chunk->zPosition) + ".tmp");
+            PlatformStorage::removeFile(ntrTmpPath(ntrChunkPath(worldDir, slicedSave.chunk->xPosition, slicedSave.chunk->zPosition)));
     }
 #endif
     slicedSave.active = false;

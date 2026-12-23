@@ -282,7 +282,13 @@ local void fill_window(deflate_state *s) {
             s->block_start -= (long) wsize;
             if (s->insert > s->strstart)
                 s->insert = s->strstart;
-            slide_hash(s);
+            /* OptiCraft: deflate_rle() and deflate_huff() never read the
+             * hash chains, so they are not slid for them (a quarter of a DS
+             * chunk save's deflate time with a 512-byte window). deflateParams()
+             * clears them when a stream moves on to a strategy that reads them.
+             */
+            if (s->level == 0 || (s->strategy != Z_RLE && s->strategy != Z_HUFFMAN_ONLY))
+                slide_hash(s);
             more += wsize;
         }
         if (s->strm->avail_in == 0) break;
@@ -441,7 +447,12 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method,
     s->w_size = 1 << s->w_bits;
     s->w_mask = s->w_size - 1;
 
-    s->hash_bits = (uInt)memLevel + 7;
+    /* OptiCraft: run-length and Huffman-only streams never look anything up
+     * in the hash chains (see fill_window()), so they get the smallest table:
+     * memLevel then only sizes the symbol buffer, i.e. how many symbols share
+     * one Huffman tree.
+     */
+    s->hash_bits = (strategy == Z_RLE || strategy == Z_HUFFMAN_ONLY) ? 8 : (uInt)memLevel + 7;
     s->hash_size = 1 << s->hash_bits;
     s->hash_mask = s->hash_size - 1;
     s->hash_shift =  ((s->hash_bits + MIN_MATCH-1) / MIN_MATCH);
@@ -752,6 +763,7 @@ int ZEXPORT deflatePrime(z_streamp strm, int bits, int value) {
 int ZEXPORT deflateParams(z_streamp strm, int level, int strategy) {
     deflate_state *s;
     compress_func func;
+    int clear_chains;
 
     if (deflateStateCheck(strm)) return Z_STREAM_ERROR;
     s = strm->state;
@@ -765,6 +777,9 @@ int ZEXPORT deflateParams(z_streamp strm, int level, int strategy) {
         return Z_STREAM_ERROR;
     }
     func = configuration_table[s->level].func;
+    /* OptiCraft: see fill_window(): the chains were not kept up to date. */
+    clear_chains = s->level != 0 && (s->strategy == Z_RLE || s->strategy == Z_HUFFMAN_ONLY) &&
+        level != 0 && strategy != Z_RLE && strategy != Z_HUFFMAN_ONLY;
 
     if ((strategy != s->strategy || func != configuration_table[level].func) &&
         s->last_flush != -2) {
@@ -775,6 +790,8 @@ int ZEXPORT deflateParams(z_streamp strm, int level, int strategy) {
         if (strm->avail_in || (s->strstart - s->block_start) + s->lookahead)
             return Z_BUF_ERROR;
     }
+    if (clear_chains)
+        CLEAR_HASH(s); /* OptiCraft: see fill_window() */
     if (s->level != level) {
         if (s->level == 0 && s->matches != 0) {
             if (s->matches == 1)

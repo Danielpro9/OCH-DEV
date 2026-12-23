@@ -15,6 +15,7 @@
 
 #include "platform/Log.h"
 #include "dsi/DsiEarlyInit.h"
+#include "dsi/system/DsiCodeCache.h"
 
 #if defined(DSI_NTR_BUILD)
 extern volatile bool g_dsiNtrOutOfMemory;
@@ -279,6 +280,13 @@ std::uint16_t siteFor(std::uint32_t first, const std::uint32_t *frame)
 		if (w != first && looksLikeReturnAddress(w))
 			chain[found++] = w;
 	}
+#if defined(DSI_CODE_CACHE)
+	// Code read from the cartridge runs wherever the cache put it: keep the
+	// address the build's symbols know, so a site stays one site across
+	// reloads and the report can be looked up.
+	for (unsigned k = 0; k < found; ++k)
+		chain[k] = DsiCodeCache::linkAddress(chain[k]);
+#endif
 	std::uint32_t h = (chain[0] * 2654435761u) ^ (chain[1] * 40503u) ^ (chain[2] * 2246822519u);
 	std::uint32_t reuse = 0xffffu;
 	for (std::uint32_t probe = 0; probe < kSiteCount; ++probe)

@@ -1849,6 +1849,34 @@ void ChunkProvider::formatMemDiag(char *out, std::size_t size) const
 			uniformArrays += (meta.isUniform() ? 1u : 0u) + (blockLight.isUniform() ? 1u : 0u) + (skyLight.isUniform() ? 1u : 0u);
 		}
 	}
+	// What the chunks waiting for their deferred save still hold: they are out
+	// of chunkList but keep every section until the save lands.
+	std::size_t saveQueueBytes = 0;
+	for (const Chunk *chunk : pendingSaveQueue)
+	{
+		if (chunk == nullptr)
+			continue;
+		for (int_t sy = 0; sy < Chunk::SECTION_COUNT; ++sy)
+		{
+			const ExtendedBlockStorage *section = chunk->sectionAt(sy);
+			if (section == nullptr)
+				continue;
+#if defined(DSI_NTR_BUILD)
+			if (section->isPacked())
+				saveQueueBytes += section->packedIdBytes();
+			else
+#endif
+			saveQueueBytes += section->func_48692_g().capacity();
+			saveQueueBytes += section->func_48697_j().data.capacity() + section->func_48697_j().twoBits.capacity() +
+				section->getBlocklightArray().data.capacity() + section->getSkylightArray().data.capacity();
+		}
+	}
+	const int diagUsed = std::snprintf(out, size, "saveQKB=%u ", (unsigned)(saveQueueBytes / 1024u));
+	if (diagUsed > 0 && (std::size_t)diagUsed < size)
+	{
+		out += diagUsed;
+		size -= (std::size_t)diagUsed;
+	}
 	std::snprintf(out, size, "chunkMap=%u list=%u saveQ=%u loadQ=%u popQ=%u genQ=%u dropped=%u sections=%u ids=%uKB meta=%uKB blight=%uKB sky=%uKB uniform=%u idUniform=%u idPal16=%u idPlain=%u idPacked=%u(b0=%u b1=%u b2=%u b3=%u b4=%u) idPackFail=%u",
 		(unsigned)chunkMap.size(), (unsigned)chunkList.size(), (unsigned)pendingSaveQueue.size(),
 		(unsigned)loadQueue.size(), (unsigned)populateQueue.size(), (unsigned)generationQueue.size(),
@@ -1958,7 +1986,19 @@ void ChunkProvider::drainPendingSaves(int_t budget)
 	}
 
 	++s_sliceCalls;
-	if (!mcLoader->continueSlicedSave(PLATFORM_CHUNK_SAVE_SLICE_US))
+	long_t sliceUs = PLATFORM_CHUNK_SAVE_SLICE_US;
+#if defined(DSI_NTR_BUILD)
+	// Every chunk waiting here still holds all its blocks and light (~16 KB):
+	// running across the map queued a dozen of them (~200 KB, emulator
+	// "saveQKB"), next to the meshes the new chunks were being built into.
+	// A long queue gets more of each call, so it shortens instead of growing.
+	// Same work per chunk; the SD writes stay one a call.
+	if (pendingSaveQueue.size() > 8)
+		sliceUs = PLATFORM_CHUNK_SAVE_SLICE_US * 3;
+	else if (pendingSaveQueue.size() > 4)
+		sliceUs = PLATFORM_CHUNK_SAVE_SLICE_US * 2;
+#endif
+	if (!mcLoader->continueSlicedSave(sliceUs))
 		return; // more compression left; next gated call picks up where this left off
 
 	Chunk *chunk = mcLoader->takeSlicedSaveChunk();

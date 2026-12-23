@@ -2718,9 +2718,21 @@ void Minecraft::runTick()
                     s_dsiMaxBlockKb, g_dsiMeshOomDrops,
                     (unsigned)dsiGetStackDeepest(), (unsigned)dsiGetStackBytes(),
                     dsiGetStackLowWater(), dsiGetStackLowSite());
+#if defined(DSI_EMU_TEST)
+                // Test builds: the containers a long run could fill, every third line.
+                if (s_dsiMemtrendCount % 3 == 1)
+                {
+                    static char s_diag[640];
+                    theWorld->formatMemDiag(s_diag, sizeof(s_diag));
+                    MC_LOG_INFO("dsi", "memdiag inUse=%uKB %s\n", (unsigned)(dsiGetHeapInUse() / 1024u), s_diag);
+#if DSI_HEAP_PROFILE
+                    dsiHeapProfileReport();
+#endif
+                }
+#endif
                 if (s_dsiMemtrendCount % 10 == 1)
                 {
-#if DSI_HEAP_PROFILE
+#if DSI_HEAP_PROFILE && !defined(DSI_EMU_TEST)
                     dsiHeapProfileReport();
 #endif
                     dsiSampleProfilerTick();

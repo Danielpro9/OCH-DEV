@@ -337,6 +337,15 @@ static __attribute__((noinline)) bool dsiHeapCanTake(std::size_t bytes)
 	return true;
 }
 
+// Room for a RenderWordVector of `words` words: probed at the block its
+// allocator really asks for (RenderNoInitAllocator rounds to 1 KB / 4 KB size
+// classes). Probed at the bare size, a 27.6 KB check passed and the 28 KB block
+// the resize then took did not fit -- the game ended there (log 21535644).
+static bool dsiHeapCanTakeWords(std::size_t words)
+{
+	return dsiHeapCanTake(RenderNoInitAllocator<std::uint32_t>::roundedBytes(words * sizeof(std::uint32_t)) + 256u);
+}
+
 // Consumed by the next renderTextureBeginUpload(): see dsiRequestMedianCutPaletteForNextUpload().
 bool g_dsiNextUploadMedianCut = false;
 
@@ -4754,7 +4763,7 @@ PLATFORM_NTR_ARM_CODE inline void dsiCompileOneQuad(RenderCapturedMesh& mesh, Ds
 #if defined(DSI_NTR_BUILD)
 			// +50% (not x2) and only if the block exists: otherwise this quad is left out.
 			const std::size_t grown = mesh.compileRecords.size() + mesh.compileRecords.size() / 2u + kDsiMaxQuadRecordWords;
-			if (!dsiHeapCanTake(grown * sizeof(std::uint32_t) + 256u))
+			if (!dsiHeapCanTakeWords(grown))
 			{
 				// Still one meta entry per quad: the write sweep walks them in step
 				// with the quads, and a missing one shifted every later quad onto
@@ -4883,7 +4892,7 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 #if defined(DSI_NTR_BUILD)
 		{
 			std::size_t want = (std::size_t)(vertexCount >> 2) * 13u + kDsiMaxQuadRecordWords;
-			if (!dsiHeapCanTake(want * sizeof(std::uint32_t) + 256u))
+			if (!dsiHeapCanTakeWords(want))
 				want = kDsiMaxQuadRecordWords * 8u; // grows (or drops quads) as it fills
 			mesh.compileRecords.resize(want);
 		}
@@ -5057,7 +5066,7 @@ void dsiFastCompileBegin(RenderCapturedMesh& acc, bool cullable, int expectedVer
 #if defined(DSI_NTR_BUILD)
 	{
 		std::size_t want = quads * 13u + kDsiMaxQuadRecordWords;
-		if (!dsiHeapCanTake(want * sizeof(std::uint32_t) + 256u))
+		if (!dsiHeapCanTakeWords(want))
 			want = kDsiMaxQuadRecordWords * 8u;
 		acc.compileRecords.resize(want);
 	}
@@ -5210,7 +5219,7 @@ PLATFORM_NTR_ARM_CODE void dsiFastCompileDirectGeneral(RenderCapturedMesh& acc, 
 	{
 #if defined(DSI_NTR_BUILD)
 		const std::size_t grown = acc.compileRecords.size() + acc.compileRecords.size() / 2u + kDsiMaxQuadRecordWords;
-		if (!dsiHeapCanTake(grown * sizeof(std::uint32_t) + 256u))
+		if (!dsiHeapCanTakeWords(grown))
 		{
 			// One meta entry per quad, always (see dsiCompileOneQuad()).
 			acc.compileQuadMeta.push_back(kDsiQuadDropped);
