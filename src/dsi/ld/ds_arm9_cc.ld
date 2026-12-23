@@ -7,6 +7,10 @@
 
 /* SPDX-License-Identifier: MPL-2.0 AND FSFAP */
 
+/* __cc_stub_bytes: room for the code cache's stubs (g_ccStubs, in .data),
+   written by the plan step from its count of cold functions. */
+INCLUDE cc_stubs.ld
+
 OUTPUT_FORMAT("elf32-littlearm", "elf32-bigarm", "elf32-littlearm")
 OUTPUT_ARCH(arm)
 ENTRY(_start)
@@ -236,6 +240,10 @@ SECTIONS
         *(EXCLUDE_FILE(*.twl*) .data.*)
         *(EXCLUDE_FILE(*.twl*) .gnu.linkonce.d*)
         CONSTRUCTORS
+        . = ALIGN(32);
+        g_ccStubs = .;
+        . += __cc_stub_bytes;
+        __cc_stubs_end = .;
         . = ALIGN(4);
     } >ewram :main = 0xff
 

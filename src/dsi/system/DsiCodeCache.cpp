@@ -29,25 +29,30 @@ extern "C" {
 #include <nds/arm9/card.h>   // declared without C linkage
 }
 #include <nds/arm9/dldi.h>
+#include <nds/arm9/peripherals/slot2.h>
 
 #include "dsi/DsiEarlyInit.h"
 #include "platform/Log.h"
 #include "platform/PlatformCompat.h"
 
-#ifndef DSI_CC_MAX_STUBS
-#define DSI_CC_MAX_STUBS 6144
-#endif
 #ifndef DSI_CC_ARENA_KB
-#define DSI_CC_ARENA_KB 256
+#define DSI_CC_ARENA_KB 192
+#endif
+// With a RAM expansion pak in slot 2 the modules are copied from there (RAM to
+// RAM, no card access): reloading one is cheap, so the arena can be smaller.
+#ifndef DSI_CC_ARENA_SLOT2_KB
+#define DSI_CC_ARENA_SLOT2_KB 128
 #endif
 
 extern "C" {
-// The stubs every reference to a cold function points at (ds_codecache.pl
-// sizes its stub numbering by this array's symbol size).
-// Initialised data: ds_codecache.pl writes every stub's first form into the
-// program (to the miss handler, or straight to resident code), so they work
-// from the first instruction on, global constructors included.
-__attribute__((aligned(32), used)) std::uint32_t g_ccStubs[2 * DSI_CC_MAX_STUBS] = { 0xffffffffu };
+// The stubs every reference to a cold function points at: 8 bytes each, in
+// .data from g_ccStubs to __cc_stubs_end (ld/ds_arm9_cc.ld reserves as many as
+// the plan step counted cold functions, cc_stubs.ld). ds_codecache.pl writes
+// every stub's first form into the program (to the miss handler, or straight
+// to resident code), so they work from the first instruction on, global
+// constructors included.
+extern std::uint32_t g_ccStubs[];
+extern char __cc_stubs_end[];
 // Written by ds_codecache.pl into the ELF (build) and the .nds (append).
 __attribute__((used)) volatile std::uint32_t g_ccBuildId = 0xffffffffu;
 __attribute__((used)) volatile std::uint32_t g_ccStubCount = 0xffffffffu;
@@ -183,8 +188,19 @@ bool cartRead(std::uint32_t offset, void *dst, std::uint32_t bytes)
 	return true;
 }
 
+// The blob in a slot-2 RAM pak (DS and DS Lite), once it has been copied there.
+const std::uint8_t *g_slot2 = nullptr;
+std::uint32_t g_slot2Bytes = 0;
+
 bool readAt(std::uint32_t offset, void *dst, std::uint32_t bytes)
 {
+	if (g_slot2 != nullptr)
+	{
+		if (offset > g_head.totalSize || bytes > g_head.totalSize - offset)
+			return false;
+		std::memcpy(dst, g_slot2 + offset, bytes);
+		return true;
+	}
 	if (g_cart)
 		return cartRead(g_blobBase + offset, dst, bytes);
 	if (lseek(g_fd, static_cast<off_t>(g_blobBase + offset), SEEK_SET) < 0)
@@ -213,6 +229,53 @@ bool isOwnRom(const std::string &path)
 		h.magic == kMagic && h.version == kVersion && h.buildId == g_ccBuildId;
 	close(fd);
 	return ok;
+}
+
+// A RAM expansion pak in slot 2 (the DS browser's, or a flashcart's RAM): the
+// whole blob is copied there once, and modules are read from it from then on.
+// Slot-2 RAM takes 16-bit writes only, so the copy goes through a bounce
+// buffer in halfwords; it is checked before it is used.
+void useSlot2Ram()
+{
+	if (isDSiMode() || !peripheralSlot2Init(SLOT2_PERIPHERAL_EXTRAM) ||
+		!peripheralSlot2Open(SLOT2_PERIPHERAL_EXTRAM))
+		return;
+	volatile std::uint16_t *ram = peripheralSlot2RamStart();
+	const std::uint32_t total = (g_head.totalSize + 1u) & ~1u;
+	// Banked RAM: only bank 0 is used (counted as an equal share of the size).
+	const std::uint32_t banks = peripheralSlot2RamBanks();
+	const std::uint32_t window = peripheralSlot2RamSize() / (banks > 1 ? banks : 1u);
+	if (ram == nullptr || window < total)
+	{
+		MC_LOG_INFO("dsi", "slot-2 RAM: %s, %u KB: too small for the code (%u KB)\n", peripheralSlot2GetName(),
+			(unsigned)(window / 1024u), (unsigned)(total / 1024u));
+		return;
+	}
+	if (banks > 1)
+		peripheralSlot2RamSetBank(0);
+	constexpr std::uint32_t kChunk = 16384;
+	std::uint16_t *buf = static_cast<std::uint16_t *>(std::malloc(kChunk));
+	if (buf == nullptr)
+		return;
+	bool ok = true;
+	for (std::uint32_t off = 0; ok && off < total; off += kChunk)
+	{
+		const std::uint32_t n = total - off < kChunk ? total - off : kChunk;
+		buf[n / 2u - 1u] = 0;
+		ok = readAt(off, buf, off + n > g_head.totalSize ? g_head.totalSize - off : n);
+		for (std::uint32_t i = 0; ok && i < n / 2u; ++i)
+			ram[off / 2u + i] = buf[i];
+		for (std::uint32_t i = 0; ok && i < n / 2u; ++i)
+			ok = ram[off / 2u + i] == buf[i];
+	}
+	std::free(buf);
+	if (!ok)
+	{
+		MC_LOG_WARN("dsi", "slot-2 RAM: %s: the copy did not read back, not used\n", peripheralSlot2GetName());
+		return;
+	}
+	g_slot2 = reinterpret_cast<const std::uint8_t *>(const_cast<std::uint16_t *>(ram));
+	g_slot2Bytes = total;
 }
 
 void init()
@@ -246,14 +309,16 @@ void init()
 	if (!readAt(0, &g_head, sizeof(g_head)) || g_head.magic != kMagic || g_head.version != kVersion ||
 		g_head.buildId != g_ccBuildId)
 		fail("bad code blob");
-	if (g_head.stubs != g_ccStubCount || g_head.stubs > DSI_CC_MAX_STUBS)
+	if (g_head.stubs != g_ccStubCount ||
+		g_head.stubs > static_cast<std::uint32_t>(__cc_stubs_end - reinterpret_cast<char *>(g_ccStubs)) / 8u)
 		fail("stub count mismatch");
+	useSlot2Ram();
 	const std::uint32_t n = g_head.modules;
 	g_mods = static_cast<Module *>(std::malloc(n * sizeof(Module)));
 	g_state = static_cast<Loaded *>(std::calloc(n, sizeof(Loaded)));
 	g_order = static_cast<std::uint16_t *>(std::malloc(n * sizeof(std::uint16_t)));
 	g_stubMap = static_cast<std::uint32_t *>(std::malloc(g_head.stubs * 4));
-	g_arenaBytes = DSI_CC_ARENA_KB * 1024u;
+	g_arenaBytes = (g_slot2 != nullptr ? DSI_CC_ARENA_SLOT2_KB : DSI_CC_ARENA_KB) * 1024u;
 	g_arena = static_cast<std::uint8_t *>(std::malloc(g_arenaBytes));
 #if defined(DSI_CC_PROFILE)
 	g_ccUse = static_cast<std::uint8_t *>(std::calloc(n, 1));
@@ -269,8 +334,12 @@ void init()
 		!readAt(g_head.stubTable, g_stubMap, g_head.stubs * 4))
 		fail("could not read the module table");
 	g_ready = true;
-	MC_LOG_INFO("dsi", "code cache: %u modules, %u stubs, arena %u KB at %p, read from %s\n",
-		(unsigned)n, (unsigned)g_head.stubs, (unsigned)(g_arenaBytes / 1024u), g_arena, g_path);
+	MC_LOG_INFO("dsi", "code cache: %u modules, %u stubs, arena %u KB at %p, read from %s%s\n",
+		(unsigned)n, (unsigned)g_head.stubs, (unsigned)(g_arenaBytes / 1024u), g_arena, g_path,
+		g_slot2 != nullptr ? " (copied to the slot-2 RAM pak)" : "");
+	if (g_slot2 != nullptr)
+		MC_LOG_INFO("dsi", "slot-2 RAM: %s, %u KB (%u KB used by the code cache)\n", peripheralSlot2GetName(),
+			(unsigned)(peripheralSlot2RamSize() / 1024u), (unsigned)(g_slot2Bytes / 1024u));
 }
 
 // Index into g_order of the first module at or after addr.

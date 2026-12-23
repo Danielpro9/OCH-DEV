@@ -474,6 +474,7 @@ $(CC_SPECS): $(BLOCKSDS)/sys/crts/ds_arm9.specs ld/ds_arm9_cc.ld ld/ds_arm9_cc.m
 $(ELF): $(OBJS) $(CC_SPECS) ld/ds_codecache_resident.txt ld/ds_codecache_profile.txt ../../scripts/ds_codecache.pl
 	@echo "  LD      $@ (code cache: first link)"
 	$(V)echo "/* first link: nothing cold */" > $(BUILDDIR)/cc_cold.ld
+	$(V)echo "__cc_stub_bytes = 0;" > $(BUILDDIR)/cc_stubs.ld
 	$(V)$(LD) -o $(BUILDDIR)/cc_first.elf $(OBJS) $(subst -Wl$(COMMA)-Map$(COMMA)$(MAP),-Wl$(COMMA)-Map$(COMMA)$(BUILDDIR)/cc_first.map,$(LDFLAGS))
 	$(V)$(CC_TOOL) plan $(BUILDDIR)/cc_first.elf $(BUILDDIR)/cc_first.map ld/ds_codecache_resident.txt $(BUILDDIR)/cc_cold.ld
 	@echo "  LD      $@ (code cache: cold code apart)"
