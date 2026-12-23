@@ -20,3 +20,9 @@ __gnu_Unwind_Find_exidx
 
 # Kept in RAM for speed or because it must be there before anything else.
 [resident]
+# The entity collision tests (were in ITCM until it filled up): every moving
+# entity runs them every tick.
+_ZN13AxisAlignedBB16calculateXOffsetEPS_d*
+_ZN13AxisAlignedBB16calculateYOffsetEPS_d*
+_ZN13AxisAlignedBB16calculateZOffsetEPS_d*
+_ZN13AxisAlignedBB14intersectsWithEPS_*

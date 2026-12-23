@@ -43,6 +43,19 @@
 #     perl ds_codecache.pl build   B.elf B.map out.elf out.bin [report.txt]
 #     perl ds_codecache.pl append  rom.nds blob.bin B.elf
 #     perl ds_codecache.pl profile report.txt use.bin profile.txt [intervals.bin min_share]
+#     perl ds_codecache.pl stubs   report.txt misses.bin profile.txt [min [often [kb elf]]]
+#
+# `stubs` takes a play run of an ordinary test build instead (DSI_EMU_TEST:
+# g_ccStubMisses, one 16-bit count per stub of how often a call went through
+# the miss path): every cold function called from outside its module during
+# play at least min times (default 1) is marked "play now and then" (8), and
+# at least `often` times (default 30) "play, often" (16), so the next plan
+# packs them together -- the often ones first -- instead of next to code play
+# never runs (a flight touched 535 KB of modules for 215 KB of functions).
+# With kb and the run's ELF, the functions with the most misses per byte go
+# resident ("play", 4) up to kb KB: tiny ones called all the time (a 44-byte
+# getter was 175 module loads in one flight) cost less RAM there than the
+# loads they cause.
 use strict;
 use warnings;
 
@@ -443,10 +456,16 @@ sub MIN_COLD_BYTES () { 32 }
 sub STUB_SPARE () { 128 }
 
 # A section name without GCC's clone numbers, which move between builds.
+# The name a section goes by across builds. ".lto_priv.N" goes entirely: the
+# link-time optimizer adds it to a file-local function when that function lands
+# in another partition than a caller, which any edit elsewhere can change -- and
+# then the function no longer matched its profile line and silently left RAM
+# (the mesher's fillSlabBegin, verifySlabRows, ... after an unrelated change).
 sub normalize
 {
     my ($s) = @_;
-    $s =~ s/\.(lto_priv|constprop|isra|part|cold|localalias)\.\d+/.$1/g;
+    $s =~ s/\.lto_priv(?:\.\d+)?//g;
+    $s =~ s/\.(constprop|isra|part|cold|localalias)\.\d+/.$1/g;
     return $s;
 }
 
@@ -467,7 +486,8 @@ sub load_profile
         $line =~ s/^\s+|\s+$//g;
         next if $line eq '';
         my ($bits, $name) = split ' ', $line, 2;
-        $prof{$name} = $bits =~ /^0x/i ? hex($bits) : 0 + $bits;
+        $name = normalize($name);   # profiles written before normalize() dropped .lto_priv
+        $prof{$name} = ($prof{$name} || 0) | ($bits =~ /^0x/i ? hex($bits) : 0 + $bits);
     }
     return \%prof;
 }
@@ -634,11 +654,12 @@ sub plan
     my %by_secname;
     push @{$by_secname{$U->[$_][1]}}, $_ for 0 .. $#$U;
     # Functions that run together sit together, so a module read for one brings
-    # its companions and not code that never runs: what play needs now and then,
-    # start-up and menus, world creation, then the rest (each in link order).
+    # its companions and not code that never runs: what play calls often, what
+    # it needs now and then, start-up and menus, world creation, then the rest
+    # (each in link order).
     my $group = sub {
         my $bits = $prof->{normalize($U->[$_[0]][1])} || 0;
-        return ($bits & 8) ? 0 : ($bits & 1) ? 1 : ($bits & 2) ? 2 : 3;
+        return ($bits & 16) ? 0 : ($bits & 8) ? 1 : ($bits & 1) ? 2 : ($bits & 2) ? 3 : 4;
     };
     my @cold;
     for my $i (sort { $group->($a) <=> $group->($b) || $U->[$a][2] <=> $U->[$b][2] } keys %cand)
@@ -1029,18 +1050,7 @@ sub profile
     my $share = defined $min_share ? 0 + $min_share : 0;
     my $total = 0;
     if ($iv) { for (@$iv) { $total = $_ if $_ > $total; } }
-    my %prof;
-    if (-e $out_path)
-    {
-        for my $l (text_lines($out_path))
-        {
-            $l =~ s/#.*//s;
-            $l =~ s/^\s+|\s+$//g;
-            next if $l eq '';
-            my ($b, $n) = split ' ', $l, 2;
-            $prof{$n} = $b =~ /^0x/i ? hex($b) : 0 + $b;
-        }
-    }
+    my %prof = read_profile($out_path);
     my $added = 0;
     for my $line (text_lines($report_path))
     {
@@ -1062,15 +1072,88 @@ sub profile
             $prof{$x} = ($prof{$x} || 0) | $bits;
         }
     }
-    # Play beats "now and then" from another run.
-    for my $x (keys %prof) { $prof{$x} &= ~8 & 0xff if $prof{$x} & 4; }
-    my $text = "# Plain DS code cache profile (scripts/ds_codecache.pl profile): the phases\n"
-        . "# each section ran in: 1 start-up and menus, 2 world creation, 4 play (stays\n"
-        . "# in RAM), 8 play now and then. Clone numbers are dropped from the names.\n";
-    $text .= "$prof{$_} $_\n" for sort keys %prof;
-    spew($out_path, $text);
+    write_profile($out_path, \%prof);
     printf "ds_codecache profile: %d sections (%d new); play %d, now and then %d\n", scalar keys %prof, $added,
         scalar(grep { $_ & 4 } values %prof), scalar(grep { $_ & 8 } values %prof);
+}
+
+sub read_profile
+{
+    my ($path) = @_;
+    my %prof;
+    return %prof unless -e $path;
+    for my $l (text_lines($path))
+    {
+        $l =~ s/#.*//s;
+        $l =~ s/^\s+|\s+$//g;
+        next if $l eq '';
+        my ($b, $n) = split ' ', $l, 2;
+        $n = normalize($n);
+        $prof{$n} = ($prof{$n} || 0) | ($b =~ /^0x/i ? hex($b) : 0 + $b);
+    }
+    return %prof;
+}
+
+sub write_profile
+{
+    my ($path, $prof) = @_;
+    # Play beats "now and then" from another run.
+    for my $x (keys %$prof) { $prof->{$x} &= ~24 & 0xff if $prof->{$x} & 4; }
+    my $text = "# Plain DS code cache profile (scripts/ds_codecache.pl profile): the phases\n"
+        . "# each section ran in: 1 start-up and menus, 2 world creation, 4 play (stays\n"
+        . "# in RAM), 8 play now and then, 16 play often (cold, packed first).\n"
+        . "# Clone numbers are dropped from the names.\n";
+    $text .= "$prof->{$_} $_\n" for sort keys %$prof;
+    spew($path, $text);
+}
+
+# See `stubs` at the top: a test build's per-stub miss counts during play.
+sub stub_profile
+{
+    my ($report_path, $miss_path, $out_path, $min, $often, $kb, $elf_path) = @_;
+    $min = defined $min ? 0 + $min : 1;
+    $often = defined $often ? 0 + $often : 30;
+    my %size;
+    if (defined $elf_path)
+    {
+        for my $s (Elf->new($elf_path)->symbols())
+        {
+            $size{$s->[0]} = $s->[2] if $s->[3] == 2;   # STT_FUNC
+        }
+    }
+    my @hot;
+    my @miss = unpack('v*', slurp($miss_path));
+    my %prof = read_profile($out_path);
+    my ($added, $marked, $bytes) = (0, 0, 0);
+    for my $line (text_lines($report_path))
+    {
+        next unless $line =~ /^stub (\d+) \S+ (\S+)/;
+        my ($i, $name) = ($1, $2);
+        next if $i >= @miss || $miss[$i] < $min;
+        my $x = normalize(".text.$name");
+        my $b = $prof{$x} || 0;
+        next if $b & 4;
+        $added++ unless exists $prof{$x};
+        $marked++ unless $b & 24;
+        $prof{$x} = $b | ($miss[$i] >= $often ? 16 : 8);
+        push @hot, [$miss[$i], $size{$name} || 0, $x];
+    }
+    if ($kb)
+    {
+        my ($bytes, $count) = (0, 0);
+        my $per_byte = sub { $_[0][0] / ($_[0][1] > 16 ? $_[0][1] : 16) };
+        for my $h (sort { $per_byte->($b) <=> $per_byte->($a) || $a->[2] cmp $b->[2] } grep { $_->[1] > 0 } @hot)
+        {
+            last if $bytes + $h->[1] > $kb * 1024;
+            $bytes += $h->[1];
+            ++$count;
+            $prof{$h->[2]} |= 4;
+        }
+        printf "ds_codecache stubs: %d functions (%d bytes) go resident\n", $count, $bytes;
+    }
+    write_profile($out_path, \%prof);
+    printf "ds_codecache stubs: %d functions newly marked (%d new sections); play often %d, now and then %d\n",
+        $marked, $added, scalar(grep { $_ & 16 } values %prof), scalar(grep { ($_ & 24) == 8 } values %prof);
 }
 
 # ----------------------------------------------------------------------- main
@@ -1081,8 +1164,9 @@ if ($cmd eq 'plan' && @a == 4) { plan(@a); }
 elsif ($cmd eq 'build' && (@a == 4 || @a == 5)) { build(@a); }
 elsif ($cmd eq 'append' && @a == 3) { append_blob(@a); }
 elsif ($cmd eq 'profile' && (@a >= 3 && @a <= 5)) { profile(@a); }
+elsif ($cmd eq 'stubs' && (@a >= 3 && @a <= 7)) { stub_profile(@a); }
 else
 {
-    print STDERR "usage: perl ds_codecache.pl plan|build|append|profile ... (see the comment at the top)\n";
+    print STDERR "usage: perl ds_codecache.pl plan|build|append|profile|stubs ... (see the comment at the top)\n";
     exit 2;
 }

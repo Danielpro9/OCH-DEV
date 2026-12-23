@@ -162,6 +162,17 @@ AxisAlignedBB *AxisAlignedBB::getOffsetBoundingBox(double d, double d1, double d
 	return getBoundingBoxFromPool(minX + d, minY + d1, minZ + d2, maxX + d, maxY + d1, maxZ + d2);
 }
 
+// Plain DS: main RAM. Its 32 KB of ITCM hold the mesher (22 KB) and the
+// soft-float helpers, and with link-time optimisation the mesher's size moves
+// by a few hundred bytes from one build to the next: ITCM had 24 bytes left.
+// These four are a few hundred bytes called a few hundred times a tick, which
+// the instruction cache holds just as well.
+#if defined(DSI_NTR_BUILD)
+#define AABB_FAST_CODE
+#else
+#define AABB_FAST_CODE PLATFORM_FAST_CODE
+#endif
+
 // DSi only (PLATFORM_FAST_CODE is a no-op everywhere else): these four are
 // the per-axis/per-block collision tests World::getCollidingBoundingBoxes()'s
 // callers (Entity::moveFlying()/moveEntity()) run once per colliding AABB per
@@ -172,7 +183,7 @@ AxisAlignedBB *AxisAlignedBB::getOffsetBoundingBox(double d, double d1, double d
 // of branches and double compares, no loops, no calls out) and already
 // non-virtual, matching what fastSqrtApprox()'s own comment calls out as
 // what actually qualifies for this.
-PLATFORM_FAST_CODE double AxisAlignedBB::calculateXOffset(AxisAlignedBB *axisalignedbb, double d)
+AABB_FAST_CODE double AxisAlignedBB::calculateXOffset(AxisAlignedBB *axisalignedbb, double d)
 {
 #ifdef DSI_PLATFORM
 	if (dsiApart(axisalignedbb->maxY, axisalignedbb->minY, minY, maxY) ||
@@ -199,7 +210,7 @@ PLATFORM_FAST_CODE double AxisAlignedBB::calculateXOffset(AxisAlignedBB *axisali
 	return d;
 }
 
-PLATFORM_FAST_CODE double AxisAlignedBB::calculateYOffset(AxisAlignedBB *axisalignedbb, double d)
+AABB_FAST_CODE double AxisAlignedBB::calculateYOffset(AxisAlignedBB *axisalignedbb, double d)
 {
 #ifdef DSI_PLATFORM
 	if (dsiApart(axisalignedbb->maxX, axisalignedbb->minX, minX, maxX) ||
@@ -226,7 +237,7 @@ PLATFORM_FAST_CODE double AxisAlignedBB::calculateYOffset(AxisAlignedBB *axisali
 	return d;
 }
 
-PLATFORM_FAST_CODE double AxisAlignedBB::calculateZOffset(AxisAlignedBB *axisalignedbb, double d)
+AABB_FAST_CODE double AxisAlignedBB::calculateZOffset(AxisAlignedBB *axisalignedbb, double d)
 {
 #ifdef DSI_PLATFORM
 	if (dsiApart(axisalignedbb->maxX, axisalignedbb->minX, minX, maxX) ||
@@ -257,7 +268,7 @@ PLATFORM_FAST_CODE double AxisAlignedBB::calculateZOffset(AxisAlignedBB *axisali
 // per candidate block per query) on top of the three call sites above, so it
 // shares their ITCM rationale.
 
-PLATFORM_FAST_CODE bool AxisAlignedBB::intersectsWith(AxisAlignedBB *axisalignedbb)
+AABB_FAST_CODE bool AxisAlignedBB::intersectsWith(AxisAlignedBB *axisalignedbb)
 {
 #ifdef DSI_PLATFORM
 	if (dsiOrderKey(axisalignedbb->maxX) <= dsiOrderKey(minX) || dsiOrderKey(axisalignedbb->minX) >= dsiOrderKey(maxX))

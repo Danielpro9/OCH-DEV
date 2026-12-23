@@ -35,8 +35,13 @@ extern "C" {
 #include "platform/Log.h"
 #include "platform/PlatformCompat.h"
 
+// The arena comes out of the heap. Same 12-minute emulator flight (up to
+// frame 19746, the play-time functions packed together and 24 KB of the most
+// called ones resident): 192 KB 587 loads (974 ms of card reads), 176 KB 827
+// (1361 ms), 160 KB 1315 (2171 ms); the layout before, at 192 KB, 6554
+// (11376 ms). 176 KB keeps 16 KB for the game at 1.4x the loads of 192.
 #ifndef DSI_CC_ARENA_KB
-#define DSI_CC_ARENA_KB 192
+#define DSI_CC_ARENA_KB 176
 #endif
 // With a RAM expansion pak in slot 2 the modules are copied from there (RAM to
 // RAM, no card access): reloading one is cheap, so the arena can be smaller.
@@ -521,6 +526,11 @@ void relocate(std::uint8_t *base, std::int32_t delta, const std::uint32_t *fix, 
 extern "C" volatile int g_emuStage; // DsiEmuAutopilot.cpp
 extern "C" std::uint16_t g_ccLoads[8][512];
 std::uint16_t g_ccLoads[8][512]; // loads of each module in each stage, read by the debugger
+// During play (stage 2): how often each stub went through the miss path -- the
+// cold functions called from outside their module after it was (re)loaded,
+// which are what play needs of the cold code.
+extern "C" std::uint16_t g_ccStubMisses[4096];
+std::uint16_t g_ccStubMisses[4096];
 namespace
 {
 #endif
@@ -569,7 +579,8 @@ void load(std::uint32_t m)
 		g_peakBytes = g_inUse;
 	++g_loads;
 #if defined(DSI_EMU_TEST)
-	++g_ccLoads[g_emuStage & 7][m];
+	if (m < 512) // the profiling build has a module per function
+		++g_ccLoads[g_emuStage & 7][m];
 #endif
 	g_loadBytes += raw;
 	g_loadMicros += static_cast<std::uint32_t>(PlatformCompat::getMonotonicMicros() - t0);
@@ -602,6 +613,10 @@ extern "C" std::uint32_t dsiCodeCacheResolve(std::uint32_t *stub)
 		init();
 	const std::uint32_t index = static_cast<std::uint32_t>(stub - g_ccStubs) / 2;
 	const std::uint32_t word = g_stubMap[index];
+#if defined(DSI_EMU_TEST)
+	if (g_emuStage == 2 && index < 4096 && g_ccStubMisses[index] != 0xffffu)
+		++g_ccStubMisses[index];
+#endif
 	std::uint32_t target;
 	if (word & kStubResident)
 		target = word & ~kStubResident;
