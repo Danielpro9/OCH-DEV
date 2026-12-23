@@ -231,6 +231,15 @@ private:
                               std::int32_t yaw, std::int32_t pitch, int_t startStep, int_t endStep,
                               bool &isLargeNode, CaveFixedBranch &branch, const Emit &emit);
     std::vector<CaveNodeRecord> walkScratch;
+#if defined(DSI_PLATFORM)
+    // recordCaveNodeFixed(): each walked node's block x, z and twice its
+    // radius, for the bounds taken after the walk.
+    struct CaveNodeBox
+    {
+        std::int16_t x, z, twiceRadius, unused;
+    };
+    std::vector<CaveNodeBox> boxScratch;
+#endif
     // Nodes of recently walked fixed-point segments: one segment is replayed
     // for every target chunk it can reach and again on every resume of a
     // paused replay, and each replay walked it again (six 24-bit draws and a

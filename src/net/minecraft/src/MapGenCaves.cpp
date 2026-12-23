@@ -780,6 +780,33 @@ __attribute__((always_inline)) inline std::int32_t caveSinQ16(int_t index)
     return quadrant >= 2 ? -v : v;
 }
 
+#if defined(DSI_PLATFORM)
+// caveSinQ16(index) and caveSinQ16(index + 16384) together: the cosine's
+// folded offset within its quadrant is 0x4000 minus the sine's, so the fold
+// is done once. The same table reads and arithmetic, the same values.
+__attribute__((always_inline)) inline void caveSinCosQ16(int_t index, std::int32_t &sine, std::int32_t &cosine)
+{
+    const int_t raw = index & 0x3fff;
+    const int_t js = (index & 0x4000) != 0 ? 0x4000 - raw : raw;
+    const int_t jc = 0x4000 - js;
+    const std::int32_t *const ts = g_caveSine + (js >> 6);
+    const std::int32_t vs = ts[0] + (((ts[1] - ts[0]) * (js & 63)) >> 6);
+    const std::int32_t *const tc = g_caveSine + (jc >> 6);
+    const std::int32_t vc = tc[0] + (((tc[1] - tc[0]) * (jc & 63)) >> 6);
+    sine = (index & 0x8000) != 0 ? -vs : vs;
+    cosine = ((index + 0x4000) & 0x8000) != 0 ? -vc : vc;
+}
+
+// caveSinQ16(index) for 0 <= index < 0x8000 (the first half turn: no sign).
+__attribute__((always_inline)) inline std::int32_t caveSinHalfTurnQ16(int_t index)
+{
+    const int_t raw = index & 0x3fff;
+    const int_t j = (index & 0x4000) != 0 ? 0x4000 - raw : raw;
+    const std::int32_t *const t = g_caveSine + (j >> 6);
+    return t[0] + (((t[1] - t[0]) * (j & 63)) >> 6);
+}
+#endif
+
 inline std::int32_t mulQ16(std::int32_t a, std::int32_t b)
 {
     return static_cast<std::int32_t>((static_cast<std::int64_t>(a) * b) >> 16);
@@ -929,6 +956,95 @@ bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t
     // the walk (ARM-emulated profile).
     const std::uint32_t radiusStepScale = endStep > 0 ? 0x80000000u / static_cast<std::uint32_t>(endStep) : 0u;
     const std::int32_t widthQ16 = floatToQ16(width);
+#if defined(DSI_PLATFORM)
+    // The LCG state held shifted left by 16 bits: the 48-bit wrap becomes the
+    // 64-bit one (no mask), next(24) is the top 24 bits (one shift) and
+    // next(31) >> 29 the top two. The same states, the same draws; the
+    // Random gets the state back where it is drawn from again (a branch).
+    std::uint64_t lcg = static_cast<std::uint64_t>(nodeRandom.currentState()) << 16;
+    constexpr std::uint64_t kLcgMul = 0x5DEECE66DULL;
+    constexpr std::uint64_t kLcgAdd = 0xBULL << 16;
+    const bool skipDraws = !breeze && !isLargeNode;
+    const int_t branchAt = !isLargeNode && width > 1.0f && endStep > 0 ? branchStep : -1;
+    for (; startStep < endStep; ++startStep)
+    {
+        std::int32_t sinPitch, cosPitch, sinYaw, cosYaw;
+        caveSinCosQ16(sineIndexOfQ16(pitch), sinPitch, cosPitch);
+        caveSinCosQ16(sineIndexOfQ16(yaw), sinYaw, cosYaw);
+        x += mulQ16(cosYaw, cosPitch) << stepShift;
+        y += sinPitch << stepShift;
+        z += mulQ16(sinYaw, cosPitch) << stepShift;
+
+        pitch = mulQ16(pitch, pitchDecay);
+        pitch += mulQ16(pitchVelocity, 6554) << stepShift;
+        yaw += mulQ16(yawVelocity, 6554) << stepShift;
+        pitchVelocity = mulQ16(pitchVelocity, 58982);
+        // mulQ16(v, 49152) is floor(3v / 4): |yawVelocity| stays under 2^21
+        // (it gains under 2^18 a step and keeps 3/4), so 3v fits.
+        yawVelocity = (yawVelocity * 3) >> 2;
+        {
+            lcg = lcg * kLcgMul + kLcgAdd;
+            std::int32_t difference = static_cast<std::int32_t>(lcg >> 40);
+            lcg = lcg * kLcgMul + kLcgAdd;
+            difference -= static_cast<std::int32_t>(lcg >> 40);
+            lcg = lcg * kLcgMul + kLcgAdd;
+            pitchVelocity += static_cast<std::int32_t>(
+                (static_cast<std::int64_t>(difference) * static_cast<std::int32_t>(lcg >> 40)) >> 31);
+        }
+        {
+            lcg = lcg * kLcgMul + kLcgAdd;
+            std::int32_t difference = static_cast<std::int32_t>(lcg >> 40);
+            lcg = lcg * kLcgMul + kLcgAdd;
+            difference -= static_cast<std::int32_t>(lcg >> 40);
+            lcg = lcg * kLcgMul + kLcgAdd;
+            yawVelocity += static_cast<std::int32_t>(
+                (static_cast<std::int64_t>(difference) * static_cast<std::int32_t>(lcg >> 40)) >> 30);
+        }
+
+        if (startStep == branchAt)
+        {
+            nodeRandom.restoreState(static_cast<long_t>(lcg >> 16));
+            branch.leftSeed = nodeRandom.nextLong();
+            branch.leftWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
+            branch.rightSeed = nodeRandom.nextLong();
+            branch.rightWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
+            branch.x = x;
+            branch.y = y;
+            branch.z = z;
+            branch.yaw = yaw;
+            branch.pitch = pitch;
+            branch.step = startStep;
+            branch.endStep = endStep;
+            return true;
+        }
+
+        // nextInt(4) == 0: next(31) >> 29, the state's top two bits.
+        if (skipDraws)
+        {
+            lcg = lcg * kLcgMul + kLcgAdd;
+            if ((lcg >> 62) == 0)
+                continue;
+        }
+
+        // 1.5 + sin(step * pi / endStep) * width; pi is index 32768. The
+        // product fits 32 bits: step < endStep and the scale is 2^31 / endStep.
+        const std::int32_t sine = caveSinHalfTurnQ16(
+            static_cast<int_t>((static_cast<std::uint32_t>(startStep) * radiusStepScale) >> 16));
+        const std::int32_t radiusQ16 = 98304 + mulQ16(sine, widthQ16);
+        CaveNodeRecord node;
+        node.xq = x; // relative to the source column's origin
+        node.yq = y;
+        node.zq = z;
+        node.radiusQ = radiusQ16;
+        node.remaining = static_cast<std::int16_t>(JavaArithmetic::intSub(endStep, startStep) << stepShift);
+        node.relBlockX = static_cast<std::int16_t>(x >> 16);
+        node.relBlockZ = static_cast<std::int16_t>(z >> 16);
+        node.twiceRadius = static_cast<std::int16_t>(radiusQ16 >> 15);
+        emit(node);
+    }
+    return false;
+}
+#else
     for (; startStep < endStep; ++startStep)
     {
         const int_t pitchIndex = sineIndexOfQ16(pitch);
@@ -1000,6 +1116,7 @@ bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t
     }
     return false;
 }
+#endif
 
 std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t seed,
                                                std::int32_t x, std::int32_t y, std::int32_t z,
@@ -1040,6 +1157,65 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
     int_t carveMaxX = std::numeric_limits<int_t>::min();
     int_t carveMinZ = std::numeric_limits<int_t>::max();
     int_t carveMaxZ = std::numeric_limits<int_t>::min();
+#if defined(DSI_PLATFORM)
+    // The walk only stores each node's block x, z and twice its radius; the
+    // bounds are taken over them afterwards. Inside the walk's loop the eight
+    // running bounds lived on the stack (a load and a store each a node).
+    // At most a node a step; the children are recorded after this, so they
+    // reuse the buffer.
+    {
+        const int_t first = startStep == -1 ? 0 : startStep;
+        const std::size_t most = endStep > first ? static_cast<std::size_t>(endStep - first) + 1u : 0u;
+        // endStep <= 0 is drawn inside the walk: at most range * 16 steps.
+        const std::size_t steps = endStep <= 0 ? static_cast<std::size_t>(range) * 16u + 1u : most;
+        if (boxScratch.size() < steps)
+            boxScratch.resize(steps);
+    }
+    CaveNodeBox *box = boxScratch.data();
+    const bool branched = walkCaveSegmentFixed(seed, x, y, z, width, yaw, pitch, startStep, endStep, isLargeNode,
+        branch, [&box](const CaveNodeRecord &node) {
+            box->x = node.relBlockX;
+            box->z = node.relBlockZ;
+            box->twiceRadius = node.twiceRadius;
+            ++box;
+        });
+    nodeCount = static_cast<std::uint32_t>(box - boxScratch.data());
+    {
+        // In source-relative blocks, the origin added once at the end.
+        int_t lowX = std::numeric_limits<int_t>::max(), highX = std::numeric_limits<int_t>::min();
+        int_t lowZ = std::numeric_limits<int_t>::max(), highZ = std::numeric_limits<int_t>::min();
+        int_t carveLowX = std::numeric_limits<int_t>::max(), carveHighX = std::numeric_limits<int_t>::min();
+        int_t carveLowZ = std::numeric_limits<int_t>::max(), carveHighZ = std::numeric_limits<int_t>::min();
+        for (const CaveNodeBox *b = boxScratch.data(); b != box; ++b)
+        {
+            const int_t bx = b->x;
+            const int_t bz = b->z;
+            const int_t twice = b->twiceRadius;
+            const int_t half = twice / 2;
+            if (bx - twice < lowX) lowX = bx - twice;
+            if (bx + twice > highX) highX = bx + twice;
+            if (bz - twice < lowZ) lowZ = bz - twice;
+            if (bz + twice > highZ) highZ = bz + twice;
+            if (bx - half < carveLowX) carveLowX = bx - half;
+            if (bx + half > carveHighX) carveHighX = bx + half;
+            if (bz - half < carveLowZ) carveLowZ = bz - half;
+            if (bz + half > carveHighZ) carveHighZ = bz + half;
+        }
+        if (nodeCount != 0)
+        {
+            // reach = twiceRadius + 1 + 8 (+1 on the high side), carveReach =
+            // twiceRadius / 2 + 4: the same values as the per-node bounds.
+            minX = originX + lowX - 9;
+            maxX = originX + highX + 10;
+            minZ = originZ + lowZ - 9;
+            maxZ = originZ + highZ + 10;
+            carveMinX = originX + carveLowX - 4;
+            carveMaxX = originX + carveHighX + 4;
+            carveMinZ = originZ + carveLowZ - 4;
+            carveMaxZ = originZ + carveHighZ + 4;
+        }
+    }
+#else
     const bool branched = walkCaveSegmentFixed(seed, x, y, z, width, yaw, pitch, startStep, endStep, isLargeNode,
         branch, [&](const CaveNodeRecord &node) {
             ++nodeCount;
@@ -1063,6 +1239,7 @@ std::uint32_t MapGenCaves::recordCaveNodeFixed(CaveSourceRecord &record, long_t 
             if (blockZ - reach < minZ) minZ = blockZ - reach;
             if (blockZ + 1 + reach > maxZ) maxZ = blockZ + 1 + reach;
         });
+#endif
     segment.largeNode = isLargeNode;
     segment.nodeCount = nodeCount;
     segment.ownMinX = minX;
