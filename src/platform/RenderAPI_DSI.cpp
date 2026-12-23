@@ -626,6 +626,13 @@ struct DsiTexture
 	// texture, just these two, so mob skins/gui.png/particles.png (which
 	// already fit the exact palette) are unaffected.
 	bool forceHighPrecision = false;
+	// renderTextureBeginUpload()'s tileAtlas argument (terrain.png,
+	// gui/items.png): animated tiles patch these, so a palette that is exact
+	// at load would not stay exact -- they keep the direct-colour upload.
+	bool tileAtlas = false;
+	// Bits per texel of the upload in VRAM: 16 (GL_RGBA), 8 (GL_RGB256), or
+	// 4 / 2 (GL_RGB16 / GL_RGB4) for a palette of up to 16 / 4 entries.
+	std::uint8_t texelBits = 16;
 	// Set (via dsiRequestMedianCutPaletteForNextUpload()) for the full-size
 	// terrain atlas: paletted GL_RGB256 like any other texture, but the 255
 	// colours come from a median cut of the atlas's real colours and pixels
@@ -699,7 +706,7 @@ std::size_t textureVramBytes(const DsiTexture& tex)
 {
 	if (!tex.allocated)
 		return 0;
-	return static_cast<std::size_t>(tex.width) * static_cast<std::size_t>(tex.height) * (tex.paletted ? 1u : 2u);
+	return (static_cast<std::size_t>(tex.width) * static_cast<std::size_t>(tex.height) * tex.texelBits) / 8u;
 }
 
 std::vector<DsiTexture> g_textures; // index 0 unused (0 means "no texture" in GL)
@@ -1001,6 +1008,125 @@ void convertRgba8ToDs(const std::uint8_t* src, std::uint16_t* dst, int pixelCoun
 // gui.png/icons.png/particles.png all measured fitting exactly, so none of
 // them are affected), shift 4 leaves 2 levels per channel (8 colours total),
 // which always fits and is the last resort.
+#if defined(DSI_NTR_BUILD)
+// RGB555 colour -> palette index while a palette is built (0 = not seen yet:
+// index 0 is the transparent entry, never a colour). A direct 32 KB table
+// when the heap has the block in one piece; otherwise 512 hashed slots that
+// hold palette indices, matched against the palette itself: the same indices
+// in the same order, a few more instructions a pixel. Four plain-DS logs
+// (5e55bda2, 7a056c5f, f535d4ac, f6477034) had a 16x16 or 64x32 texture
+// refused for want of those 32 KB late in a session, which sent it to the
+// 16-bit upload at twice the VRAM.
+class DsiColourIndex
+{
+public:
+	bool init()
+	{
+		table_.reset(new (std::nothrow) std::uint8_t[32768]);
+		if (table_)
+		{
+			std::memset(table_.get(), 0, 32768);
+			return true;
+		}
+		table_.reset(new (std::nothrow) std::uint8_t[kSlots]);
+		if (!table_)
+			return false;
+		std::memset(table_.get(), 0, kSlots);
+		hashed_ = true;
+		return true;
+	}
+	// palette[i] for i >= 1 is the colour index i stands for (bit 15 ignored).
+	std::uint8_t find(std::uint16_t colour15, const std::uint16_t* palette) const
+	{
+		if (!hashed_)
+			return table_[colour15];
+		for (unsigned h = slot(colour15);; h = (h + 1) & (kSlots - 1))
+		{
+			const std::uint8_t e = table_[h];
+			if (e == 0 || (palette[e] & 0x7fffu) == colour15)
+				return e;
+		}
+	}
+	// After find() gave 0 for this colour; index >= 1.
+	void add(std::uint16_t colour15, std::uint8_t index)
+	{
+		if (!hashed_)
+		{
+			table_[colour15] = index;
+			return;
+		}
+		unsigned h = slot(colour15);
+		while (table_[h] != 0)
+			h = (h + 1) & (kSlots - 1);
+		table_[h] = index;
+	}
+
+private:
+	static constexpr unsigned kSlots = 512; // at most 255 colours: under half full
+	static unsigned slot(std::uint16_t c) { return ((c & 0x7fffu) * 40503u >> 7) & (kSlots - 1); }
+	std::unique_ptr<std::uint8_t[]> table_;
+	bool hashed_ = false;
+};
+#endif
+
+// An 8-bit index image whose palette has at most 16 entries (index 0, the
+// transparent one, included) packed in place to 4 bits a texel, at most 4 to
+// 2 bits: GL_RGB16 / GL_RGB4, the same texels in a half or a quarter of the
+// texture VRAM. The DS takes the leftmost texel in a byte's low bits. Returns
+// the format the indices are now in.
+#if defined(DSI_EMU_TEST)
+extern "C" { volatile int g_emuNoLowBpp = 0; } // test builds: 1 = keep 8 bits a texel
+#endif
+static GL_TEXTURE_TYPE_ENUM dsiPackLowBpp(std::uint8_t* indices, std::size_t pixelCount, std::size_t paletteEntries,
+	std::uint8_t& outBits)
+{
+#if defined(DSI_EMU_TEST)
+	if (g_emuNoLowBpp)
+	{
+		outBits = 8;
+		return GL_RGB256;
+	}
+#endif
+	if (paletteEntries <= 4 && (pixelCount & 3) == 0)
+	{
+		for (std::size_t j = 0; j < pixelCount / 4; ++j)
+		{
+			const std::uint8_t* q = indices + j * 4;
+			indices[j] = static_cast<std::uint8_t>(q[0] | (q[1] << 2) | (q[2] << 4) | (q[3] << 6));
+		}
+		outBits = 2;
+		return GL_RGB4;
+	}
+	if (paletteEntries <= 16 && (pixelCount & 1) == 0)
+	{
+		for (std::size_t j = 0; j < pixelCount / 2; ++j)
+			indices[j] = static_cast<std::uint8_t>(indices[j * 2] | (indices[j * 2 + 1] << 4));
+		outBits = 4;
+		return GL_RGB16;
+	}
+	outBits = 8;
+	return GL_RGB256;
+}
+
+// glColorTableNtr() for the bound texture, never with fewer than 4 entries.
+// The library copies the table into palette VRAM with memcpy(), which moves
+// 6 bytes or fewer one byte at a time (__aeabi_memcpy: "cmp r2, #6; ble
+// memcpy1"), and VRAM ignores byte writes: a table of 1 to 3 colours never
+// arrives, and its texels take whatever palette VRAM held before. Seen in
+// the emulator with the font packed to 2 bits a texel (white and clear, two
+// entries): entry 1 read back black, the pause screen's text drawn black.
+// Padded to 4 entries (8 bytes, copied a word at a time) every entry reads
+// back right; it takes no more palette VRAM (8-byte units).
+static int dsiColorTable(const std::uint16_t* palette, std::size_t entries)
+{
+	if (entries >= 4)
+		return glColorTableNtr(entries, palette);
+	std::uint16_t padded[4] = {0, 0, 0, 0};
+	for (std::size_t e = 0; e < entries; ++e)
+		padded[e] = palette[e];
+	return glColorTableNtr(4, padded);
+}
+
 enum class PalettedUploadResult { Success, ColorOverflow, SpaceExhausted };
 
 // 4x4 Bayer ordered-dither matrix (values 0..15, i.e. sixteenths of one
@@ -1026,7 +1152,7 @@ constexpr std::uint8_t kBayer4x4[4][4] = {
 };
 
 PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, int param,
-	int quantShift, std::size_t& outColorCount, std::vector<std::uint16_t>& outPalette)
+	int quantShift, std::size_t& outColorCount, std::vector<std::uint16_t>& outPalette, std::uint8_t& outBits)
 {
 	const std::size_t pixelCount = static_cast<std::size_t>(tex.width) * tex.height;
 	const std::uint8_t channelMask = static_cast<std::uint8_t>(~((1u << quantShift) - 1u) & 0x1Fu);
@@ -1051,15 +1177,13 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 	// Plain DS: that static stayed allocated for the whole session (64 KB of a
 	// 4 MB console, heap profile of log 8b287ddc). A temporary 8-bit table
 	// instead (0 = not seen: index 0 is the transparent entry, never a colour).
-	std::unique_ptr<std::uint8_t[]> colorToIndexMem(new (std::nothrow) std::uint8_t[32768]);
-	if (!colorToIndexMem)
+	DsiColourIndex colorToIndex;
+	if (!colorToIndex.init())
 	{
-		MC_LOG_WARN("dsi", "paletted upload: no 32 KB for the colour table, %dx%d id=%d\n", tex.width, tex.height, name);
+		MC_LOG_WARN("dsi", "paletted upload: no memory for the colour table, %dx%d id=%d\n", tex.width, tex.height, name);
 		outColorCount = 0;
 		return PalettedUploadResult::SpaceExhausted;
 	}
-	std::memset(colorToIndexMem.get(), 0, 32768);
-	std::uint8_t* const colorToIndex = colorToIndexMem.get();
 #else
 	static std::vector<std::int16_t> s_dsiColorToIndex(32768, -1);
 	std::fill(s_dsiColorToIndex.begin(), s_dsiColorToIndex.end(), -1);
@@ -1098,7 +1222,7 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 		const std::uint16_t color15 = static_cast<std::uint16_t>(r | (g << 5) | (b << 10));
 
 #if defined(DSI_NTR_BUILD)
-		std::uint8_t index = colorToIndex[color15];
+		std::uint8_t index = colorToIndex.find(color15, palette.data());
 		if (index == 0)
 		{
 			if (palette.size() >= 256)
@@ -1107,8 +1231,8 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 				return PalettedUploadResult::ColorOverflow;
 			}
 			index = static_cast<std::uint8_t>(palette.size());
-			colorToIndex[color15] = index;
 			palette.push_back(color15);
+			colorToIndex.add(color15, index);
 		}
 		indices[i] = index;
 #else
@@ -1129,11 +1253,26 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 	}
 
 	glBindTexture(0, name);
-	const int uploaded = glTexImage2D(0, 0, GL_RGB256, tex.width, tex.height, 0,
+	// A tile atlas stays out of the 4-colour format: see tryUploadWithStablePalette().
+	const GL_TEXTURE_TYPE_ENUM format =
+		dsiPackLowBpp(indices.data(), pixelCount, tex.tileAtlas && palette.size() <= 4 ? 5u : palette.size(), outBits);
+	const int uploaded = glTexImage2D(0, 0, format, tex.width, tex.height, 0,
 		param | GL_TEXTURE_COLOR0_TRANSPARENT, indices.data());
 	outColorCount = palette.size();
 	if (!uploaded)
 		return PalettedUploadResult::SpaceExhausted;
+#if defined(DSI_EMU_TEST)
+	// Test builds: the packed texels as texture VRAM holds them.
+	if (outBits < 8)
+	{
+		const std::size_t bytes = pixelCount * outBits / 8;
+		std::vector<std::uint8_t> back(bytes);
+		const bool read = dsiVramIndexRect(name, static_cast<int>(bytes), 0, 0, static_cast<int>(bytes), 1, back.data());
+		const bool same = read && std::memcmp(back.data(), indices.data(), bytes) == 0;
+		MC_LOG_INFO("dsi", "low-bpp upload id=%d %dx%d %u colours %u bits: VRAM readback %s\n", name, tex.width, tex.height,
+			(unsigned)palette.size(), (unsigned)outBits, !read ? "unavailable" : same ? "matches" : "DIFFERS");
+	}
+#endif
 
 	// Real-hardware investigation (still-open "no PNG has transparency" report,
 	// after ruling out every upload/bind/draw-time GPU state this file
@@ -1163,27 +1302,22 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 	// (git history: added in one commit, silently dropped by the next one's
 	// edit, restored here) -- keeping this note so that mistake is visible
 	// in the code itself, not just buried in commit history.
-	if (!glColorTableNtr(palette.size(), palette.data()))
+	if (!dsiColorTable(palette.data(), palette.size()))
 	{
 		MC_LOG_WARN("dsi", "paletted upload's colour table rejected: %dx%d, %u colours, palette VRAM (banks E/F/G) exhausted\n",
 			tex.width, tex.height, (unsigned)palette.size());
 		return PalettedUploadResult::ColorOverflow;
 	}
-#if defined(DSI_NTR_BUILD)
-	// Letters come out black on the plain DS (reports since the first NTR build): what the
-	// font's own palette holds and what the first opaque source pixel was, once per texture.
-	if (palette.size() <= 4)
+#if defined(DSI_EMU_TEST)
 	{
-		std::uint16_t firstOpaque = 0;
-		for (std::size_t i = 0; i < pixelCount; ++i)
-			if (tex.rgba[i] & 0x8000u)
-			{
-				firstOpaque = tex.rgba[i];
-				break;
-			}
-		MC_LOG_DEBUG("dsi", "small palette id=%d %dx%d: %u entries [%04x %04x %04x] first opaque source pixel %04x\n", name, tex.width,
-			tex.height, (unsigned)palette.size(), (unsigned)palette[0], (unsigned)(palette.size() > 1 ? palette[1] : 0u),
-			(unsigned)(palette.size() > 2 ? palette[2] : 0u), (unsigned)firstOpaque);
+		// Test builds: the table as palette VRAM holds it.
+		std::vector<std::uint16_t> back(palette.size() + 16u, 0xdeadu);
+		glGetColorTableNtr(back.data());
+		std::size_t differ = 0;
+		for (std::size_t e = 0; e < palette.size(); ++e)
+			differ += back[e] != palette[e];
+		if (differ != 0)
+			MC_LOG_WARN("dsi", "palette id=%d: %u of %u entries not in palette VRAM\n", name, (unsigned)differ, (unsigned)palette.size());
 	}
 #endif
 	return PalettedUploadResult::Success;
@@ -1251,14 +1385,14 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 	const int ditherStep = quantShift > 0 ? (1 << (quantShift + 3)) : 0;
 
 #if defined(DSI_NTR_BUILD)
-	// Plain DS: 8-bit (32 KB, not 64), 0 = not mapped yet, and not thrown for.
-	std::unique_ptr<std::uint8_t[]> colorToIndexMem(new (std::nothrow) std::uint8_t[32768]);
-	if (!colorToIndexMem)
+	// Plain DS: 8-bit (32 KB, not 64, or the hashed form), 0 = not mapped yet.
+	DsiColourIndex colorToIndex;
+	if (!colorToIndex.init())
 		return false;
-	std::memset(colorToIndexMem.get(), 0, 32768);
-	std::uint8_t* const colorToIndex = colorToIndexMem.get();
+	tex.stablePalette.reserve(256);
 	for (std::size_t i = 1; i < tex.stablePalette.size(); ++i)
-		colorToIndex[tex.stablePalette[i]] = static_cast<std::uint8_t>(i);
+		if (colorToIndex.find(tex.stablePalette[i], tex.stablePalette.data()) == 0)
+			colorToIndex.add(tex.stablePalette[i], static_cast<std::uint8_t>(i));
 #else
 	std::vector<std::int16_t> colorToIndex(32768, -1);
 	for (std::size_t i = 0; i < tex.stablePalette.size(); ++i)
@@ -1293,7 +1427,7 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 		const std::uint16_t color15 = static_cast<std::uint16_t>(r | (g << 5) | (b << 10));
 
 #if defined(DSI_NTR_BUILD)
-		int index = colorToIndex[color15];
+		int index = colorToIndex.find(color15, tex.stablePalette.data());
 		if (index == 0)
 #else
 		std::int16_t index = colorToIndex[color15];
@@ -1303,8 +1437,12 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 			if (tex.stablePalette.size() < 256)
 			{
 				index = static_cast<std::int16_t>(tex.stablePalette.size());
-				colorToIndex[color15] = index;
 				tex.stablePalette.push_back(color15);
+#if defined(DSI_NTR_BUILD)
+				colorToIndex.add(color15, static_cast<std::uint8_t>(index));
+#else
+				colorToIndex[color15] = index;
+#endif
 			}
 			else
 			{
@@ -1315,10 +1453,17 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 	}
 
 	glBindTexture(0, name);
-	const int uploaded = glTexImage2D(0, 0, GL_RGB256, tex.width, tex.height, 0,
+	std::uint8_t bits = 8;
+	// A tile atlas never goes to 4 colours (2 bits): its tile textures are 8-bit
+	// and draw with the atlas's palette base, which the hardware counts in
+	// 16-byte units for every format but the 4-colour one (8-byte units).
+	const std::size_t packEntries = tex.tileAtlas && tex.stablePalette.size() <= 4 ? 5u : tex.stablePalette.size();
+	const GL_TEXTURE_TYPE_ENUM format = dsiPackLowBpp(indices.data(), pixelCount, packEntries, bits);
+	const int uploaded = glTexImage2D(0, 0, format, tex.width, tex.height, 0,
 		param | GL_TEXTURE_COLOR0_TRANSPARENT, indices.data());
 	if (!uploaded)
 		return false;
+	tex.texelBits = bits;
 
 	// See tryUploadPalettedAtDepth()'s identical check (and its note on this
 	// exact fix having been accidentally reverted once already) for why this
@@ -1326,7 +1471,7 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 	// VRAM, banks E/F/G, exhausted) while leaving the texture's pixel DATA
 	// upload above looking successful, previously reported as success
 	// regardless.
-	if (!glColorTableNtr(tex.stablePalette.size(), tex.stablePalette.data()))
+	if (!dsiColorTable(tex.stablePalette.data(), tex.stablePalette.size()))
 	{
 		MC_LOG_WARN("dsi", "stable-palette re-upload's colour table rejected: %dx%d, %u colours, palette VRAM (banks E/F/G) exhausted\n",
 			tex.width, tex.height, (unsigned)tex.stablePalette.size());
@@ -1578,7 +1723,8 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 		MC_LOG_WARN("dsi", "median-cut texture rejected: %dx%d, GPU out of texture VRAM space, id=%d\n", width, height, name);
 		return false;
 	}
-	if (!glColorTableNtr(tex.stablePalette.size(), tex.stablePalette.data()))
+	tex.texelBits = 8;
+	if (!dsiColorTable(tex.stablePalette.data(), tex.stablePalette.size()))
 	{
 		MC_LOG_WARN("dsi", "median-cut texture's colour table rejected: %dx%d, %u colours, id=%d\n",
 			width, height, (unsigned)tex.stablePalette.size(), name);
@@ -1608,18 +1754,18 @@ bool tryUploadMedianCut(int name, DsiTexture& tex, int param, bool forceRebuild)
 // wholly different content now. A sub-image patch (renderTextureSubImageRgba)
 // passes false and reuses whatever was already established -- see
 // tryUploadWithStablePalette above for why.
-static bool tryUploadPalettedImpl(int name, DsiTexture& tex, int param, bool forceRebuild);
+static bool tryUploadPalettedImpl(int name, DsiTexture& tex, int param, bool forceRebuild, bool exactOnly);
 
 // Plain DS: the colour tables of a paletted upload are 32-64 KB taken at
 // once; with the heap fragmented (log c14522e4: 153 KB free, 40 KB the
 // largest block) one of them threw std::bad_alloc and the game ended in
 // terminate(). The upload fails instead (it is retried like any refused one).
-bool tryUploadPaletted(int name, DsiTexture& tex, int param, bool forceRebuild)
+bool tryUploadPaletted(int name, DsiTexture& tex, int param, bool forceRebuild, bool exactOnly = false)
 {
 #if defined(DSI_NTR_BUILD)
 	try
 	{
-		return tryUploadPalettedImpl(name, tex, param, forceRebuild);
+		return tryUploadPalettedImpl(name, tex, param, forceRebuild, exactOnly);
 	}
 	catch (const std::bad_alloc &)
 	{
@@ -1627,11 +1773,11 @@ bool tryUploadPaletted(int name, DsiTexture& tex, int param, bool forceRebuild)
 		return false;
 	}
 #else
-	return tryUploadPalettedImpl(name, tex, param, forceRebuild);
+	return tryUploadPalettedImpl(name, tex, param, forceRebuild, exactOnly);
 #endif
 }
 
-static bool tryUploadPalettedImpl(int name, DsiTexture& tex, int param, bool forceRebuild)
+static bool tryUploadPalettedImpl(int name, DsiTexture& tex, int param, bool forceRebuild, bool exactOnly)
 {
 	if (tex.medianCutPalette)
 		return tryUploadMedianCut(name, tex, param, forceRebuild);
@@ -1644,15 +1790,19 @@ static bool tryUploadPalettedImpl(int name, DsiTexture& tex, int param, bool for
 	// Plain DS: a big texture starts at half the colour levels per channel, so
 	// it fits 255 colours (the 8-bit copy: half the bytes of the 16-bit one) and
 	// the heap, not just VRAM, gets the saving. Smaller textures keep full colour.
-	const int firstShift = tex.width * tex.height >= 128 * 128 ? 1 : 0;
+	const int firstShift = exactOnly ? 0 : tex.width * tex.height >= 128 * 128 ? 1 : 0;
 #else
 	const int firstShift = 0;
 #endif
-	for (int quantShift = firstShift; quantShift <= 4; ++quantShift)
+	// exactOnly: the full-precision palette or nothing (the caller then
+	// uploads the 16-bit texels it would have used anyway).
+	const int lastShift = exactOnly ? 0 : 4;
+	for (int quantShift = firstShift; quantShift <= lastShift; ++quantShift)
 	{
 		std::size_t colorCount = 0;
 		std::vector<std::uint16_t> palette;
-		const PalettedUploadResult result = tryUploadPalettedAtDepth(name, tex, param, quantShift, colorCount, palette);
+		std::uint8_t bits = 8;
+		const PalettedUploadResult result = tryUploadPalettedAtDepth(name, tex, param, quantShift, colorCount, palette, bits);
 		if (result == PalettedUploadResult::Success)
 		{
 			// Info, not Warning: this is the retry loop working as designed
@@ -1672,6 +1822,7 @@ static bool tryUploadPalettedImpl(int name, DsiTexture& tex, int param, bool for
 					quantShift, (unsigned)colorCount, tex.width, tex.height, name);
 			tex.stablePalette = std::move(palette);
 			tex.stableQuantShift = quantShift;
+			tex.texelBits = bits;
 			return true;
 		}
 		if (result == PalettedUploadResult::SpaceExhausted)
@@ -1713,7 +1864,20 @@ bool uploadTexture(int name, DsiTexture& tex, bool forceRebuildPalette)
 	if (!tex.clamp)
 		param |= GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T;
 
-	if (!tex.forceHighPrecision && tryUploadPaletted(name, tex, param, forceRebuildPalette))
+	// The font, the logos, the cursor and the like were sent to GL_RGBA (the
+	// forceHighPrecision request, RenderEngine.cpp's
+	// dsiNeedsRealAlphaTransparency()) while a paletted texture's index 0 was
+	// not transparent -- the glTexParameter() bit fixed below -- and a table
+	// of 1 to 3 colours (the font's: clear and white) never reached palette
+	// VRAM -- dsiColorTable(). With both fixed, their exact palette (every colour at full precision, no
+	// quantization or dither: not taken at all when it needs more than 255
+	// colours) gives the same texels as GL_RGBA, whose alpha is one bit too,
+	// at a half of the VRAM or less: the 128x128 white-on-clear font is 4 KB
+	// at 2 bits a texel instead of 32 KB. The tile atlases are left as they
+	// were: their animated tiles add colours a palette fixed at load lacks.
+	const bool exactPalette = tex.forceHighPrecision && !tex.tileAtlas && !tex.medianCutPalette;
+	if ((!tex.forceHighPrecision || exactPalette) &&
+		tryUploadPaletted(name, tex, param, forceRebuildPalette || exactPalette, exactPalette))
 	{
 		// libnds's glTexParameter() keeps only bits 16-28 of the texture's format
 		// word and ORs `param` in -- it CLEARS bit 29, GL_TEXTURE_COLOR0_TRANSPARENT,
@@ -1737,6 +1901,7 @@ bool uploadTexture(int name, DsiTexture& tex, bool forceRebuildPalette)
 	{
 		glTexParameter(0, param); // wrap bits already set above; kept for parity with callers that only touch params later
 		tex.paletted = false;
+		tex.texelBits = 16;
 		return true;
 	}
 
@@ -2382,6 +2547,52 @@ std::size_t dsiTextureVramBytes(int name)
 	const DsiTexture* tex = textureSlot(name);
 	return tex ? textureVramBytes(*tex) : 0;
 }
+
+#if defined(DSI_EMU_TEST)
+// See dsi/DsiEarlyInit.h. Test builds only.
+std::size_t dsiDescribeTexture(int name, char *out, std::size_t capacity)
+{
+	const DsiTexture *tex = textureSlot(name);
+	if (tex == nullptr || !tex->allocated || out == nullptr || capacity == 0)
+		return 0;
+	int colours = -1;
+	bool clear0 = false;
+	const std::size_t n = static_cast<std::size_t>(tex->width) * tex->height;
+	if (!tex->rgba.argb.empty() || (tex->rgba.index.size() == n && !tex->rgba.palette.empty()))
+	{
+		std::vector<std::uint32_t> seen(1024, 0);
+		colours = 0;
+		for (std::size_t i = 0; i < n; ++i)
+		{
+			const std::uint16_t c = tex->rgba[i];
+			if (!(c & 0x8000u))
+			{
+				clear0 = true;
+				continue;
+			}
+			const unsigned k = c & 0x7fffu;
+			if (!(seen[k >> 5] & (1u << (k & 31))))
+			{
+				seen[k >> 5] |= 1u << (k & 31);
+				++colours;
+			}
+		}
+	}
+	const unsigned at = static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(glGetTexturePointer(name)) - 0x06800000u) / 1024u;
+	const int len = std::snprintf(out, capacity, "@%uK %dx%d %ubpp pal=%u colours=%d%s%s%s%s%s", at, tex->width, tex->height,
+		static_cast<unsigned>(tex->texelBits), static_cast<unsigned>(tex->stablePalette.size()), colours,
+		clear0 ? " clear" : "", tex->medianCutPalette ? " mediancut" : "", tex->vramName != 0 ? " vramidx" : "",
+		tex->quantizedCopy ? " quant" : "", tex->clamp ? " clamp" : "");
+	return len > 0 ? static_cast<std::size_t>(len) : 0;
+}
+
+std::size_t dsiTileCacheVramBytes(unsigned *count)
+{
+	if (count != nullptr)
+		*count = static_cast<unsigned>(g_tileCache.readyCount);
+	return g_tileCache.vramBytes;
+}
+#endif
 
 // See dsi/DsiEarlyInit.h.
 void dsiReleaseTextureCpuCopy(int name)
@@ -7303,7 +7514,7 @@ void renderTextureSubImageRgba(int level, int x, int y, int width, int height, c
 		{
 			// A colour took a free palette slot: the table in palette VRAM gains it.
 			glBindTexture(0, g_boundTexture);
-			glColorTableNtr(tex->stablePalette.size(), tex->stablePalette.data());
+			dsiColorTable(tex->stablePalette.data(), tex->stablePalette.size());
 		}
 		return;
 	}
@@ -7617,7 +7828,7 @@ void renderTextureParameters(bool blur, bool, bool clamp)
 int renderGetMaxAnisotropy() { return 1; } // No anisotropic filtering on this hardware.
 int renderGetMaxSamples() { return 1; }    // No MSAA on this hardware.
 
-bool renderTextureBeginUpload(int texture, int width, int height, int, bool blur, bool clamp, bool, bool highPrecision)
+bool renderTextureBeginUpload(int texture, int width, int height, int, bool blur, bool clamp, bool tileAtlas, bool highPrecision)
 {
 	renderBindTexture(texture);
 	DsiTexture* tex = textureSlot(texture);
@@ -7628,6 +7839,7 @@ bool renderTextureBeginUpload(int texture, int width, int height, int, bool blur
 	tex->blur = blur;
 	tex->clamp = clamp;
 	tex->forceHighPrecision = highPrecision;
+	tex->tileAtlas = tileAtlas;
 	tex->medianCutPalette = g_dsiNextUploadMedianCut;
 	g_dsiNextUploadMedianCut = false;
 	tex->indexCache.clear();

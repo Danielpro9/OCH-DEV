@@ -158,6 +158,12 @@ std::size_t dsiFormatTextureRam(char *out, std::size_t capacity);
 // nothing right now. See dsiTotalTextureVramBytes() above for the budget this
 // is measured against.
 std::size_t dsiTextureVramBytes(int name);
+#if defined(DSI_EMU_TEST)
+// Emulator tests' VRAM census (DsiEmuAutopilot.cpp): one texture's size,
+// format, palette and distinct colours; and the terrain tile textures' total.
+std::size_t dsiDescribeTexture(int name, char *out, std::size_t capacity);
+std::size_t dsiTileCacheVramBytes(unsigned *count);
+#endif
 
 // Cumulative count of every WorldRenderer::dsiBuildRendererStep() call across
 // the whole process that finished a section's build and published it (the

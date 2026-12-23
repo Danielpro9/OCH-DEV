@@ -1359,10 +1359,19 @@ int_t RenderEngine::getTexture(const std::string &s)
 			const bool isPowerOfTwo = g_dsiLastDecodedWidth > 0 && g_dsiLastDecodedHeight > 0 &&
 				(g_dsiLastDecodedWidth & (g_dsiLastDecodedWidth - 1)) == 0 &&
 				(g_dsiLastDecodedHeight & (g_dsiLastDecodedHeight - 1)) == 0;
+			// "Full" only when the 16-bit image would not fit beside what is
+			// resident: otherwise the banks had room and the upload failed on
+			// something else (no free block that size, or the palette's own
+			// memory), which the lines before this one in the log name.
+			const unsigned residentKB = static_cast<unsigned>(dsiTotalTextureVramBytes() / 1024u);
+			const unsigned imageKB = static_cast<unsigned>(
+				(static_cast<std::size_t>(g_dsiLastDecodedWidth > 0 ? g_dsiLastDecodedWidth : 0) *
+				 static_cast<std::size_t>(g_dsiLastDecodedHeight > 0 ? g_dsiLastDecodedHeight : 0) * 2u) / 1024u);
 			MC_LOG_WARN("dsi", "texture '%s' (%dx%d) failed to upload (%s); ~%uKB/512KB texture VRAM already resident; using checkerboard\n",
 				s.c_str(), g_dsiLastDecodedWidth, g_dsiLastDecodedHeight,
-				isPowerOfTwo ? "valid power-of-two size, so texture VRAM must be full" : "not power-of-two",
-				(unsigned)(dsiTotalTextureVramBytes() / 1024u));
+				!isPowerOfTwo ? "not power-of-two" :
+				residentKB + imageKB > 512u ? "texture VRAM full" : "texture VRAM had room: no free block that size, or no memory for its palette",
+				residentKB);
 			// The total above says HOW full the budget is, not WHAT filled it --
 			// print every resident texture's own cost so the next real-hardware
 			// log names the actual textures worth shrinking/releasing instead of
@@ -2510,8 +2519,18 @@ void RenderEngine::dsiLogResidentTextures(const char *when)
 		if (entry.second > maxId)
 			maxId = entry.second;
 		if (bytes > 0)
+		{
+#if defined(DSI_EMU_TEST)
+			char info[128];
+			info[0] = 0;
+			dsiDescribeTexture(entry.second, info, sizeof(info));
+			MC_LOG_INFO("dsi", "  [%s] resident: '%s' id=%d %uB %s\n", when, entry.first.c_str(), (int)entry.second,
+				(unsigned)bytes, info);
+#else
 			MC_LOG_DEBUG("dsi", "  [%s] resident: '%s' id=%d ~%uKB\n", when, entry.first.c_str(), (int)entry.second,
 				(unsigned)(bytes / 1024u));
+#endif
+		}
 	}
 	for (int_t id = 1; id <= maxId + 32; ++id)
 	{
@@ -2520,8 +2539,22 @@ void RenderEngine::dsiLogResidentTextures(const char *when)
 			if (entry.second == id) { named = true; break; }
 		const std::size_t bytes = named ? 0 : dsiTextureVramBytes(static_cast<int>(id));
 		if (bytes > 0)
+		{
+#if defined(DSI_EMU_TEST)
+			char info[128];
+			info[0] = 0;
+			dsiDescribeTexture(static_cast<int>(id), info, sizeof(info));
+			MC_LOG_INFO("dsi", "  [%s] resident: <unnamed> id=%d %uB %s\n", when, (int)id, (unsigned)bytes, info);
+#else
 			MC_LOG_INFO("dsi", "  [%s] resident: <unnamed> id=%d ~%uKB\n", when, (int)id, (unsigned)(bytes / 1024u));
+#endif
+		}
 	}
+#if defined(DSI_EMU_TEST)
+	unsigned tiles = 0;
+	const std::size_t tileBytes = dsiTileCacheVramBytes(&tiles);
+	MC_LOG_INFO("dsi", "  [%s] terrain tile textures: %u, %uB\n", when, tiles, (unsigned)tileBytes);
+#endif
 	MC_LOG_INFO("dsi", "texture VRAM %s: %u/512KB total, %uKB named\n", when,
 		(unsigned)(dsiTotalTextureVramBytes() / 1024u), (unsigned)(tracked / 1024u));
 }

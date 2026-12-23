@@ -89,6 +89,12 @@ void releaseWorldEntryAssets(RenderEngine* renderEngine)
 
 	renderEngine->releaseTexture("/legacy/panorama.png");
 	renderEngine->releaseTexture(legacyUiTitleResourcePath());
+	// The title menus' button sheet (64 KB of texture VRAM). Nothing on the top
+	// screen draws from it in a world (GuiIngame.cpp: the hotbar is the bottom
+	// screen's), and the bottom screen's menus read it from the pack themselves
+	// (RenderEngine::getTexture() hands them a canvas sheet, no VRAM) once it is
+	// not resident; a screen that does draw it on the top one loads it again.
+	renderEngine->releaseTexture("/gui/gui.png");
 	// StartupPresentation.cpp's playLegacyLogo() binds these once each, at
 	// boot, and nothing ever draws them again after that -- but nothing ever
 	// released them either, so they sat resident in VRAM for the rest of the

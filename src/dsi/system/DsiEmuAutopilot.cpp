@@ -13,7 +13,10 @@
 #include "net/minecraft/src/EntityPlayerSP.h"
 #include "net/minecraft/src/EnumOptions.h"
 #include "net/minecraft/src/GameSettings.h"
+#include "net/minecraft/src/GuiContainerCreative.h"
+#include "net/minecraft/src/GuiInventory.h"
 #include "net/minecraft/src/GuiMainMenu.h"
+#include "net/minecraft/src/RenderEngine.h"
 #include "net/minecraft/src/GuiSelectWorld.h"
 #include "net/minecraft/src/Material.h"
 #include "net/minecraft/src/PlayerControllerCreative.h"
@@ -56,6 +59,12 @@ volatile int g_emuHoverWater = 0;
 // > 0: that many frames into the hover, submerged faces stop being culled
 // (g_emuNoSubmergedCull), so one run measures both at the same spot.
 volatile int g_emuNoCullAfter = 0;
+// Play frame of a VRAM census: every resident texture is logged in play, then
+// with the inventory open, the pause menu open, and in play again.
+volatile int g_emuVramAt = 0;
+// Which census moment's top screen to capture into VRAM D for the debugger
+// (1 play, 2 pause, 3 play again; 0 none).
+volatile int g_emuShot = 0;
 }
 
 namespace
@@ -89,6 +98,27 @@ void startWorld(Minecraft *mc)
 }
 }
 
+namespace
+{
+int g_vramStep = 0;
+int g_vramWait = 0;
+
+// The top screen as the main engine composes it (3D and the text layer),
+// captured into VRAM D for the debugger to read at the end of a flight. D is
+// the last of the four texture banks to fill; a texture in it is not drawn
+// while the bank is the capture's.
+void captureTopScreen(Minecraft *mc, int which, const char *when)
+{
+	if (g_emuShot != which)
+		return;
+	g_emuShot = 0;
+	mc->renderEngine->dsiLogResidentTextures(when);
+	vramSetBankD(VRAM_D_LCD);
+	REG_DISPCAPCNT = DCAP_ENABLE | DCAP_MODE(DCAP_MODE_A) | DCAP_SRC_A(DCAP_SRC_A_COMPOSITED) | DCAP_SIZE(3) | DCAP_BANK(3);
+	MC_LOG_INFO("emu", "autopilot: top screen capture (%s) into VRAM D", when);
+}
+}
+
 void dsiEmuAutopilotFrame()
 {
 	++g_emuFrame;
@@ -111,6 +141,18 @@ void dsiEmuAutopilotFrame()
 				g_emuStage = 1;
 				startWorld(mc);
 			}
+		}
+	}
+	else if (mc != nullptr && mc->theWorld != nullptr && mc->currentScreen != nullptr && (g_vramStep == 1 || g_vramStep == 3))
+	{
+		if (g_vramStep == 3 && g_vramWait == 120)
+			captureTopScreen(mc, 2, "pause shot");
+		if (++g_vramWait == 150)
+		{
+			mc->renderEngine->dsiLogResidentTextures(g_vramStep == 1 ? "inventory" : "pause");
+			mc->displayGuiScreen(nullptr);
+			++g_vramStep;
+			g_vramWait = 0;
 		}
 	}
 	else if (mc != nullptr && mc->theWorld != nullptr && mc->thePlayer != nullptr && mc->currentScreen == nullptr)
@@ -144,6 +186,33 @@ void dsiEmuAutopilotFrame()
 			mc->gameSettings->setOptionFloatValue(EnumOptions::RENDER_DISTANCE_FINE, (float)stop / (float)last);
 			MC_LOG_INFO("emu", "autopilot: render distance stop %d -> %d blocks", stop,
 				(int)mc->gameSettings->ofRenderDistanceFine);
+		}
+		if (g_emuVramAt > 0 && g_vramStep == 0 && g_playFrames == g_emuVramAt - 30)
+			captureTopScreen(mc, 1, "play shot");
+		if (g_emuVramAt > 0 && g_vramStep == 0 && g_playFrames >= g_emuVramAt)
+		{
+			mc->renderEngine->dsiLogResidentTextures("play");
+			g_vramStep = 1;
+			g_vramWait = 0;
+			if (g_emuCreative)
+				mc->displayGuiScreen(new GuiContainerCreative(mc->thePlayer));
+			else
+				mc->displayGuiScreen(new GuiInventory(mc->thePlayer));
+			return;
+		}
+		if (g_vramStep == 2 && ++g_vramWait >= 60)
+		{
+			g_vramStep = 3;
+			g_vramWait = 0;
+			mc->displayInGameMenu();
+			return;
+		}
+		if (g_vramStep == 4 && g_vramWait == 270)
+			captureTopScreen(mc, 3, "play again shot");
+		if (g_vramStep == 4 && ++g_vramWait >= 300)
+		{
+			mc->renderEngine->dsiLogResidentTextures("play again");
+			g_vramStep = 5;
 		}
 		EntityPlayerSP *p = mc->thePlayer;
 		if (g_emuFly > 0)

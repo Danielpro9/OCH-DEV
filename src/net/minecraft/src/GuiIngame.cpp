@@ -1257,8 +1257,14 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	// gameplay, so both HUD texture ids below were each paying for a
 	// std::string temporary + hash-map lookup (RenderEngine::getTexture())
 	// unconditionally.
+#if defined(DSI_PLATFORM) && DSI_BOTTOM_SCREEN_HOTBAR
+	// Nothing below draws from the widget sheet on this screen: the hotbar is
+	// the bottom screen's (its own art), the crosshair and the status row are
+	// icons.png. Binding it only kept 64 KB of texture VRAM in use all game.
+#else
 	static CachedTextureId cachedGuiTextureId;
 	renderBindTexture(cachedGuiTextureId.get(mc->renderEngine, "/gui/gui.png"));
+#endif
 	InventoryPlayer *inv = mc->thePlayer->inventory;
 	const int_t hudBottomInset = mc->gameSettings->legacyUI ? legacyHudBottomInset() : 0;
 	const int_t hudHeight = sh - hudBottomInset;
