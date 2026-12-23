@@ -1184,17 +1184,23 @@ bool World::checkChunksExist(int minX, int minY, int minZ, int maxX, int maxY, i
     minZ = JavaArithmetic::intShr(minZ, 4);
     maxX = JavaArithmetic::intShr(maxX, 4);
     maxZ = JavaArithmetic::intShr(maxZ, 4);
+
+#if PLATFORM_DSI
+    if (populationFastPathActive && minX <= maxX && minZ <= maxZ)
+    {
+        const unsigned x0 = static_cast<unsigned>(minX - populationFastBaseX + 1);
+        const unsigned x1 = static_cast<unsigned>(maxX - populationFastBaseX + 1);
+        const unsigned z0 = static_cast<unsigned>(minZ - populationFastBaseZ + 1);
+        const unsigned z1 = static_cast<unsigned>(maxZ - populationFastBaseZ + 1);
+        if (x0 < 4u && x1 < 4u && z0 < 4u && z1 < 4u && chunkProvider->getChunkTopologyVersion() != 0)
+            return populationRectLoaded(x0, z0, x1, z1);
+    }
+#endif
     
     for (int cx = minX; cx <= maxX; cx++)
     {
         for (int cz = minZ; cz <= maxZ; cz++)
         {
-#if PLATFORM_DSI
-            // The chunks a population pass writes into are loaded.
-            if (populationFastPathActive && static_cast<unsigned>(cx - populationFastBaseX) < 2u &&
-                static_cast<unsigned>(cz - populationFastBaseZ) < 2u)
-                continue;
-#endif
             if (!chunkExists(cx, cz))
             {
                 return false;
@@ -1204,6 +1210,34 @@ bool World::checkChunksExist(int minX, int minY, int minZ, int maxX, int maxY, i
     
     return true;
 }
+
+#if PLATFORM_DSI
+// checkChunksExist() for a rectangle inside the 4 x 4 around the population
+// pass: the same answer (every chunk in it loaded; the pass's own 2 x 2 is).
+bool World::populationRectLoaded(unsigned x0, unsigned z0, unsigned x1, unsigned z1)
+{
+    const std::uint32_t topology = chunkProvider->getChunkTopologyVersion();
+    if (topology != populationMaskTopology)
+    {
+        std::uint32_t mask = 0x0660u; // the 2 x 2: (1, 1), (2, 1), (1, 2), (2, 2)
+        for (unsigned z = 0; z < 4u; ++z)
+            for (unsigned x = 0; x < 4u; ++x)
+            {
+                const std::uint32_t bit = 1u << (z * 4u + x);
+                if (!(mask & bit) && chunkExists(populationFastBaseX + static_cast<int>(x) - 1,
+                                                 populationFastBaseZ + static_cast<int>(z) - 1))
+                    mask |= bit;
+            }
+        populationLoadedMask = mask;
+        populationMaskTopology = topology;
+    }
+    const std::uint32_t row = ((2u << (x1 - x0)) - 1u) << x0;
+    std::uint32_t want = 0;
+    for (unsigned z = z0; z <= z1; ++z)
+        want |= row << (z * 4u);
+    return (want & ~populationLoadedMask) == 0;
+}
+#endif
 
 bool World::chunkExists(int chunkX, int chunkZ)
 {
@@ -1456,6 +1490,9 @@ void World::endChunkLocalDecoration()
 
 void World::endPopulationFastPath()
 {
+#if PLATFORM_DSI
+    populationMaskTopology = 0;
+#endif
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
     const bool profileClose = populationFastPathActive;
     const std::uint32_t lightingStart = profileClose ? platformProfileRenderPhaseBegin() : 0;

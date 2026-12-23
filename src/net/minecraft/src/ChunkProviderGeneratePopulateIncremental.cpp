@@ -12,6 +12,7 @@
 #include "BlockLeaves.h"
 #include "BlockSand.h"
 #include "Chunk.h"
+#include "ComponentBreezeTemple.h"
 #include "MapGenMineshaft.h"
 #include "MapGenStronghold.h"
 #include "MapGenVillage.h"
@@ -146,6 +147,11 @@ bool ChunkProviderGenerate::advancePopulateTask()
                 if (yielded)
                     break; // same stage on the next step
                 task.index = 0;
+                // Breeze: the region's desert temple, jungle temple, swamp
+                // hut or igloo, if this is its chunk (vanilla's fourth
+                // structure after mineshaft, village and stronghold).
+                if (WorldGenProfile::breezeTerrain() && !task.villageGenerated)
+                    ComponentBreezeTemple::generateIfHere(worldObj, task.chunkX, task.chunkZ, task.biome);
             }
             else
             {
@@ -161,6 +167,8 @@ bool ChunkProviderGenerate::advancePopulateTask()
                 task.villageGenerated = villageGenerator != nullptr && villageGenerator->generateStructuresInChunk(
                     worldObj, random, task.chunkX, task.chunkZ);
                 strongholdGenerator->generateStructuresInChunk(worldObj, random, task.chunkX, task.chunkZ);
+                if (WorldGenProfile::breezeTerrain() && !task.villageGenerated)
+                    ComponentBreezeTemple::generateIfHere(worldObj, task.chunkX, task.chunkZ, task.biome);
             }
             else
             {

@@ -827,6 +827,18 @@ private:
 	int_t populationFastBaseX = 0;
 	int_t populationFastBaseZ = 0;
 	Chunk *populationFastChunks[4] = {};
+#if PLATFORM_DSI
+	// The 4 x 4 chunks around a population pass (base - 1 .. base + 2), one
+	// bit each (z * 4 + x) set when loaded, for checkChunksExist(): the
+	// skylight neighbour test of every block a pass writes spans 3 x 3 chunks,
+	// and each one outside the 2 x 2 was a hash lookup (~110 instructions, a
+	// software division in it). Valid while the provider's chunk topology
+	// version (bumped on every load and unload) is populationMaskTopology;
+	// 0 = not built.
+	std::uint32_t populationLoadedMask = 0;
+	std::uint32_t populationMaskTopology = 0;
+	bool populationRectLoaded(unsigned x0, unsigned z0, unsigned x1, unsigned z1);
+#endif
 	PopulationRegionAccessor populationRegionAccessor;
 	ChunkLocalDecorationTarget chunkLocalDecoration;
 	bool markingFromLighting = false;

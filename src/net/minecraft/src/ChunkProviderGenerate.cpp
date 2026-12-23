@@ -1,4 +1,5 @@
 #include "ChunkProviderGenerate.h"
+#include "ComponentBreezeTemple.h"
 #if defined(DSI_NTR_BUILD)
 #include "dsi/system/DsiMenuCode.h"
 #endif
@@ -1741,6 +1742,8 @@ void ChunkProviderGenerate::populate(IChunkProvider *ichunkprovider, int_t i, in
 		if (villageGenerator != nullptr)
 			villageGenerated = villageGenerator->generateStructuresInChunk(worldObj, rand, i, j);
 		strongholdGenerator->generateStructuresInChunk(worldObj, rand, i, j);
+		if (WorldGenProfile::breezeTerrain() && !villageGenerated)
+			ComponentBreezeTemple::generateIfHere(worldObj, i, j, biome);
 	}
 
 #if PLATFORM_POPULATE_LAKES
