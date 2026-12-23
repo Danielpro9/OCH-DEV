@@ -11,6 +11,8 @@
 
 #include "client/Minecraft.h"
 #include "net/minecraft/src/EntityPlayerSP.h"
+#include "net/minecraft/src/EnumOptions.h"
+#include "net/minecraft/src/GameSettings.h"
 #include "net/minecraft/src/GuiMainMenu.h"
 #include "net/minecraft/src/GuiSelectWorld.h"
 #include "net/minecraft/src/PlayerControllerCreative.h"
@@ -34,6 +36,9 @@ volatile int g_emuStage = 0;         // 0 boot, 1 world started, 2 playing, 3 ti
 // does; every file of the save is then read back).
 volatile int g_emuLeaveAfter = 0;
 volatile int g_emuVisits = 0;        // worlds entered
+// > 0: every this many frames of play the render distance slider moves to its
+// next stop (1, 1.5, 2, 1...), as from the video options.
+volatile int g_emuViewEvery = 0;
 }
 
 namespace
@@ -115,6 +120,14 @@ void dsiEmuAutopilotFrame()
 		if (g_playFrames >= 120 && (g_playFrames - 120) % 300 == 0)
 			DsiCodeCache::setPhase(2);
 #endif
+		if (g_emuViewEvery > 0 && (g_playFrames % g_emuViewEvery) == 0)
+		{
+			const int last = DSI_VIEW_STOP_COUNT > 1 ? DSI_VIEW_STOP_COUNT - 1 : 1;
+			const int stop = (g_playFrames / g_emuViewEvery) % DSI_VIEW_STOP_COUNT;
+			mc->gameSettings->setOptionFloatValue(EnumOptions::RENDER_DISTANCE_FINE, (float)stop / (float)last);
+			MC_LOG_INFO("emu", "autopilot: render distance stop %d -> %d blocks", stop,
+				(int)mc->gameSettings->ofRenderDistanceFine);
+		}
 		EntityPlayerSP *p = mc->thePlayer;
 		scripted |= KEY_UP;
 		if ((g_playFrames % 30) < 2)

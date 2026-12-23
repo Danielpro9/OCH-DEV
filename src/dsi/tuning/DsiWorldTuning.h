@@ -111,9 +111,11 @@ int dsiViewEdgeBlocks(void);
 #define DSI_VIEW_STOP_COUNT                      1
 static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16};
 #else
-// No-net ROM: up to 1.5 (user request: 2 cost too much RAM).
-#define DSI_VIEW_STOP_COUNT                      2
-static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24};
+// No-net ROM: up to 2 again (user request). It was cut to 1.5 when the heap
+// was 1.8 MB; with the code cache it is 2.8 MB. 1.5 and 2 load the same 5x5
+// chunks: 2 only draws and meshes the last 8 blocks of them as well.
+#define DSI_VIEW_STOP_COUNT                      3
+static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #endif
 #ifdef __cplusplus
 extern "C"
