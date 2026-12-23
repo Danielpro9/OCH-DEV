@@ -1,8 +1,20 @@
 #include "ModelBox.h"
-
 #include "ModelRenderer.h"
-#include "PositionTextureVertex.h"
-#include "TexturedQuad.h"
+#include "Tessellator.h"
+#include "Vec3D.h"
+
+namespace
+{
+// The eight corners: bit 0 the high x side, bit 1 high y, bit 2 high z.
+constexpr std::uint8_t kCornerSides[8] = {0, 1, 3, 2, 4, 5, 7, 6};
+
+// The corners of each quad, in the order the quad was built in (vertex 0-3
+// textured at (u far, v top), (u near, v top), (u near, v bottom),
+// (u far, v bottom)). A mirrored box draws each quad's vertices backwards.
+constexpr std::uint8_t kQuadCorners[6][4] = {
+    {5, 1, 2, 6}, {0, 4, 7, 3}, {5, 4, 0, 1}, {2, 3, 7, 6}, {1, 0, 3, 2}, {4, 5, 6, 7},
+};
+}
 
 ModelBox::ModelBox(ModelRenderer* renderer, int textureOffsetX, int textureOffsetY,
                    float x, float y, float z, int sizeX, int sizeY, int sizeZ, float scale) :
@@ -14,11 +26,6 @@ ModelBox::ModelBox(ModelRenderer* renderer, int textureOffsetX, int textureOffse
     posZ2(z + static_cast<float>(sizeZ)),
     boxName()
 {
-    for (int i = 0; i < 8; ++i)
-        vertexPositions[i] = nullptr;
-    for (int i = 0; i < 6; ++i)
-        quadList[i] = nullptr;
-
     float x2 = x + static_cast<float>(sizeX);
     float y2 = y + static_cast<float>(sizeY);
     float z2 = z + static_cast<float>(sizeZ);
@@ -28,100 +35,118 @@ ModelBox::ModelBox(ModelRenderer* renderer, int textureOffsetX, int textureOffse
     x2 += scale;
     y2 += scale;
     z2 += scale;
-
-    if (renderer != nullptr && renderer->mirror)
+    mirrored = renderer != nullptr && renderer->mirror;
+    if (mirrored)
     {
         const float swap = x2;
         x2 = x;
         x = swap;
     }
-
-    PositionTextureVertex* v0 = new PositionTextureVertex(x, y, z, 0.0f, 0.0f);
-    PositionTextureVertex* v1 = new PositionTextureVertex(x2, y, z, 0.0f, 8.0f);
-    PositionTextureVertex* v2 = new PositionTextureVertex(x2, y2, z, 8.0f, 8.0f);
-    PositionTextureVertex* v3 = new PositionTextureVertex(x, y2, z, 8.0f, 0.0f);
-    PositionTextureVertex* v4 = new PositionTextureVertex(x, y, z2, 0.0f, 0.0f);
-    PositionTextureVertex* v5 = new PositionTextureVertex(x2, y, z2, 0.0f, 8.0f);
-    PositionTextureVertex* v6 = new PositionTextureVertex(x2, y2, z2, 8.0f, 8.0f);
-    PositionTextureVertex* v7 = new PositionTextureVertex(x, y2, z2, 8.0f, 0.0f);
-
-    vertexPositions[0] = v0;
-    vertexPositions[1] = v1;
-    vertexPositions[2] = v2;
-    vertexPositions[3] = v3;
-    vertexPositions[4] = v4;
-    vertexPositions[5] = v5;
-    vertexPositions[6] = v6;
-    vertexPositions[7] = v7;
+    corner[0][0] = x;
+    corner[0][1] = x2;
+    corner[1][0] = y;
+    corner[1][1] = y2;
+    corner[2][0] = z;
+    corner[2][1] = z2;
 
     const float textureWidth = renderer != nullptr ? renderer->textureWidth : 64.0f;
     const float textureHeight = renderer != nullptr ? renderer->textureHeight : 32.0f;
-
-    quadList[0] = new TexturedQuad(new PositionTextureVertex*[4]{v5, v1, v2, v6},
-        textureOffsetX + sizeZ + sizeX, textureOffsetY + sizeZ,
-        textureOffsetX + sizeZ + sizeX + sizeZ, textureOffsetY + sizeZ + sizeY,
-        textureWidth, textureHeight);
-    quadList[1] = new TexturedQuad(new PositionTextureVertex*[4]{v0, v4, v7, v3},
-        textureOffsetX, textureOffsetY + sizeZ,
-        textureOffsetX + sizeZ, textureOffsetY + sizeZ + sizeY,
-        textureWidth, textureHeight);
-    quadList[2] = new TexturedQuad(new PositionTextureVertex*[4]{v5, v4, v0, v1},
-        textureOffsetX + sizeZ, textureOffsetY,
-        textureOffsetX + sizeZ + sizeX, textureOffsetY + sizeZ,
-        textureWidth, textureHeight);
-    quadList[3] = new TexturedQuad(new PositionTextureVertex*[4]{v2, v3, v7, v6},
-        textureOffsetX + sizeZ + sizeX, textureOffsetY + sizeZ,
-        textureOffsetX + sizeZ + sizeX + sizeX, textureOffsetY,
-        textureWidth, textureHeight);
-    quadList[4] = new TexturedQuad(new PositionTextureVertex*[4]{v1, v0, v3, v2},
-        textureOffsetX + sizeZ, textureOffsetY + sizeZ,
-        textureOffsetX + sizeZ + sizeX, textureOffsetY + sizeZ + sizeY,
-        textureWidth, textureHeight);
-    quadList[5] = new TexturedQuad(new PositionTextureVertex*[4]{v4, v5, v6, v7},
-        textureOffsetX + sizeZ + sizeX + sizeZ, textureOffsetY + sizeZ,
-        textureOffsetX + sizeZ + sizeX + sizeZ + sizeX, textureOffsetY + sizeZ + sizeY,
-        textureWidth, textureHeight);
-
-    if (renderer != nullptr && renderer->mirror)
+    // Per quad the texture rectangle's corners (i, j) and (k, l): vertices
+    // take u = k or i, v = j or l.
+    const int rect[6][4] = {
+        {textureOffsetX + sizeZ + sizeX, textureOffsetY + sizeZ,
+         textureOffsetX + sizeZ + sizeX + sizeZ, textureOffsetY + sizeZ + sizeY},
+        {textureOffsetX, textureOffsetY + sizeZ,
+         textureOffsetX + sizeZ, textureOffsetY + sizeZ + sizeY},
+        {textureOffsetX + sizeZ, textureOffsetY,
+         textureOffsetX + sizeZ + sizeX, textureOffsetY + sizeZ},
+        {textureOffsetX + sizeZ + sizeX, textureOffsetY + sizeZ,
+         textureOffsetX + sizeZ + sizeX + sizeX, textureOffsetY},
+        {textureOffsetX + sizeZ, textureOffsetY + sizeZ,
+         textureOffsetX + sizeZ + sizeX, textureOffsetY + sizeZ + sizeY},
+        {textureOffsetX + sizeZ + sizeX + sizeZ, textureOffsetY + sizeZ,
+         textureOffsetX + sizeZ + sizeX + sizeZ + sizeX, textureOffsetY + sizeZ + sizeY},
+    };
+    for (int q = 0; q < 6; ++q)
     {
-        for (int i = 0; i < 6; ++i)
-            quadList[i]->flipFace();
+        const int i = rect[q][0], j = rect[q][1], k = rect[q][2], l = rect[q][3];
+        uv[q][0] = (float)k / textureWidth;
+        uv[q][1] = (float)i / textureWidth;
+        uv[q][2] = (float)j / textureHeight;
+        uv[q][3] = (float)l / textureHeight;
+
+        // The face normal as TexturedQuad worked it out from its first three
+        // vertices: Vec3D subtract (other - this), cross product, normalize,
+        // in doubles made from the vertices' floats -- by the Vec3D
+        // constructor, which turns -0.0 into 0.0 (the vectors in between come
+        // from Vec3D's pool and keep their sign).
+        double p[3][3];
+        for (int m = 0; m < 3; ++m)
+        {
+            float f[3];
+            quadVertex(q, m, f);
+            for (int c = 0; c < 3; ++c)
+            {
+                double d = f[c];
+                if (d == -0.0)
+                    d = 0.0;
+                p[m][c] = d;
+            }
+        }
+        const double ax = p[0][0] - p[1][0];
+        const double ay = p[0][1] - p[1][1];
+        const double az = p[0][2] - p[1][2];
+        const double bx = p[2][0] - p[1][0];
+        const double by = p[2][1] - p[1][1];
+        const double bz = p[2][2] - p[1][2];
+        double n[3];
+        Vec3D::normalizeComponents(by * az - bz * ay, bz * ax - bx * az, bx * ay - by * ax, n);
+        normal[q][0] = (float)n[0];
+        normal[q][1] = (float)n[1];
+        normal[q][2] = (float)n[2];
     }
 }
 
-ModelBox::~ModelBox()
+void ModelBox::quadVertex(int q, int m, float out[3]) const
 {
-    for (int i = 0; i < 6; ++i)
+    const int built = mirrored ? 3 - m : m;
+    const int sides = kCornerSides[kQuadCorners[q][built]];
+    out[0] = corner[0][sides & 1];
+    out[1] = corner[1][(sides >> 1) & 1];
+    out[2] = corner[2][(sides >> 2) & 1];
+}
+
+void ModelBox::emitQuad(Tessellator* tessellator, int q, float scale) const
+{
+    tessellator->setNormal(normal[q][0], normal[q][1], normal[q][2]);
+    for (int m = 0; m < 4; ++m)
     {
-        delete quadList[i];
-        quadList[i] = nullptr;
-    }
-    for (int i = 0; i < 8; ++i)
-    {
-        delete vertexPositions[i];
-        vertexPositions[i] = nullptr;
+        const int built = mirrored ? 3 - m : m;
+        float p[3];
+        quadVertex(q, m, p);
+        tessellator->addVertexWithUV(p[0] * scale, p[1] * scale, p[2] * scale,
+            uv[q][(built == 1 || built == 2) ? 1 : 0], uv[q][built < 2 ? 2 : 3]);
     }
 }
 
 void ModelBox::render(Tessellator* tessellator, float scale) const
 {
-    for (int i = 0; i < 6; ++i)
-        quadList[i]->draw(tessellator, scale);
+    for (int q = 0; q < 6; ++q)
+    {
+        tessellator->startDrawingQuads();
+        emitQuad(tessellator, q, scale);
+        tessellator->draw();
+    }
 }
 
 void ModelBox::emitInto(Tessellator* tessellator, float scale) const
 {
-    for (int i = 0; i < 6; ++i)
-        quadList[i]->emitInto(tessellator, scale);
+    for (int q = 0; q < 6; ++q)
+        emitQuad(tessellator, q, scale);
 }
 
 ModelBox* ModelBox::setBoxName(const std::string& name)
 {
     boxName = name;
     return this;
-}
-
-TexturedQuad* ModelBox::getQuad(int index) const
-{
-    return index >= 0 && index < 6 ? quadList[index] : nullptr;
 }

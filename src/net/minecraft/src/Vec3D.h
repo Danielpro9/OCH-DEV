@@ -21,6 +21,9 @@ private:
 public:
 	Vec3D *subtract(Vec3D *vec3d);
 	Vec3D *normalize();
+	// normalize()'s arithmetic on plain numbers (no pooled vector): out is
+	// what normalize() would give, (0, 0, 0) included.
+	static void normalizeComponents(double x, double y, double z, double out[3]);
 	Vec3D *crossProduct(Vec3D *vec3d);
 	double dotProduct(Vec3D *vec3d);
 	Vec3D *addVector(double d, double d1, double d2);

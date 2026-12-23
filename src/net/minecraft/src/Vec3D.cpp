@@ -86,6 +86,13 @@ Vec3D *Vec3D::subtract(Vec3D *vec3d)
 
 Vec3D *Vec3D::normalize()
 {
+	double n[3];
+	normalizeComponents(xCoord, yCoord, zCoord, n);
+	return createVector(n[0], n[1], n[2]);
+}
+
+void Vec3D::normalizeComponents(double xCoord, double yCoord, double zCoord, double out[3])
+{
 #if PLATFORM_FLOAT_VECTOR_MATH
 	// The three divisions are what this is really about: a double divide has no
 	// hardware behind it on the EE, and normalize() issues one per axis.
@@ -94,15 +101,24 @@ Vec3D *Vec3D::normalize()
 	const float z = (float)zCoord;
 	const float d = MathHelper::sqrt_float(x * x + y * y + z * z);
 	if (d < 0.0001f)
-		return createVector(0.0, 0.0, 0.0);
+	{
+		out[0] = out[1] = out[2] = 0.0;
+		return;
+	}
 	const float inv = 1.0f / d;
-	return createVector((double)(x * inv), (double)(y * inv), (double)(z * inv));
+	out[0] = (double)(x * inv);
+	out[1] = (double)(y * inv);
+	out[2] = (double)(z * inv);
 #else
 	double d = MathHelper::sqrt_double(xCoord * xCoord + yCoord * yCoord + zCoord * zCoord);
 	if (d < 0.0001)
-		return createVector(0.0, 0.0, 0.0);
-	else
-		return createVector(xCoord / d, yCoord / d, zCoord / d);
+	{
+		out[0] = out[1] = out[2] = 0.0;
+		return;
+	}
+	out[0] = xCoord / d;
+	out[1] = yCoord / d;
+	out[2] = zCoord / d;
 #endif
 }
 

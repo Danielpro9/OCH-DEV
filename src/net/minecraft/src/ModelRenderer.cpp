@@ -13,7 +13,6 @@
 #include "ModelBase.h"
 #include "ModelBox.h"
 #include "Tessellator.h"
-#include "TexturedQuad.h"
 #include "TextureOffset.h"
 #include "platform/RenderAPI.h"
 
@@ -27,7 +26,6 @@
 
 #if MODEL_TRANSFORM_TRACE
 #include <cmath>
-#include "PositionTextureVertex.h"
 #include "platform/Log.h"
 #endif
 
@@ -480,15 +478,11 @@ namespace
                 continue;
             for (int q = 0; q < 6; ++q)
             {
-                TexturedQuad* quad = box->getQuad(q);
-                if (quad == nullptr)
-                    continue;
-                for (int v = 0; v < quad->nVertices; ++v)
+                for (int v = 0; v < 4; ++v)
                 {
-                    PositionTextureVertex* p = quad->vertexPositions[v];
-                    if (p == nullptr)
-                        continue;
-                    const float c[3] = {p->positionX * scale, p->positionY * scale, p->positionZ * scale};
+                    float p[3];
+                    box->quadVertex(q, v, p);
+                    const float c[3] = {p[0] * scale, p[1] * scale, p[2] * scale};
                     for (int k = 0; k < 3; ++k)
                     {
                         if (!finiteValue(c[k]))
