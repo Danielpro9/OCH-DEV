@@ -89,7 +89,7 @@ bool g_dsiNtrFull = false;
 #endif
 #if defined(DSI_NTR_BUILD)
 }
-bool dsiNtrRadiusTwoFits();
+bool dsiNtrRadiusFits(int radius, int held);
 namespace
 {
 #endif
@@ -111,9 +111,14 @@ extern "C" int dsiNtrFull(void)
 extern "C" int dsiViewRadius(void)
 {
 #if defined(DSI_NTR_BUILD)
-	// Plain DS: 1, 1.5 or 2 (5x5 chunks for both of the last); one chunk in
-	// the out-of-memory fallback. No Nether cap needed: 2 is the top stop.
-	return g_dsiNtrFull ? g_dsiViewRadius : 1;
+	// Plain DS: 1, 1.5, 2 (5x5 chunks for both) or 3; one chunk in the
+	// out-of-memory fallback. The Nether at 3 is the Nether at 2, as on the
+	// DSi (below).
+	if (!g_dsiNtrFull)
+		return 1;
+	if (g_dsiNetherView && g_dsiViewRadius > 2)
+		return 2;
+	return g_dsiViewRadius;
 #else
 	// The Nether at 3 is the Nether at 2 (user request): it is drawn 1.5
 	// chunks out at both (RenderGlobal.cpp, dsiNetherViewDistance()), and its
@@ -174,6 +179,7 @@ int_t platformGameSettingsClampFineRenderDistance(int_t value)
 void platformGameSettingsUpdateRenderDistanceFromFine(int_t fine, int_t&)
 {
 #if defined(DSI_NTR_BUILD)
+	const int held = dsiViewRadius(); // the window loaded now
 	if (fine > kDsiViewStops[DSI_VIEW_STOP_COUNT - 1])
 		fine = kDsiViewStops[DSI_VIEW_STOP_COUNT - 1];
 	g_dsiNtrFull = fine >= 12;
@@ -182,10 +188,13 @@ void platformGameSettingsUpdateRenderDistanceFromFine(int_t fine, int_t&)
 	if (!g_dsiNtrFull)
 		g_dsiViewRadius = 1;
 	// 1.5 and 2 keep the 5x5 chunks of radius 2 loaded: sixteen more columns
-	// than 3x3 (their blocks and light, ~25-45 KB each here, and the meshes
-	// of the ones in view). Checked against what is free right now; an
-	// out-of-memory later steps down one stop (Minecraft::runTick()).
-	if (g_dsiNtrFull && g_dsiViewRadius > 1 && !dsiNtrRadiusTwoFits())
+	// than 3x3 (their blocks and light, and the meshes of the ones in view);
+	// 3 the 7x7 of radius 3, 24 more again. Checked against what is free right
+	// now, one stop down at a time; an out-of-memory later steps down one stop
+	// (Minecraft::runTick()).
+	if (g_dsiNtrFull && g_dsiViewRadius > 2 && !dsiNtrRadiusFits(3, held))
+		g_dsiViewRadius = 2;
+	if (g_dsiNtrFull && g_dsiViewRadius > 1 && !dsiNtrRadiusFits(2, held))
 		g_dsiViewRadius = 1, g_dsiViewHalf = false;
 	return;
 #endif
@@ -195,28 +204,43 @@ void platformGameSettingsUpdateRenderDistanceFromFine(int_t fine, int_t&)
 }
 
 #if defined(DSI_NTR_BUILD)
-// Free heap (ceiling minus in use) the 5x5 window needs, in KB: sixteen more
-// chunk columns and the renderers and meshes they bring.
-static const unsigned kDsiNtrRadiusTwoKb = 640u;
-bool dsiNtrRadiusTwoFits()
+// Free heap (ceiling minus in use) a window needs over the 3x3 one, in KB:
+// the 5x5 sixteen more chunk columns and the renderers and meshes they bring;
+// the 7x7 24 more columns again (~12 KB of blocks and light each, packed:
+// emulator memdiag) and meshes out to 48 blocks instead of 32 (~2.25 times the
+// area; 180-510 KB at 2 in an emulated flight).
+static unsigned dsiNtrRadiusKb(int radius)
+{
+	return radius >= 3 ? 1340u : (radius == 2 ? 640u : 0u);
+}
+
+// Whether the window of `radius` fits next to what is held now. What the
+// window loaded now (radius `held`) already holds counts as its own: going
+// from 2 to 3 needs only the difference free.
+bool dsiNtrRadiusFits(int radius, int held)
 {
 	const unsigned ceilingKb = dsiGetHeapCeiling() / 1024u;
 	const unsigned inUseKb = dsiGetHeapInUse() / 1024u;
 	unsigned freeKb = ceilingKb > inUseKb ? ceilingKb - inUseKb : 0u;
 	// The meshes' share of that lives in their own arena now (DsiMeshArena.h).
 	freeKb += static_cast<unsigned>((dsiMeshArenaSizeBytes() - dsiMeshArenaUsedBytes()) / 1024u);
-	if (freeKb >= kDsiNtrRadiusTwoKb)
+	const unsigned needKb = dsiNtrRadiusKb(radius) > dsiNtrRadiusKb(held)
+		? dsiNtrRadiusKb(radius) - dsiNtrRadiusKb(held) : 0u;
+	if (freeKb >= needKb)
 		return true;
-	MC_LOG_WARN("dsi", "render distance 1.5/2 needs ~%u KB free, only %u KB: staying at 1\n",
-		kDsiNtrRadiusTwoKb, freeKb);
+	MC_LOG_WARN("dsi", "render distance %d needs ~%u KB free, only %u KB: one stop less\n",
+		radius, needKb, freeKb);
 	return false;
 }
 
-// The fine distance the window really has now (a refused 1.5/2 reads 1).
+// The fine distance the window really has now (a refused stop reads as the
+// one it got).
 int dsiNtrEffectiveFine()
 {
 	if (!g_dsiNtrFull)
 		return 8;
+	if (g_dsiViewRadius >= 3)
+		return 48;
 	return g_dsiViewRadius > 1 ? (g_dsiViewHalf ? 24 : 32) : 16;
 }
 #endif

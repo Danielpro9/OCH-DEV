@@ -508,7 +508,7 @@ void GameSettings::setOptionFloatValue(const EnumOptions *enumoptions, float f)
 			dsiRenderDistanceBeforeDrop = 0;
 			platformGameSettingsUpdateRenderDistanceFromFine(ofRenderDistanceFine, renderDistance);
 #if defined(DSI_NTR_BUILD)
-			// 1.5/2 refused for lack of RAM: the slider shows the 1 it got.
+			// A stop refused for lack of RAM: the slider shows the one it got.
 			ofRenderDistanceFine = dsiNtrEffectiveFine();
 #endif
 			reloadChunkRenderers();
@@ -538,8 +538,8 @@ void GameSettings::dsiDropToOneChunk()
 		dsiRenderFineBeforeDrop = ofRenderDistanceFine;
 		dsiRenderDistanceBeforeDrop = renderDistance;
 	}
-	// One stop down: 1.5/2 -> 1 (3x3), 1 -> one chunk.
-	ofRenderDistanceFine = ofRenderDistanceFine > 16 ? 16 : 8;
+	// One stop down: 3 -> 2, 1.5/2 -> 1 (3x3), 1 -> one chunk.
+	ofRenderDistanceFine = ofRenderDistanceFine > 32 ? 32 : (ofRenderDistanceFine > 16 ? 16 : 8);
 	platformGameSettingsUpdateRenderDistanceFromFine(ofRenderDistanceFine, renderDistance);
 	reloadChunkRenderers();
 }
