@@ -52,8 +52,19 @@ bool read(const std::string &key, std::uint32_t offset, void *dst, std::uint32_t
 bool locate(const std::string &key, std::uint32_t *dataOffset, std::uint32_t *size);
 
 // Sequential istream over the entry: whole entry in memory below
-// kStreamInMemoryBytes, a windowed reader above it.
+// kStreamInMemoryBytes, a windowed reader (16 KB) above it.
 std::unique_ptr<std::istream> openStream(const std::string &key);
+#if defined(DSI_NTR_BUILD)
+// Plain DS: every reader of these streams decodes as it goes (PNG rows, text
+// lines), so a whole copy only asked the 4 MB heap for one contiguous block as
+// large as the file. Log b0a68711 ended on one: operator new(60730) failed
+// with 345 KB free in pieces.
+#ifndef DSI_NTR_STREAM_IN_MEMORY_BYTES
+#define DSI_NTR_STREAM_IN_MEMORY_BYTES (16u * 1024u)
+#endif
+const std::uint32_t kStreamInMemoryBytes = DSI_NTR_STREAM_IN_MEMORY_BYTES;
+#else
 const std::uint32_t kStreamInMemoryBytes = 256u * 1024u;
+#endif
 
 }
