@@ -160,6 +160,9 @@ private:
 #if defined(PS2_PLATFORM) || defined(WII_PLATFORM) || defined(DSI_PLATFORM)
 	void enqueueRendererUpdatePriority(WorldRenderer *worldrenderer);
 #endif
+#ifdef DSI_PLATFORM
+	void dsiUpdateSubmergedView(EntityLiving *viewer);
+#endif
 	void dequeueRendererUpdate(WorldRenderer *worldrenderer);
 	void compactRendererUpdateQueue();
 	bool isRendererUpdateMoving(EntityLiving *entityliving);

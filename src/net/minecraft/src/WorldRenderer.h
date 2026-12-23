@@ -184,6 +184,12 @@ public:
 	// World::DsiMark* bits: why this section was marked since its last build
 	// started, and what the build under way answers (rebuild causes line).
 	std::uint8_t dsiDirtyReasons = 0;
+	// Faces inside a body of fluid (DsiGreedyMesh.cpp, applySubmergedCover())
+	// in the published mesh: left out (built again when the camera goes into
+	// a fluid), or drawn where they could be left out (built again once the
+	// camera has been out a while). RenderGlobal::dsiUpdateSubmergedView().
+	bool dsiSubmergedCulled = false;
+	bool dsiSubmergedUnculled = false;
 	// When a world tick (grass, leaves, water...) first dirtied it: such
 	// rebuilds away from the player are batched (RenderGlobal::updateRenderers()).
 	std::uint64_t dsiTickMarkUs = 0;
@@ -607,6 +613,10 @@ private:
 	// the translucent pass is built again and the published opaque pass, its
 	// tile entities, crop form and opacity graph stay as they are.
 	bool dsiBuildFluidOnly = false;
+	// Faces inside a body of fluid (DsiGreedyMesh.cpp, applySubmergedCover()):
+	// left out by this build (the camera was out of every fluid when it
+	// started). See dsiSubmergedCulled.
+	bool dsiBuildCullSubmerged = true;
 	bool dsiBuildHasPass1;
 	// Pass 0 met ice: pass 1 meshes it whole at its end (dsi_greedy_mesh_ice()).
 	bool dsiBuildHasIce = false;

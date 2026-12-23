@@ -2,6 +2,9 @@
 #include "platform/PlatformConfig.h"
 #if PLATFORM_DSI
 #include "dsi/system/DsiFramePhases.h"
+#if defined(DSI_PLATFORM)
+#include "dsi/render/DsiGreedyMesh.h"
+#endif
 #else
 #define DSI_PHASE(p) ((void)0)
 #endif
@@ -83,6 +86,7 @@
 #include "ItemPotion.h"
 #include "ItemStack.h"
 #include "MathHelper.h"
+#include "ActiveRenderInfo.h"
 #include "Chunk.h"
 #include "MovingObjectPosition.h"
 #include "RenderBlocks.h"
@@ -3010,9 +3014,85 @@ long ps2UpdateNoSlotBreaks = 0;
 }
 #endif
 
+#ifdef DSI_PLATFORM
+// Faces inside a body of water or lava are left out of the meshes built while
+// the camera is out of every fluid (DsiGreedyMesh.cpp, applySubmergedCover()).
+// The camera is in one when a fluid cell is within 0.15 of the view point
+// (the near plane is ~0.05 in front of it). Going in, the sections whose
+// meshes left faces out are built again at once, nearest first; coming out,
+// the ones built with such faces only after 3 s out of every fluid, as soft
+// marks (swimming at the surface takes the eye in and out of the water).
+#if defined(DSI_EMU_TEST)
+extern "C" volatile int g_emuNoSubmergedCull; // DsiEmuAutopilot.cpp
+#endif
+void RenderGlobal::dsiUpdateSubmergedView(EntityLiving *viewer)
+{
+	if (viewer == nullptr || worldObj == nullptr || worldRenderers == nullptr)
+		return;
+	const double vx = viewer->posX + ActiveRenderInfo::objectX;
+	const double vy = viewer->posY + viewer->getEyeHeight() + ActiveRenderInfo::objectY;
+	const double vz = viewer->posZ + ActiveRenderInfo::objectZ;
+	bool inFluid = false;
+	for (int i = 0; i < 8 && !inFluid; ++i)
+	{
+		const int x = MathHelper::floor_double(vx + ((i & 1) ? 0.15 : -0.15));
+		const int y = MathHelper::floor_double(vy + ((i & 2) ? 0.15 : -0.15));
+		const int z = MathHelper::floor_double(vz + ((i & 4) ? 0.15 : -0.15));
+		const int id = worldObj->getBlockId(x, y, z);
+		inFluid = id >= 8 && id <= 11; // water, lava (flowing and still)
+	}
+	static std::uint64_t s_outSinceUs = 0;
+	bool cull = g_dsiViewCullsSubmerged;
+#if defined(DSI_EMU_TEST)
+	if (g_emuNoSubmergedCull)
+		inFluid = true; // measured against: the faces are always drawn
+#endif
+	if (inFluid)
+	{
+		cull = false;
+		s_outSinceUs = 0;
+	}
+	else if (!cull)
+	{
+		const std::uint64_t nowUs = PlatformCompat::getMonotonicMicros();
+		if (s_outSinceUs == 0)
+			s_outSinceUs = nowUs != 0 ? nowUs : 1;
+		else if (nowUs - s_outSinceUs >= 3000000u)
+			cull = true;
+	}
+	if (cull == g_dsiViewCullsSubmerged)
+		return;
+	g_dsiViewCullsSubmerged = cull;
+	const int_t count = renderChunksWide * renderChunksTall * renderChunksDeep;
+	for (int_t i = 0; i < count; ++i)
+	{
+		WorldRenderer *r = worldRenderers[i];
+		if (r == nullptr || !(cull ? r->dsiSubmergedUnculled : r->dsiSubmergedCulled))
+			continue;
+		r->dsiDirtyReasons |= World::DsiMarkView;
+		if (cull)
+		{
+			r->markDirtyFromLighting();
+			enqueueRendererUpdate(r);
+		}
+		else
+		{
+			r->markDirty(); // a build under way left them out too: from the start
+			// Next to the camera, ahead of everything else (the urgent lane of
+			// a broken block); the rest in their ordinary order, nearest first.
+			if (PLATFORM_URGENT_MESH_DISTANCE_SQ > 0.0f &&
+				r->distanceToEntitySquared(viewer) <= PLATFORM_URGENT_MESH_DISTANCE_SQ)
+				r->urgentRebuild = true;
+			enqueueRendererUpdatePriority(r);
+		}
+	}
+}
+#endif
+
 bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 {
 #ifdef DSI_PLATFORM
+	dsiUpdateSubmergedView(entityliving);
 	// Runs every call regardless of whether anything below needs updating:
 	// the sections this looks for are, by definition, ones nothing else
 	// will ever touch again on its own (already published, needsUpdate

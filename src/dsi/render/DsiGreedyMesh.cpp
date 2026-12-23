@@ -109,6 +109,12 @@ constexpr std::uint8_t kNotResident = 255;
 // What biome colours read (the world, its loaded chunks, the renderers and the
 // textures): bumped by dsi_fluid_color_context() when any of it changes.
 static unsigned g_fluidColorEpoch = 1;
+#if defined(DSI_EMU_TEST)
+// Test builds: faces the submerged-face rule matched, and every exposed face
+// the slabs held before it (read by the debugger).
+extern "C" { volatile unsigned g_emuSubmergedFaces = 0, g_emuExposedFaces = 0; }
+#endif
+
 namespace
 {
 struct SectionSlab
@@ -121,6 +127,11 @@ struct SectionSlab
 	// The per-id tables' settings when the slab was filled (slabTableSignature()):
 	// a later build of the same section reuses the slab only under the same ones.
 	unsigned tableSignature = 0;
+	// Submerged faces (applySubmergedCover()): whether they were left out of
+	// this slab's exposed rows, and whether it has any (a slab without any
+	// stands whatever the camera does).
+	bool cullSubmerged = false;
+	bool submergedCover = false;
 	// The biome colour state the tints and the grid below were worked out
 	// under (g_fluidColorEpoch, smooth biomes): kept across builds of the
 	// section, and shared with the sections above and below it, while both stand.
@@ -329,6 +340,11 @@ const std::uint8_t *g_fillIdFlags = nullptr;
 const std::uint32_t *g_fillLaneA = nullptr;
 const std::uint32_t *g_fillLaneB = nullptr;
 bool g_fillAnyFluid = false;
+} // namespace
+bool g_dsiCullSubmerged = false;
+bool g_dsiViewCullsSubmerged = true;
+namespace
+{
 SectionSlab *g_fillOwner = nullptr; // the slab a partial fill belongs to
 int_t g_fillNextRow = 0;
 
@@ -396,6 +412,8 @@ void fillSlabBegin(SectionSlab &slab, int_t ox, int_t oy, int_t oz)
 {
 	slab.valid = false;
 	slab.prepared = false;
+	slab.cullSubmerged = g_dsiCullSubmerged;
+	slab.submergedCover = false;
 	slab.ox = ox;
 	slab.oy = oy;
 	slab.oz = oz;
@@ -818,6 +836,108 @@ __attribute__((noinline)) bool verifySlabRows(SectionSlab &slab, ChunkCache &cc,
 	return fillSlabRowsT<true>(slab, cc, lyBegin, lyEnd);
 }
 
+// Faces under water and lava. Both are drawn opaque here (their vertices are
+// setColorOpaque, alpha 31), and a body of fluid is closed: its top face is
+// drawn wherever the same fluid is not above it (under ice the ice's own face
+// is), and a side or bottom face wherever it meets anything that is neither
+// the same fluid, ice nor an opaque cube -- BlockFluid::shouldSideBeRendered().
+// Corner heights are shared by the cells around a corner, so the surfaces of
+// two fluid cells meet along their common edge. A face inside that body can
+// only be seen from inside it, so with the camera out of every fluid these
+// are hidden, and were drawn anyway (user report: the sea floor and the banks
+// drew "as if the water were glass"):
+//  - the top of an opaque cube with fluid (any level) right above it: the
+//    fluid fills its cell from the bottom up;
+//  - the sides of an opaque cube next to a fluid cell with the same fluid
+//    above it: that cell is full to the top (getFluidHeight() returns 1 for
+//    it), so it covers the whole face. Next to the top layer it does not
+//    (its surface is lower than the face), and those faces stay.
+// Bottom faces always stay, and faces of cubes that are not opaque (rays pass
+// through those). Cells of chunks that are not loaded are never fluid here
+// (rowFluid). The meshes built this way are built again when the camera goes
+// into a fluid (RenderGlobal::dsiUpdateSubmergedView()).
+__attribute__((noinline)) void applySubmergedCover(SectionSlab &slab)
+{
+	const bool cull = slab.cullSubmerged;
+	const auto full = [](int_t ly, int_t lz) -> std::uint32_t
+	{
+		return (rowFluid[0][ly][lz] & rowFluid[0][ly + 1][lz]) | (rowFluid[1][ly][lz] & rowFluid[1][ly + 1][lz]);
+	};
+	std::uint32_t hit = 0;
+	for (int_t y = 0; y < 16; ++y)
+	{
+		std::uint32_t anySide = 0;
+		for (int_t z = 0; z < 16; ++z)
+		{
+			// The cell's own opaque bit; the up neighbour is slab layer y + 2,
+			// the -z and +z ones slab rows z and z + 2 of layer y + 1.
+			const std::uint32_t self = rowOpaque[y + 1][z + 1] >> 1;
+			const std::uint32_t above = rowFluid[0][y + 2][z + 1] | rowFluid[1][y + 2][z + 1];
+			const std::uint32_t c1 = slab.exposed[1][y][z] & self & (above >> 1);
+			const std::uint32_t c2 = slab.exposed[2][y][z] & self & (full(y + 1, z) >> 1);
+			const std::uint32_t c3 = slab.exposed[3][y][z] & self & (full(y + 1, z + 2) >> 1);
+			hit |= c1 | c2 | c3;
+#if defined(DSI_EMU_TEST)
+			g_emuSubmergedFaces += (unsigned)(__builtin_popcount(c1) + __builtin_popcount(c2) + __builtin_popcount(c3));
+#endif
+			anySide |= full(y + 1, z + 1);
+			if (cull)
+			{
+				slab.exposed[1][y][z] = static_cast<std::uint16_t>(slab.exposed[1][y][z] & ~c1);
+				slab.exposed[2][y][z] = static_cast<std::uint16_t>(slab.exposed[2][y][z] & ~c2);
+				slab.exposed[3][y][z] = static_cast<std::uint16_t>(slab.exposed[3][y][z] & ~c3);
+			}
+		}
+		if (anySide == 0u)
+			continue;
+		// -x and +x: the cell's own row, one cell either side, transposed
+		// like the exposed rows of those faces ([x][y], bit z).
+		std::uint16_t m4[16], m5[16];
+		for (int_t z = 0; z < 16; ++z)
+		{
+			const std::uint32_t self = rowOpaque[y + 1][z + 1] >> 1;
+			const std::uint32_t w = full(y + 1, z + 1);
+			m4[z] = static_cast<std::uint16_t>(w & self);
+			m5[z] = static_cast<std::uint16_t>((w >> 2) & self);
+		}
+		transposeBits16(m4);
+		transposeBits16(m5);
+		for (int_t x = 0; x < 16; ++x)
+		{
+			const std::uint32_t c4 = slab.exposed[4][x][y] & m4[x];
+			const std::uint32_t c5 = slab.exposed[5][x][y] & m5[x];
+			hit |= c4 | c5;
+#if defined(DSI_EMU_TEST)
+			g_emuSubmergedFaces += (unsigned)(__builtin_popcount(c4) + __builtin_popcount(c5));
+#endif
+			if (cull)
+			{
+				slab.exposed[4][x][y] = static_cast<std::uint16_t>(slab.exposed[4][x][y] & ~c4);
+				slab.exposed[5][x][y] = static_cast<std::uint16_t>(slab.exposed[5][x][y] & ~c5);
+			}
+		}
+	}
+	slab.submergedCover = hit != 0u;
+	if (!cull || hit == 0u)
+		return;
+	// The slices that still have a face.
+	std::uint32_t any1 = 0, any2 = 0, any3 = 0, any4 = 0, any5 = 0;
+	for (int_t a = 0; a < 16; ++a)
+		for (int_t b = 0; b < 16; ++b)
+		{
+			any1 |= (slab.exposed[1][a][b] != 0u ? 1u : 0u) << a;
+			any2 |= (slab.exposed[2][a][b] != 0u ? 1u : 0u) << b;
+			any3 |= (slab.exposed[3][a][b] != 0u ? 1u : 0u) << b;
+			any4 |= (slab.exposed[4][a][b] != 0u ? 1u : 0u) << a;
+			any5 |= (slab.exposed[5][a][b] != 0u ? 1u : 0u) << a;
+		}
+	slab.sliceAny[1] = static_cast<std::uint16_t>(any1);
+	slab.sliceAny[2] = static_cast<std::uint16_t>(any2);
+	slab.sliceAny[3] = static_cast<std::uint16_t>(any3);
+	slab.sliceAny[4] = static_cast<std::uint16_t>(any4);
+	slab.sliceAny[5] = static_cast<std::uint16_t>(any5);
+}
+
 // End of a fill, once every row is in: the rows that need their neighbours.
 PLATFORM_NTR_HOT_CODE void fillSlabFinish(SectionSlab &slab, ChunkCache &cc)
 {
@@ -934,6 +1054,14 @@ PLATFORM_NTR_HOT_CODE void fillSlabFinish(SectionSlab &slab, ChunkCache &cc)
 	slab.sliceAny[3] = static_cast<std::uint16_t>(any3);
 	slab.sliceAny[4] = static_cast<std::uint16_t>(any4);
 	slab.sliceAny[5] = static_cast<std::uint16_t>(any5);
+#if defined(DSI_EMU_TEST)
+	for (int_t f = 0; f < 6; ++f)
+		for (int_t a = 0; a < 16; ++a)
+			for (int_t b = 0; b < 16; ++b)
+				g_emuExposedFaces += (unsigned)__builtin_popcount(slab.exposed[f][a][b]);
+#endif
+	if (g_fillAnyFluid)
+		applySubmergedCover(slab);
 	slab.valid = true;
 }
 
@@ -958,7 +1086,8 @@ namespace
 bool slabReusable(const SectionSlab &slab, int_t ox, int_t oy, int_t oz)
 {
 	return DSI_SLAB_REUSE && g_slabReuseEnabled && slab.valid && slab.ox == ox && slab.oy == oy && slab.oz == oz &&
-		slab.tableSignature == slabTableSignature();
+		slab.tableSignature == slabTableSignature() &&
+		(!slab.submergedCover || slab.cullSubmerged == g_dsiCullSubmerged);
 }
 void slabKept(SectionSlab &slab)
 {
@@ -1049,7 +1178,8 @@ SectionSlab &acquireSlab(ChunkCache &cc, int_t ox, int_t oy, int_t oz, bool star
 			// whole slab once more -- every resumed step at 60 FPS (emulated
 			// ARM9, 1 ms slices: +58% instructions per section, nearly all of it
 			// verifySlabRows / unpackRow / idColumnZ).
-			if (startsBuild && !slab.prepared)
+			if ((startsBuild && !slab.prepared) ||
+				(slab.submergedCover && slab.cullSubmerged != g_dsiCullSubmerged))
 				fillSlab(slab, cc, ox, oy, oz);
 			return slab;
 		}
@@ -2880,6 +3010,8 @@ bool dsi_greedy_section_view(int sectionX, int sectionY, int sectionZ, DsiGreedy
 			out.cellFlags = slab.cellFlags;
 			out.rowDrawable = slab.rowDrawable;
 			out.rowSimpleOpaque = slab.rowSimpleOpaque;
+			out.submergedCover = slab.submergedCover;
+			out.cullSubmerged = slab.cullSubmerged;
 			return true;
 		}
 	}

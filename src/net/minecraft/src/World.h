@@ -256,7 +256,7 @@ public:
 	// lighting and player edits have their own flags, anything else is a
 	// world tick (fluids, scheduled and random ticks).
 	enum : std::uint8_t { DsiMarkLight = 1, DsiMarkEdit = 2, DsiMarkPopulate = 4, DsiMarkPublish = 8, DsiMarkTick = 16,
-		DsiMarkFluid = 32 };
+		DsiMarkFluid = 32, DsiMarkView = 64 };
 	std::uint8_t dsiMarkReason = 0;
 	// Set while a block change whose old and new blocks are both opaque cubes
 	// is being marked: the sections next to it draw the same (their faces

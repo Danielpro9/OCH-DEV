@@ -727,9 +727,13 @@ void WorldRenderer::dsiBeginBuildState()
 	else
 		dsiComputeInputDigest(dsiBuildInputDigest);
 	dsiBuildCamClass = -1;
+	dsiBuildCullSubmerged = g_dsiViewCullsSubmerged;
 	// Water moved and nothing else: only the translucent pass can differ
-	// (World::dsiMarkFluidOnly). Needs a published opaque pass to keep.
-	dsiBuildFluidOnly = DSI_FLUID_ONLY_REBUILD && isInitialized && dsiBuildReasons == World::DsiMarkFluid;
+	// (World::dsiMarkFluidOnly). Needs a published opaque pass to keep, and
+	// one that left no face out under the water: the water that hid it may
+	// be what moved.
+	dsiBuildFluidOnly = DSI_FLUID_ONLY_REBUILD && isInitialized && dsiBuildReasons == World::DsiMarkFluid &&
+		!dsiSubmergedCulled;
 	if (dsiBuildFluidOnly)
 		dsiCropLod = publishedCropLod; // the kept opaque pass's crops
 }
@@ -891,6 +895,9 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiBuildCamClass = dsiCamClass;
 	else if (dsiBuildCamClass != dsiCamClass)
 		dsiBuildCamClass = 0;
+	// The slabs this step fills leave out faces under a fluid as the build
+	// started out doing (other sections' builds may have run in between).
+	g_dsiCullSubmerged = dsiBuildCullSubmerged;
 	dsiSetupTopology = dsiTopology;
 
 	const int_t totalBlocks = sizeWidth * sizeHeight * sizeDepth;
@@ -2237,13 +2244,37 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	if (graphOldSkip0 != _skipRenderPass[0] || graphOldSkip1 != _skipRenderPass[1])
 		graphChanged = true;
 	isInitialized = true;
+#if PLATFORM_ENABLE_GREEDY_MESH
+	// What the opaque pass just published holds of the faces under fluids
+	// (a translucent-only build kept the opaque pass, and with it these).
+	if (!dsiBuildFluidOnly)
+	{
+		DsiGreedySectionView dsiView = {};
+		if (dsi_greedy_section_view((int)posX, (int)posY, (int)posZ, dsiView))
+		{
+			dsiSubmergedCulled = dsiView.submergedCover && dsiView.cullSubmerged;
+			dsiSubmergedUnculled = dsiView.submergedCover && !dsiView.cullSubmerged;
+		}
+		else
+		{
+			dsiSubmergedCulled = dsiBuildCullSubmerged; // unknown: may lack some
+			dsiSubmergedUnculled = false;
+		}
+	}
+	// The camera went into a fluid while this build left such faces out: again.
+	const bool dsiSubmergedStale = dsiSubmergedCulled && !g_dsiViewCullsSubmerged;
+	if (dsiSubmergedStale)
+		dsiDirtyReasons |= World::DsiMarkView;
+#else
+	const bool dsiSubmergedStale = false;
+#endif
 	dsiInputDigestValid = dsiBuildCamClass > 0;
 	dsiInputDigest[0] = dsiBuildInputDigest[0];
 	dsiInputDigest[1] = dsiBuildInputDigest[1];
 	dsiInputCamClass = dsiBuildCamClass;
 	if (graphChanged)
 		++g_dsiSectionGraphEpoch;
-	needsUpdate = dirtyDuringBuild;
+	needsUpdate = dirtyDuringBuild || dsiSubmergedStale;
 	chunksUpdated++;
 	++g_dsiTotalRendererRebuilds;
 	dsiResetBuildState();
@@ -2490,6 +2521,7 @@ void WorldRenderer::dsiComputeInputDigest(std::uint32_t out[2]) const
 	mix(static_cast<std::uint32_t>(posZ));
 	mix(RenderEngine::textureEpoch());
 	mix(static_cast<std::uint32_t>(ConnectedTextures::peekTerrainTextureId()));
+	mix(g_dsiViewCullsSubmerged ? 1u : 2u); // faces under fluids left out or not
 	if (worldObj != nullptr)
 	{
 		const int_t cx0 = JavaArithmetic::intShr(posX, 4), cz0 = JavaArithmetic::intShr(posZ, 4);

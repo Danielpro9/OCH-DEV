@@ -15,6 +15,7 @@
 #include "net/minecraft/src/GameSettings.h"
 #include "net/minecraft/src/GuiMainMenu.h"
 #include "net/minecraft/src/GuiSelectWorld.h"
+#include "net/minecraft/src/Material.h"
 #include "net/minecraft/src/PlayerControllerCreative.h"
 #include "net/minecraft/src/PlayerControllerSP.h"
 #include "net/minecraft/src/World.h"
@@ -39,6 +40,22 @@ volatile int g_emuVisits = 0;        // worlds entered
 // > 0: every this many frames of play the render distance slider moves to its
 // next stop (1, 1.5, 2, 1...), as from the video options.
 volatile int g_emuViewEvery = 0;
+// > 0: the player flies straight ahead at this many thousandths of a block a
+// frame, through terrain, without stopping (a long exploration: every chunk
+// ahead is new, as far as the run goes).
+volatile int g_emuFly = 0;
+// > 0: the flight stops after this many frames of play and the player stays
+// there, looking the same way (a fixed view to compare two builds or options).
+volatile int g_emuHoverAt = 0;
+// 1: the faces under water and lava are drawn even from outside them (the
+// view as before that cull, for a measurement against it).
+volatile int g_emuNoSubmergedCull = 0;
+// 1: the flight stops over the first water at least 2 blocks deep (a river, a
+// lake or the sea), for the water measurements; g_emuHoverAt is set to that frame.
+volatile int g_emuHoverWater = 0;
+// > 0: that many frames into the hover, submerged faces stop being culled
+// (g_emuNoSubmergedCull), so one run measures both at the same spot.
+volatile int g_emuNoCullAfter = 0;
 }
 
 namespace
@@ -129,6 +146,46 @@ void dsiEmuAutopilotFrame()
 				(int)mc->gameSettings->ofRenderDistanceFine);
 		}
 		EntityPlayerSP *p = mc->thePlayer;
+		if (g_emuFly > 0)
+		{
+			const double step = g_emuHoverAt > 0 && g_playFrames >= g_emuHoverAt ? 0.0 : g_emuFly / 1000.0;
+			// Just above the ground, looking ahead and a little down, the way
+			// a walking player sees the terrain (from y=100 the camera saw
+			// almost none of it, so next to no meshes were built).
+			const double nx = p->posX + step, nz = p->posZ + step * 0.25;
+			double ny = p->posY;
+			World *w = mc->theWorld;
+			if (w != nullptr && w->blockExists((int)nx, 64, (int)nz))
+				ny = (double)w->getHeightValue((int)nx, (int)nz) + 1.0;
+			if (g_emuHoverWater && g_emuHoverAt == 0 && w != nullptr && w->blockExists((int)nx, 64, (int)nz))
+			{
+				const int top = w->getHeightValue((int)nx, (int)nz) - 1;
+				int deep = 0;
+				while (deep < 2 && top - deep > 0 && w->getBlockMaterial((int)nx, top - deep, (int)nz) == Material::water)
+					++deep;
+				if (deep >= 2)
+				{
+					g_emuHoverAt = g_playFrames;
+					MC_LOG_INFO("emu", "autopilot: over water at %d %d %d, hovering", (int)nx, top, (int)nz);
+				}
+			}
+			if (g_emuNoCullAfter > 0 && g_emuHoverAt > 0 && !g_emuNoSubmergedCull &&
+				g_playFrames >= g_emuHoverAt + g_emuNoCullAfter)
+			{
+				g_emuNoSubmergedCull = 1;
+				MC_LOG_INFO("emu", "autopilot: submerged faces no longer culled");
+			}
+			p->setPosition(nx, ny, nz);
+			p->rotationYaw = p->prevRotationYaw = -76.0f;
+			p->rotationPitch = p->prevRotationPitch = 15.0f;
+			p->motionX = p->motionY = p->motionZ = 0.0;
+			p->fallDistance = 0.0f;
+			if ((g_playFrames % 600) == 0)
+				MC_LOG_INFO("emu", "autopilot: frame %d pos %d %d %d", g_emuFrame, (int)p->posX, (int)p->posY, (int)p->posZ);
+			g_down = 0;
+			g_held = real;
+			return;
+		}
 		scripted |= KEY_UP;
 		if ((g_playFrames % 30) < 2)
 			scripted |= KEY_A;

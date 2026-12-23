@@ -45,6 +45,14 @@ class ChunkCache;
 // skipped by the per-block RenderBlocks loop (opaque pass only).
 bool dsi_is_greedy_cube(Block* block);
 
+// Faces of blocks inside a body of water or lava (drawn opaque) are left out
+// of the slabs filled while g_dsiCullSubmerged holds: the flag of the build
+// being stepped (WorldRenderer::dsiBuildCullSubmerged), which takes
+// g_dsiViewCullsSubmerged when it starts -- the camera is out of every fluid
+// (RenderGlobal::dsiUpdateSubmergedView()).
+extern bool g_dsiCullSubmerged;
+extern bool g_dsiViewCullsSubmerged;
+
 // User-requested LOD experiment: sections far enough to sit inside DSi's own
 // fog-hidden band (WorldRendererDsi.cpp's DSI_DECORATIVE_CULL_DISTANCE_SQ --
 // the same threshold the decorative-block cull already uses) can tolerate a
@@ -91,6 +99,10 @@ struct DsiGreedySectionView
 	// Per block id, DSI_CELL_* bits: what the per-block loop does with such a
 	// cell, so it can settle a whole row of them at once.
 	const unsigned char* cellFlags;
+	// The section has block faces under a fluid (DsiGreedyMesh.cpp,
+	// applySubmergedCover()), and whether this slab left them out.
+	bool submergedCover;
+	bool cullSubmerged;
 };
 enum
 {
