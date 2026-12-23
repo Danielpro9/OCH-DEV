@@ -63,8 +63,11 @@ public:
 	// Breeze worlds: the whole terrain, surface, bedrock and biomes of a chunk
 	// in one pass (ChunkProviderGenerateBreeze.cpp, dsi/world/DsiBreeze.h).
 	void breezeTerrain(int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t biomeIds[256]);
+	// OptiCraft (heightmap) worlds: where the water of the chunk the surface
+	// pass just finished is, for the caves (g_caveWaterColumns, MapGenCaves.h).
+	void caveWaterSummary(int_t chunkX, int_t chunkZ, const byte_t *blocks);
 #endif
-	void replaceBlocksForBiomeHeightmap(byte_t *blocks, BiomeGenBase **biomes);
+	void replaceBlocksForBiomeHeightmap(int_t chunkX, int_t chunkZ, byte_t *blocks, BiomeGenBase **biomes);
 #endif
 	void replaceBlocksForBiome(int_t i, int_t j, byte_t *abyte0, BiomeGenBase **abiomegenbase);
 
@@ -321,14 +324,15 @@ private:
 	// Set before decorateChunkLocalStep(): the bound its decoration target is
 	// seeded with (ChunkLocalDecorationTarget::seedHighestBound()); -2: none.
 	int_t decorationTopBound = -2;
-	byte_t liteTerrainHeight[256] = {};
+	// Word-aligned: caveWaterSummary() reads it four columns at a time.
+	alignas(4) byte_t liteTerrainHeight[256] = {};
 #if defined(DSI_PLATFORM)
 	// The column's surface-detail noise in 16.16 (heightmapColumns()):
 	// replaceBlocksForBiomeHeightmap() works its dirt depth from it in integers.
 	std::int32_t liteDetailQ16[256] = {};
 	// Per column: the biome's temperature is below PLATFORM_HEIGHTMAP_FREEZE_TEMP
 	// (heightmapPrepareBiomes(): the float compare once per biome, not per column).
-	byte_t liteColdColumn[256] = {};
+	alignas(4) byte_t liteColdColumn[256] = {};
 	// Every column of the chunk and its 3-block margin is of one biome: only
 	// liteBiomeSamples[0] is set.
 	bool liteOneBiome = false;

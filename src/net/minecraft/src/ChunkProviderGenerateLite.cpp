@@ -36,6 +36,9 @@
 #include "platform/Log.h"
 #include "platform/PlatformCompat.h"
 #include "dsi/world/DsiHeightmapQ16.h"
+#if PLATFORM_DSI
+#include "MapGenCaves.h"
+#endif
 #include "WorldGenProfile.h"
 #endif
 
@@ -786,7 +789,94 @@ void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *a
 }
 
 
-void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, BiomeGenBase **biomes)
+#if PLATFORM_DSI
+namespace
+{
+	typedef std::uint32_t __attribute__((__may_alias__)) LiteColumnWord;
+
+	// No biome tops or fills a column with water (grass, dirt, sand, mycelium):
+	// the surface pass then writes water only as the y = 62 top of a depth-0
+	// column at h = 62. Asked once; the biome list does not change.
+	bool biomesPutNoWater()
+	{
+		static int answer = -1;
+		if (answer < 0)
+		{
+			const int moving = Block::waterMoving->blockID, still = Block::waterStill->blockID;
+			answer = 1;
+			for (const BiomeGenBase *biome : BiomeGenBase::biomeList)
+			{
+				if (biome == nullptr)
+					continue;
+				const int top = static_cast<std::uint8_t>(biome->topBlock);
+				const int filler = static_cast<std::uint8_t>(biome->fillerBlock);
+				if (top == moving || top == still || filler == moving || filler == still)
+					answer = 0;
+			}
+		}
+		return answer != 0;
+	}
+}
+
+// The caves' water test answers from where the water is (MapGenCaves.h), as
+// for Breeze: heightmapColumns() filled y = h + 1 .. 62 with water (h < 62)
+// and froze y = 62 of a cold column, and the surface pass added it only at
+// y = 62 of a column with h = 62 (read back here). Its bedrock at y <= 4 could
+// break the water of a column with h < 4: then no summary, and the caves read
+// the blocks. Four columns a word: h <= 120, so no byte carries into the next.
+void ChunkProviderGenerate::caveWaterSummary(int_t chunkX, int_t chunkZ, const byte_t *blocks)
+{
+	CaveWaterColumns &water = g_caveWaterColumns;
+	water.blocks = nullptr;
+	const std::uint8_t waterMoving = static_cast<std::uint8_t>(Block::waterMoving->blockID);
+	const std::uint8_t waterStill = static_cast<std::uint8_t>(Block::waterStill->blockID);
+	const LiteColumnWord *heights = reinterpret_cast<const LiteColumnWord *>(liteTerrainHeight);
+	const LiteColumnWord *colds = reinterpret_cast<const LiteColumnWord *>(liteColdColumn);
+	LiteColumnWord *out = reinterpret_cast<LiteColumnWord *>(water.column);
+	std::uint32_t minLanes = 0x7F7F7F7Fu; // per byte: the lowest h seen
+	bool topWater = false;                // a column whose only water is y = 62
+	for (int_t i = 0; i < 64; ++i)
+	{
+		const std::uint32_t h = heights[i];
+		const std::uint32_t dryMask = (((h + 0x42424242u) & 0x80808080u) >> 7) * 0xFFu; // h >= 62
+		std::uint32_t low = ((h + 0x01010101u) | (colds[i] << 6)) & ~dryMask;
+		const std::uint32_t at62 = h ^ 0x3E3E3E3Eu;
+		if (((at62 - 0x01010101u) & ~at62 & 0x80808080u) != 0u)
+		{
+			for (int_t b = 0; b < 4; ++b)
+			{
+				const std::uint8_t id = static_cast<std::uint8_t>(blocks[(i * 4 + b) * 128 + 62]);
+				if (((h >> (8 * b)) & 0xFFu) == 62u && (id == waterStill || id == waterMoving))
+				{
+					low |= 62u << (8 * b);
+					topWater = true;
+				}
+			}
+		}
+		out[i] = low;
+		// Byte-wise minimum: 128 + min - h has bit 7 set where min >= h.
+		const std::uint32_t takeMask = ((((minLanes | 0x80808080u) - h) & 0x80808080u) >> 7) * 0xFFu;
+		minLanes = (h & takeMask) | (minLanes & ~takeMask);
+	}
+	std::uint32_t minHeight = 127;
+	for (int_t b = 0; b < 4; ++b)
+	{
+		const std::uint32_t lane = (minLanes >> (8 * b)) & 0xFFu;
+		if (lane < minHeight)
+			minHeight = lane;
+	}
+	if (minHeight < 4 || !biomesPutNoWater())
+		return;
+	// The lowest water: above the lowest column under the sea, else the y = 62 tops.
+	water.lowest = static_cast<std::uint8_t>(minHeight < 62 ? minHeight + 1 : (topWater ? 62 : 0));
+	water.chunkX = chunkX;
+	water.chunkZ = chunkZ;
+	water.blocks = blocks;
+}
+#endif
+
+void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(int_t chunkX, int_t chunkZ, byte_t *blocks,
+	BiomeGenBase **biomes)
 {
 	constexpr int_t seaLevel = 63;
 	const byte_t stoneId = static_cast<byte_t>(Block::stone->blockID);
@@ -894,6 +984,12 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(byte_t *blocks, Biome
 			}
 		}
 	}
+#if PLATFORM_DSI
+	caveWaterSummary(chunkX, chunkZ, blocks);
+#else
+	(void)chunkX;
+	(void)chunkZ;
+#endif
 }
 
 #endif // PLATFORM_USE_HEIGHTMAP_TERRAIN

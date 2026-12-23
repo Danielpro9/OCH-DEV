@@ -13,18 +13,19 @@ using MapGenCaveReal = double;
 #endif
 
 #if PLATFORM_DSI
-// Where a Breeze chunk's generation buffer holds water, column by column (buffer
-// order, x * 16 + z): y = low .. 62 - ice, low = column[i] & 63 (0: none), ice =
-// bit 6. ChunkProviderGenerate::breezeTerrain() sets it for the buffer it fills;
-// the cave carver's water test answers from it while the buffer and the chunk
-// are those (in a Breeze world). Exact: carving writes air or lava, inside a box
-// the test found dry, so the water stays where the terrain put it.
+// Where a Breeze or OptiCraft chunk's generation buffer holds water, column by
+// column (buffer order, x * 16 + z): y = low .. 62 - ice, low = column[i] & 63
+// (0: none), ice = bit 6. ChunkProviderGenerate::breezeTerrain() and
+// replaceBlocksForBiomeHeightmap() set it for the buffer they fill; the cave
+// carver's water test answers from it while the buffer and the chunk are those
+// (not in a Java or Beta world). Exact: carving writes air or lava, inside a
+// box the test found dry, so the water stays where the terrain put it.
 struct CaveWaterColumns
 {
     const void *blocks = nullptr;
     int_t chunkX = 0, chunkZ = 0;
     std::uint8_t lowest = 0; // the lowest low of all (0: no water)
-    std::uint8_t column[256];
+    alignas(4) std::uint8_t column[256]; // written a word at a time
 };
 extern CaveWaterColumns g_caveWaterColumns;
 #endif

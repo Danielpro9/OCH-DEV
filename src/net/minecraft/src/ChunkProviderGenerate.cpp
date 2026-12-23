@@ -313,7 +313,7 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 #if PLATFORM_FAST_SURFACE_PASS && PLATFORM_USE_HEIGHTMAP_TERRAIN
 	if (!useJavaTerrain)
 	{
-		replaceBlocksForBiomeHeightmap(blocks, biomes);
+		replaceBlocksForBiomeHeightmap(chunkX, chunkZ, blocks, biomes);
 		return;
 	}
 #endif

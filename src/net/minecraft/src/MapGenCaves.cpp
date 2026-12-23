@@ -61,12 +61,14 @@ static bool caveBoxHasWater(const byte_t blocks[], int_t chunkX, int_t chunkZ, i
 {
     bool hitWater = false;
 #if PLATFORM_DSI
-    // Breeze: the same answer from where the terrain put its water (the
-    // reads below: y in [minY - 1, maxY + 1] on the box's sides, y = minY - 1
-    // and maxY + 1 inside; minY >= 1 and maxY <= 120 here).
+    // Breeze and OptiCraft (heightmap) worlds: the same answer from where the
+    // terrain put its water (the reads below: y in [minY - 1, maxY + 1] on the
+    // box's sides, y = minY - 1 and maxY + 1 inside; minY >= 1 and maxY <= 120
+    // here). Java and Beta terrain never makes the summary; the check keeps
+    // one left from another world off their chunks.
     const CaveWaterColumns &water = g_caveWaterColumns;
     if (water.blocks == blocks && water.chunkX == chunkX && water.chunkZ == chunkZ &&
-        WorldGenProfile::breezeTerrain())
+        !WorldGenProfile::javaTerrain())
     {
         const int_t below = minY - 1, above = maxY + 1;
         if (water.lowest == 0 || above < water.lowest || below > 62)
