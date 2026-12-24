@@ -18,6 +18,7 @@
 #include "World.h"
 #include <vector>
 #include <cstdint>
+#include <cstring>
 #include "java/Random.h"
 #include "java/Arithmetic.h"
 
@@ -52,54 +53,60 @@ int_t StructureComponent::getComponentType() const
 	return componentType;
 }
 
+unsigned StructureComponent::layoutEpoch = 0;
+
 #if PLATFORM_DSI
 namespace
 {
 // The boxes of the pieces findIntersecting() is asked about, side by side in
 // one array: a structure being laid out asks for every new piece against all
-// the earlier ones (a mineshaft: hundreds), and each test chased two pointers
+// the earlier ones (a mineshaft: hundreds), and each test chased a pointer
 // into the heap -- 17% of an emulated chunk generation's cycles, most of them
-// cache misses. The pieces are only appended while a start is laid out and
-// their boxes do not move until it is done, so the array grows with the
-// vector; anything else (another vector, a cleared and refilled one) is seen
-// by its first and last pieces and their boxes, and the array is rebuilt.
+// cache misses. A start lays its pieces out in its constructor, into its own
+// vector, which only grows while it does, and the boxes do not move until the
+// layout is done (markAvailableHeight() and the village pieces move them
+// later). So the array belongs to the latest layout (layoutEpoch) and grows
+// with the vector: a new layout starts it again; the vector's storage moving
+// as it grows changes nothing. It was checked by the vector's address and its
+// first and last pieces and boxes on every query, and built again from the
+// first piece whenever the vector moved (most appends were those rebuilds).
 struct PieceBoxCache
 {
-	const StructureComponent *const *data = nullptr;
-	const StructureComponent *first = nullptr;
-	const StructureComponent *last = nullptr;
-	std::int32_t firstBox[6] = {};
-	std::int32_t lastBox[6] = {};
-	std::vector<std::int32_t> boxes; // minX maxX minY maxY minZ maxZ, or an empty box for no piece
+	unsigned epoch = ~0u;
+	const StructureComponent *last = nullptr; // the last piece in the array
+	std::size_t count = 0;                    // pieces in the array
+	std::size_t capacity = 0;                 // pieces the buffers hold (a multiple of kGroup)
+	// minX minY minZ maxX maxY maxZ (StructureBoundingBox's order), or an
+	// empty box for no piece.
+	std::int32_t *boxes = nullptr;
 	// The union of each run of kGroup consecutive boxes (same layout): a query
 	// tests a run's union first and skips its boxes when it misses. A
 	// mineshaft's pieces lie next to their neighbours in the list, so most
 	// runs are skipped whole; the array of boxes (24 bytes a piece, hundreds
 	// of pieces, past the 4 KB data cache) was read through on every query.
+	std::int32_t *groups = nullptr;
 	static constexpr std::size_t kGroup = 8;
-	std::vector<std::int32_t> groups;
-	std::size_t count = 0;
 };
 PieceBoxCache g_pieceBoxes;
 
-inline void boxWords(const StructureComponent *c, std::int32_t out[6])
+void growPieceBoxes(PieceBoxCache &c, std::size_t n)
 {
-	const StructureBoundingBox *b = c != nullptr ? c->getBoundingBox() : nullptr;
-	if (b == nullptr)
+	std::size_t capacity = c.capacity < 64 ? 64 : c.capacity * 2;
+	while (capacity < n)
+		capacity *= 2;
+	std::int32_t *boxes = new std::int32_t[capacity * 6];
+	std::int32_t *groups = new std::int32_t[capacity / PieceBoxCache::kGroup * 6];
+	if (c.count > 0)
 	{
-		// Never intersects: min above max on every axis.
-		out[0] = out[2] = out[4] = 0x7FFFFFFF;
-		out[1] = out[3] = out[5] = -0x7FFFFFFF;
-		return;
+		std::memcpy(boxes, c.boxes, c.count * 6 * sizeof(std::int32_t));
+		std::memcpy(groups, c.groups,
+			(c.count + PieceBoxCache::kGroup - 1) / PieceBoxCache::kGroup * 6 * sizeof(std::int32_t));
 	}
-	out[0] = b->minX; out[1] = b->maxX;
-	out[2] = b->minY; out[3] = b->maxY;
-	out[4] = b->minZ; out[5] = b->maxZ;
-}
-
-inline bool sameBox(const std::int32_t a[6], const std::int32_t b[6])
-{
-	return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] && a[4] == b[4] && a[5] == b[5];
+	delete[] c.boxes;
+	delete[] c.groups;
+	c.boxes = boxes;
+	c.groups = groups;
+	c.capacity = capacity;
 }
 }
 #endif
@@ -111,78 +118,72 @@ StructureComponent *StructureComponent::findIntersecting(
 #if PLATFORM_DSI
 	PieceBoxCache &c = g_pieceBoxes;
 	const std::size_t n = components.size();
-	bool valid = c.data == components.data() && c.count <= n && c.count > 0 &&
-		components[0] == c.first && components[c.count - 1] == c.last;
-	if (valid)
+	// Another layout, or (never seen) a vector that lost pieces: start again.
+	if (c.epoch != layoutEpoch || c.count > n || (c.count > 0 && components[c.count - 1] != c.last))
 	{
-		std::int32_t box[6];
-		boxWords(c.first, box);
-		valid = sameBox(box, c.firstBox);
-		if (valid)
-		{
-			boxWords(c.last, box);
-			valid = sameBox(box, c.lastBox);
-		}
-	}
-	if (!valid)
-	{
-		c.data = components.data();
+		c.epoch = layoutEpoch;
 		c.count = 0;
-		c.boxes.clear();
-		c.groups.clear();
 	}
 	if (c.count < n)
 	{
-		c.boxes.resize(n * 6);
-		c.groups.resize(((n + PieceBoxCache::kGroup - 1) / PieceBoxCache::kGroup) * 6);
-		// The first box of a run starts its union; the others widen it.
-		// minX maxX minY maxY minZ maxZ: mins at even words, maxes at odd.
-		auto widen = [](std::int32_t *u, const std::int32_t *box, bool start)
+		if (n > c.capacity)
+			growPieceBoxes(c, n);
+		for (std::size_t i = c.count; i < n; ++i)
 		{
-			if (start)
+			std::int32_t *box = c.boxes + i * 6;
+			const StructureComponent *piece = components[i];
+			if (piece != nullptr && piece->boundingBox)
+			{
+				const StructureBoundingBox &b = *piece->boundingBox;
+				box[0] = b.minX; box[1] = b.minY; box[2] = b.minZ;
+				box[3] = b.maxX; box[4] = b.maxY; box[5] = b.maxZ;
+			}
+			else
+			{
+				// Never intersects: min above max on every axis.
+				box[0] = box[1] = box[2] = 0x7FFFFFFF;
+				box[3] = box[4] = box[5] = -0x7FFFFFFF;
+			}
+			// The first box of a run starts its union; the others widen it.
+			std::int32_t *u = c.groups + i / PieceBoxCache::kGroup * 6;
+			if (i % PieceBoxCache::kGroup == 0)
 			{
 				for (int w = 0; w < 6; ++w)
 					u[w] = box[w];
-				return;
 			}
-			for (int w = 0; w < 6; w += 2)
+			else
 			{
-				if (box[w] < u[w]) u[w] = box[w];
-				if (box[w + 1] > u[w + 1]) u[w + 1] = box[w + 1];
+				for (int w = 0; w < 3; ++w)
+				{
+					if (box[w] < u[w]) u[w] = box[w];
+					if (box[w + 3] > u[w + 3]) u[w + 3] = box[w + 3];
+				}
 			}
-		};
-		for (std::size_t i = c.count; i < n; ++i)
-		{
-			std::int32_t *box = &c.boxes[i * 6];
-			boxWords(components[i], box);
-			widen(&c.groups[(i / PieceBoxCache::kGroup) * 6], box, i % PieceBoxCache::kGroup == 0);
 		}
 		c.count = n;
-		c.first = components[0];
 		c.last = components[n - 1];
-		boxWords(c.first, c.firstBox);
-		boxWords(c.last, c.lastBox);
 	}
 	const std::int32_t bMinX = bounds.minX, bMaxX = bounds.maxX, bMinY = bounds.minY, bMaxY = bounds.maxY;
 	const std::int32_t bMinZ = bounds.minZ, bMaxZ = bounds.maxZ;
 	// A box intersecting the query lies inside its run's union, so the union
 	// intersects it too: a run whose union misses has no hit in it. Runs are
 	// walked in order, so the first piece found is still the first in the list.
-	auto hits = [&](const std::int32_t *b)
-	{
-		// StructureBoundingBox::intersectsWith(), same order of tests.
-		return b[1] >= bMinX && b[0] <= bMaxX && b[5] >= bMinZ && b[4] <= bMaxZ && b[3] >= bMinY && b[2] <= bMaxY;
-	};
-	const std::int32_t *g = c.groups.data();
+	// The unions are only tested on X and Z: nearly every run that overlaps
+	// the query there overlaps it in height too (95%), and its boxes are
+	// tested whole.
+	const std::int32_t *g = c.groups;
 	for (std::size_t first = 0; first < n; first += PieceBoxCache::kGroup, g += 6)
 	{
-		if (!hits(g))
+		if (g[3] < bMinX || g[0] > bMaxX || g[5] < bMinZ || g[2] > bMaxZ)
 			continue;
 		const std::size_t end = first + PieceBoxCache::kGroup < n ? first + PieceBoxCache::kGroup : n;
-		const std::int32_t *b = c.boxes.data() + first * 6;
+		const std::int32_t *b = c.boxes + first * 6;
 		for (std::size_t i = first; i < end; ++i, b += 6)
-			if (hits(b))
+		{
+			// StructureBoundingBox::intersectsWith().
+			if (b[3] >= bMinX && b[0] <= bMaxX && b[5] >= bMinZ && b[2] <= bMaxZ && b[4] >= bMinY && b[1] <= bMaxY)
 				return components[i];
+		}
 	}
 	return nullptr;
 #else

@@ -29,6 +29,11 @@ public:
 	int_t getComponentType() const;
 	static StructureComponent *findIntersecting(const std::vector<StructureComponent *> &components,
 	                                            const StructureBoundingBox &bounds);
+	// Bumped by every StructureStart as it is made: a start lays its pieces
+	// out in its constructor, into its own vector, and findIntersecting() is
+	// only asked during that layout, so its cache of the pieces' boxes belongs
+	// to the latest layout (see StructureComponent.cpp).
+	static unsigned layoutEpoch;
 	virtual ChunkPosition *getCenter() const;
 
 protected:

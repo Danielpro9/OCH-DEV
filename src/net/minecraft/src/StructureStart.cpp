@@ -13,6 +13,7 @@ unsigned g_dsiLiveStructureStarts = 0;
 StructureStart::StructureStart()
 {
 	++g_dsiLiveStructureStarts;
+	++StructureComponent::layoutEpoch;
 }
 
 StructureStart::~StructureStart()
