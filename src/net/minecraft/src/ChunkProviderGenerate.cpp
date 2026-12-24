@@ -1260,7 +1260,16 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		break;
 	}
 #endif
-#if PLATFORM_RUNTIME_JAVA_TERRAIN
+#if PLATFORM_RUNTIME_JAVA_TERRAIN && defined(DSI_NTR_BUILD)
+	// The DS opens no Java or Beta world (useJavaTerrain is false there), so
+	// these stages are never entered; compiled, their code -- the fill among
+	// it, inlined here -- was in the DS's resident generation step.
+	case GenerationStage::JavaDepth:
+	case GenerationStage::JavaDensity:
+	case GenerationStage::JavaFill:
+	case GenerationStage::JavaBiomes:
+		break;
+#elif PLATFORM_RUNTIME_JAVA_TERRAIN
 	case GenerationStage::JavaDepth:
 #if defined(DSI_BETA_TERRAIN)
 		if (useBetaTerrain)
