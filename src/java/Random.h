@@ -79,6 +79,14 @@ public:
 	// Takes `count` nextInt(5) draws whose values are not needed: the same
 	// seed afterwards (rejected draws included), one LCG step each.
 	void skipNextInt5(int_t count);
+#if defined(DSI_PLATFORM) && defined(DSI_NTR_BUILD)
+	// ChunkProviderHell's bedrock layers of a column: y = 127 down to 123,
+	// then 4 down to 0, each bedrock where y >= 127 - nextInt(5) or, that
+	// failing, y <= nextInt(5) -- the same draws in the same order. Bit
+	// (y & 31) is set where it is. Out of line in ARM: the DS's Thumb code
+	// has no long multiply, so its modulo by 5 was a library division a draw.
+	std::uint32_t netherBedrockLayers();
+#endif
 
 	// C++ does not preserve Java's left-to-right evaluation order for every
 	// expression. These helpers sequence common multi-draw Java expressions.

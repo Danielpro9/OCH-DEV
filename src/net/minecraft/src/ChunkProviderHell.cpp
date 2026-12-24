@@ -395,14 +395,28 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 					column[k1] = byte2;
 				}
 			};
-			// The layers a bedrock draw can reach, as the per-block loop. The
-			// draws go through a local copy of the generator, written back
-			// after the column: a member's seed was stored and reloaded around
-			// every block store (a byte store may alias it), ~4 instructions of
-			// each of the ~17 draws a column.
+			// The layers a bedrock draw can reach, as the per-block loop.
+#if defined(DSI_NTR_BUILD)
+			// DS: the column's ~17 bedrock draws all made here, in their
+			// order (nothing else draws from hellRNG until the next column),
+			// in ARM: inline in this Thumb code, each was a library division
+			// (no long multiply for the modulo by 5), 12% of the Nether's
+			// generation.
+			const std::uint32_t bedrockLayers = hellRNG.netherBedrockLayers();
+			const auto isBedrock = [&](int_t k1) { return ((bedrockLayers >> (k1 & 31)) & 1u) != 0u; };
+#else
+			// DSi (ARM here): the draws inline, through a local copy of the
+			// generator written back after the column: a member's seed was
+			// stored and reloaded around every block store (a byte store may
+			// alias it), ~4 instructions of each of the ~17 draws a column.
 			Random edgeRandom = hellRNG;
+			const auto isBedrock = [&](int_t k1)
+			{
+				return k1 >= 127 - edgeRandom.nextInt5Inline() || k1 <= edgeRandom.nextInt5Inline();
+			};
+#endif
 			const auto edge = [&](int_t k1) {
-				if (k1 >= 127 - edgeRandom.nextInt5Inline() || k1 <= edgeRandom.nextInt5Inline())
+				if (isBedrock(k1))
 				{
 					column[k1] = bedrock;
 					return;
@@ -441,7 +455,9 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 			}
 			for (k1 = 4; k1 >= 0; k1--)
 				edge(k1);
+#if !defined(DSI_NTR_BUILD)
 			hellRNG = edgeRandom;
+#endif
 		}
 	}
 #else

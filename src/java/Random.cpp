@@ -442,6 +442,37 @@ void Random::skipDraws(int_t count)
 }
 #endif
 
+#if defined(DSI_PLATFORM) && defined(DSI_NTR_BUILD)
+std::uint32_t Random::netherBedrockLayers()
+{
+	// A nextInt(5) whose value is not used: only its rejection, which is
+	// u - u % 5 + 4 overflowing, u >= 2^31 - 3.
+	const auto skipOne = [this]()
+	{
+		while (static_cast<std::uint32_t>(nextInline(31)) >= 0x7ffffffdu)
+		{
+		}
+	};
+	std::uint32_t layers = 0;
+	// y >= 127 - r, else the second draw, y <= r: never for these (r <= 4).
+	for (int_t y = 127; y >= 123; --y)
+	{
+		if (nextInt5Inline() >= 127 - y)
+			layers |= 1u << (y & 31);
+		else
+			skipOne();
+	}
+	// The first test never holds here; the second draw decides.
+	for (int_t y = 4; y >= 0; --y)
+	{
+		skipOne();
+		if (y <= nextInt5Inline())
+			layers |= 1u << y;
+	}
+	return layers;
+}
+#endif
+
 void Random::skipNextInt5(int_t count)
 {
 #if defined(DSI_PLATFORM)
