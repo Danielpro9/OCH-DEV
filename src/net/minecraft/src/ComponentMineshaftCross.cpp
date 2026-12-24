@@ -51,7 +51,7 @@ PieceBox ComponentMineshaftCross::findValidPlacement(
 		break;
 	}
 
-	return StructureComponent::findIntersecting(components, bounds) != nullptr
+	return StructureComponent::anyIntersecting(components, bounds)
 		? nullptr
 		: PieceBox(bounds);
 }

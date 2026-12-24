@@ -31,7 +31,7 @@ ComponentNetherBridgeCrossing *ComponentNetherBridgeCrossing::createValidCompone
 {
 	const StructureBoundingBox bounds = StructureBoundingBox::getComponentToAddBoundingBox(
 		x, y, z, -2, 0, 0, 7, 9, 7, direction);
-	return isAboveGround(&bounds) && StructureComponent::findIntersecting(components, bounds) == nullptr
+	return isAboveGround(&bounds) && !StructureComponent::anyIntersecting(components, bounds)
 		? new ComponentNetherBridgeCrossing(depth, random, bounds, direction)
 		: nullptr;
 }

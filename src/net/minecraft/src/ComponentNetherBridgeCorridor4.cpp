@@ -33,7 +33,7 @@ ComponentNetherBridgeCorridor4 *ComponentNetherBridgeCorridor4::createValidCompo
 {
 	const StructureBoundingBox bounds = StructureBoundingBox::getComponentToAddBoundingBox(
 		x, y, z, -3, 0, 0, 9, 7, 9, direction);
-	return isAboveGround(&bounds) && StructureComponent::findIntersecting(components, bounds) == nullptr
+	return isAboveGround(&bounds) && !StructureComponent::anyIntersecting(components, bounds)
 		? new ComponentNetherBridgeCorridor4(depth, random, bounds, direction)
 		: nullptr;
 }

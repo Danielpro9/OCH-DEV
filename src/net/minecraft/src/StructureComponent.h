@@ -29,6 +29,10 @@ public:
 	int_t getComponentType() const;
 	static StructureComponent *findIntersecting(const std::vector<StructureComponent *> &components,
 	                                            const StructureBoundingBox &bounds);
+	// findIntersecting() != nullptr, for the callers that do not use the
+	// piece: any hit answers, so the likely ones are tried first.
+	static bool anyIntersecting(const std::vector<StructureComponent *> &components,
+	                            const StructureBoundingBox &bounds);
 	// Bumped by every StructureStart as it is made: a start lays its pieces
 	// out in its constructor, into its own vector, and findIntersecting() is
 	// only asked during that layout, so its cache of the pieces' boxes belongs

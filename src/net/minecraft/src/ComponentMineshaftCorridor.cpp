@@ -54,7 +54,7 @@ PieceBox ComponentMineshaftCorridor::findValidPlacement(
 		default:
 			break;
 		}
-		if (StructureComponent::findIntersecting(components, bounds) == nullptr)
+		if (!StructureComponent::anyIntersecting(components, bounds))
 			break;
 	}
 	return sections > 0 ? PieceBox(bounds) : nullptr;

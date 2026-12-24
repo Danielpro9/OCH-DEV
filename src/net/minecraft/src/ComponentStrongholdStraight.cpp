@@ -34,7 +34,7 @@ ComponentStrongholdStraight *ComponentStrongholdStraight::findValidPlacement(
 {
 	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -1, -1, 0, 5, 5, 7, direction));
-	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
+	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::anyIntersecting(components, *bounds))
 		return nullptr;
 	return new ComponentStrongholdStraight(type, random, std::move(bounds), direction);
 }

@@ -24,7 +24,7 @@ ComponentVillageChurch *ComponentVillageChurch::findValidPlacement(
 {
 	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, 0, 0, 0, 5, 12, 9, direction));
-	if (!canVillageGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
+	if (!canVillageGoDeeper(bounds.get()) || StructureComponent::anyIntersecting(components, *bounds))
 		return nullptr;
 	return new ComponentVillageChurch(type, random, std::move(bounds), direction);
 }

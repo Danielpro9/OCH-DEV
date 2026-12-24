@@ -42,11 +42,11 @@ ComponentStrongholdLibrary *ComponentStrongholdLibrary::findValidPlacement(
 {
 	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -4, -1, 0, 14, 11, 15, direction));
-	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
+	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::anyIntersecting(components, *bounds))
 	{
 		bounds = PieceBox(
 			StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -4, -1, 0, 14, 6, 15, direction));
-		if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
+		if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::anyIntersecting(components, *bounds))
 			return nullptr;
 	}
 	return new ComponentStrongholdLibrary(type, random, std::move(bounds), direction);

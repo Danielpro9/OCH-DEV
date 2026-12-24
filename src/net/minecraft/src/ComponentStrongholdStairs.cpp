@@ -37,7 +37,7 @@ ComponentStrongholdStairs *ComponentStrongholdStairs::getStrongholdStairsCompone
 {
 	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -1, -7, 0, 5, 11, 5, direction));
-	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
+	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::anyIntersecting(components, *bounds))
 		return nullptr;
 	return new ComponentStrongholdStairs(type, random, std::move(bounds), direction);
 }

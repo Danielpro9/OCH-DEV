@@ -51,7 +51,7 @@ ComponentVillageHouse2 *ComponentVillageHouse2::findValidPlacement(
 {
 	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, 0, 0, 0, 10, 6, 7, direction));
-	if (!canVillageGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
+	if (!canVillageGoDeeper(bounds.get()) || StructureComponent::anyIntersecting(components, *bounds))
 		return nullptr;
 	return new ComponentVillageHouse2(type, random, std::move(bounds), direction);
 }

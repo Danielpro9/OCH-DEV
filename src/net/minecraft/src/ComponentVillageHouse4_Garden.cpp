@@ -24,7 +24,7 @@ ComponentVillageHouse4_Garden *ComponentVillageHouse4_Garden::findValidPlacement
 {
 	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, 0, 0, 0, 5, 6, 5, direction));
-	if (StructureComponent::findIntersecting(components, *bounds) != nullptr)
+	if (StructureComponent::anyIntersecting(components, *bounds))
 		return nullptr;
 	return new ComponentVillageHouse4_Garden(type, random, std::move(bounds), direction);
 }

@@ -27,7 +27,7 @@ ComponentStrongholdPrison *ComponentStrongholdPrison::findValidPlacement(
 {
 	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -1, -1, 0, 9, 5, 11, direction));
-	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
+	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::anyIntersecting(components, *bounds))
 		return nullptr;
 	return new ComponentStrongholdPrison(type, random, std::move(bounds), direction);
 }

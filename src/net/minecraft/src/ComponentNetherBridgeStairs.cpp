@@ -28,7 +28,7 @@ ComponentNetherBridgeStairs *ComponentNetherBridgeStairs::createValidComponent(
 {
 	const StructureBoundingBox bounds = StructureBoundingBox::getComponentToAddBoundingBox(
 		x, y, z, -2, 0, 0, 7, 11, 7, direction);
-	return isAboveGround(&bounds) && StructureComponent::findIntersecting(components, bounds) == nullptr
+	return isAboveGround(&bounds) && !StructureComponent::anyIntersecting(components, bounds)
 		? new ComponentNetherBridgeStairs(depth, random, bounds, direction)
 		: nullptr;
 }

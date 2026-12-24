@@ -29,7 +29,7 @@ ComponentNetherBridgeCorridor3 *ComponentNetherBridgeCorridor3::createValidCompo
 {
 	const StructureBoundingBox bounds = StructureBoundingBox::getComponentToAddBoundingBox(
 		x, y, z, -1, -7, 0, 5, 14, 10, direction);
-	return isAboveGround(&bounds) && StructureComponent::findIntersecting(components, bounds) == nullptr
+	return isAboveGround(&bounds) && !StructureComponent::anyIntersecting(components, bounds)
 		? new ComponentNetherBridgeCorridor3(depth, random, bounds, direction)
 		: nullptr;
 }

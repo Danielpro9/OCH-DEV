@@ -50,7 +50,7 @@ ComponentStrongholdRoomCrossing *ComponentStrongholdRoomCrossing::findValidPlace
 {
 	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -4, -1, 0, 11, 7, 11, direction));
-	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
+	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::anyIntersecting(components, *bounds))
 		return nullptr;
 	return new ComponentStrongholdRoomCrossing(type, random, std::move(bounds), direction);
 }

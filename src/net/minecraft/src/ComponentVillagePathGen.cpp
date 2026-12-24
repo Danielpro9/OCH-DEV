@@ -105,7 +105,7 @@ PieceBox ComponentVillagePathGen::func_35087_a(
 		auto bounds = PieceBox(
 			StructureBoundingBox::getComponentToAddBoundingBox(
 				x, y, z, 0, 0, 0, 3, 3, length, direction));
-		if (StructureComponent::findIntersecting(components, *bounds) == nullptr)
+		if (!StructureComponent::anyIntersecting(components, *bounds))
 			return bounds;
 	}
 	return nullptr;

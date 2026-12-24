@@ -596,6 +596,7 @@
 6 .text._ZN12_GLOBAL__N_1L15lightmapColorAtEffRhS0_S0_
 2 .text._ZN12_GLOBAL__N_1L15prepareCaveSineEv
 6 .text._ZN12_GLOBAL__N_1L15transposeBits16EPt
+24 .text._ZN12_GLOBAL__N_1L16appendPieceBoxesERNS_13PieceBoxCacheERKSt6vectorIP18StructureComponentSaIS4_EE.constprop
 11 .text._ZN12_GLOBAL__N_1L16convertRgba8ToDsEPKhPti
 6 .text._ZN12_GLOBAL__N_1L16dsiFloatTimesQ16Efm
 7 .text._ZN12_GLOBAL__N_1L16dsiRecordDmaWaitEx
@@ -1044,6 +1045,7 @@
 6 .text._ZN18RenderCapturedMeshC2EOS_.isra
 6 .text._ZN18RenderCapturedMeshaSEOS_.isra
 11 .text._ZN18RenderCapturedMeshaSERKS_.isra
+24 .text._ZN18StructureComponent15anyIntersectingERKSt6vectorIPS_SaIS1_EERK20StructureBoundingBox
 24 .text._ZN18StructureComponent16findIntersectingERKSt6vectorIPS_SaIS1_EERK20StructureBoundingBox
 4 .text._ZN18StructureComponentC2Ei.isra
 4 .text._ZN18StructureComponentD2Ev.isra

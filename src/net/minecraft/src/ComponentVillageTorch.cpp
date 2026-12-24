@@ -25,7 +25,7 @@ PieceBox ComponentVillageTorch::findValidPlacement(
 	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(
 			x, y, z, 0, 0, 0, 3, 4, 2, direction));
-	return StructureComponent::findIntersecting(components, *bounds) != nullptr
+	return StructureComponent::anyIntersecting(components, *bounds)
 		? nullptr : std::move(bounds);
 }
 
