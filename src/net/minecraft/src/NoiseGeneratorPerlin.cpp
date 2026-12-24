@@ -373,6 +373,18 @@ __attribute__((always_inline)) inline void NoiseGeneratorPerlin::fixedOctaveLoop
                         std::int32_t d0 = kGradX[h10] * (x4 - 0x40000) + gz10 * z4 - a0;
                         std::int32_t a1 = kGradX[h01] * x4 + gz01 * (z4 - 0x40000);
                         std::int32_t d1Z = kGradX[h11] * (x4 - 0x40000) + gz11 * (z4 - 0x40000) - a1;
+#if !defined(DSI_NTR_BUILD)
+                        if (run.length == 1)
+                        {
+                            // One sample in the cell (the sparse octaves of a
+                            // 5x5 or 3x3 field: most of their runs): no steps
+                            // to set up.
+                            const std::int32_t e0 = mulHigh(ux14, d0) + (a0 >> 2);
+                            const std::int32_t e1 = mulHigh(ux14, d1Z) + (a1 >> 2);
+                            sink(idx++, mulHigh(*fade++, (e1 - e0) << 2) + e0);
+                            continue;
+                        }
+#endif
                         int_t left = run.length;
                         const std::int32_t stepA0 = gz00 * step4, stepD0 = gz10 * step4 - stepA0;
                         const std::int32_t stepA1 = gz01 * step4, stepD1 = gz11 * step4 - stepA1;
@@ -541,6 +553,45 @@ void NoiseGeneratorPerlin::dsiAddFixedOctaveQ(std::int32_t *acc, perlin_real_t d
         acc[index] += static_cast<std::int32_t>(static_cast<std::uint32_t>(n) << shift);
     });
 }
+
+#if !defined(DSI_NTR_BUILD)
+namespace
+{
+// v rounded to a float's precision -- 24 significant bits, ties to even --
+// as a float addition rounds its exact sum. v is the sum on the 1/65536 grid;
+// the rounded value stays on it (a step of 2^-15 or coarser once a rounding
+// is needed at all).
+__attribute__((always_inline)) inline std::int64_t roundToFloatGrid(std::int64_t v)
+{
+    const std::uint64_t sign = static_cast<std::uint64_t>(v >> 63);
+    std::uint64_t mag = (static_cast<std::uint64_t>(v) ^ sign) - sign;
+    const std::uint32_t hi = static_cast<std::uint32_t>(mag >> 32);
+    const std::uint32_t lo = static_cast<std::uint32_t>(mag);
+    if (hi == 0u && lo < (1u << 24))
+        return v;
+    // The bits below the 24 a float keeps (1 to 40 of them, from the length).
+    const int drop = hi != 0u ? 40 - __builtin_clz(hi) : 8 - __builtin_clz(lo);
+    const std::uint32_t unit = 1u << drop;
+    // Ties to even: half a unit less one, plus the kept part's lowest bit,
+    // carries into it exactly when the dropped part is over half a unit, or
+    // half a unit with that bit set.
+    mag += ((unit >> 1) - 1u) + ((lo >> drop) & 1u);
+    mag &= ~static_cast<std::uint64_t>(unit - 1u);
+    return static_cast<std::int64_t>((mag ^ sign) - sign);
+}
+}
+
+__attribute__((target("arm")))
+void NoiseGeneratorPerlin::dsiAddFixedOctaveRounded(std::int64_t *acc, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
+                                      int_t i, int_t j, int_t k,
+                                      perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, int_t shift) const
+{
+    fixedOctaveLoop(d, d1, d2, i, j, k, d3, d4, d5, [acc, shift](int_t index, std::int32_t n) {
+        const std::uint64_t term = static_cast<std::uint64_t>(static_cast<std::int64_t>(n)) << shift;
+        acc[index] = roundToFloatGrid(acc[index] + static_cast<std::int64_t>(term));
+    });
+}
+#endif
 
 #if defined(DSI_PLATFORM) && PLATFORM_FLOAT_TERRAIN_NOISE && !defined(DSI_FLOAT_PERLIN)
 // The Nether/End density octave. Against getCanSpawnHereFixed() above, which

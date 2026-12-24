@@ -48,6 +48,14 @@ public:
 	void dsiAddFixedOctaveQ(std::int32_t *acc, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
 	                int_t i, int_t j, int_t k,
 	                perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, int_t shift) const;
+	// The same, rounded as getCanSpawnHereFixed()'s float sums round: acc[]
+	// holds each sample's float sum times 65536, and after adding n * 2^shift
+	// it is rounded to a float's 24 significant bits, ties to even (see
+	// NoiseGeneratorOctaves::generateNoiseOctavesFloat()).
+	// DSi only (not in the DS build).
+	void dsiAddFixedOctaveRounded(std::int64_t *acc, perlin_real_t d, perlin_real_t d1, perlin_real_t d2,
+	                int_t i, int_t j, int_t k,
+	                perlin_real_t d3, perlin_real_t d4, perlin_real_t d5, int_t shift) const;
 private:
 	template <class Sink>
 	void fixedOctaveLoop(perlin_real_t d, perlin_real_t d1, perlin_real_t d2,

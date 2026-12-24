@@ -125,6 +125,27 @@ inline float q16ToFloatExact(std::int32_t q)
     std::memcpy(&value, &bits, sizeof(value));
     return value;
 }
+
+#if !defined(DSI_NTR_BUILD)
+// v / 65536 for a v of at most 24 significant bits (a float's sum on the
+// 1/65536 grid, NoiseGeneratorPerlin::dsiAddFixedOctaveRounded()): exact, so
+// the float is v's leading 24 bits under its exponent.
+inline float gridToFloatExact(std::int64_t v)
+{
+    if (v == 0)
+        return 0.0f;
+    const std::uint32_t sign = v < 0 ? 0x80000000u : 0u;
+    const std::uint64_t magnitude = v < 0 ? 0u - static_cast<std::uint64_t>(v) : static_cast<std::uint64_t>(v);
+    const std::uint32_t hi = static_cast<std::uint32_t>(magnitude >> 32);
+    const int top = hi != 0u ? 63 - __builtin_clz(hi) : 31 - __builtin_clz(static_cast<std::uint32_t>(magnitude));
+    const std::uint32_t mantissa = (top >= 23 ? static_cast<std::uint32_t>(magnitude >> (top - 23))
+                                              : static_cast<std::uint32_t>(magnitude) << (23 - top)) & 0x7FFFFFu;
+    const std::uint32_t bits = sign | static_cast<std::uint32_t>(top + 127 - 16) << 23 | mantissa;
+    float value;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+#endif
 }
 #endif
 
@@ -174,6 +195,54 @@ TerrainNoiseBuffer &NoiseGeneratorOctaves::generateNoiseOctavesFloat(
             out[n] = static_cast<terrain_noise_real_t>(q16ToFloatExact(acc[n]));
         return noise;
     }
+    // More octaves, on few samples (the 2D depth and scale noise of Java,
+    // Beta, the Nether and the End: 10 or 16 octaves on 3x3 or 5x5; the
+    // one-column slices: 17 or 33): the partial sums outgrow a float's 24
+    // bits, and the float path's rounding after each octave is part of the
+    // value. Every partial sum is still on the 1/65536 grid -- exact below 2^8
+    // in magnitude, and past that a float's step is 2^-15 or coarser -- so the
+    // sums are kept on it in 64-bit integers, rounded after each octave as the
+    // float addition rounds (24 significant bits, ties to even; no inf, NaN or
+    // subnormal comes into it), and turned into floats at the end, where they
+    // are exact. The float path's values bit for bit, without its three
+    // soft-float calls (~100 instructions) a sample and octave.
+    // DSi only: of the DS's generators only the Nether and the End take this
+    // path, a handful of times a world (-0.005%), and it is 6 KB of code.
+#if !defined(DSI_NTR_BUILD)
+    constexpr std::size_t kRoundedSamples = 33;
+    if (octaves - firstOctave >= 1 && octaves <= 24 && requiredSize <= kRoundedSamples)
+    {
+        std::int64_t acc[kRoundedSamples];
+        for (std::size_t n = 0; n < requiredSize; ++n)
+            acc[n] = 0;
+        perlin_real_t octaveAmplitude = static_cast<perlin_real_t>(skippedOctaveAmplitude(firstOctave));
+        for (int_t i = firstOctave; i < octaves; ++i)
+        {
+            perlin_real_t octaveX = static_cast<perlin_real_t>(x) * octaveAmplitude * static_cast<perlin_real_t>(scaleX);
+            const perlin_real_t octaveY = static_cast<perlin_real_t>(y) * octaveAmplitude * static_cast<perlin_real_t>(scaleY);
+            perlin_real_t octaveZ = static_cast<perlin_real_t>(z) * octaveAmplitude * static_cast<perlin_real_t>(scaleZ);
+            long_t wrappedX = MathHelper::floor_double_long(static_cast<double>(octaveX));
+            long_t wrappedZ = MathHelper::floor_double_long(static_cast<double>(octaveZ));
+            octaveX -= static_cast<perlin_real_t>(wrappedX);
+            octaveZ -= static_cast<perlin_real_t>(wrappedZ);
+            wrappedX %= 16777216LL;
+            wrappedZ %= 16777216LL;
+            octaveX += static_cast<perlin_real_t>(wrappedX);
+            octaveZ += static_cast<perlin_real_t>(wrappedZ);
+            // The float path's term is n * (1 / amplitude) / 65536, and the
+            // amplitude is 2^-i: n * 2^i on the grid.
+            generatorCollection[i]->dsiAddFixedOctaveRounded(acc, octaveX, octaveY, octaveZ, sizeX, sizeY, sizeZ,
+                static_cast<perlin_real_t>(scaleX) * octaveAmplitude,
+                static_cast<perlin_real_t>(scaleY) * octaveAmplitude,
+                static_cast<perlin_real_t>(scaleZ) * octaveAmplitude, i);
+            octaveAmplitude *= 0.5f;
+        }
+        terrain_noise_real_t *out = noise.data();
+        for (std::size_t n = 0; n < requiredSize; ++n)
+            out[n] = static_cast<terrain_noise_real_t>(gridToFloatExact(acc[n]));
+        return noise;
+    }
+#endif
 #endif
 
     perlin_real_t amplitude = static_cast<perlin_real_t>(skippedOctaveAmplitude(firstOctave));

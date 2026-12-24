@@ -309,9 +309,48 @@ const ChunkProviderGenerate::JavaBiomeTerms &ChunkProviderGenerate::javaBiomeTer
 	return table[offset * 2 + (halved ? 1 : 0)];
 }
 
+// The height class of a biome (JavaColumnMemo): the column sums depend on a
+// neighbour only through its minHeight and maxHeight -- javaBiomeTermsFor()'s
+// weight and products, and the halving test against the centre's minHeight
+// -- so biomes that share both (plains, forest, ice plains...) give the same
+// sums, and a neighbourhood is keyed by its classes, not its biomes.
+__attribute__((noinline)) std::uint8_t ChunkProviderGenerate::javaHeightClass(BiomeGenBase *biome)
+{
+	JavaColumnMemo &memo = *javaColumnMemo;
+	std::uint8_t &slot = memo.classOf[biome->biomeID & 0xff];
+	if (slot != 0)
+		return slot;
+	auto bits = [](float f)
+	{
+		std::uint32_t u;
+		std::memcpy(&u, &f, sizeof(u));
+		return u;
+	};
+	for (std::size_t c = 0; c < memo.classes.size(); ++c)
+	{
+		const BiomeGenBase *other = memo.classes[c].biome;
+		if (bits(other->minHeight) == bits(biome->minHeight) && bits(other->maxHeight) == bits(biome->maxHeight))
+		{
+			slot = static_cast<std::uint8_t>(c + 1);
+			return slot;
+		}
+	}
+	// minHeight as an integer in the float's order (no NaN here): the bits
+	// for a positive value, minus the magnitude's bits for a negative one, so
+	// both zeros give 0 -- "a > b" of the floats is "order(a) > order(b)".
+	const std::uint32_t u = bits(biome->minHeight);
+	const std::int32_t order = (u & 0x80000000u) == 0u ? static_cast<std::int32_t>(u)
+	                                                    : -static_cast<std::int32_t>(u & 0x7FFFFFFFu);
+	memo.classes.push_back(JavaColumnMemo::Class{biome, &javaBiomeTermsFor(biome, 0, false), order});
+	slot = static_cast<std::uint8_t>(memo.classes.size());
+	return slot;
+}
+
 // The shaping's per-column terms (Java's biome blend and depth noise): the
-// float code javaShapeDensity() ran per column, the same values.
-void ChunkProviderGenerate::javaComputeColumnTerms()
+// float code javaShapeDensity() ran per column, the same values. Out of line:
+// inlined, it is 2 KB more of the DS's resident generation step, which never
+// runs it.
+__attribute__((noinline)) void ChunkProviderGenerate::javaComputeColumnTerms()
 {
 	if (javaBiomeWeights.empty())
 	{
@@ -328,87 +367,128 @@ void ChunkProviderGenerate::javaComputeColumnTerms()
 			}
 		}
 	}
+	if (!javaColumnMemo)
+	{
+		javaColumnMemo = std::make_unique<JavaColumnMemo>();
+		// Step k of the summation is offsetX = k / 5, offsetZ = k % 5, whose
+		// terms are at (offsetX + offsetZ * 5) * 2.
+		for (int_t k = 0; k < 25; ++k)
+			javaColumnMemo->termIndex[k] = static_cast<std::uint8_t>((k / 5 + (k % 5) * 5) * 2);
+	}
+	JavaColumnMemo &memo = *javaColumnMemo;
 
 	const int_t height = kNoiseHeight;
+	constexpr int_t kWindow = kNoiseWidth + 5;
+	// The biomes the 5x5 neighbourhoods reach (rows and columns 0..8 of the
+	// 10x10 window), as height classes.
+	std::uint8_t windowClass[kWindow * (kNoiseDepth + 5)];
+	for (int_t z = 0; z < kNoiseDepth + 4; ++z)
+		for (int_t x = 0; x < kNoiseWidth + 4; ++x)
+			windowClass[x + z * kWindow] = javaHeightClass(biomesForGeneration[static_cast<std::size_t>(x + z * kWindow)]);
+
 	int_t biomeNoiseIndex = 0;
-	// The three sums of a column depend only on its 5x5 neighbourhood's
-	// biomes and its centre's (the terms below are a function of those): a
-	// column whose 26 biomes equal an earlier column's has that column's sums
-	// -- the same additions in the same order. Most chunks lie in one biome:
-	// 1875 soft-float additions a chunk become 75.
-	struct NeighbourhoodSums
-	{
-		BiomeGenBase *biomes[26];
-		float maxHeight, minHeight, weight;
-	};
-	NeighbourhoodSums sumsMemo[4];
-	int_t sumsMemoCount = 0, sumsMemoNext = 0;
 	for (int_t localX = 0; localX < kNoiseWidth; ++localX)
 	{
 		for (int_t localZ = 0; localZ < kNoiseDepth; ++localZ)
 		{
-			float averageMaxHeight = 0.0f;
-			float averageMinHeight = 0.0f;
-			float totalWeight = 0.0f;
-			BiomeGenBase *centerBiome = biomesForGeneration[
-				static_cast<std::size_t>(localX + 2 + (localZ + 2) * (kNoiseWidth + 5))];
-
-			BiomeGenBase *neighbourhood[26];
-			for (int_t offsetX = -2; offsetX <= 2; ++offsetX)
-				for (int_t offsetZ = -2; offsetZ <= 2; ++offsetZ)
-					neighbourhood[offsetX + 2 + (offsetZ + 2) * 5] = biomesForGeneration[
-						static_cast<std::size_t>(localX + offsetX + 2 + (localZ + offsetZ + 2) * (kNoiseWidth + 5))];
-			neighbourhood[25] = centerBiome;
-			const NeighbourhoodSums *known = nullptr;
-			// Compared as pointers (newlib's memcmp went a byte at a time
-			// through the 104 bytes, ~290 instructions a column).
-			for (int_t m = 0; m < sumsMemoCount; ++m)
+			// The column's blended heights and slope depend only on its 5x5
+			// neighbourhood's height classes and its centre's: a column whose
+			// 26 classes match an earlier column's -- this chunk's or one
+			// before -- takes that column's values, the same floats from the
+			// same additions in the same order (75 soft-float additions, two
+			// divisions, ...). Most of a chunk lies in one class.
+			union
 			{
-				int_t same = 0;
-				while (same < 26 && sumsMemo[m].biomes[same] == neighbourhood[same])
-					++same;
-				if (same == 26)
+				std::uint32_t words[7];
+				std::uint8_t bytes[28];
+			} key;
+			key.words[6] = 0u;
+			const std::uint8_t *column = windowClass + localX + localZ * kWindow;
+			// Java's summation order: offsetX outer, offsetZ inner (k = offsetX * 5 + offsetZ, offsets from 0).
+			for (int_t offsetX = 0; offsetX < 5; ++offsetX)
+			{
+				const std::uint8_t *row = column + offsetX;
+				std::uint8_t *out = key.bytes + offsetX * 5;
+				out[0] = row[0];
+				out[1] = row[kWindow];
+				out[2] = row[2 * kWindow];
+				out[3] = row[3 * kWindow];
+				out[4] = row[4 * kWindow];
+			}
+			key.bytes[25] = column[2 + 2 * kWindow];
+			// A miss resumes from the entry with this centre that shares the
+			// longest run of first neighbours: the sums after them are its
+			// (the same additions of the same terms so far).
+			const JavaColumnMemo::Entry *known = nullptr;
+			const JavaColumnMemo::Entry *resume = nullptr;
+			int_t resumeLength = 0;
+			for (int_t m = 0; m < memo.count; ++m)
+			{
+				const JavaColumnMemo::Entry &entry = memo.entries[m];
+				int_t w = 0;
+				while (w < 7 && entry.key[w] == key.words[w])
+					++w;
+				if (w == 7)
 				{
-					known = &sumsMemo[m];
+					known = &entry;
 					break;
 				}
-			}
-			if (known != nullptr)
-			{
-				averageMaxHeight = known->maxHeight;
-				averageMinHeight = known->minHeight;
-				totalWeight = known->weight;
-			}
-			else
-			{
-			for (int_t offsetX = -2; offsetX <= 2; ++offsetX)
-			{
-				for (int_t offsetZ = -2; offsetZ <= 2; ++offsetZ)
+				// The centre is byte 25: bits 8..15 of word 6.
+				if (((entry.key[6] ^ key.words[6]) & 0xFF00u) != 0u)
+					continue;
+				// The first differing byte of word w (little-endian); in word 6
+				// with the centre the same, byte 24.
+				const int_t length = w < 6 ? w * 4 + (__builtin_ctz(entry.key[w] ^ key.words[w]) >> 3) : 24;
+				if (length > resumeLength)
 				{
-					BiomeGenBase *neighbor = biomesForGeneration[
-						static_cast<std::size_t>(localX + offsetX + 2 + (localZ + offsetZ + 2) * (kNoiseWidth + 5))];
+					resumeLength = length;
+					resume = &entry;
+				}
+			}
+			if (known == nullptr)
+			{
+				JavaColumnMemo::Entry &slot = memo.entries[memo.count < JavaColumnMemo::kEntries
+					? memo.count++ : (memo.next++ & (JavaColumnMemo::kEntries - 1))];
+				float averageMaxHeight = 0.0f;
+				float averageMinHeight = 0.0f;
+				float totalWeight = 0.0f;
+				if (resumeLength != 0)
+				{
+					averageMaxHeight = resume->sums[resumeLength - 1][0];
+					averageMinHeight = resume->sums[resumeLength - 1][1];
+					totalWeight = resume->sums[resumeLength - 1][2];
+					if (&slot != resume)
+						std::memcpy(slot.sums, resume->sums, sizeof(slot.sums[0]) * static_cast<std::size_t>(resumeLength));
+				}
+				std::memcpy(slot.key, key.words, sizeof(slot.key));
+				const std::int32_t centreOrder = memo.classes[key.bytes[25] - 1].minOrder;
+				for (int_t k = resumeLength; k < 25; ++k)
+				{
+					const JavaColumnMemo::Class &neighbour = memo.classes[key.bytes[k] - 1];
+					const int_t termIndex = memo.termIndex[k];
 					// weight, maxHeight * weight and minHeight * weight depend only on
-					// the offset, the neighbour's biome and whether it is halved: the
-					// same floats, worked out once per biome instead of 625 soft-float
-					// divisions and 1250 multiplications a chunk.
-					const JavaBiomeTerms &terms = javaBiomeTermsFor(neighbor,
-						static_cast<int_t>(offsetX + 2 + (offsetZ + 2) * 5), neighbor->minHeight > centerBiome->minHeight);
+					// the offset, the neighbour's heights and whether it is halved
+					// (its minHeight above the centre's): the same floats, worked
+					// out once per biome (javaBiomeTermsFor()) instead of 625
+					// soft-float divisions and 1250 multiplications a chunk.
+					const JavaBiomeTerms &terms = neighbour.terms[termIndex + (neighbour.minOrder > centreOrder ? 1 : 0)];
 					averageMaxHeight += terms.maxTimesWeight;
 					averageMinHeight += terms.minTimesWeight;
 					totalWeight += terms.weight;
+					slot.sums[k][0] = averageMaxHeight;
+					slot.sums[k][1] = averageMinHeight;
+					slot.sums[k][2] = totalWeight;
 				}
-			}
-				NeighbourhoodSums &slot = sumsMemo[sumsMemoCount < 4 ? sumsMemoCount++ : (sumsMemoNext++ & 3)];
-				std::memcpy(slot.biomes, neighbourhood, sizeof(neighbourhood));
+				averageMaxHeight /= totalWeight;
+				averageMinHeight /= totalWeight;
+				averageMaxHeight = averageMaxHeight * 0.9f + 0.1f;
+				averageMinHeight = (averageMinHeight * 4.0f - 1.0f) / 8.0f;
 				slot.maxHeight = averageMaxHeight;
 				slot.minHeight = averageMinHeight;
-				slot.weight = totalWeight;
+				slot.slopeQ16 = static_cast<std::int32_t>(12.0f / static_cast<float>(
+					static_cast<terrain_noise_real_t>(averageMaxHeight)) * 65536.0f);
+				known = &slot;
 			}
-
-			averageMaxHeight /= totalWeight;
-			averageMinHeight /= totalWeight;
-			averageMaxHeight = averageMaxHeight * 0.9f + 0.1f;
-			averageMinHeight = (averageMinHeight * 4.0f - 1.0f) / 8.0f;
 
 			terrain_noise_real_t heightNoise = javaDepth[static_cast<std::size_t>(biomeNoiseIndex)] / static_cast<terrain_noise_real_t>(8000.0f);
 			if (heightNoise < static_cast<terrain_noise_real_t>(0.0f))
@@ -436,14 +516,13 @@ void ChunkProviderGenerate::javaComputeColumnTerms()
 			// field's own integer sums (1/256 units), straight into the Q16
 			// lattice javaFillCells() interpolates: no soft-float a point, the
 			// same densities to within 1/65536 of a block's.
-			terrain_noise_real_t minHeight = static_cast<terrain_noise_real_t>(averageMinHeight);
-			const terrain_noise_real_t maxHeight = static_cast<terrain_noise_real_t>(averageMaxHeight);
+			terrain_noise_real_t minHeight = static_cast<terrain_noise_real_t>(known->minHeight);
 			minHeight += heightNoise * static_cast<terrain_noise_real_t>(0.2f);
 			minHeight = minHeight * static_cast<terrain_noise_real_t>(height) / static_cast<terrain_noise_real_t>(16.0f);
 			const terrain_noise_real_t center = static_cast<terrain_noise_real_t>(height) * static_cast<terrain_noise_real_t>(0.5f) +
 				minHeight * static_cast<terrain_noise_real_t>(4.0f);
 			densityCenterQ16[biomeNoiseIndex - 1] = static_cast<std::int32_t>(static_cast<float>(center) * 65536.0f);
-			densitySlopeQ16[biomeNoiseIndex - 1] = static_cast<std::int32_t>(12.0f / static_cast<float>(maxHeight) * 65536.0f);
+			densitySlopeQ16[biomeNoiseIndex - 1] = known->slopeQ16;
 		}
 	}
 }

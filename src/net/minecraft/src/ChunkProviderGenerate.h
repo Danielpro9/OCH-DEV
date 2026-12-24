@@ -181,6 +181,8 @@ private:
 	struct JavaBiomeTerms { float weight, maxTimesWeight, minTimesWeight; };
 	std::array<std::unique_ptr<JavaBiomeTerms[]>, 256> javaBiomeTerms;
 	const JavaBiomeTerms &javaBiomeTermsFor(BiomeGenBase *biome, int_t offset, bool halved);
+	struct JavaColumnMemo;
+	std::uint8_t javaHeightClass(BiomeGenBase *biome);
 	void javaFillCells(byte_t *blocks, int_t firstCellX, int_t endCellX);
 	void javaGenerateTerrain(int_t chunkX, int_t chunkZ, byte_t *blocks);
 	void javaStoneNoise(int_t chunkX, int_t chunkZ);
@@ -515,4 +517,34 @@ private:
 	void finishPopulateTask();
 	PopulateTask populateTask;
 #endif
+
+	// javaComputeColumnTerms()'s biome height classes and its memo of the
+	// sums a 5x5 neighbourhood gives (Java worlds only; made on first use,
+	// kept for the world). Last, so that it moves no other member.
+	struct JavaColumnMemo
+	{
+		// Biome id -> its height class + 1 (0: not met yet). Biomes with the
+		// same minHeight and maxHeight, bit for bit, are one class.
+		std::uint8_t classOf[256] = {};
+		// A class's first biome, its terms (javaBiomeTermsFor()'s table) and
+		// its minHeight as an integer that orders like the float.
+		struct Class { BiomeGenBase *biome; const JavaBiomeTerms *terms; std::int32_t minOrder; };
+		std::vector<Class> classes;
+		// The 25 neighbours' classes in summation order and the centre's
+		// (bytes 0..25 of key; 26 and 27 zero); the three sums after each
+		// neighbour; the column's blended heights and slope.
+		struct Entry
+		{
+			std::uint32_t key[7];
+			float sums[25][3];
+			float maxHeight, minHeight;
+			std::int32_t slopeQ16;
+		};
+		static constexpr int_t kEntries = 16;
+		Entry entries[kEntries];
+		int_t count = 0, next = 0;
+		// javaBiomeTermsFor()'s index of summation step k (filled with the memo).
+		std::uint8_t termIndex[25];
+	};
+	std::unique_ptr<JavaColumnMemo> javaColumnMemo;
 };
