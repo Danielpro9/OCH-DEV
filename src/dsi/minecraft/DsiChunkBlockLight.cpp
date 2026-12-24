@@ -2,6 +2,10 @@
 
 #include "dsi/world/DsiChunkBlockLight.h"
 
+#include <cstring>
+#include <new>
+#include <utility>
+
 #include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/Chunk.h"
 #include "net/minecraft/src/EnumSkyBlock.h"
@@ -43,7 +47,7 @@ void DsiChunkBlockLight::begin()
 	if (!g_tablesReady)
 		buildTables();
 	light.assign(32768u, 0);
-	for (std::vector<std::uint16_t> &cells : level)
+	for (CellList &cells : level)
 		cells.clear();
 	scanColumn = 0;
 	current = 15;
@@ -54,8 +58,122 @@ void DsiChunkBlockLight::begin()
 void DsiChunkBlockLight::release()
 {
 	std::vector<std::uint8_t>().swap(light);
-	for (std::vector<std::uint16_t> &cells : level)
-		std::vector<std::uint16_t>().swap(cells);
+	for (CellList &cells : level)
+		cells.release();
+}
+
+void DsiChunkBlockLight::CellList::swap(CellList &other) noexcept
+{
+	std::swap(cells, other.cells);
+	std::swap(count, other.count);
+	std::swap(room, other.room);
+}
+
+void DsiChunkBlockLight::CellList::release()
+{
+	::operator delete(cells);
+	cells = nullptr;
+	count = 0;
+	room = 0;
+}
+
+void DsiChunkBlockLight::CellList::grow()
+{
+	const std::uint32_t larger = room != 0u ? room * 2u : 64u;
+	std::uint16_t *const moved = static_cast<std::uint16_t *>(::operator new(larger * sizeof(std::uint16_t)));
+	if (count != 0u)
+		std::memcpy(moved, cells, count * sizeof(std::uint16_t));
+	::operator delete(cells);
+	cells = moved;
+	room = larger;
+}
+
+// Lights an emitting cell, and queues it when a neighbour can take light
+// from it (opacity below its emission): the flood would find nothing to
+// raise around it otherwise. In the Nether that is the lava sea -- thousands
+// of lava cells a chunk between lava and netherrack, each read with its six
+// neighbours for nothing (HellLight, 8 ms a chunk in log 97f835a0).
+inline __attribute__((always_inline)) void DsiChunkBlockLight::seed(const std::uint8_t *column, int_t x, int_t z,
+	int_t y, int_t emission)
+{
+	const int_t cell = y << 8 | z << 4 | x;
+	light[static_cast<std::size_t>(cell)] = static_cast<std::uint8_t>(emission);
+	sectionLit |= 1u << (y >> 4);
+	const auto passes = [&](const std::uint8_t *at) __attribute__((always_inline)) {
+		return g_opacity[*at] < emission;
+	};
+	if ((y < 127 && passes(column + y + 1)) || (y > 0 && passes(column + y - 1)) ||
+		(z < 15 && passes(column + 128 + y)) || (z > 0 && passes(column - 128 + y)) ||
+		(x < 15 && passes(column + 2048 + y)) || (x > 0 && passes(column - 2048 + y)))
+		level[emission].push(static_cast<std::uint16_t>(cell));
+}
+
+// The emitting blocks of a word of a column, y its lowest block's. Out of
+// line: few words hold one, and the scan keeps its registers.
+#if defined(__arm__)
+__attribute__((target("arm"), noinline))
+#else
+__attribute__((noinline))
+#endif
+void DsiChunkBlockLight::seedWord(const std::uint8_t *column, int_t x, int_t z, int_t y, std::uint32_t word)
+{
+	do
+	{
+		const int_t emission = g_emission[word & 0xffu];
+		if (emission != 0)
+			seed(column, x, z, y, emission);
+		++y;
+		word >>= 8;
+	} while (word != 0u); // the rest is air, which emits nothing
+}
+
+// One level's cells [list, end): each gives its six neighbours the level
+// less their opacity where that raises them. Returns the lit sections. Out
+// of line, so that the loop's values stay in registers.
+#if defined(__arm__)
+__attribute__((target("arm"), noinline))
+#else
+__attribute__((noinline))
+#endif
+std::uint32_t DsiChunkBlockLight::floodCells(const std::uint16_t *list, const std::uint16_t *end, int_t at,
+	const std::uint8_t *ids, std::uint8_t *lightAt, const std::uint8_t *opacity, std::uint32_t lit)
+{
+#if defined(__arm__)
+	// Kept in a register: given the table as a constant, GCC reloaded its
+	// address for every neighbour.
+	__asm__("" : "+r"(opacity));
+#endif
+	const int_t below = at - 1;
+	for (; list != end; ++list)
+	{
+		const int_t cell = *list;
+		if (lightAt[cell] != at)
+			continue; // raised since by a brighter neighbour
+		// cell: y << 8 | z << 4 | x; the block: x << 11 | z << 7 | y.
+		const std::uint8_t *const block = ids + ((cell & 15) << 11 | (cell & 0xf0) << 3 | cell >> 8);
+		const auto reach = [&](int_t neighbourCell, int_t neighbourOffset) __attribute__((always_inline))
+		{
+			// Every block takes at least 1 off: a neighbour already at the
+			// level less 1 is not raised, whatever it is.
+			const int_t current = lightAt[neighbourCell];
+			if (current >= below)
+				return;
+			const int_t value = at - opacity[block[neighbourOffset]];
+			if (value > current)
+			{
+				lightAt[neighbourCell] = static_cast<std::uint8_t>(value);
+				level[value].push(static_cast<std::uint16_t>(neighbourCell));
+				lit |= 1u << (neighbourCell >> 12);
+			}
+		};
+		if (cell >= 256) reach(cell - 256, -1);           // y > 0
+		if (cell < 127 << 8) reach(cell + 256, 1);        // y < 127
+		if ((cell & 0xf0) != 0) reach(cell - 16, -128);   // z > 0
+		if ((cell & 0xf0) != 0xf0) reach(cell + 16, 128); // z < 15
+		if ((cell & 15) != 0) reach(cell - 1, -2048);     // x > 0
+		if ((cell & 15) != 15) reach(cell + 1, 2048);     // x < 15
+	}
+	return lit;
 }
 
 #if defined(__arm__)
@@ -67,8 +185,10 @@ bool DsiChunkBlockLight::step(const byte_t *blocks, int_t cellBudget)
 	std::uint8_t *const lightAt = light.data();
 
 	// The emitters, a column at a time, four ids a word: a word of air or
-	// netherrack (most of a Nether chunk) is passed over at once, the others
-	// are read an id at a time up to their last non-air one.
+	// netherrack (most of a Nether chunk) is passed over at once, one whose
+	// four blocks do not emit (the bedrock layers, soul sand, gravel, the
+	// edges of the openings) after four table reads, the others are read an
+	// id at a time up to their last non-air one.
 	while (scanColumn < 256)
 	{
 		if (cellBudget <= 0)
@@ -77,43 +197,21 @@ bool DsiChunkBlockLight::step(const byte_t *blocks, int_t cellBudget)
 		const int_t x = scanColumn >> 4;
 		const int_t z = scanColumn & 15;
 		const std::uint8_t *column = ids + (scanColumn << 7);
-		// Queued only when a neighbour can take light from it (opacity
-		// below its emission): the flood would find nothing to raise
-		// around it. In the Nether that is the lava sea -- thousands of
-		// lava cells a chunk between lava and netherrack, each read with
-		// its six neighbours for nothing (HellLight, 8 ms a chunk in
-		// log 97f835a0).
-		const auto seed = [&](int_t y, int_t emission) __attribute__((always_inline)) {
-			const int_t cell = y << 8 | z << 4 | x;
-			lightAt[cell] = static_cast<std::uint8_t>(emission);
-			sectionLit |= 1u << (y >> 4);
-			const auto passes = [&](const std::uint8_t *at) __attribute__((always_inline)) {
-				return g_opacity[*at] < emission;
-			};
-			if ((y < 127 && passes(column + y + 1)) || (y > 0 && passes(column + y - 1)) ||
-				(z < 15 && passes(column + 128 + y)) || (z > 0 && passes(column - 128 + y)) ||
-				(x < 15 && passes(column + 2048 + y)) || (x > 0 && passes(column - 2048 + y)))
-				level[emission].push_back(static_cast<std::uint16_t>(cell));
-		};
 		if ((reinterpret_cast<std::uintptr_t>(column) & 3u) == 0u)
 		{
-			const IdWord *const words = reinterpret_cast<const IdWord *>(column);
+			const IdWord *const first = reinterpret_cast<const IdWord *>(column);
+			const IdWord *word = first;
 			const std::uint32_t dark = g_darkWord;
-			for (int_t w = 0; w < 32; ++w)
+			const std::uint8_t *const emits = g_emission;
+			do
 			{
-				std::uint32_t word = words[w];
-				if (word == 0u || word == dark)
+				const std::uint32_t value = *word++;
+				if (value == 0u || value == dark)
 					continue;
-				int_t y = w << 2; // little-endian: the low byte is the lowest block
-				do
-				{
-					const int_t emission = g_emission[word & 0xffu];
-					if (emission != 0)
-						seed(y, emission);
-					++y;
-					word >>= 8;
-				} while (word != 0u); // the rest is air, which emits nothing
-			}
+				if ((emits[value & 0xffu] | emits[(value >> 8) & 0xffu] | emits[(value >> 16) & 0xffu] |
+					emits[value >> 24]) != 0u)
+					seedWord(column, x, z, static_cast<int_t>(word - 1 - first) << 2, value);
+			} while (word != first + 32);
 		}
 		else
 		{
@@ -121,7 +219,7 @@ bool DsiChunkBlockLight::step(const byte_t *blocks, int_t cellBudget)
 			{
 				const int_t emission = g_emission[column[y]];
 				if (emission != 0)
-					seed(y, emission);
+					seed(column, x, z, y, emission);
 			}
 		}
 		++scanColumn;
@@ -133,49 +231,35 @@ bool DsiChunkBlockLight::step(const byte_t *blocks, int_t cellBudget)
 	// every neighbour reload them.
 	const std::uint8_t *const opacity = g_opacity;
 	int_t at = current;
-	std::size_t next = cursor;
+	std::uint32_t next = static_cast<std::uint32_t>(cursor);
 	std::uint32_t lit = sectionLit;
 	bool done = true;
 	while (at >= 2)
 	{
-		// A reference would go stale: a level only ever pushes to lower ones,
-		// never to itself, so this vector does not move while it is read.
-		const std::vector<std::uint16_t> &cells = level[at];
-		const std::size_t count = cells.size();
-		const std::uint16_t *const list = cells.data();
-		while (next < count)
+		// A level only ever pushes to lower ones, never to itself: its array
+		// does not move or grow while it is read.
+		const CellList &cells = level[at];
+		const std::uint32_t count = cells.size();
+		if (next < count)
 		{
-			if (cellBudget-- <= 0)
+			if (cellBudget <= 0)
 			{
 				done = false;
 				break;
 			}
-			const int_t cell = list[next++];
-			if (lightAt[cell] != at)
-				continue; // raised since by a brighter neighbour
-			const int_t x = cell & 15;
-			const int_t z = (cell >> 4) & 15;
-			const int_t y = cell >> 8;
-			const std::uint8_t *const block = ids + (x << 11 | z << 7 | y);
-			const auto reach = [&](int_t neighbourCell, int_t neighbourOffset) __attribute__((always_inline))
+			// The cells the budget allows, one each.
+			std::uint32_t stop = count;
+			if (static_cast<std::uint32_t>(cellBudget) < count - next)
+				stop = next + static_cast<std::uint32_t>(cellBudget);
+			cellBudget -= static_cast<int_t>(stop - next);
+			lit = floodCells(cells.data() + next, cells.data() + stop, at, ids, lightAt, opacity, lit);
+			next = stop;
+			if (next < count)
 			{
-				const int_t value = at - opacity[block[neighbourOffset]];
-				if (value > lightAt[neighbourCell])
-				{
-					lightAt[neighbourCell] = static_cast<std::uint8_t>(value);
-					level[value].push_back(static_cast<std::uint16_t>(neighbourCell));
-					lit |= 1u << (neighbourCell >> 12);
-				}
-			};
-			if (y > 0) reach(cell - 256, -1);
-			if (y < 127) reach(cell + 256, 1);
-			if (z > 0) reach(cell - 16, -128);
-			if (z < 15) reach(cell + 16, 128);
-			if (x > 0) reach(cell - 1, -2048);
-			if (x < 15) reach(cell + 1, 2048);
+				done = false;
+				break;
+			}
 		}
-		if (!done)
-			break;
 		--at;
 		next = 0;
 	}

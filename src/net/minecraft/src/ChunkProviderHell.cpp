@@ -29,6 +29,16 @@
 #include "dsi/world/DsiExactOps.h"
 #endif
 
+// The per-block loops in ARM on the DS too, where this file is Thumb (code
+// size): its 48-bit Random steps are library calls there (no long multiply)
+// and the loops spill out of eight registers. Not inlined: GCC inlines across
+// instruction sets, in the caller's. The DSi builds the whole file in ARM.
+#if defined(DSI_NTR_BUILD) && defined(__arm__)
+#define DSI_HELL_ARM __attribute__((target("arm"), noinline))
+#else
+#define DSI_HELL_ARM
+#endif
+
 ChunkProviderHell::ChunkProviderHell(World *world, long_t l)
 	: hellRNG(l)
 	, field_4169_i(hellRNG, 16)
@@ -72,6 +82,7 @@ void ChunkProviderHell::generateHellTerrain(int_t i, int_t j, byte_t *abyte0)
 // The interpolation half of generateHellTerrain(): expands the 5x17x5 noise
 // grid in field_4163_o into blocks, one x slab (4 columns of blocks) at a
 // time. slabBegin..slabEnd are slab indices, 0..4.
+DSI_HELL_ARM
 void ChunkProviderHell::interpolateHellTerrain(byte_t *abyte0, int_t slabBegin, int_t slabEnd, int_t layerBegin, int_t layerEnd)
 {
 #if PLATFORM_DSI
@@ -335,6 +346,7 @@ void ChunkProviderHell::replaceHellNoise(int_t i, int_t j, int_t which, int_t ha
 
 // The block-replacement sweep over rows rowBegin..rowEnd-1 (of 16). Consumes
 // hellRNG in the stock order, so the rows must be done in order.
+DSI_HELL_ARM
 void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int_t rowBegin, int_t rowEnd)
 {
 	(void)i; (void)j;
@@ -899,6 +911,7 @@ inline bool hellShapeGeneric(std::int32_t s, std::int32_t lowSum, std::int32_t h
 // reads one field outright; below the faded top layers it is worked out in
 // integers (hellShapeExact()), the rest the float way (hellShapeFloat()).
 // Same lattice.
+DSI_HELL_ARM
 void ChunkProviderHell::dsiShapeLattice(const DsiDensityField &field)
 {
 	const terrain_noise_real_t *const terms = hellLatticeLayerTerms();

@@ -258,8 +258,10 @@ const std::int16_t kCaveSinQ14[257] = {
     16384,
 };
 
-// sin of an angle in radians * 65536, as Q14.
-inline std::int32_t caveSinQ14(std::int32_t angleQ16)
+// sin of an angle in radians * 65536, as Q14. These helpers are inlined into
+// dsiRecordRoom(), which is ARM on the DS too: out of line they were Thumb
+// there, each 64-bit product a library call.
+__attribute__((always_inline)) inline std::int32_t caveSinQ14(std::int32_t angleQ16)
 {
     // 1024 / (2 pi * 65536) * 2^32
     const std::int32_t index = static_cast<std::int32_t>((static_cast<std::int64_t>(angleQ16) * 10680707LL) >> 32);
@@ -273,18 +275,18 @@ inline std::int32_t caveSinQ14(std::int32_t angleQ16)
     }
 }
 
-inline std::int32_t caveCosQ14(std::int32_t angleQ16)
+__attribute__((always_inline)) inline std::int32_t caveCosQ14(std::int32_t angleQ16)
 {
     return caveSinQ14(angleQ16 + 102944); // + pi / 2
 }
 
-inline std::int32_t caveMulQ16(std::int32_t a, std::int32_t factorQ16)
+__attribute__((always_inline)) inline std::int32_t caveMulQ16(std::int32_t a, std::int32_t factorQ16)
 {
     return static_cast<std::int32_t>((static_cast<std::int64_t>(a) * factorQ16) >> 16);
 }
 
 // (nextFloat() - nextFloat()) * nextFloat() * 2^scaleBits, as Q16.
-inline std::int32_t caveRandomTurn(Random &random, int scaleBits)
+__attribute__((always_inline)) inline std::int32_t caveRandomTurn(Random &random, int scaleBits)
 {
     const std::int32_t a = random.next(24);
     const std::int32_t b = random.next(24);
@@ -436,12 +438,131 @@ MapGenCavesHell::DsiCaveSource &MapGenCavesHell::dsiSourceFor(int_t sourceX, int
     return source;
 }
 
+namespace
+{
+// Whether the count (> 0) bytes from at hold a byte b with (b | set) ==
+// pattern (set and pattern: one byte value repeated four times), a word at a
+// time: such a byte is a zero byte of (word | set) ^ pattern. The words'
+// bytes outside the run are made 0xff after that, so no borrow of theirs
+// reaches the run's bytes in the zero-byte test.
+#if defined(__arm__)
+__attribute__((target("arm"), noinline))
+#else
+__attribute__((noinline))
+#endif
+bool dsiRunHas(const std::uint8_t *at, std::uint32_t count, std::uint32_t set, std::uint32_t pattern)
+{
+    typedef std::uint32_t __attribute__((__may_alias__)) Word;
+    const auto hit = [set, pattern](std::uint32_t value, std::uint32_t outside) __attribute__((always_inline)) {
+        const std::uint32_t found = ((value | set) ^ pattern) | outside;
+        return ((found - 0x01010101u) & ~found & 0x80808080u) != 0u;
+    };
+    const std::uint32_t lead = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(at)) & 3u;
+    const Word *word = reinterpret_cast<const Word *>(at - lead);
+    const std::uint32_t end = count + lead; // the run's end, in bytes from *word (little-endian)
+    const std::uint32_t tail = (end & 3u) != 0u ? 0xffffffffu << ((end & 3u) * 8u) : 0u;
+    const std::uint32_t head = ~(0xffffffffu << (lead * 8u));
+    std::uint32_t more = (end - 1u) >> 2; // words after the first
+    if (more == 0u)
+        return hit(*word, head | tail);
+    if (hit(*word++, head))
+        return true;
+    while (--more != 0u)
+    {
+        if (hit(*word++, 0u))
+            return true;
+    }
+    return hit(*word, tail);
+}
+
+// The two lava ids as dsiRunHas() patterns: one test when they differ in one
+// bit at most (10 and 11), two otherwise.
+struct DsiLavaIds
+{
+    std::uint32_t moving, still;    // the ids
+    std::uint32_t set, pattern;     // the first test
+    std::uint32_t secondPattern;    // the second (set 0), or 0 when there is none
+};
+
+DsiLavaIds dsiLavaIds(byte_t movingId, byte_t stillId)
+{
+    DsiLavaIds ids;
+    ids.moving = static_cast<std::uint8_t>(movingId);
+    ids.still = static_cast<std::uint8_t>(stillId);
+    const std::uint32_t diff = ids.moving ^ ids.still;
+    if ((diff & (diff - 1u)) == 0u)
+    {
+        ids.set = diff * 0x01010101u;
+        ids.pattern = (ids.moving | diff) * 0x01010101u;
+        ids.secondPattern = 0u;
+    }
+    else
+    {
+        ids.set = 0u;
+        ids.pattern = ids.moving * 0x01010101u;
+        ids.secondPattern = ids.still * 0x01010101u;
+        if (ids.secondPattern == 0u)
+        {
+            // Lava id 0 (never): the first test finds it in either order.
+            ids.pattern = ids.still * 0x01010101u;
+            ids.secondPattern = ids.moving * 0x01010101u;
+        }
+    }
+    return ids;
+}
+
+// Whether generateCaveRoom()'s lava test finds lava in the box: on the box's
+// border columns it reads y = maxY + 1 down to minY - 1, on the others only
+// those two ends (it jumps from the top to the bottom). Only the answer
+// counts, so the voxels are read in any order, a column at a time. With
+// minY >= 1 and maxY <= 120 every y read lies inside the column.
+#if defined(__arm__)
+__attribute__((target("arm")))
+#endif
+inline bool dsiBoxHasLava(const byte_t *blocks, int_t minX, int_t maxX, int_t minZ, int_t maxZ, int_t minY, int_t maxY,
+    const DsiLavaIds &lava)
+{
+    const int_t top = maxY + 1, bottom = minY - 1;
+    if (top < bottom)
+        return false;
+    const std::uint32_t count = static_cast<std::uint32_t>(top - bottom + 1);
+    for (int_t localX = minX; localX < maxX; ++localX)
+    {
+        const bool edgeX = localX == minX || localX == maxX - 1;
+        const std::uint8_t *column = reinterpret_cast<const std::uint8_t *>(blocks) + (localX * 16 + minZ) * 128;
+        for (int_t localZ = minZ; localZ < maxZ; ++localZ, column += 128)
+        {
+            if (edgeX || localZ == minZ || localZ == maxZ - 1)
+            {
+                if (dsiRunHas(column + bottom, count, lava.set, lava.pattern) ||
+                    (lava.secondPattern != 0u && dsiRunHas(column + bottom, count, 0u, lava.secondPattern)))
+                    return true;
+            }
+            else
+            {
+                const std::uint32_t upper = column[top], lower = column[bottom];
+                if (upper == lava.moving || upper == lava.still || lower == lava.moving || lower == lava.still)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+}
+
 // Carves the nodes of one source column that reach the target chunk. Same
 // box, same lava test and same ellipsoid as generateCaveRoom(), in integers:
 // with d = voxel centre - node centre (1/1024 block), a voxel is carved when
 // dy > -0.7 vr and dx^2/r^2 + dy^2/vr^2 + dz^2/r^2 < 1, i.e.
 // dy^2 r^2 < (r^2 - dx^2 - dz^2) vr^2. The voxels of a column are one run
 // around the centre, so the test walks out from there until it fails.
+// ARM on the DS too (the rest of this file is Thumb there): the ellipsoid
+// test multiplies 32 x 32 -> 64 bits, which Thumb-1 code does with a library
+// call -- one per column and one per voxel tested. Not inlined: GCC inlines
+// across instruction sets, in the caller's.
+#if defined(__arm__)
+__attribute__((target("arm"), noinline))
+#endif
 void MapGenCavesHell::dsiReplay(const DsiCaveSource &source, int_t chunkX, int_t chunkZ, byte_t blocks[])
 {
     // The target's corner in the source column's frame, where the nodes are.
@@ -450,8 +571,8 @@ void MapGenCavesHell::dsiReplay(const DsiCaveSource &source, int_t chunkX, int_t
     const byte_t rock = static_cast<byte_t>(Block::netherrack->blockID);
     const byte_t dirt = static_cast<byte_t>(Block::dirt->blockID);
     const byte_t grass = static_cast<byte_t>(Block::grass->blockID);
-    const byte_t lavaMoving = static_cast<byte_t>(Block::lavaMoving->blockID);
-    const byte_t lavaStill = static_cast<byte_t>(Block::lavaStill->blockID);
+    const DsiLavaIds lava = dsiLavaIds(static_cast<byte_t>(Block::lavaMoving->blockID),
+        static_cast<byte_t>(Block::lavaStill->blockID));
     for (const DsiCaveNode &node : source.nodes)
     {
         int_t minX = ((node.x - node.radius) >> 10) - chunkBlockX - 1;
@@ -471,24 +592,10 @@ void MapGenCavesHell::dsiReplay(const DsiCaveSource &source, int_t chunkX, int_t
         if (minY < 1) minY = 1;
         if (maxY > 120) maxY = 120;
 
-        bool foundLava = false;
-        for (int_t localX = minX; !foundLava && localX < maxX; ++localX)
-        {
-            for (int_t localZ = minZ; !foundLava && localZ < maxZ; ++localZ)
-            {
-                const byte_t *column = blocks + (localX * 16 + localZ) * 128;
-                for (int_t blockY = maxY + 1; !foundLava && blockY >= minY - 1; --blockY)
-                {
-                    if (blockY < 0 || blockY >= 128)
-                        continue;
-                    if (column[blockY] == lavaMoving || column[blockY] == lavaStill)
-                        foundLava = true;
-                    if (blockY != minY - 1 && localX != minX && localX != maxX - 1 && localZ != minZ && localZ != maxZ - 1)
-                        blockY = minY;
-                }
-            }
-        }
-        if (foundLava || minY > maxY - 1)
+        // Nothing to carve: the lava test's answer is not needed.
+        if (minY > maxY - 1)
+            continue;
+        if (dsiBoxHasLava(blocks, minX, maxX, minZ, maxZ, minY, maxY, lava))
             continue;
 
         const std::int32_t r2 = static_cast<std::int32_t>(node.radius) * node.radius;
@@ -498,6 +605,11 @@ void MapGenCavesHell::dsiReplay(const DsiCaveSource &source, int_t chunkX, int_t
         int_t centre = node.y >> 10;
         if (centre > maxY - 1) centre = maxY - 1;
         if (centre < minY) centre = minY;
+        // A voxel is inside when dy * 10 > floorTimes10 and dy^2 r2 < limit,
+        // dy = its centre's height above the node's.
+        const std::int32_t centreDy = centre * 1024 + 512 - node.y;
+        if (centreDy * 10 <= floorTimes10)
+            continue; // the centre voxel is out in every column
         for (int_t localX = minX; localX < maxX; ++localX)
         {
             const std::int32_t dx = (localX + chunkBlockX) * 1024 + 512 - node.x;
@@ -509,18 +621,18 @@ void MapGenCavesHell::dsiReplay(const DsiCaveSource &source, int_t chunkX, int_t
                 if (rest <= 0)
                     continue;
                 const std::int64_t limit = static_cast<std::int64_t>(rest) * vr2;
-                const auto inside = [&](int_t blockY) -> bool {
-                    const std::int32_t dy = blockY * 1024 + 512 - node.y;
-                    return dy * 10 > floorTimes10 &&
-                        static_cast<std::int64_t>(dy * dy) * r2 < limit;
+                const auto within = [&](std::int32_t dy) __attribute__((always_inline)) {
+                    return static_cast<std::int64_t>(dy * dy) * r2 < limit;
                 };
-                if (!inside(centre))
+                if (!within(centreDy))
                     continue;
+                // Upwards dy only grows: its first condition stays true.
                 int_t top = centre;
-                while (top + 1 <= maxY - 1 && inside(top + 1))
+                for (std::int32_t dy = centreDy + 1024; top + 1 <= maxY - 1 && within(dy); dy += 1024)
                     ++top;
                 int_t bottom = centre;
-                while (bottom - 1 >= minY && inside(bottom - 1))
+                for (std::int32_t dy = centreDy - 1024; bottom - 1 >= minY && dy * 10 > floorTimes10 && within(dy);
+                    dy -= 1024)
                     --bottom;
                 // As the float loop: the block written is the one above the
                 // voxel tested.
