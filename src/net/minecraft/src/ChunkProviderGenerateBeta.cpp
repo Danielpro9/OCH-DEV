@@ -367,7 +367,8 @@ void ChunkProviderGenerate::betaReplaceBlocks(byte_t *blocks)
 					}
 					if (remaining == 0)
 					{
-						const int_t next = DsiSurface::skipDown(columnBlocks, y - 1, true);
+						// (no air under the sea level after the fill)
+						const int_t next = DsiSurface::skipDownSolid(columnBlocks, y - 1, kSeaLevel & ~3);
 						skipped += y - next;
 						y = next + 1;
 						continue;

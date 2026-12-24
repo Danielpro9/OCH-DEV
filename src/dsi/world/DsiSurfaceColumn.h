@@ -60,6 +60,36 @@ __attribute__((always_inline)) inline int_t skipDown(const byte_t *column, int_t
 	return 4;
 }
 
+// skipDown(column, y, true) for a column with a block in every layer from 5
+// up to `floor` - 1, `floor` a multiple of 4, 8 or more: Java's and Beta's
+// fill leaves no air under the sea level (stone, or water), so a run of
+// blocks that gets there goes on down to 5. Only the layers from `floor` up
+// are read; the solid scans below the surface layer were most of the reading.
+__attribute__((always_inline)) inline int_t skipDownSolid(const byte_t *column, int_t y, int_t floor)
+{
+	while (y >= floor && (y & 3) != 3)
+	{
+		if (column[y] == 0)
+			return y;
+		--y;
+	}
+	if (y < floor)
+		return 4;
+	std::uint32_t kLow = 0x7f7f7f7fu;
+	__asm__("" : "+r"(kLow));
+	const std::uint32_t *const last = reinterpret_cast<const std::uint32_t *>(column + floor);
+	for (const std::uint32_t *word = reinterpret_cast<const std::uint32_t *>(column + (y - 3)); word >= last; --word)
+	{
+		if (((*word + kLow) & 0x80808080u) == 0x80808080u)
+			continue;
+		y = static_cast<int_t>(reinterpret_cast<const byte_t *>(word) - column) + 3;
+		while (column[y] != 0)
+			--y;
+		return y;
+	}
+	return 4;
+}
+
 // v * 65536 cut to an integer; false for |v| >= 256.
 __attribute__((always_inline)) inline bool toQ16(float v, std::int32_t &q)
 {

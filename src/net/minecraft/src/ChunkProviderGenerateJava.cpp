@@ -648,6 +648,9 @@ void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_
 						// worked out one by one, these were most of the fill.
 						const std::uint32_t fill = static_cast<std::uint8_t>(stone ? stoneId : waterId) * 0x01010101u;
 						const int_t filled = stone ? 8 : seaLevel - cellY * 8; // blocks of it from the bottom
+						// Air: the buffer came in zeroed.
+						if (filled <= 0)
+							continue;
 						const std::uint32_t w0 = filled >= 4 ? fill : filled <= 0 ? 0u : fill & ((1u << (filled * 8)) - 1u);
 						const std::uint32_t w1 = filled >= 8 ? fill : filled <= 4 ? 0u : fill & ((1u << ((filled - 4) * 8)) - 1u);
 						if (wordAligned)

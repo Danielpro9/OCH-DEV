@@ -358,7 +358,12 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 				const std::uint32_t *columnWords = reinterpret_cast<const std::uint32_t *>(blocks + columnIndex * 128);
 				if ((reinterpret_cast<std::uintptr_t>(blocks) & 3u) == 0u)
 				{
+					// Four words at a time down to the one with the block, then
+					// the word (most columns end 15 words of air down).
 					int_t word = 31;
+					while (word >= 3 && (columnWords[word] | columnWords[word - 1] |
+						columnWords[word - 2] | columnWords[word - 3]) == 0u)
+						word -= 4;
 					while (word >= 0 && columnWords[word] == 0u)
 						--word;
 					startY = word < 0 ? 0 : word * 4 + 3;
@@ -383,7 +388,10 @@ void ChunkProviderGenerate::replaceBlocksForBiome(int_t chunkX, int_t chunkZ, by
 					const bool solid = blocks[index] != 0;
 					if (!solid)
 						remainingDepth = -1;
-					const int_t next = DsiSurface::skipDown(blocks + columnIndex * 128, y - 1, solid);
+					// (only Java's fill gets here: no air under its sea level)
+					const int_t next = solid
+						? DsiSurface::skipDownSolid(blocks + columnIndex * 128, y - 1, seaLevel & ~3)
+						: DsiSurface::skipDown(blocks + columnIndex * 128, y - 1, false);
 					skippedBedrockDraws += y - next;
 					y = next + 1;
 					continue;
