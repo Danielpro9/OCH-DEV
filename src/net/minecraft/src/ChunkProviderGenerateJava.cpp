@@ -600,27 +600,22 @@ void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_
 	constexpr int_t seaLevel = kSeaLevel;
 #endif
 
+	typedef std::uint32_t __attribute__((may_alias)) FillWord;
 	for (int_t cellX = firstCellX; cellX < endCellX && cellX < kCells; ++cellX)
 	{
 		for (int_t cellZ = 0; cellZ < kCells; ++cellZ)
 		{
+			// The cell's 16 columns: its 4 x rows 2048 bytes apart, the 4 z
+			// columns of a row 128 apart; cellY * 8 up them.
+			byte_t *const cellColumns = blocks + ((cellX * 4) << 11) + ((cellZ * 4) << 7);
 			for (int_t cellY = 0; cellY < 16; ++cellY)
 			{
 				std::int32_t density00 = at(cellX, cellZ, cellY);
 				std::int32_t density01 = at(cellX, cellZ + 1, cellY);
 				std::int32_t density10 = at(cellX + 1, cellZ, cellY);
 				std::int32_t density11 = at(cellX + 1, cellZ + 1, cellY);
-				// Halved before the difference so it cannot overflow.
-				const std::int32_t delta00 = ((at(cellX, cellZ, cellY + 1) >> 1) - (density00 >> 1)) >> 2;
-				const std::int32_t delta01 = ((at(cellX, cellZ + 1, cellY + 1) >> 1) - (density01 >> 1)) >> 2;
-				const std::int32_t delta10 = ((at(cellX + 1, cellZ, cellY + 1) >> 1) - (density10 >> 1)) >> 2;
-				const std::int32_t delta11 = ((at(cellX + 1, cellZ + 1, cellY + 1) >> 1) - (density11 >> 1)) >> 2;
+				byte_t *const base = cellColumns + cellY * 8;
 
-				// The cell's 4x8x4 blocks into a small buffer, [x][z][y], then
-				// each of its 16 columns' 8 blocks written in one go: the
-				// writes went to 16 different lines per layer (columns are
-				// 128 bytes apart), a write-buffer stall each.
-				alignas(4) byte_t cellBlocks[16][8];
 				// A cell whose eight corners are all well above zero (or all
 				// below) is stone throughout (or air and water by height):
 				// every value the steps below give lies within the corners'
@@ -633,36 +628,64 @@ void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_
 					const std::int32_t c000 = density00, c010 = density01, c100 = density10, c110 = density11;
 					const std::int32_t c001 = at(cellX, cellZ, cellY + 1), c011 = at(cellX, cellZ + 1, cellY + 1);
 					const std::int32_t c101 = at(cellX + 1, cellZ, cellY + 1), c111 = at(cellX + 1, cellZ + 1, cellY + 1);
-					const std::int32_t low = std::min(std::min(std::min(c000, c010), std::min(c100, c110)),
-						std::min(std::min(c001, c011), std::min(c101, c111)));
-					const std::int32_t high = std::max(std::max(std::max(c000, c010), std::max(c100, c110)),
-						std::max(std::max(c001, c011), std::max(c101, c111)));
-					if (low > 32 || high < -32)
+					// low > 32 || high < -32, from the corner that decides it:
+					// with c000 above 32 only the lowest corner can be under,
+					// with it below -32 only the highest above, and between
+					// the two neither can hold.
+					bool uniform = false;
+					const bool stone = c000 > 32;
+					if (stone)
+						uniform = std::min(std::min(std::min(c000, c010), std::min(c100, c110)),
+							std::min(std::min(c001, c011), std::min(c101, c111))) > 32;
+					else if (c000 < -32)
+						uniform = std::max(std::max(std::max(c000, c010), std::max(c100, c110)),
+							std::max(std::max(c001, c011), std::max(c101, c111))) < -32;
+					if (uniform)
 					{
-						alignas(4) byte_t column[8];
-						for (int_t subY = 0; subY < 8; ++subY)
-							column[subY] = low > 32 ? stoneId
-								: (cellY * 8 + subY < seaLevel ? waterId : static_cast<byte_t>(0));
-						typedef std::uint32_t __attribute__((may_alias)) FillWord;
-						const FillWord w0 = reinterpret_cast<const FillWord *>(column)[0];
-						const FillWord w1 = reinterpret_cast<const FillWord *>(column)[1];
-						for (int_t c = 0; c < 16; ++c)
+						// Each column's 8 blocks, as two words: stone, or water
+						// below the sea level and air above (bottom byte first).
+						// Built a byte at a time and the columns' addresses
+						// worked out one by one, these were most of the fill.
+						const std::uint32_t fill = static_cast<std::uint8_t>(stone ? stoneId : waterId) * 0x01010101u;
+						const int_t filled = stone ? 8 : seaLevel - cellY * 8; // blocks of it from the bottom
+						const std::uint32_t w0 = filled >= 4 ? fill : filled <= 0 ? 0u : fill & ((1u << (filled * 8)) - 1u);
+						const std::uint32_t w1 = filled >= 8 ? fill : filled <= 4 ? 0u : fill & ((1u << ((filled - 4) * 8)) - 1u);
+						if (wordAligned)
 						{
-							byte_t *const out = blocks + ((((cellX * 4) + (c >> 2)) << 11) | (((cellZ * 4) + (c & 3)) << 7) | (cellY * 8));
-							if (wordAligned)
+							byte_t *row = base;
+							for (int_t subX = 0; subX < 4; ++subX, row += 2048)
 							{
-								reinterpret_cast<FillWord *>(out)[0] = w0;
-								reinterpret_cast<FillWord *>(out)[1] = w1;
+								FillWord *const out = reinterpret_cast<FillWord *>(row);
+								out[0] = w0; out[1] = w1;
+								out[32] = w0; out[33] = w1;
+								out[64] = w0; out[65] = w1;
+								out[96] = w0; out[97] = w1;
 							}
-							else
+						}
+						else
+						{
+							for (int_t c = 0; c < 16; ++c)
 							{
+								byte_t *const out = base + ((c >> 2) << 11) + ((c & 3) << 7);
 								for (int_t k = 0; k < 8; ++k)
-									out[k] = column[k];
+									out[k] = static_cast<byte_t>((k < 4 ? w0 >> (k * 8) : w1 >> ((k - 4) * 8)) & 0xffu);
 							}
 						}
 						continue;
 					}
 				}
+
+				// Halved before the difference so it cannot overflow.
+				const std::int32_t delta00 = ((at(cellX, cellZ, cellY + 1) >> 1) - (density00 >> 1)) >> 2;
+				const std::int32_t delta01 = ((at(cellX, cellZ + 1, cellY + 1) >> 1) - (density01 >> 1)) >> 2;
+				const std::int32_t delta10 = ((at(cellX + 1, cellZ, cellY + 1) >> 1) - (density10 >> 1)) >> 2;
+				const std::int32_t delta11 = ((at(cellX + 1, cellZ + 1, cellY + 1) >> 1) - (density11 >> 1)) >> 2;
+
+				// The cell's 4x8x4 blocks into a small buffer, [x][z][y], then
+				// each of its 16 columns' 8 blocks written in one go: the
+				// writes went to 16 different lines per layer (columns are
+				// 128 bytes apart), a write-buffer stall each.
+				alignas(4) byte_t cellBlocks[16][8];
 				for (int_t subY = 0; subY < 8; ++subY)
 				{
 					const int_t y = cellY * 8 + subY;
@@ -672,10 +695,13 @@ void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_
 					const std::int32_t leftDelta = ((density10 >> 1) - (density00 >> 1)) >> 1;
 					const std::int32_t rightDelta = ((density11 >> 1) - (density01 >> 1)) >> 1;
 
+					// Unrolled: the loop counters were a third of the work.
+#pragma GCC unroll 4
 					for (int_t subX = 0; subX < 4; ++subX)
 					{
 						const std::int32_t depthDelta = ((right >> 1) - (left >> 1)) >> 1;
 						std::int32_t density = left;
+#pragma GCC unroll 4
 						for (int_t subZ = 0; subZ < 4; ++subZ)
 						{
 							cellBlocks[subX * 4 + subZ][subY] = density > 0 ? stoneId : empty;
@@ -690,21 +716,26 @@ void ChunkProviderGenerate::javaFillCells(byte_t *blocks, int_t firstCellX, int_
 					density10 += delta10;
 					density11 += delta11;
 				}
-				typedef std::uint32_t __attribute__((may_alias)) AliasWord;
-				for (int_t c = 0; c < 16; ++c)
+				if (wordAligned)
 				{
-					byte_t *const column = blocks + ((((cellX * 4) + (c >> 2)) << 11) | (((cellZ * 4) + (c & 3)) << 7) | (cellY * 8));
-					if (wordAligned)
+					byte_t *row = base;
+					for (int_t subX = 0; subX < 4; ++subX, row += 2048)
 					{
-						AliasWord *const dst = reinterpret_cast<AliasWord *>(column);
-						const AliasWord *const src = reinterpret_cast<const AliasWord *>(cellBlocks[c]);
-						dst[0] = src[0];
-						dst[1] = src[1];
+						const FillWord *const in = reinterpret_cast<const FillWord *>(cellBlocks[subX * 4]);
+						FillWord *const out = reinterpret_cast<FillWord *>(row);
+						out[0] = in[0]; out[1] = in[1];
+						out[32] = in[2]; out[33] = in[3];
+						out[64] = in[4]; out[65] = in[5];
+						out[96] = in[6]; out[97] = in[7];
 					}
-					else
+				}
+				else
+				{
+					for (int_t c = 0; c < 16; ++c)
 					{
+						byte_t *const out = base + ((c >> 2) << 11) + ((c & 3) << 7);
 						for (int_t k = 0; k < 8; ++k)
-							column[k] = cellBlocks[c][k];
+							out[k] = cellBlocks[c][k];
 					}
 				}
 			}
