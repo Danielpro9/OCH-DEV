@@ -156,11 +156,12 @@ int_t Random::next(int_t bits)
 	const std::uint32_t sh = static_cast<std::uint32_t>(seedBits >> 32);
 	const std::uint32_t ml = static_cast<std::uint32_t>(RANDOM_MUL);
 	const std::uint32_t mh = static_cast<std::uint32_t>(RANDOM_MUL >> 32);
-	const std::uint64_t low = static_cast<std::uint64_t>(sl) * ml;
-	std::uint32_t hi = static_cast<std::uint32_t>(low >> 32) + sh * ml + sl * mh;
-	const std::uint32_t lo = static_cast<std::uint32_t>(low) + static_cast<std::uint32_t>(RANDOM_ADD);
-	if (lo < static_cast<std::uint32_t>(low))
-		++hi;
+	// One widening multiply-accumulate (ARM UMLAL): RANDOM_ADD fits the low word.
+	static_assert(RANDOM_ADD < 0x100000000ULL, "the add goes in the low word");
+	const std::uint64_t full = static_cast<std::uint64_t>(sl) * ml +
+		((static_cast<std::uint64_t>(sh * ml + sl * mh) << 32) | static_cast<std::uint32_t>(RANDOM_ADD));
+	const std::uint32_t hi = static_cast<std::uint32_t>(full >> 32);
+	const std::uint32_t lo = static_cast<std::uint32_t>(full);
 	seed = static_cast<long_t>((static_cast<ulong_t>(hi & 0xffffu) << 32) | lo);
 #else
 	seed = static_cast<long_t>((seedBits * RANDOM_MUL + RANDOM_ADD) & RANDOM_AND);
@@ -204,15 +205,10 @@ namespace
 // draws each) in an ARM-emulated profile. The quotient from the bound's
 // reciprocal is the true one or one less, so the remainder needs at most one
 // correction; each bound's reciprocal is worked out the first time it is used.
-inline int_t dsiSmallModulo(int_t u, int_t bound)
+std::uint32_t g_smallBoundReciprocal[256];
+
+inline int_t dsiSmallModuloWith(int_t u, int_t bound, std::uint32_t inverse)
 {
-	static std::uint32_t reciprocal[256];
-	std::uint32_t inverse = reciprocal[bound];
-	if (inverse == 0u)
-	{
-		inverse = 0xFFFFFFFFu / static_cast<std::uint32_t>(bound);
-		reciprocal[bound] = inverse;
-	}
 	const std::uint32_t quotient = static_cast<std::uint32_t>(
 		(static_cast<std::uint64_t>(static_cast<std::uint32_t>(u)) * inverse) >> 32);
 	int_t remainder = u - static_cast<int_t>(quotient) * bound;
@@ -220,25 +216,36 @@ inline int_t dsiSmallModulo(int_t u, int_t bound)
 		remainder -= bound;
 	return remainder;
 }
+
+inline int_t dsiSmallModulo(int_t u, int_t bound)
+{
+	std::uint32_t inverse = g_smallBoundReciprocal[bound];
+	if (inverse == 0u)
+	{
+		inverse = 0xFFFFFFFFu / static_cast<std::uint32_t>(bound);
+		g_smallBoundReciprocal[bound] = inverse;
+	}
+	return dsiSmallModuloWith(u, bound, inverse);
+}
 }
 #endif
 
-int_t Random::nextInt(int_t bound)
+namespace
 {
-	if (bound <= 0)
-		throw std::invalid_argument("bound must be positive");
+[[noreturn]] __attribute__((noinline, cold)) void throwNonPositiveBound()
+{
+	throw std::invalid_argument("bound must be positive");
+}
 
+// Java's rejection loop of nextInt(bound), bound not a power of two, from the
+// first draw r: u % bound, kept unless the draw lies in the last, partial
+// stretch of bound values (u - r + m wraps negative), then a fresh draw.
+#if defined(DSI_PLATFORM)
+__attribute__((noinline))
+#endif
+int_t nextIntRejecting(Random &random, int_t r, int_t bound)
+{
 	const int_t m = bound - 1;
-	int_t r = nextInline(31);
-	if ((bound & m) == 0)
-	{
-		// next(31) is non-negative, so this multiplication/shift is defined and
-		// matches java.util.Random exactly. Both operands fit 32 bits, so the
-		// widening form lets the compiler use one 32x32->64 multiply.
-		return static_cast<int_t>((static_cast<std::uint64_t>(static_cast<std::uint32_t>(bound)) *
-		                           static_cast<std::uint32_t>(r)) >> 31);
-	}
-
 	for (;;)
 	{
 		const int_t u = r;
@@ -258,8 +265,47 @@ int_t Random::nextInt(int_t bound)
 		if ((wrapped & 0x80000000u) == 0)
 			return r;
 
-		r = next(31);
+		r = random.next(31);
 	}
+}
+}
+
+int_t Random::nextInt(int_t bound)
+{
+	if (bound <= 0)
+		throwNonPositiveBound(); // out of line: its frame was set up every call
+
+	const int_t m = bound - 1;
+	const int_t r = nextInline(31);
+	if ((bound & m) == 0)
+	{
+		// next(31) is non-negative, so this multiplication/shift is defined and
+		// matches java.util.Random exactly. Both operands fit 32 bits, so the
+		// widening form lets the compiler use one 32x32->64 multiply.
+		return static_cast<int_t>((static_cast<std::uint64_t>(static_cast<std::uint32_t>(bound)) *
+		                           static_cast<std::uint32_t>(r)) >> 31);
+	}
+#if defined(DSI_PLATFORM)
+	// The usual draw in one pass: a bound under 256 whose reciprocal is known
+	// and a first draw the loop keeps -- the loop's own first pass, the same
+	// value. The rest (a bound's first use, larger bounds, a rejected draw)
+	// goes through the loop from this draw: kept apart, this path saves few
+	// registers and sets up no loop (~48 instructions a draw before).
+	if (bound < 256)
+	{
+		const std::uint32_t inverse = g_smallBoundReciprocal[bound];
+		if (inverse != 0u)
+		{
+			const int_t remainder = dsiSmallModuloWith(r, bound, inverse);
+			const std::uint32_t wrapped = static_cast<std::uint32_t>(r)
+			                            - static_cast<std::uint32_t>(remainder)
+			                            + static_cast<std::uint32_t>(m);
+			if ((wrapped & 0x80000000u) == 0)
+				return remainder;
+		}
+	}
+#endif
+	return nextIntRejecting(*this, r, bound);
 }
 
 long_t Random::nextLong()

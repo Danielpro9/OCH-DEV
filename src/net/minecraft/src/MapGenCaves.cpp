@@ -896,10 +896,51 @@ inline std::int32_t mulQ16(std::int32_t a, std::int32_t b)
     return static_cast<std::int32_t>((static_cast<std::int64_t>(a) * b) >> 16);
 }
 
+#if defined(DSI_PLATFORM)
+// f * 65536.0f converted toward zero, from f's bits: the product is exact (a
+// power of two) and the conversion keeps its integer part. On the ARM9 (no
+// FPU) the float expression was a __mulsf3 and a __fixsfsi call, ~35
+// instructions; the cave roots and segments convert ~3000 values a 30-chunk
+// Breeze run. |f| >= 2^15 (the product leaves int32), infinities and NaNs
+// take the float expression.
+__attribute__((noinline)) std::int32_t floatToQ16(float f)
+{
+    std::uint32_t bits;
+    std::memcpy(&bits, &f, sizeof bits);
+    const int shift = static_cast<int>((bits >> 23) & 0xffu) - 134; // |f| * 2^16 = mantissa * 2^shift
+    if (shift >= 8)
+        return static_cast<std::int32_t>(f * 65536.0f);
+    const std::uint32_t mantissa = (bits & 0x7fffffu) | 0x800000u; // zero and denormals: shift <= -134
+    const std::uint32_t magnitude = shift >= 0 ? mantissa << shift : (shift > -32 ? mantissa >> -shift : 0u);
+    return (bits & 0x80000000u) != 0 ? -static_cast<std::int32_t>(magnitude) : static_cast<std::int32_t>(magnitude);
+}
+
+// 0x80000000 / endStep, the walk's radius index scale, for the last endStep
+// asked: a tunnel's two branches walk with its endStep (and are planned and
+// replayed right after it), and the division is a library call on the ARM9
+// (~78 instructions).
+inline std::uint32_t caveRadiusStepScale(int_t endStep)
+{
+    static int_t lastEndStep = 0;
+    static std::uint32_t lastScale = 0u;
+    if (endStep != lastEndStep)
+    {
+        lastEndStep = endStep;
+        lastScale = endStep > 0 ? 0x80000000u / static_cast<std::uint32_t>(endStep) : 0u;
+    }
+    return lastScale;
+}
+#else
 inline std::int32_t floatToQ16(float f)
 {
     return static_cast<std::int32_t>(f * 65536.0f);
 }
+
+inline std::uint32_t caveRadiusStepScale(int_t endStep)
+{
+    return endStep > 0 ? 0x80000000u / static_cast<std::uint32_t>(endStep) : 0u;
+}
+#endif
 } // namespace
 
 // carveCaveNode() for fixed-point worlds, all integer: positions and radius in
@@ -1076,7 +1117,7 @@ bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t
     // step * 32768 / endStep (the radius sine's index) as a multiply by a
     // reciprocal taken once: the division per recorded node was a tenth of
     // the walk (ARM-emulated profile).
-    const std::uint32_t radiusStepScale = endStep > 0 ? 0x80000000u / static_cast<std::uint32_t>(endStep) : 0u;
+    const std::uint32_t radiusStepScale = caveRadiusStepScale(endStep);
     const std::int32_t widthQ16 = floatToQ16(width);
 #if defined(DSI_PLATFORM)
     // The steps: system/DsiCaveWalkKernel.s, the loop below (the other

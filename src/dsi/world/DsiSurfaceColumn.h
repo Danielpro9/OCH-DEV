@@ -33,7 +33,11 @@ __attribute__((always_inline)) inline int_t skipDown(const byte_t *column, int_t
 	// Words of layers 8 and up: 4..7 below holds one that is not to be read.
 	const std::uint32_t *word = reinterpret_cast<const std::uint32_t *>(column + (y - 3));
 	const std::uint32_t *const last = reinterpret_cast<const std::uint32_t *>(column + 8);
-	constexpr std::uint32_t kLow = 0x7f7f7f7fu, kTop = 0x80808080u;
+	// kLow a register operand: as a constant the compiler, short of
+	// registers, rebuilt it with four adds at each use (Nether columns).
+	std::uint32_t kLow = 0x7f7f7f7fu;
+	__asm__("" : "+r"(kLow));
+	constexpr std::uint32_t kTop = 0x80808080u;
 	for (; word - 3 >= last; word -= 4)
 	{
 		const std::uint32_t a = word[0], b = word[-1], c = word[-2], d = word[-3];

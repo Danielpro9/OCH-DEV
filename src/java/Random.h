@@ -21,12 +21,12 @@ public:
 		const unsigned long long seedBits = static_cast<unsigned long long>(seed);
 		const unsigned int sl = static_cast<unsigned int>(seedBits);
 		const unsigned int sh = static_cast<unsigned int>(seedBits >> 32);
-		const unsigned long long low = static_cast<unsigned long long>(sl) * 0xDEECE66Du;
-		unsigned int hi = static_cast<unsigned int>(low >> 32) + sh * 0xDEECE66Du + sl * 5u;
-		const unsigned int lo = static_cast<unsigned int>(low) + 0xBu;
-		if (lo < static_cast<unsigned int>(low))
-			++hi;
-		hi &= 0xffffu;
+		// sl * ml + (sh * ml + sl * 5) * 2^32 + 0xB as one widening
+		// multiply-accumulate (ARM UMLAL; the add and carry were three more).
+		const unsigned long long full = static_cast<unsigned long long>(sl) * 0xDEECE66Du +
+			((static_cast<unsigned long long>(sh * 0xDEECE66Du + sl * 5u) << 32) | 0xBu);
+		const unsigned int hi = static_cast<unsigned int>(full >> 32) & 0xffffu;
+		const unsigned int lo = static_cast<unsigned int>(full);
 		seed = static_cast<long_t>((static_cast<unsigned long long>(hi) << 32) | lo);
 		return static_cast<int_t>(static_cast<unsigned int>(
 			((static_cast<unsigned long long>(hi) << 32) | lo) >> (48 - bits)));
