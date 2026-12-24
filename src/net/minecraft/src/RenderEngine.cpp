@@ -2554,6 +2554,8 @@ void RenderEngine::dsiLogResidentTextures(const char *when)
 	unsigned tiles = 0;
 	const std::size_t tileBytes = dsiTileCacheVramBytes(&tiles);
 	MC_LOG_INFO("dsi", "  [%s] terrain tile textures: %u, %uB\n", when, tiles, (unsigned)tileBytes);
+	if (std::strcmp(when, "play") == 0)
+		dsiEmuDumpTextures("fat:/OptiCraft/texdump.bin");
 #endif
 	MC_LOG_INFO("dsi", "texture VRAM %s: %u/512KB total, %uKB named\n", when,
 		(unsigned)(dsiTotalTextureVramBytes() / 1024u), (unsigned)(tracked / 1024u));

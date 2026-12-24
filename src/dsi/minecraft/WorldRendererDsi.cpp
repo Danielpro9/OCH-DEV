@@ -130,6 +130,7 @@
 extern bool g_dsiCropLod;     // RenderBlocks.cpp
 bool dsiHeapProbe(std::size_t bytes); // RenderAPI_DSI.cpp
 unsigned g_dsiMeshOomDrops = 0;
+extern unsigned g_dsiCaptureOomFails; // RenderAPI_DSI.cpp: renderCaptureInterleaved() found no block
 unsigned g_dsiFluidOnlyBuilds = 0; // translucent-only rebuilds (dsiBuildFluidOnly)
 unsigned g_dsiBuildsSkipped = 0;   // rebuilds skipped: nothing they read had changed
 unsigned g_dsiOpacityKept = 0;     // builds that kept their visibility graph and occluders
@@ -1751,7 +1752,13 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 				std::size_t words = static_cast<std::size_t>(previousVertices) * 8u + 512u;
 				if (words > 32768u)
 					words = 32768u;
-				buffer.reserve(words);
+				// The one block of a build that was not asked of the heap
+				// first: V101 stopped on it (log 4f1d9928, operator
+				// new(17024) with 224 KB free in pieces of 12 KB at most).
+				// Without it in one piece the buffer grows by the capture's
+				// own probed steps instead.
+				if (dsiHeapProbe(words * sizeof(std::int32_t) + 256u))
+					buffer.reserve(words);
 			}
 		};
 		reserveBuild(dsiBuildRawBuffer[dsiBuildPass], dsiLiveMesh[dsiBuildPass].captured.vertexCount);
@@ -1767,6 +1774,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			// works on one step's quads at a time.
 			stepMesh.raw.swap(dsiBuildRawBuffer[0]);
 			const std::size_t dsiStepStartWord = stepMesh.raw.size();
+			const unsigned captureOomBefore = g_dsiCaptureOomFails;
 			if (tessellator->capture(stepMesh, true))
 			{
 #if PLATFORM_ENABLE_GREEDY_MESH
@@ -1793,6 +1801,20 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			stepMesh.raw.swap(dsiBuildRawBuffer[0]);
 			stepMesh.clear();
 			dsiCapturedDirect = true;
+			if (g_dsiCaptureOomFails != captureOomBefore)
+			{
+				// The step's quads did not fit (renderCaptureInterleaved()
+				// found no block to grow into): a mesh built without them
+				// would show holes. Dropped like the translucent pass's
+				// growth below; the old mesh stays shown and it is retried.
+				++g_dsiMeshOomDrops;
+				MC_LOG_WARN("dsi", "mesh build dropped: capture found no block for section %d,%d,%d\n",
+					(int)x0, (int)y0, (int)z0);
+				std::vector<std::int32_t>().swap(stepMesh.raw);
+				dsiResetBuildState();
+				needsUpdate = true;
+				return false;
+			}
 		}
 		if (!dsiCapturedDirect && tessellator->capture(stepMesh))
 		{

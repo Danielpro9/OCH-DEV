@@ -96,8 +96,10 @@ int dsiViewEdgeBlocks(void);
 #else
 #define DSI_MAX_VIEW_RADIUS                      3 // DSi: 3 at most (user request: at 4 the GPU ran out of polygons)
 #endif
-#if defined(DSI_NTR_BUILD)
-#define DSI_DEFAULT_VIEW_RADIUS                  1 // first boot; 2-3 by hand (log 55ef4fc6)
+#if defined(DSI_NTR_BUILD) && defined(DSI_NTR_NET)
+#define DSI_DEFAULT_VIEW_RADIUS                  1 // net ROM: its only stop
+#elif defined(DSI_NTR_BUILD)
+#define DSI_DEFAULT_VIEW_RADIUS                  2 // first boot "1.5" (user request; with g_dsiViewHalf); a saved options.txt wins
 #else
 #define DSI_DEFAULT_VIEW_RADIUS                  2 // DSi first boot: 2 chunks (user request); a saved options.txt wins
 #endif

@@ -1108,23 +1108,35 @@ static GL_TEXTURE_TYPE_ENUM dsiPackLowBpp(std::uint8_t* indices, std::size_t pix
 	return GL_RGB256;
 }
 
-// glColorTableNtr() for the bound texture, never with fewer than 4 entries.
-// The library copies the table into palette VRAM with memcpy(), which moves
-// 6 bytes or fewer one byte at a time (__aeabi_memcpy: "cmp r2, #6; ble
-// memcpy1"), and VRAM ignores byte writes: a table of 1 to 3 colours never
-// arrives, and its texels take whatever palette VRAM held before. Seen in
-// the emulator with the font packed to 2 bits a texel (white and clear, two
-// entries): entry 1 read back black, the pause screen's text drawn black.
-// Padded to 4 entries (8 bytes, copied a word at a time) every entry reads
-// back right; it takes no more palette VRAM (8-byte units).
+// glColorTableNtr() for the bound texture, with a table of a whole number of
+// 8-byte units (a multiple of 4 entries, at least 4). Two library faults make
+// that necessary:
+// - The table goes into palette VRAM by memcpy(), which moves 6 bytes or
+//   fewer one byte at a time (__aeabi_memcpy: "cmp r2, #6; ble memcpy1"), and
+//   VRAM ignores byte writes: a table of 1 to 3 colours never arrived (the
+//   2-colour font's text drew black in the emulator).
+// - The palette allocator's search (vramBlock_examineSpecial()) takes the
+//   alignment step off a free gap's unsigned size: a gap smaller than the
+//   step wraps round to "4 GB free", the lock that follows fails (block 0),
+//   and glColorTableNtr() keeps the palette at that address all the same,
+//   unlocked, so the next palette is given the same bytes. Such a gap needs
+//   a table that does not end on 8 bytes beside a 4-colour palette (aligned
+//   to 8, the others to 16): V101 on a DS left terrain.png's 512-byte table
+//   unlocked after a 6-byte gap and wrote char.png's over it (emulator dump:
+//   248 of its 256 entries wrong, the world's blocks in wrong colours).
+//   With every table a multiple of 8 bytes every gap starts and ends on 8,
+//   which no alignment step exceeds.
 static int dsiColorTable(const std::uint16_t* palette, std::size_t entries)
 {
-	if (entries >= 4)
+	if ((entries & 3u) == 0 && entries != 0)
 		return glColorTableNtr(entries, palette);
-	std::uint16_t padded[4] = {0, 0, 0, 0};
-	for (std::size_t e = 0; e < entries; ++e)
-		padded[e] = palette[e];
-	return glColorTableNtr(4, padded);
+	if (entries > 256)
+		return 0;
+	alignas(4) std::uint16_t padded[256];
+	const std::size_t rounded = entries == 0 ? 4u : (entries + 3u) & ~static_cast<std::size_t>(3);
+	for (std::size_t e = 0; e < rounded; ++e)
+		padded[e] = e < entries ? palette[e] : 0;
+	return glColorTableNtr(rounded, padded);
 }
 
 enum class PalettedUploadResult { Success, ColorOverflow, SpaceExhausted };
@@ -2488,6 +2500,10 @@ bool dsiHeapProbe(std::size_t bytes)
 	return dsiHeapCanTake(bytes);
 }
 
+// Times renderCaptureInterleaved() could not grow a mesh for want of a block
+// (WorldRendererDsi.cpp drops that build instead of keeping it without them).
+unsigned g_dsiCaptureOomFails = 0;
+
 // Sum of textureVramBytes() across every currently-allocated texture: how much
 // of the 512 KB texture-image budget (DsiEarlyVideo.cpp's four banks) is
 // actually spoken for right now. See dsi/DsiEarlyInit.h's declaration for who
@@ -2591,6 +2607,75 @@ std::size_t dsiTileCacheVramBytes(unsigned *count)
 	if (count != nullptr)
 		*count = static_cast<unsigned>(g_tileCache.readyCount);
 	return g_tileCache.vramBytes;
+}
+
+// Test builds: what texture and palette VRAM really hold for every VRAM-only
+// index image (the median-cut atlases) and every ready terrain tile, written
+// to a file for the host to decode (tools/texdump.py).
+void dsiEmuDumpTextures(const char *path)
+{
+	FILE *f = std::fopen(path, "wb");
+	if (f == nullptr)
+	{
+		MC_LOG_WARN("dsi", "texture dump: cannot create %s\n", path);
+		return;
+	}
+	auto put32 = [f](std::uint32_t v) { std::fwrite(&v, 4, 1, f); };
+	std::fwrite("TDMP", 4, 1, f);
+	for (std::size_t name = 1; name < g_textures.size(); ++name)
+	{
+		const DsiTexture &tex = g_textures[name];
+		if (!tex.allocated || !tex.paletted || tex.texelBits != 8 || tex.vramName == 0)
+			continue;
+		const int n = static_cast<int>(name);
+		const std::size_t pixels = static_cast<std::size_t>(tex.width) * tex.height;
+		std::vector<std::uint8_t> idx(pixels, 0);
+		dsiVramIndexRect(tex.vramName, tex.width, 0, 0, tex.width, tex.height, idx.data());
+		std::vector<std::uint16_t> pal(256, 0xdeadu);
+		glBindTexture(0, 0);
+		glBindTexture(0, n);
+		const int gotPal = glGetColorTableNtr(pal.data());
+		const std::uint32_t at = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(glGetTexturePointer(n)));
+		std::fwrite("TEX ", 4, 1, f);
+		put32(static_cast<std::uint32_t>(n));
+		put32(static_cast<std::uint32_t>(tex.vramName));
+		put32(static_cast<std::uint32_t>(tex.width));
+		put32(static_cast<std::uint32_t>(tex.height));
+		put32(at);
+		put32(static_cast<std::uint32_t>(gotPal));
+		put32(static_cast<std::uint32_t>(tex.stablePalette.size()));
+		std::fwrite(pal.data(), 2, 256, f);
+		std::vector<std::uint16_t> cpu(256, 0);
+		for (std::size_t e = 0; e < tex.stablePalette.size() && e < 256; ++e)
+			cpu[e] = tex.stablePalette[e];
+		std::fwrite(cpu.data(), 2, 256, f);
+		std::fwrite(idx.data(), 1, pixels, f);
+	}
+	for (int t = 0; t < 256; ++t)
+	{
+		if (g_tileCache.state[t] != 1 || g_tileCache.name[t] == 0)
+			continue;
+		const int ts = g_tileCache.tileSize;
+		std::vector<std::uint8_t> idx(static_cast<std::size_t>(ts) * ts * 2, 0);
+		const std::uint32_t at = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(glGetTexturePointer(g_tileCache.name[t])));
+		const int bytesPerTexel = g_tileCache.paletted[t] ? 1 : 2;
+		dsiVramIndexRect(g_tileCache.name[t], ts * bytesPerTexel, 0, 0, ts * bytesPerTexel, ts, idx.data());
+		std::fwrite("TILE", 4, 1, f);
+		put32(static_cast<std::uint32_t>(t));
+		put32(static_cast<std::uint32_t>(g_tileCache.name[t]));
+		put32(g_tileCache.format[t]);
+		put32(at);
+		put32(static_cast<std::uint32_t>(ts));
+		put32(static_cast<std::uint32_t>(bytesPerTexel));
+		put32(static_cast<std::uint32_t>(g_tileCache.atlasName));
+		std::fwrite(idx.data(), 1, static_cast<std::size_t>(ts) * ts * bytesPerTexel, f);
+	}
+	std::fwrite("END ", 4, 1, f);
+	std::fclose(f);
+	glBindTexture(0, 0);
+	if (g_boundTexture > 0)
+		glBindTexture(0, g_boundTexture);
+	MC_LOG_INFO("dsi", "texture dump written: %s\n", path);
 }
 #endif
 
@@ -3657,7 +3742,10 @@ bool renderCaptureInterleaved(const RenderInterleavedMesh& mesh, RenderCapturedM
 		{
 #if defined(DSI_NTR_BUILD)
 			if (!dsiHeapCanTake(need * sizeof(std::int32_t) + 256u))
+			{
+				++g_dsiCaptureOomFails;
 				return false;
+			}
 			grown = need;
 #else
 			grown = need;

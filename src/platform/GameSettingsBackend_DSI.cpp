@@ -77,8 +77,13 @@ bool g_dsiNetherView = false;
 // Fog off in the options (EntityRenderer::setupFog(), once a frame).
 bool g_dsiFogOff = false;
 // "1.5": radius 2 loaded, drawn to 24 blocks (dsiViewEdgeBlocks()).
-// DSi: "1.5" at first boot (user request); a saved options.txt keeps its own.
-bool g_dsiViewHalf = false; // DSi first boot: 2 chunks (user request)
+// Plain DS (no-net ROM): "1.5" at first boot (user request); the DSi starts
+// at 2 chunks (user request). A saved options.txt keeps its own.
+#if defined(DSI_NTR_BUILD) && !defined(DSI_NTR_NET)
+bool g_dsiViewHalf = true;
+#else
+bool g_dsiViewHalf = false;
+#endif
 // Plain DS: the "1" stop (3x3 chunks) instead of "DS" (one chunk). On by
 // default (user request): the one-chunk window is what left the player in the
 // void exploring and kept a LAN guest from ever counting its chunk populated.

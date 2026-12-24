@@ -163,6 +163,7 @@ std::size_t dsiTextureVramBytes(int name);
 // format, palette and distinct colours; and the terrain tile textures' total.
 std::size_t dsiDescribeTexture(int name, char *out, std::size_t capacity);
 std::size_t dsiTileCacheVramBytes(unsigned *count);
+void dsiEmuDumpTextures(const char *path);
 #endif
 
 // Cumulative count of every WorldRenderer::dsiBuildRendererStep() call across
