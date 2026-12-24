@@ -5,7 +5,7 @@
 #include "java/Random.h"
 
 ComponentStrongholdCorridor::ComponentStrongholdCorridor(
-	int_t type, Random &, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &, PieceBox bounds, int_t direction)
 	: ComponentStronghold(type), field_35052_a(0)
 {
 	coordBaseMode = direction;
@@ -18,11 +18,11 @@ void ComponentStrongholdCorridor::buildComponent(StructureComponent *,
 {
 }
 
-std::unique_ptr<StructureBoundingBox> ComponentStrongholdCorridor::func_35051_a(
+PieceBox ComponentStrongholdCorridor::func_35051_a(
 	const std::vector<StructureComponent *> &components, Random &, int_t x, int_t y, int_t z,
 	int_t direction)
 {
-	auto bounds = std::make_unique<StructureBoundingBox>(
+	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -1, -1, 0, 5, 5, 4, direction));
 	StructureComponent *intersection = StructureComponent::findIntersecting(components, *bounds);
 	if (intersection == nullptr || intersection->getBoundingBox() == nullptr)
@@ -35,7 +35,7 @@ std::unique_ptr<StructureBoundingBox> ComponentStrongholdCorridor::func_35051_a(
 			StructureBoundingBox shorter = StructureBoundingBox::getComponentToAddBoundingBox(
 				x, y, z, -1, -1, 0, 5, 5, length - 1, direction);
 			if (!intersection->getBoundingBox()->intersectsWith(shorter))
-				return std::make_unique<StructureBoundingBox>(
+				return PieceBox(
 					StructureBoundingBox::getComponentToAddBoundingBox(
 						x, y, z, -1, -1, 0, 5, 5, length, direction));
 		}

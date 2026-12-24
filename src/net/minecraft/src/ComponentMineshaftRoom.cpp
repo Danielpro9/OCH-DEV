@@ -15,7 +15,7 @@ ComponentMineshaftRoom::ComponentMineshaftRoom(
 	const int_t sizeX = random.nextInt(6);
 	const int_t sizeY = random.nextInt(6);
 	const int_t sizeZ = random.nextInt(6);
-	boundingBox = std::make_unique<StructureBoundingBox>(
+	boundingBox = PieceBox(
 		x, 50, z, x + 7 + sizeX, 54 + sizeY, z + 7 + sizeZ);
 }
 
@@ -35,7 +35,7 @@ void ComponentMineshaftRoom::buildComponent(
 	                      int_t maxX, int_t maxY, int_t maxZ)
 	{
 		if (component != nullptr)
-			childStructures.push_back(std::make_unique<StructureBoundingBox>(
+			childStructures.push_back(PieceBox(
 				minX, minY, minZ, maxX, maxY, maxZ));
 	};
 

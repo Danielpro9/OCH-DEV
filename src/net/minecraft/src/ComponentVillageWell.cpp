@@ -11,7 +11,7 @@ ComponentVillageWell::ComponentVillageWell(int_t type, Random &random, int_t x, 
 	: ComponentVillage(type), field_35104_a(true), averageGroundLevel(-1)
 {
 	coordBaseMode = random.nextInt(4);
-	boundingBox.reset(new StructureBoundingBox(x, 64, z, x + 5, 78, z + 5));
+	boundingBox = PieceBox(x, 64, z, x + 5, 78, z + 5);
 }
 
 void ComponentVillageWell::buildComponent(

@@ -11,11 +11,11 @@ ComponentStrongholdStairs::ComponentStrongholdStairs(int_t type, Random &random,
 	: ComponentStronghold(type), field_35036_a(true), doorType(EnumDoor::OPENING)
 {
 	coordBaseMode = random.nextInt(4);
-	boundingBox = std::make_unique<StructureBoundingBox>(x, 64, z, x + 4, 74, z + 4);
+	boundingBox = PieceBox(x, 64, z, x + 4, 74, z + 4);
 }
 
 ComponentStrongholdStairs::ComponentStrongholdStairs(
-	int_t type, Random &random, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &random, PieceBox bounds, int_t direction)
 	: ComponentStronghold(type), field_35036_a(false), doorType(getRandomDoor(random))
 {
 	coordBaseMode = direction;
@@ -35,7 +35,7 @@ ComponentStrongholdStairs *ComponentStrongholdStairs::getStrongholdStairsCompone
 	const std::vector<StructureComponent *> &components, Random &random,
 	int_t x, int_t y, int_t z, int_t direction, int_t type)
 {
-	auto bounds = std::make_unique<StructureBoundingBox>(
+	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -1, -7, 0, 5, 11, 5, direction));
 	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
 		return nullptr;

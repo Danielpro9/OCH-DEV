@@ -12,7 +12,7 @@ class ComponentStrongholdLibrary : public ComponentStronghold
 {
 public:
 	ComponentStrongholdLibrary(int_t type, Random &random,
-	                           std::unique_ptr<StructureBoundingBox> bounds,
+	                           PieceBox bounds,
 	                           int_t direction);
 	void buildComponent(StructureComponent *, std::vector<StructureComponent *> &, Random &) override;
 	bool addComponentParts(World *world, Random &random,

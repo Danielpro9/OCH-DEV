@@ -21,5 +21,5 @@ public:
 	                       const StructureBoundingBox &chunkBounds) override;
 
 private:
-	std::vector<std::unique_ptr<StructureBoundingBox>> childStructures;
+	std::vector<PieceBox> childStructures;
 };

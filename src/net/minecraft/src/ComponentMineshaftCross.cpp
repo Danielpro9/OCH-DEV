@@ -7,7 +7,7 @@
 #include "java/Random.h"
 
 ComponentMineshaftCross::ComponentMineshaftCross(
-	int_t type, Random &, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &, PieceBox bounds, int_t direction)
 	: StructureComponent(type),
 	  corridorDirection(direction),
 	  isMultipleFloors(bounds != nullptr && bounds->getYSize() > 3)
@@ -15,7 +15,7 @@ ComponentMineshaftCross::ComponentMineshaftCross(
 	boundingBox = std::move(bounds);
 }
 
-std::unique_ptr<StructureBoundingBox> ComponentMineshaftCross::findValidPlacement(
+PieceBox ComponentMineshaftCross::findValidPlacement(
 	const std::vector<StructureComponent *> &components, Random &random,
 	int_t x, int_t y, int_t z, int_t direction)
 {
@@ -53,7 +53,7 @@ std::unique_ptr<StructureBoundingBox> ComponentMineshaftCross::findValidPlacemen
 
 	return StructureComponent::findIntersecting(components, bounds) != nullptr
 		? nullptr
-		: std::make_unique<StructureBoundingBox>(bounds);
+		: PieceBox(bounds);
 }
 
 void ComponentMineshaftCross::buildComponent(

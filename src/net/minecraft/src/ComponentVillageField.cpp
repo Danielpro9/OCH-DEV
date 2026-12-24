@@ -7,7 +7,7 @@
 #include "java/Random.h"
 
 ComponentVillageField::ComponentVillageField(
-	int_t type, Random &, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &, PieceBox bounds, int_t direction)
 	: ComponentVillage(type), averageGroundLevel(-1)
 {
 	coordBaseMode = direction;
@@ -23,7 +23,7 @@ ComponentVillageField *ComponentVillageField::findValidPlacement(
 	const std::vector<StructureComponent *> &components, Random &random,
 	int_t x, int_t y, int_t z, int_t direction, int_t type)
 {
-	auto bounds = std::make_unique<StructureBoundingBox>(
+	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, 0, 0, 0, 13, 4, 9, direction));
 	if (!canVillageGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
 		return nullptr;

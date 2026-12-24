@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 
 #include "java/Type.h"
@@ -48,4 +49,35 @@ public:
 	int_t maxX;
 	int_t maxY;
 	int_t maxZ;
+};
+
+// A structure piece's bounding box, held in the piece (StructureComponent::
+// boundingBox) and passed around by value. It was a heap block of its own
+// (std::unique_ptr) for every piece and every placement tried, and an operator
+// new and delete pair is ~450 instructions on the plain DS: 30 chunks of Breeze
+// made ~1500 of them. In the piece: -3.1% of Breeze's generation instructions
+// on the DS, -2.4% OptiCraft, -0.5% Java on the DSi, the same blocks; and each
+// piece is 8 bytes smaller on the heap than the piece plus its box were. The
+// unique_ptr's syntax is kept: ->, *, get(), the null tests and reset().
+class PieceBox
+{
+public:
+	PieceBox() = default;
+	PieceBox(std::nullptr_t) {}
+	PieceBox(const StructureBoundingBox &box) : value(box), valid(true) {}
+	PieceBox(int_t minX, int_t minY, int_t minZ, int_t maxX, int_t maxY, int_t maxZ)
+		: value(minX, minY, minZ, maxX, maxY, maxZ), valid(true) {}
+
+	void reset() { valid = false; }
+	StructureBoundingBox *get() const { return valid ? &value : nullptr; }
+	StructureBoundingBox *operator->() const { return &value; }
+	StructureBoundingBox &operator*() const { return value; }
+	explicit operator bool() const { return valid; }
+	bool operator==(std::nullptr_t) const { return !valid; }
+	bool operator!=(std::nullptr_t) const { return valid; }
+
+private:
+	// mutable: a const piece hands out its box as the unique_ptr did.
+	mutable StructureBoundingBox value;
+	bool valid = false;
 };

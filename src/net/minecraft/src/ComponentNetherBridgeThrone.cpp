@@ -14,7 +14,7 @@ ComponentNetherBridgeThrone::ComponentNetherBridgeThrone(
 	: ComponentNetherBridgePiece(type), hasSpawner(false)
 {
 	coordBaseMode = direction;
-	boundingBox = std::make_unique<StructureBoundingBox>(bounds);
+	boundingBox = PieceBox(bounds);
 }
 
 void ComponentNetherBridgeThrone::buildComponent(

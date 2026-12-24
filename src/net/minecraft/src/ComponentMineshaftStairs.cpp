@@ -6,14 +6,14 @@
 #include "java/Random.h"
 
 ComponentMineshaftStairs::ComponentMineshaftStairs(
-	int_t type, Random &, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &, PieceBox bounds, int_t direction)
 	: StructureComponent(type)
 {
 	coordBaseMode = direction;
 	boundingBox = std::move(bounds);
 }
 
-std::unique_ptr<StructureBoundingBox> ComponentMineshaftStairs::findValidPlacement(
+PieceBox ComponentMineshaftStairs::findValidPlacement(
 	const std::vector<StructureComponent *> &components, Random &,
 	int_t x, int_t y, int_t z, int_t direction)
 {
@@ -44,7 +44,7 @@ std::unique_ptr<StructureBoundingBox> ComponentMineshaftStairs::findValidPlaceme
 
 	return StructureComponent::findIntersecting(components, bounds) != nullptr
 		? nullptr
-		: std::make_unique<StructureBoundingBox>(bounds);
+		: PieceBox(bounds);
 }
 
 void ComponentMineshaftStairs::buildComponent(

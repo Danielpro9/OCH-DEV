@@ -10,7 +10,7 @@
 #include "java/Random.h"
 
 ComponentStrongholdPortalRoom::ComponentStrongholdPortalRoom(
-	int_t type, Random &, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &, PieceBox bounds, int_t direction)
 	: ComponentStronghold(type)
 {
 	coordBaseMode = direction;
@@ -28,7 +28,7 @@ ComponentStrongholdPortalRoom *ComponentStrongholdPortalRoom::findValidPlacement
 	const std::vector<StructureComponent *> &components, Random &random,
 	int_t x, int_t y, int_t z, int_t direction, int_t type)
 {
-	auto bounds = std::make_unique<StructureBoundingBox>(
+	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -4, -1, 0, 11, 8, 16, direction));
 	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
 		return nullptr;

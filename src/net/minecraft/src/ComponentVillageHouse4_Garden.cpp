@@ -6,7 +6,7 @@
 #include "java/Random.h"
 
 ComponentVillageHouse4_Garden::ComponentVillageHouse4_Garden(
-	int_t type, Random &random, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &random, PieceBox bounds, int_t direction)
 	: ComponentVillage(type), averageGroundLevel(-1), isRoofAccessible(random.nextBoolean())
 {
 	coordBaseMode = direction;
@@ -22,7 +22,7 @@ ComponentVillageHouse4_Garden *ComponentVillageHouse4_Garden::findValidPlacement
 	const std::vector<StructureComponent *> &components, Random &random,
 	int_t x, int_t y, int_t z, int_t direction, int_t type)
 {
-	auto bounds = std::make_unique<StructureBoundingBox>(
+	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, 0, 0, 0, 5, 6, 5, direction));
 	if (StructureComponent::findIntersecting(components, *bounds) != nullptr)
 		return nullptr;

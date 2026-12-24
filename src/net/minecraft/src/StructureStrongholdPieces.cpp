@@ -157,7 +157,7 @@ ComponentStronghold *StructureStrongholdPieces::getNextComponent(
 		}
 	}
 
-	std::unique_ptr<StructureBoundingBox> bounds = ComponentStrongholdCorridor::func_35051_a(
+	PieceBox bounds = ComponentStrongholdCorridor::func_35051_a(
 		components, random, x, y, z, direction);
 	if (bounds != nullptr && bounds->minY > 1)
 		return new ComponentStrongholdCorridor(depth, random, std::move(bounds), direction);

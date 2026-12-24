@@ -8,7 +8,7 @@
 #include "java/Random.h"
 
 ComponentMineshaftCorridor::ComponentMineshaftCorridor(
-	int_t type, Random &random, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &random, PieceBox bounds, int_t direction)
 	: StructureComponent(type),
 	  hasRails(random.nextInt(3) == 0),
 	  hasSpiders(false)
@@ -22,7 +22,7 @@ ComponentMineshaftCorridor::ComponentMineshaftCorridor(
 			: boundingBox->getXSize() / 5;
 }
 
-std::unique_ptr<StructureBoundingBox> ComponentMineshaftCorridor::findValidPlacement(
+PieceBox ComponentMineshaftCorridor::findValidPlacement(
 	const std::vector<StructureComponent *> &components, Random &random,
 	int_t x, int_t y, int_t z, int_t direction)
 {
@@ -57,7 +57,7 @@ std::unique_ptr<StructureBoundingBox> ComponentMineshaftCorridor::findValidPlace
 		if (StructureComponent::findIntersecting(components, bounds) == nullptr)
 			break;
 	}
-	return sections > 0 ? std::make_unique<StructureBoundingBox>(bounds) : nullptr;
+	return sections > 0 ? PieceBox(bounds) : nullptr;
 }
 
 void ComponentMineshaftCorridor::buildComponent(

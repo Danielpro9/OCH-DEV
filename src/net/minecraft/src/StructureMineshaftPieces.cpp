@@ -20,7 +20,7 @@ StructureComponent *StructureMineshaftPieces::getRandomComponent(
 	int x, int y, int z, int direction, int depth)
 {
 	const int roll = random.nextInt(100);
-	std::unique_ptr<StructureBoundingBox> bounds;
+	PieceBox bounds;
 	if (roll >= 80)
 	{
 		bounds = ComponentMineshaftCross::findValidPlacement(components, random, x, y, z, direction);

@@ -13,14 +13,14 @@ ComponentNetherBridgeCrossing3::ComponentNetherBridgeCrossing3(
 	: ComponentNetherBridgePiece(type)
 {
 	coordBaseMode = direction;
-	boundingBox = std::make_unique<StructureBoundingBox>(bounds);
+	boundingBox = PieceBox(bounds);
 }
 
 ComponentNetherBridgeCrossing3::ComponentNetherBridgeCrossing3(Random &random, int_t x, int_t z)
 	: ComponentNetherBridgePiece(0)
 {
 	coordBaseMode = random.nextInt(4);
-	boundingBox = std::make_unique<StructureBoundingBox>(x, 64, z, x + 18, 73, z + 18);
+	boundingBox = PieceBox(x, 64, z, x + 18, 73, z + 18);
 }
 
 void ComponentNetherBridgeCrossing3::buildComponent(

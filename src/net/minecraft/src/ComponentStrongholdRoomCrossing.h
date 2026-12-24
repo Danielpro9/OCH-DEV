@@ -12,7 +12,7 @@ class ComponentStrongholdRoomCrossing : public ComponentStronghold
 {
 public:
 	ComponentStrongholdRoomCrossing(int_t type, Random &random,
-	                                std::unique_ptr<StructureBoundingBox> bounds,
+	                                PieceBox bounds,
 	                                int_t direction);
 	void buildComponent(StructureComponent *parent,
 	                    std::vector<StructureComponent *> &components,

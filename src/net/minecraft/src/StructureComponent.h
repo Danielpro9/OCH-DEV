@@ -3,11 +3,11 @@
 #include <memory>
 #include <vector>
 
+#include "StructureBoundingBox.h"
 #include "java/Type.h"
 
 class ChunkPosition;
 class Random;
-class StructureBoundingBox;
 class StructurePieceBlockSelector;
 class StructurePieceTreasure;
 class World;
@@ -79,7 +79,7 @@ protected:
 	                                Random &random, int_t x, int_t y, int_t z,
 	                                int_t direction) const;
 
-	std::unique_ptr<StructureBoundingBox> boundingBox;
+	PieceBox boundingBox;
 	int_t coordBaseMode;
 	int_t componentType;
 

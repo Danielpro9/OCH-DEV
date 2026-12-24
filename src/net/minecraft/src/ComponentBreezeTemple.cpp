@@ -62,8 +62,8 @@ ComponentBreezeTemple::ComponentBreezeTemple(Kind kindValue, int_t mode, int_t m
 	const bool swap = (mode & 1) != 0;
 	const int_t worldX = swap ? sizeZ : sizeX;
 	const int_t worldZ = swap ? sizeX : sizeZ;
-	boundingBox.reset(new StructureBoundingBox(minX, minY, minZ, minX + worldX - 1, minY + sizeY - 1,
-	                                           minZ + worldZ - 1));
+	boundingBox = PieceBox(minX, minY, minZ, minX + worldX - 1, minY + sizeY - 1,
+	                                           minZ + worldZ - 1);
 }
 
 bool ComponentBreezeTemple::generateIfHere(World *world, int_t chunkX, int_t chunkZ, const BiomeGenBase *biome)

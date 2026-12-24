@@ -13,7 +13,7 @@ ComponentNetherBridgeCrossing2::ComponentNetherBridgeCrossing2(
 	: ComponentNetherBridgePiece(type)
 {
 	coordBaseMode = direction;
-	boundingBox = std::make_unique<StructureBoundingBox>(bounds);
+	boundingBox = PieceBox(bounds);
 }
 
 void ComponentNetherBridgeCrossing2::buildComponent(

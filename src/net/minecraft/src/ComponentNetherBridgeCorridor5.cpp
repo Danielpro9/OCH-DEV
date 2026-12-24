@@ -13,7 +13,7 @@ ComponentNetherBridgeCorridor5::ComponentNetherBridgeCorridor5(
 	: ComponentNetherBridgePiece(type)
 {
 	coordBaseMode = direction;
-	boundingBox = std::make_unique<StructureBoundingBox>(bounds);
+	boundingBox = PieceBox(bounds);
 }
 
 void ComponentNetherBridgeCorridor5::buildComponent(

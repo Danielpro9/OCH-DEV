@@ -6,7 +6,7 @@
 #include "java/Random.h"
 
 ComponentVillageWoodHut::ComponentVillageWoodHut(
-	int_t type, Random &random, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &random, PieceBox bounds, int_t direction)
 	: ComponentVillage(type), averageGroundLevel(-1), isTallHouse(random.nextBoolean()),
 	  tablePosition(random.nextInt(3))
 {
@@ -23,7 +23,7 @@ ComponentVillageWoodHut *ComponentVillageWoodHut::findValidPlacement(
 	const std::vector<StructureComponent *> &components, Random &random,
 	int_t x, int_t y, int_t z, int_t direction, int_t type)
 {
-	auto bounds = std::make_unique<StructureBoundingBox>(
+	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, 0, 0, 0, 4, 6, 5, direction));
 	if (!canVillageGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
 		return nullptr;

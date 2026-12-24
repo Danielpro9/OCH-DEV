@@ -12,7 +12,7 @@ ComponentNetherBridgeEnd::ComponentNetherBridgeEnd(
 	: ComponentNetherBridgePiece(type), fillSeed(random.nextInt())
 {
 	coordBaseMode = direction;
-	boundingBox = std::make_unique<StructureBoundingBox>(bounds);
+	boundingBox = PieceBox(bounds);
 }
 
 void ComponentNetherBridgeEnd::buildComponent(StructureComponent *,

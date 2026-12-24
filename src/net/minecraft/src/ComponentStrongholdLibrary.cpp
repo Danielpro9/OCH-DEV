@@ -24,7 +24,7 @@ const std::vector<StructurePieceTreasure> &getLibraryLoot()
 }
 
 ComponentStrongholdLibrary::ComponentStrongholdLibrary(
-	int_t type, Random &random, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &random, PieceBox bounds, int_t direction)
 	: ComponentStronghold(type), doorType(getRandomDoor(random)), isLargeRoom(bounds->getYSize() > 6)
 {
 	coordBaseMode = direction;
@@ -40,11 +40,11 @@ ComponentStrongholdLibrary *ComponentStrongholdLibrary::findValidPlacement(
 	const std::vector<StructureComponent *> &components, Random &random,
 	int_t x, int_t y, int_t z, int_t direction, int_t type)
 {
-	auto bounds = std::make_unique<StructureBoundingBox>(
+	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -4, -1, 0, 14, 11, 15, direction));
 	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
 	{
-		bounds = std::make_unique<StructureBoundingBox>(
+		bounds = PieceBox(
 			StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -4, -1, 0, 14, 6, 15, direction));
 		if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
 			return nullptr;

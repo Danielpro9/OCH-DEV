@@ -12,7 +12,7 @@ class ComponentVillageHouse4_Garden : public ComponentVillage
 {
 public:
 	ComponentVillageHouse4_Garden(int_t type, Random &random,
-	                              std::unique_ptr<StructureBoundingBox> bounds, int_t direction);
+	                              PieceBox bounds, int_t direction);
 	void buildComponent(StructureComponent *, std::vector<StructureComponent *> &, Random &) override;
 	bool addComponentParts(World *world, Random &random,
 	                       const StructureBoundingBox &chunkBounds) override;

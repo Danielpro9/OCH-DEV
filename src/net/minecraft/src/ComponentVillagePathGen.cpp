@@ -12,7 +12,7 @@
 #include "java/Random.h"
 
 ComponentVillagePathGen::ComponentVillagePathGen(
-	int_t type, Random &, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &, PieceBox bounds, int_t direction)
 	: ComponentVillageRoadPiece(type), averageGroundLevel(0)
 {
 	coordBaseMode = direction;
@@ -95,14 +95,14 @@ void ComponentVillagePathGen::buildComponent(
 	}
 }
 
-std::unique_ptr<StructureBoundingBox> ComponentVillagePathGen::func_35087_a(
+PieceBox ComponentVillagePathGen::func_35087_a(
 	ComponentVillageStartPiece *, const std::vector<StructureComponent *> &components,
 	Random &random, int_t x, int_t y, int_t z, int_t direction)
 {
 	for (int_t length = 7 * MathHelper::getRandomIntegerInRange(random, 3, 5);
 	     length >= 7; length -= 7)
 	{
-		auto bounds = std::make_unique<StructureBoundingBox>(
+		auto bounds = PieceBox(
 			StructureBoundingBox::getComponentToAddBoundingBox(
 				x, y, z, 0, 0, 0, 3, 3, length, direction));
 		if (StructureComponent::findIntersecting(components, *bounds) == nullptr)

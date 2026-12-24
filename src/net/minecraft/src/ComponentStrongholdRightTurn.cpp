@@ -6,7 +6,7 @@
 #include "java/Random.h"
 
 ComponentStrongholdRightTurn::ComponentStrongholdRightTurn(
-	int_t type, Random &random, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &random, PieceBox bounds, int_t direction)
 	: ComponentStrongholdLeftTurn(type, random, std::move(bounds), direction)
 {
 }
@@ -26,7 +26,7 @@ ComponentStrongholdRightTurn *ComponentStrongholdRightTurn::findValidPlacement(
 	const std::vector<StructureComponent *> &components, Random &random,
 	int_t x, int_t y, int_t z, int_t direction, int_t type)
 {
-	auto bounds = std::make_unique<StructureBoundingBox>(
+	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(x, y, z, -1, -1, 0, 5, 5, 5, direction));
 	if (!canStrongholdGoDeeper(bounds.get()) || StructureComponent::findIntersecting(components, *bounds) != nullptr)
 		return nullptr;

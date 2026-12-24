@@ -6,7 +6,7 @@
 #include "java/Random.h"
 
 ComponentVillageTorch::ComponentVillageTorch(
-	int_t type, Random &, std::unique_ptr<StructureBoundingBox> bounds, int_t direction)
+	int_t type, Random &, PieceBox bounds, int_t direction)
 	: ComponentVillage(type), averageGroundLevel(-1)
 {
 	coordBaseMode = direction;
@@ -18,11 +18,11 @@ void ComponentVillageTorch::buildComponent(
 {
 }
 
-std::unique_ptr<StructureBoundingBox> ComponentVillageTorch::findValidPlacement(
+PieceBox ComponentVillageTorch::findValidPlacement(
 	const std::vector<StructureComponent *> &components, Random &,
 	int_t x, int_t y, int_t z, int_t direction)
 {
-	auto bounds = std::make_unique<StructureBoundingBox>(
+	auto bounds = PieceBox(
 		StructureBoundingBox::getComponentToAddBoundingBox(
 			x, y, z, 0, 0, 0, 3, 4, 2, direction));
 	return StructureComponent::findIntersecting(components, *bounds) != nullptr
