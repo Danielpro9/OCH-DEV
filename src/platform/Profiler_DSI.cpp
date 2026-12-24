@@ -8,6 +8,25 @@
 #include <cstring>
 #include <cstdio>
 
+// PlatformCompat::getMonotonicMicros() for Thumb code (see PlatformCompat.h):
+// its ARM conversion, out of line in ITCM. Ticks + the tick count's two halves
+// times (1000000 / 523655 - 1) in 0.32 fixed point, high products only, the
+// same value. The factor is kept a register operand, or the compiler
+// multiplies by it with shifts and adds instead of a UMULL.
+PLATFORM_FAST_CODE __attribute__((target("arm"), noinline)) uint64_t dsiMonotonicMicros()
+{
+	static_assert(BUS_CLOCK / 64 == 523655, "tick rate the factor below is for");
+	const uint64_t ticks = systemCounterGetTicks();
+	std::uint32_t fraction = 3906935285u; // (1000000 / 523655 - 1) * 2^32
+	__asm__("" : "+r"(fraction));
+	const std::uint32_t high = static_cast<std::uint32_t>(ticks >> 32);
+	const std::uint32_t low = static_cast<std::uint32_t>(ticks);
+	uint64_t micros = ticks + ((static_cast<uint64_t>(low) * fraction) >> 32);
+	if (high != 0u)
+		micros += static_cast<uint64_t>(high) * fraction;
+	return micros;
+}
+
 // Named tick phases and (as of 2026-09-28) render phases are wired up; the
 // rest are still no-ops. Wii's/PS2's equivalents accumulate more of this into
 // an on-screen/logged performance window (see ClientProfilerBackend_WII.cpp);

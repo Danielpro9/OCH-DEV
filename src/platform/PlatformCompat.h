@@ -12,7 +12,6 @@
 // getMonotonicMicros() below for why that matters over std::chrono on a
 // toolchain this new.
 #include <nds/system_counter.h>
-#include "dsi/DsiMulHi.h"
 // libnds' ready-made ITCM/DTCM placement attributes (ndstypes.h). The
 // ARM946E-S does have small I/D caches, but ITCM/DTCM are a separate,
 // smaller (32KB/16KB total, shared with the stack and whatever the runtime
@@ -73,6 +72,11 @@
 #include "ps2/system/Ps2Clock.h"
 #endif
 
+#if defined(DSI_PLATFORM)
+// PlatformCompat::getMonotonicMicros() for Thumb code (Profiler_DSI.cpp).
+uint64_t dsiMonotonicMicros();
+#endif
+
 // Small platform layer for code that is shared by PC and the console ports.
 // Keep direct SDL calls inside this file or inside src/pc only.
 namespace PlatformCompat
@@ -115,7 +119,13 @@ inline uint32_t getTicks()
 // read hardware, but only the Wii did, and this fell through to std::chrono ->
 // newlib -- a five-call-deep chain (see Ps2Clock.h) charged twice per renderer
 // update by RenderGlobal's MeshBudget, which is measuring milliseconds.
-inline uint64_t getMonotonicMicros()
+// static: each translation unit keeps its own body (ARM or Thumb, below).
+// As a plain inline function LTO kept one body for every caller, from Thumb
+// and ARM files alike: on the plain DS the Thumb one (16-bit partial products,
+// in ARM code the constant multiplied in with shift-and-add chains, ~37
+// instructions a read), on the DSi the ARM one (in Thumb code two
+// __aeabi_lmul calls a read).
+static inline uint64_t getMonotonicMicros()
 {
 #if defined(WII_PLATFORM)
     return static_cast<uint64_t>(ticks_to_microsecs(gettime()));
@@ -135,24 +145,16 @@ inline uint64_t getMonotonicMicros()
     // point, split over the tick count's two halves so nothing overflows:
     // within 2 us of the division over the first hours, 1e-11 relative after,
     // and still monotonic.
+#if defined(__thumb__)
+    // Thumb-1 has no widening multiply: each 64-bit product was a __muldi3
+    // call (~45 instructions), or four 16x16 products inline; the ARM function
+    // in ITCM does the same in two UMULLs.
+    return dsiMonotonicMicros();
+#else
+    // ARM files (the generation and mesh code): two UMULLs inline.
     static_assert(BUS_CLOCK / 64 == 523655, "tick rate the factor below is for");
     constexpr uint64_t kFractionQ32 = 3906935285ULL; // (1000000 / 523655 - 1) * 2^32
     const uint64_t ticks = systemCounterGetTicks();
-#if defined(__thumb__)
-    // Thumb-1 has no widening multiply, so each 64-bit product below was a
-    // __muldi3 call (two per read, ~90 instructions, on a clock read by every
-    // profile scope and budget check; ~10% of a mob tick in an ARM-emulated
-    // run). The high word is zero for the first ~2.3 hours of uptime, and the
-    // 32x32 high product comes from dsiMath::mulHiU32; the result is
-    // bit-identical to the 64-bit form. ARM-mode files (the hot mesh/gen code)
-    // keep the 64-bit form, where the compiler emits UMULL.
-    const uint32_t high = static_cast<uint32_t>(ticks >> 32);
-    const uint32_t low = static_cast<uint32_t>(ticks);
-    uint64_t micros = ticks + dsiMath::mulHiU32(low, static_cast<uint32_t>(kFractionQ32));
-    if (high != 0u)
-        micros += static_cast<uint64_t>(high) * kFractionQ32;
-    return micros;
-#else
     const uint64_t high = ticks >> 32;
     const uint64_t low = ticks & 0xffffffffULL;
     return ticks + high * kFractionQ32 + ((low * kFractionQ32) >> 32);
