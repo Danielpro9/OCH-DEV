@@ -112,15 +112,15 @@ __attribute__((always_inline)) inline std::uint32_t drawTop26(Random &random)
 	return top;
 }
 
-__attribute__((noinline, cold)) inline bool aboveInFloat(Random &random, long_t state, float noise, float limit)
+__attribute__((noinline, cold)) inline bool aboveInFloat(Random &random, ulong_t state, float noise, float limit)
 {
-	random.restoreState(state);
+	random.restoreRawState(state);
 	return noise + random.nextDoubleFloat() * 0.2f > limit;
 }
 
-__attribute__((noinline, cold)) inline int_t depthInFloat(Random &random, long_t state, float noise)
+__attribute__((noinline, cold)) inline int_t depthInFloat(Random &random, ulong_t state, float noise)
 {
-	random.restoreState(state);
+	random.restoreRawState(state);
 	return JavaArithmetic::floatToInt(noise / 3.0f + 3.0f + random.nextDoubleFloat() * 0.25f);
 }
 
@@ -129,7 +129,7 @@ __attribute__((noinline, cold)) inline int_t depthInFloat(Random &random, long_t
 // so a result nearer than 64 to the limit is asked of the float expression.
 __attribute__((always_inline)) inline bool noiseAbove(Random &random, float noise, int_t limit)
 {
-	const long_t state = random.currentState();
+	const ulong_t state = random.rawState();
 	const std::uint32_t top = drawTop26(random);
 	std::int32_t q;
 	if (toQ16(noise, q))
@@ -147,7 +147,7 @@ __attribute__((always_inline)) inline bool noiseAbove(Random &random, float nois
 // same way: twelve times it in 1/65536, cut to a multiple of 12 * 65536.
 __attribute__((always_inline)) inline int_t surfaceDepth(Random &random, float noise)
 {
-	const long_t state = random.currentState();
+	const ulong_t state = random.rawState();
 	const std::uint32_t top = drawTop26(random);
 	std::int32_t q;
 	if (toQ16(noise, q) && q < (1 << 21) && q > -(1 << 21))

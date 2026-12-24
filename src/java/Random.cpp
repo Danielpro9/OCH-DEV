@@ -138,40 +138,37 @@ void Random::setSeed(long_t set_seed)
 {
 	// Java long arithmetic wraps in two's complement before the 48-bit mask.
 	const ulong_t seedBits = static_cast<ulong_t>(set_seed);
-	seed = static_cast<long_t>((seedBits ^ RANDOM_MUL) & RANDOM_AND);
+	seed16 = ((seedBits ^ RANDOM_MUL) & RANDOM_AND) << 16;
 	haveNextNextGaussian = false;
 	nextNextGaussian = 0.0;
 }
 
 int_t Random::next(int_t bits)
 {
-	const ulong_t seedBits = static_cast<ulong_t>(seed);
 #if PLATFORM_RANDOM_SPLIT_MULTIPLY
-	// (seed * MUL + ADD) mod 2^48 without a 64x64 multiply. With
-	// seed = sh*2^32 + sl (sh 16 bits) and MUL = 5*2^32 + ml, the product's
-	// low 64 bits are sl*ml + (sh*ml + sl*5) * 2^32; only the low 16 bits of
-	// that upper term survive the 48-bit mask, so it can wrap in 32 bits. The
-	// one widening 32x32 multiply is a single instruction on these cores.
-	const std::uint32_t sl = static_cast<std::uint32_t>(seedBits);
-	const std::uint32_t sh = static_cast<std::uint32_t>(seedBits >> 32);
+	// (state * MUL + ADD) << 16 mod 2^64 without a 64x64 multiply. With the
+	// shifted state = sh*2^32 + sl and MUL = 5*2^32 + ml, the product's low
+	// 64 bits are sl*ml + (sh*ml + sl*5) * 2^32: the upper term wraps in 32
+	// bits. The one widening 32x32 multiply is a single instruction on these
+	// cores.
+	const std::uint32_t sl = static_cast<std::uint32_t>(seed16);
+	const std::uint32_t sh = static_cast<std::uint32_t>(seed16 >> 32);
 	const std::uint32_t ml = static_cast<std::uint32_t>(RANDOM_MUL);
 	const std::uint32_t mh = static_cast<std::uint32_t>(RANDOM_MUL >> 32);
-	// One widening multiply-accumulate (ARM UMLAL): RANDOM_ADD fits the low word.
-	static_assert(RANDOM_ADD < 0x100000000ULL, "the add goes in the low word");
-	const std::uint64_t full = static_cast<std::uint64_t>(sl) * ml +
-		((static_cast<std::uint64_t>(sh * ml + sl * mh) << 32) | static_cast<std::uint32_t>(RANDOM_ADD));
-	const std::uint32_t hi = static_cast<std::uint32_t>(full >> 32);
-	const std::uint32_t lo = static_cast<std::uint32_t>(full);
-	seed = static_cast<long_t>((static_cast<ulong_t>(hi & 0xffffu) << 32) | lo);
+	// One widening multiply-accumulate (ARM UMLAL): ADD << 16 fits the low word.
+	static_assert((RANDOM_ADD << 16) < 0x100000000ULL, "the add goes in the low word");
+	seed16 = static_cast<std::uint64_t>(sl) * ml +
+		((static_cast<std::uint64_t>(sh * ml + sl * mh) << 32) | static_cast<std::uint32_t>(RANDOM_ADD << 16));
 #else
-	seed = static_cast<long_t>((seedBits * RANDOM_MUL + RANDOM_ADD) & RANDOM_AND);
+	seed16 = seed16 * RANDOM_MUL + (RANDOM_ADD << 16);
 #endif
-	return JavaArithmetic::intFromBits(static_cast<uint_t>(static_cast<ulong_t>(seed) >> (48 - bits)));
+	return JavaArithmetic::intFromBits(static_cast<uint_t>(seed16 >> 32) >> (32 - bits));
 }
 
 void Random::advance(ulong_t mul, ulong_t add)
 {
-	seed = static_cast<long_t>((static_cast<ulong_t>(seed) * mul + add) & RANDOM_AND);
+	// ((state * mul + add) mod 2^48) << 16 is this modulo 2^64.
+	seed16 = seed16 * mul + (add << 16);
 }
 
 void Random::lcgJump(unsigned steps, ulong_t &mul, ulong_t &add)
@@ -414,15 +411,17 @@ namespace
 {
 struct LcgJumps
 {
-	struct Jump { std::uint32_t mulLow, addLow, high; } jump[128]; // high: add's 16 bits, then mul's
+	// mul's low word; add >> 16 (the shifted add's high word); mul's high 16
+	// bits, then add's low 16 bits (the shifted add's low word).
+	struct Jump { std::uint32_t mulLow, addHigh, packed; } jump[128];
 	LcgJumps()
 	{
 		ulong_t mul = 1ULL, add = 0ULL;
 		for (Jump &j : jump)
 		{
 			j.mulLow = static_cast<std::uint32_t>(mul);
-			j.addLow = static_cast<std::uint32_t>(add);
-			j.high = static_cast<std::uint32_t>(mul >> 32) | (static_cast<std::uint32_t>(add >> 32) << 16);
+			j.addHigh = static_cast<std::uint32_t>(add >> 16);
+			j.packed = static_cast<std::uint32_t>(mul >> 32) | (static_cast<std::uint32_t>(add & 0xffffu) << 16);
 			mul = (mul * RANDOM_MUL) & RANDOM_AND;
 			add = (add * RANDOM_MUL + RANDOM_ADD) & RANDOM_AND;
 		}
@@ -434,11 +433,12 @@ void Random::skipDraws(int_t count)
 {
 	static const LcgJumps jumps;
 	const LcgJumps::Jump &j = jumps.jump[count & 127];
-	const std::uint32_t sl = static_cast<std::uint32_t>(static_cast<ulong_t>(seed));
-	const std::uint32_t sh = static_cast<std::uint32_t>(static_cast<ulong_t>(seed) >> 32);
-	const std::uint64_t low = static_cast<std::uint64_t>(sl) * j.mulLow + j.addLow;
-	const std::uint32_t high = static_cast<std::uint32_t>(low >> 32) + sh * j.mulLow + sl * j.high + (j.high >> 16);
-	seed = static_cast<long_t>((static_cast<ulong_t>(high & 0xffffu) << 32) | static_cast<std::uint32_t>(low));
+	// The shifted state times mul (mh * 2^32 + ml) plus add << 16, mod 2^64.
+	const std::uint32_t sl = static_cast<std::uint32_t>(seed16);
+	const std::uint32_t sh = static_cast<std::uint32_t>(seed16 >> 32);
+	const std::uint64_t low = static_cast<std::uint64_t>(sl) * j.mulLow + (j.packed & 0xffff0000u);
+	const std::uint32_t high = static_cast<std::uint32_t>(low >> 32) + sh * j.mulLow + sl * (j.packed & 0xffffu) + j.addHigh;
+	seed16 = (static_cast<std::uint64_t>(high) << 32) | static_cast<std::uint32_t>(low);
 }
 #endif
 
@@ -480,7 +480,7 @@ void Random::skipNextInt5(int_t count)
 	// column in a hundred has one. Without any, `count` draws are `count`
 	// steps, taken as one jump.
 	if (count > 0 && count < 128 &&
-		dsiLcgScan(static_cast<std::uint32_t>(static_cast<ulong_t>(seed)), count) == 0u)
+		dsiLcgScan(static_cast<std::uint32_t>(seed16 >> 16), count) == 0u)
 	{
 		skipDraws(count);
 		return;
@@ -488,31 +488,24 @@ void Random::skipNextInt5(int_t count)
 #endif
 	// nextInt(5) rejects a draw u (31 bits) when u - u % 5 + 4 overflows,
 	// i.e. u >= 2^31 - 3, and draws again; otherwise one step. 
-	// The 48-bit step on two 32-bit halves (one widening multiply, as next()
-	// does with PLATFORM_RANDOM_SPLIT_MULTIPLY): the 64 x 64 multiply per
-	// draw was most of the BiomeReplace stage's ~31k skipped bedrock draws a
-	// chunk. Same states, same rejections.
-	const ulong_t start = static_cast<ulong_t>(seed);
-	std::uint32_t sl = static_cast<std::uint32_t>(start);
-	// The high word is kept unmasked between steps: bits 16..31 of it only
-	// ever reach bits 48 and up of the next products (sh * ml), never the
-	// low 16 bits the state is made of; masked once at the end.
-	std::uint32_t sh = static_cast<std::uint32_t>(start >> 32);
+	// The step on the shifted state's two 32-bit halves (one widening
+	// multiply, as next() does with PLATFORM_RANDOM_SPLIT_MULTIPLY): the
+	// 64 x 64 multiply per draw was most of the BiomeReplace stage's ~31k
+	// skipped bedrock draws a chunk. Same states, same rejections.
+	std::uint32_t sl = static_cast<std::uint32_t>(seed16);
+	std::uint32_t sh = static_cast<std::uint32_t>(seed16 >> 32);
 	const std::uint32_t ml = static_cast<std::uint32_t>(RANDOM_MUL);
 	const std::uint32_t mh = static_cast<std::uint32_t>(RANDOM_MUL >> 32);
-	// One LCG step; true when its draw (state >> 17, 31 bits) is one nextInt(5)
-	// rejects: draw >= 2^31 - 3, i.e. state bits 32..47 all ones and the low
-	// word >= 0xFFFA0000 -- about once in 7 * 10^8 draws.
+	// One LCG step; true when its draw (the high word >> 1, 31 bits) is one
+	// nextInt(5) rejects: draw >= 2^31 - 3, i.e. a high word of 0xFFFFFFFA or
+	// more -- about once in 7 * 10^8 draws.
 	auto step = [&sl, &sh, ml, mh]() __attribute__((always_inline)) -> bool
 	{
-		const std::uint64_t low = static_cast<std::uint64_t>(sl) * ml;
-		std::uint32_t hi = static_cast<std::uint32_t>(low >> 32) + sh * ml + sl * mh;
-		const std::uint32_t lo = static_cast<std::uint32_t>(low) + static_cast<std::uint32_t>(RANDOM_ADD);
-		if (lo < static_cast<std::uint32_t>(low))
-			++hi;
-		sl = lo;
-		sh = hi;
-		return (hi & 0xffffu) == 0xffffu && lo >= 0xFFFA0000u;
+		const std::uint64_t full = static_cast<std::uint64_t>(sl) * ml +
+			((static_cast<std::uint64_t>(sh * ml + sl * mh) << 32) | static_cast<std::uint32_t>(RANDOM_ADD << 16));
+		sl = static_cast<std::uint32_t>(full);
+		sh = static_cast<std::uint32_t>(full >> 32);
+		return sh >= 0xFFFFFFFAu;
 	};
 	while (count >= 2)
 	{
@@ -523,7 +516,7 @@ void Random::skipNextInt5(int_t count)
 	}
 	if (count > 0)
 		while (step()) {}
-	seed = static_cast<long_t>((static_cast<ulong_t>(sh & 0xffffu) << 32) | sl);
+	seed16 = (static_cast<std::uint64_t>(sh) << 32) | sl;
 }
 
 int_t Random::nextIntDifference(int_t bound)

@@ -1126,7 +1126,7 @@ bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t
     // 48-bit wrap becomes the 64-bit one, next(24) is the top 24 bits,
     // next(31) >> 29 the top two); the Random gets it back where it is drawn
     // from again (a branch).
-    std::uint64_t lcg = static_cast<std::uint64_t>(nodeRandom.currentState()) << 16;
+    std::uint64_t lcg = nodeRandom.rawState(); // the state << 16
     DsiCaveWalk walk;
     walk.x = x;
     walk.y = y;
@@ -1186,7 +1186,7 @@ bool MapGenCaves::walkCaveSegmentFixed(long_t seed, std::int32_t x, std::int32_t
     if (!atBranch)
         return false;
     lcg = (static_cast<std::uint64_t>(walk.lcgHigh) << 32) | walk.lcgLow;
-    nodeRandom.restoreState(static_cast<long_t>(lcg >> 16));
+    nodeRandom.restoreRawState(lcg);
     branch.leftSeed = nodeRandom.nextLong();
     branch.leftWidth = nodeRandom.nextFloat() * 0.5f + 0.5f;
     branch.rightSeed = nodeRandom.nextLong();

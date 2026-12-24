@@ -45,6 +45,11 @@
 #include <cstdint>
 #include <cstring>
 
+#if PLATFORM_DSI
+// The ARM run-time ABI's fill of a word-aligned destination (libnds's ndsabi).
+extern "C" void __aeabi_memset4(void *dest, std::size_t n, int c);
+#endif
+
 #if PLATFORM_DSI && !DSI_SIMPLIFIED_DROP_FINE_DETAIL && !DSI_SIMPLIFIED_DROP_FINEST_CONTINENTAL
 #define Q16_PERLIN_PARTS 1
 #else
@@ -117,21 +122,43 @@ namespace
 			}
 #if Q16_PERLIN_PARTS
 			// The z parts of every octave's gradients (see
-			// DsiHeightmap::gradientPartsZ()), for the chunk's two x cells.
+			// DsiHeightmap::gradientPartsZ()), for the chunk's two x cells, as
+			// addOctaveRows() takes them; and the coefficients of the x parts
+			// (gradientPartsX()) of the two x cells against the chunk's first
+			// z cell and the next.
 			for (int_t octave = 0; octave < 6; ++octave)
 			{
-				q16BaseCellX[octave] = axisX(0, octave).cell;
-				q16BaseCellZ[octave] = axisZ(0, octave).cell;
-				q16SplitZ[octave] = 16;
+				OctaveParts &op = q16Octaves[octave];
+				op.baseCellX = axisX(0, octave).cell;
+				op.baseCellZ = axisZ(0, octave).cell;
+				op.splitZ = 16;
 				for (int_t z = 0; z < 16; ++z)
 				{
-					if (q16SplitZ[octave] == 16 && axisZ(z, octave).cell != q16BaseCellZ[octave])
-						q16SplitZ[octave] = static_cast<std::uint8_t>(z);
-					ZParts &parts = q16ZParts[octave][z];
+					if (op.splitZ == 16 && axisZ(z, octave).cell != op.baseCellZ)
+						op.splitZ = static_cast<std::uint8_t>(z);
+					ZParts &parts = op.rows[z];
 					for (int_t xi = 0; xi < 2; ++xi)
-						DsiHeightmap::gradientPartsZ(perm, (q16BaseCellX[octave] + xi) & 255, axisZ(z, octave),
-							parts.gradient[xi]);
+					{
+						std::int32_t g[4];
+						DsiHeightmap::gradientPartsZ(perm, (op.baseCellX + xi) & 255, axisZ(z, octave), g);
+						parts.gradient[xi][0] = g[0];
+						parts.gradient[xi][1] = g[1] - g[0];
+						parts.gradient[xi][2] = g[2];
+						parts.gradient[xi][3] = g[3] - g[2];
+					}
 					parts.fade = axisZ(z, octave).fade;
+				}
+				for (int_t xi = 0; xi < 2; ++xi)
+				{
+					const std::int32_t xCell = (op.baseCellX + xi) & 255;
+					std::int32_t h[4], next[4];
+					DsiHeightmap::cornerHashes(perm, xCell, op.baseCellZ, h);
+					DsiHeightmap::cornerHashes(perm, xCell, (op.baseCellZ + 1) & 255, next);
+					std::int8_t (&coef)[6] = op.coefX[xi];
+					for (int_t corner = 0; corner < 4; ++corner)
+						coef[corner] = DsiHeightmap::kCoefX[h[corner] & 7];
+					coef[4] = DsiHeightmap::kCoefX[next[2] & 7];
+					coef[5] = DsiHeightmap::kCoefX[next[3] & 7];
 				}
 			}
 #endif
@@ -179,7 +206,10 @@ namespace
 		// gradientPartsX/Z()): the same octave values, summed in the same
 		// weights -- a column's six octaves at once kept the ARM9 spilling
 		// most of its registers to the stack.
-		void surfaceNoiseColumnQ16(int_t x, bool light, std::int32_t (&continental)[16], std::int32_t (&detail)[16]) const
+		// Out of line: inside heightmapColumns() the row loop had too few
+		// registers left and reloaded two of its values every row.
+		__attribute__((noinline)) void surfaceNoiseColumnQ16(int_t x, bool light, std::int32_t (&continental)[16],
+			std::int32_t (&detail)[16]) const
 		{
 			std::int32_t sums[2][16];
 			for (int_t z = 0; z < 16; ++z)
@@ -187,30 +217,40 @@ namespace
 				sums[0][z] = 0;
 				sums[1][z] = 0;
 			}
+			// Octaves 0..3 continental (sum 0, weights 1, 1/2, 1/4, 1/8),
+			// 4..5 detail (sum 1, weights 1, 1/2): sums[octave >> 2], shifted
+			// by octave & 3.
+			const int_t first = light ? 3 : 0;
+			const OctaveParts *op = q16Octaves + first;
+			const DsiHeightmap::Axis *ax = q16ContinentalX[x] + first;
 #pragma GCC unroll 1
-			for (int_t octave = light ? 3 : 0; octave < 6; ++octave)
+			for (int_t octave = first; octave < 6; ++octave, ++op, ++ax)
 			{
-				const DsiHeightmap::Axis &ax = axisX(x, octave);
-				std::int32_t gx[2][4];
-				DsiHeightmap::gradientPartsX(perm, ax, q16BaseCellZ[octave], gx[0]);
-				DsiHeightmap::gradientPartsX(perm, ax, (q16BaseCellZ[octave] + 1) & 255, gx[1]);
-				const int_t xi = (ax.cell - q16BaseCellX[octave]) & 1;
-				const std::int32_t fadeX = ax.fade;
-				const int_t shift = octave < 4 ? octave : octave - 4;
-				std::int32_t *sum = sums[octave < 4 ? 0 : 1];
+				if (octave == 4)
+					ax = q16DetailX[x];
+				const int_t xi = (ax->cell - op->baseCellX) & 1;
+				// gradientPartsX() against the first z cell: c0 f, c1 (f - 1),
+				// c2 f, c3 (f - 1); against the second: c2 f, c3 (f - 1), c4 f,
+				// c5 (f - 1) -- its first two corners are the first cell's last
+				// two (perm[] repeats after 256).
+				const std::int8_t *coef = op->coefX[xi];
+				const std::int32_t f = ax->fraction, f1 = ax->fraction - 65536;
+				const std::int32_t p0 = coef[0] * f, p1 = coef[1] * f1, p2 = coef[2] * f, p3 = coef[3] * f1;
+				const std::int32_t p4 = coef[4] * f, p5 = coef[5] * f1;
+				std::int32_t *sum = sums[octave >> 2];
 				// perlin2PartsQ16() row by row (the same three lerps), the rows
 				// before the octave's second z cell against its first.
-				const int_t split = q16SplitZ[octave];
-				addOctaveRows(sum, q16ZParts[octave], 0, split, xi, gx[0], fadeX, shift);
-				addOctaveRows(sum, q16ZParts[octave], split, 16, xi, gx[1], fadeX, shift);
+				const int_t split = op->splitZ;
+				addOctaveRows(sum, op->rows, 0, split, xi, p0, p1 - p0, p2, p3 - p2, ax->fade, octave & 3);
+				addOctaveRows(sum, op->rows, split, 16, xi, p2, p3 - p2, p4, p5 - p4, ax->fade, octave & 3);
 			}
-			for (int_t z = 0; z < 16; ++z)
+			if (light)
 			{
-				if (light)
+				const int_t cellX = x >> 2;
+				const std::int32_t fractionX = (x & 3) * 16384;
+				for (int_t z = 0; z < 16; ++z)
 				{
-					const int_t cellX = x >> 2;
 					const int_t cellZ = z >> 2;
-					const std::int32_t fractionX = (x & 3) * 16384;
 					const std::int32_t fractionZ = (z & 3) * 16384;
 					const std::int32_t c00 = q16CoarseLattice[cellX][cellZ], c10 = q16CoarseLattice[cellX + 1][cellZ];
 					const std::int32_t c01 = q16CoarseLattice[cellX][cellZ + 1], c11 = q16CoarseLattice[cellX + 1][cellZ + 1];
@@ -219,12 +259,14 @@ namespace
 					const std::int32_t coarse = near + DsiHeightmap::mulQ16(fractionZ, far - near);
 					continental[z] = DsiHeightmap::mulQ16(coarse + sums[0][z], 34953); // / 1.875
 				}
-				else
-				{
-					continental[z] = DsiHeightmap::mulQ16(sums[0][z], 34953); // / 1.875
-				}
-				detail[z] = DsiHeightmap::mulQ16(sums[1][z], 43691); // / 1.5
 			}
+			else
+			{
+				for (int_t z = 0; z < 16; ++z)
+					continental[z] = DsiHeightmap::mulQ16(sums[0][z], 34953); // / 1.875
+			}
+			for (int_t z = 0; z < 16; ++z)
+				detail[z] = DsiHeightmap::mulQ16(sums[1][z], 43691); // / 1.5
 		}
 #endif
 
@@ -309,36 +351,47 @@ namespace
 		{
 			return octave < 4 ? q16ContinentalZ[z][octave] : q16DetailZ[z][octave - 4];
 		}
-		std::int32_t q16BaseCellX[6] = {};
-		std::int32_t q16BaseCellZ[6] = {};
-		// Per octave and row: the z parts of the gradients for the chunk's two
-		// x cells, and the row's fade, read together down a column.
+		// Per row: the z parts of the gradients for the chunk's two x cells,
+		// as aa, ba - aa, ab, bb - ab, and the row's fade, read together down
+		// a column.
 		struct ZParts
 		{
 			std::int32_t gradient[2][4];
 			std::int32_t fade;
 		};
-		ZParts q16ZParts[6][16] = {};
-		// sum[z] += (octave value) >> shift for rows [from, to), one x part.
-		static void addOctaveRows(std::int32_t *sum, const ZParts *rows, int_t from, int_t to, int_t xi,
-			const std::int32_t (&gx)[4], std::int32_t fadeX, int_t shift)
+		// Per octave, what a column's pass over it reads, together.
+		struct OctaveParts
 		{
-			const std::int32_t gaa = gx[0], gba = gx[1], gab = gx[2], gbb = gx[3];
+			ZParts rows[16];
+			std::int32_t baseCellX;
+			std::int32_t baseCellZ;
+			// Per x cell: kCoefX of the corners aa, ba, ab, bb against the
+			// chunk's first z cell, then ab, bb against the next.
+			std::int8_t coefX[2][6];
+			// The first row whose cell is the octave's second one (16: none).
+			std::uint8_t splitZ;
+		};
+		OctaveParts q16Octaves[6] = {};
+		// sum[z] += (octave value) >> shift for rows [from, to), one x part,
+		// from the x parts aa, ba - aa (d1), ab, bb - ab (d2): with the rows'
+		// z parts, the very corners of perlin2PartsQ16() (aa + gz[0], and
+		// ba - aa = d1 + gz[1], ...) and its three lerps. (Called twice, for
+		// the two z cells: as one loop switching its corners at the split
+		// row, the ARM9 kept fewer of its values in registers.)
+		static void addOctaveRows(std::int32_t *sum, const ZParts *rows, int_t from, int_t to, int_t xi,
+			std::int32_t gaa, std::int32_t d1, std::int32_t gab, std::int32_t d2, std::int32_t fadeX, int_t shift)
+		{
 #pragma GCC unroll 1
 			for (int_t z = from; z < to; ++z)
 			{
 				const std::int32_t *gz = rows[z].gradient[xi];
 				const std::int32_t aa = gaa + gz[0];
-				const std::int32_t ba = gba + gz[1];
+				const std::int32_t x1 = aa + DsiHeightmap::mulQ16(fadeX, d1 + gz[1]);
 				const std::int32_t ab = gab + gz[2];
-				const std::int32_t bb = gbb + gz[3];
-				const std::int32_t x1 = DsiHeightmap::lerpQ16(fadeX, aa, ba);
-				const std::int32_t x2 = DsiHeightmap::lerpQ16(fadeX, ab, bb);
+				const std::int32_t x2 = ab + DsiHeightmap::mulQ16(fadeX, d2 + gz[3]);
 				sum[z] += DsiHeightmap::lerpQ16(rows[z].fade, x1, x2) >> shift;
 			}
 		}
-		// The first row whose cell is the octave's second one (16: none).
-		std::uint8_t q16SplitZ[6] = {};
 #endif
 #endif
 
@@ -638,12 +691,20 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 	// continental octaves interpolated from the lattice); older worlds keep the
 	// per-column one they were generated with.
 	const bool lightNoise = WorldGenProfile::opticraftLightTerrain();
+	const bool wordAligned = (reinterpret_cast<std::uintptr_t>(abyte0) & 3u) == 0u;
 #if Q16_PERLIN_PARTS
 	static_assert(latticeShift == 2, "columnShapeLatticeQ16() takes quarter fractions");
 	bool latticeFits = true;
 	for (int_t a = 0; a < 5; ++a)
 		for (int_t b = 0; b < 5; ++b)
 			latticeFits = latticeFits && DsiHeightmap::shapeFitsLattice(latticeQ16[a][b]);
+#endif
+#if Q16_PERLIN_PARTS
+	// Per lattice x (four columns: one stepped call): which of its four cells
+	// have one shape at all four corners, and that shape's ColumnShape.
+	int_t cellsLatticeX = -1;
+	bool cellUniform[4] = {};
+	DsiHeightmap::ColumnShape cellShape[4];
 #endif
 	for (int_t l = l0; l < l1; l++)
 	{
@@ -659,81 +720,128 @@ void ChunkProviderGenerate::heightmapColumns(byte_t *abyte0, int_t l0, int_t l1)
 			// rows, a 4-row cell at a time. Where the cell's four corner
 			// shapes are one shape (one biome around: most cells), the
 			// bilinear sum is 16 times it and >> 4 gives it back exactly, so
-			// every row of the cell has that shape's ColumnShape: worked out
-			// once instead of four times, the same values.
+			// every row of the cell -- and of the cell in the lattice x's
+			// other columns -- has that shape's ColumnShape: worked out once
+			// for the four columns instead of sixteen times, the same values.
+			if (latticeX != cellsLatticeX)
+			{
+				cellsLatticeX = latticeX;
+				for (int_t cellZ = 0; cellZ < 4; ++cellZ)
+				{
+					const DsiHeightmap::Shape &s00 = latticeQ16[latticeX][cellZ];
+					const DsiHeightmap::Shape &s10 = latticeQ16[latticeX + 1][cellZ];
+					const DsiHeightmap::Shape &s01 = latticeQ16[latticeX][cellZ + 1];
+					const DsiHeightmap::Shape &s11 = latticeQ16[latticeX + 1][cellZ + 1];
+					cellUniform[cellZ] = ((s00.baseHeight ^ s10.baseHeight) | (s00.baseHeight ^ s01.baseHeight) |
+						(s00.baseHeight ^ s11.baseHeight) | (s00.heightVariation ^ s10.heightVariation) |
+						(s00.heightVariation ^ s01.heightVariation) | (s00.heightVariation ^ s11.heightVariation)) == 0;
+					if (cellUniform[cellZ])
+						cellShape[cellZ] = DsiHeightmap::columnShapeLatticeQ16(s00, s10, s01, s11, l & 3, 0,
+							PLATFORM_HEIGHTMAP_BASE_HEIGHT, PLATFORM_HEIGHTMAP_AMPLITUDE);
+				}
+			}
 			for (int_t cellZ = 0; cellZ < 4; ++cellZ)
 			{
+				DsiHeightmap::ColumnShape *cell = columnShapes + cellZ * 4;
+				if (cellUniform[cellZ])
+				{
+					cell[0] = cellShape[cellZ];
+					cell[1] = cellShape[cellZ];
+					cell[2] = cellShape[cellZ];
+					cell[3] = cellShape[cellZ];
+					continue;
+				}
 				const DsiHeightmap::Shape &s00 = latticeQ16[latticeX][cellZ];
 				const DsiHeightmap::Shape &s10 = latticeQ16[latticeX + 1][cellZ];
 				const DsiHeightmap::Shape &s01 = latticeQ16[latticeX][cellZ + 1];
 				const DsiHeightmap::Shape &s11 = latticeQ16[latticeX + 1][cellZ + 1];
-				DsiHeightmap::ColumnShape *cell = columnShapes + cellZ * 4;
-				const bool uniform = ((s00.baseHeight ^ s10.baseHeight) | (s00.baseHeight ^ s01.baseHeight) |
-					(s00.baseHeight ^ s11.baseHeight) | (s00.heightVariation ^ s10.heightVariation) |
-					(s00.heightVariation ^ s01.heightVariation) | (s00.heightVariation ^ s11.heightVariation)) == 0;
-				const int_t worked = uniform ? 1 : 4;
 #pragma GCC unroll 1
-				for (int_t row = 0; row < worked; ++row)
+				for (int_t row = 0; row < 4; ++row)
 					cell[row] = DsiHeightmap::columnShapeLatticeQ16(s00, s10, s01, s11, l & 3, row,
 						PLATFORM_HEIGHTMAP_BASE_HEIGHT, PLATFORM_HEIGHTMAP_AMPLITUDE);
-#pragma GCC unroll 1
-				for (int_t row = worked; row < 4; ++row)
-					cell[row] = cell[0];
 			}
 		}
 #endif
+		// The column's heights, then the member arrays, then the fills, each
+		// a loop of its own: one loop around everything (the fills are calls,
+		// the fallback takes many values) kept the ARM9 reloading its counters
+		// and pointers from the stack every column.
+		std::int32_t heightsQ16[16], fallbackDetails[16];
+		const std::int32_t *details = fallbackDetails;
+#if Q16_PERLIN_PARTS
+		if (latticeFits)
+		{
+			// The same heights as below: the lattice part of the surface
+			// formula in 32-bit products (above), the noise from gradient
+			// parts.
+			for (int_t k = 0; k < 16; k++)
+				heightsQ16[k] = DsiHeightmap::surfaceFromShapeQ16(columnContinental[k], columnDetail[k], columnShapes[k],
+					PLATFORM_HEIGHTMAP_AMPLITUDE);
+			details = columnDetail;
+		}
+		else
+#endif
+		{
+			for (int_t k = 0; k < 16; k++)
+			{
+				const int_t latticeZ = k >> latticeShift;
+				const std::int32_t fractionZQ16 = (k & ((1 << latticeShift) - 1)) * 16384;
+				std::int32_t detailQ16 = 0;
+				heightsQ16[k] = lightNoise
+					? noise->surfaceYLightQ16(l, k,
+						latticeQ16[latticeX][latticeZ], latticeQ16[latticeX + 1][latticeZ],
+						latticeQ16[latticeX][latticeZ + 1], latticeQ16[latticeX + 1][latticeZ + 1],
+						fractionXQ16, fractionZQ16, detailQ16)
+					: noise->surfaceYQ16(l, k,
+						latticeQ16[latticeX][latticeZ], latticeQ16[latticeX + 1][latticeZ],
+						latticeQ16[latticeX][latticeZ + 1], latticeQ16[latticeX + 1][latticeZ + 1],
+						fractionXQ16, fractionZQ16, detailQ16);
+				fallbackDetails[k] = detailQ16;
+			}
+		}
+		std::int32_t heights[16];
 		for (int_t k = 0; k < 16; k++)
 		{
-			const int_t latticeZ = k >> latticeShift;
-			const std::int32_t fractionZQ16 = (k & ((1 << latticeShift) - 1)) * 16384;
-			std::int32_t detailQ16 = 0;
-			std::int32_t heightQ16;
-#if Q16_PERLIN_PARTS
-			if (latticeFits)
-			{
-				// The same height as below: the lattice part of the surface
-				// formula in 32-bit products (above), the noise from gradient
-				// parts.
-				detailQ16 = columnDetail[k];
-				heightQ16 = DsiHeightmap::surfaceFromShapeQ16(columnContinental[k], detailQ16, columnShapes[k],
-					PLATFORM_HEIGHTMAP_AMPLITUDE);
-			}
-			else
-#endif
-			heightQ16 = lightNoise
-				? noise->surfaceYLightQ16(l, k,
-					latticeQ16[latticeX][latticeZ], latticeQ16[latticeX + 1][latticeZ],
-					latticeQ16[latticeX][latticeZ + 1], latticeQ16[latticeX + 1][latticeZ + 1],
-					fractionXQ16, fractionZQ16, detailQ16)
-				: noise->surfaceYQ16(l, k,
-					latticeQ16[latticeX][latticeZ], latticeQ16[latticeX + 1][latticeZ],
-					latticeQ16[latticeX][latticeZ + 1], latticeQ16[latticeX + 1][latticeZ + 1],
-					fractionXQ16, fractionZQ16, detailQ16);
-			int_t h = static_cast<int_t>(heightQ16 >> 16);
+			int_t h = static_cast<int_t>(heightsQ16[k] >> 16);
 			if (h < 1)   h = 1;
 			if (h > 120) h = 120;
 
 			const int_t col = l * 16 + k;
-			const int_t base = col * 128;
 			liteColumnTop[col] = static_cast<byte_t>(h < seaLevel ? seaLevel - 1 : h);
 			liteTerrainHeight[col] = static_cast<byte_t>(h);
 			// stoneNoise (detailQ16 * kQ16ToStoneNoise) is only read where
 			// replaceBlocksForBiomeHeightmap() falls back to the float depth;
 			// it works it out from liteDetailQ16 there.
-			liteDetailQ16[col] = detailQ16;
-
-			const bool cold = liteColdColumn[col] != 0;
-
-			std::memset(abyte0 + base + 1, stoneId, static_cast<std::size_t>(h));
-
-			if (h < seaLevel)
+			liteDetailQ16[col] = details[k];
+			heights[k] = h;
+		}
+		byte_t *column = abyte0 + l * 16 * 128;
+		for (int_t k = 0; k < 16; ++k, column += 128)
+		{
+			const int_t h = heights[k];
+			if (wordAligned)
 			{
-				const int_t waterCount = seaLevel - h - 1;
-				if (waterCount > 0)
-					std::memset(abyte0 + base + h + 1, waterId, static_cast<std::size_t>(waterCount));
-				if (cold && h < seaLevel - 1)
-					abyte0[base + (seaLevel - 1)] = iceId;
+				// Both fills from a word boundary: the water from the word
+				// holding y = h + 1 (its bytes up to h are the stone's next),
+				// the stone from y = 0, which replaceBlocksForBiomeHeightmap()
+				// always makes bedrock (its y = 0 draw cannot fail) and nothing
+				// reads before. The same column as the fills from y = 1 and
+				// y = h + 1, without memset()'s unaligned start.
+				if (h < seaLevel - 1)
+				{
+					const int_t waterFrom = (h + 1) & ~3;
+					__aeabi_memset4(column + waterFrom, static_cast<std::size_t>(seaLevel - waterFrom), waterId);
+				}
+				__aeabi_memset4(column, static_cast<std::size_t>(h + 1), stoneId);
 			}
+			else
+			{
+				std::memset(column + 1, stoneId, static_cast<std::size_t>(h));
+				if (h < seaLevel - 1)
+					std::memset(column + h + 1, waterId, static_cast<std::size_t>(seaLevel - h - 1));
+			}
+			if (h < seaLevel - 1 && liteColdColumn[l * 16 + k] != 0)
+				column[seaLevel - 1] = iceId;
 		}
 	}
 	(void)latticeInverseStep;
@@ -931,7 +1039,7 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(int_t chunkX, int_t c
 			// depthRandom = nextDoubleFloat(): its two draws here, its float only
 			// where the integer depth below cannot decide (taken again from the
 			// state before them).
-			const long_t depthState = draws.currentState();
+			const ulong_t depthState = draws.rawState();
 			const std::uint32_t drawHigh = static_cast<std::uint32_t>(draws.nextInline(26));
 			const std::uint32_t drawLow = static_cast<std::uint32_t>(draws.nextInline(27));
 			int_t depth = 0;
@@ -969,7 +1077,7 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(int_t chunkX, int_t c
 			if (!depthDone)
 			{
 				Random again = draws;
-				again.restoreState(depthState);
+				again.restoreRawState(depthState);
 				const terrain_noise_real_t depthRandom = static_cast<terrain_noise_real_t>(again.nextDoubleFloat());
 				stoneNoise[columnIndex] = static_cast<terrain_noise_real_t>(
 					static_cast<float>(liteDetailQ16[columnIndex]) * (6.0f / 65536.0f));
@@ -1016,11 +1124,18 @@ void ChunkProviderGenerate::replaceBlocksForBiomeHeightmap(int_t chunkX, int_t c
 				}
 			}
 
-			for (int_t y = 4; y >= 0; --y)
+			// Bedrock at y = 4 down to 0 where y <= nextInt(5). At y = 0 that
+			// always holds: its draw needs only nextInt()'s rejection loop
+			// (u - u % 5 + 4 overflows exactly for u >= 2^31 - 3).
+			for (int_t y = 4; y >= 1; --y)
 			{
 				if (y <= draws.nextInt5Inline())
 					blocks[base + y] = bedrockId;
 			}
+			while (static_cast<std::uint32_t>(draws.nextInline(31)) >= 0x7ffffffdu)
+			{
+			}
+			blocks[base] = bedrockId;
 		}
 	}
 	rand = draws;

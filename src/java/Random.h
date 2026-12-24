@@ -5,7 +5,11 @@
 class Random
 {
 private:
-	long_t seed;
+	// java.util.Random's 48-bit state, kept shifted left by 16 (the low 16
+	// bits zero): a step is then state * 0x5DEECE66D + (0xB << 16) modulo
+	// 2^64, with no mask, and next(bits) is the top `bits` bits. On the ARM9
+	// that is three instructions fewer a draw (the mask and half the shift).
+	ulong_t seed16;
 
 public:
 	Random();
@@ -15,21 +19,17 @@ public:
 
 	int_t next(int_t bits);
 	// next(bits) in the caller (no call), for the hottest generation loops:
-	// the same split 48-bit step as Random.cpp's next(), the same seed after.
+	// the same split step as Random.cpp's next(), the same seed after.
 	__attribute__((always_inline)) inline int_t nextInline(int_t bits)
 	{
-		const unsigned long long seedBits = static_cast<unsigned long long>(seed);
-		const unsigned int sl = static_cast<unsigned int>(seedBits);
-		const unsigned int sh = static_cast<unsigned int>(seedBits >> 32);
-		// sl * ml + (sh * ml + sl * 5) * 2^32 + 0xB as one widening
+		const unsigned int sl = static_cast<unsigned int>(seed16);
+		const unsigned int sh = static_cast<unsigned int>(seed16 >> 32);
+		// sl * ml + (sh * ml + sl * 5) * 2^32 + (0xB << 16) as one widening
 		// multiply-accumulate (ARM UMLAL; the add and carry were three more).
 		const unsigned long long full = static_cast<unsigned long long>(sl) * 0xDEECE66Du +
-			((static_cast<unsigned long long>(sh * 0xDEECE66Du + sl * 5u) << 32) | 0xBu);
-		const unsigned int hi = static_cast<unsigned int>(full >> 32) & 0xffffu;
-		const unsigned int lo = static_cast<unsigned int>(full);
-		seed = static_cast<long_t>((static_cast<unsigned long long>(hi) << 32) | lo);
-		return static_cast<int_t>(static_cast<unsigned int>(
-			((static_cast<unsigned long long>(hi) << 32) | lo) >> (48 - bits)));
+			((static_cast<unsigned long long>(sh * 0xDEECE66Du + sl * 5u) << 32) | 0xB0000u);
+		seed16 = full;
+		return static_cast<int_t>(static_cast<unsigned int>(full >> 32) >> (32 - bits));
 	}
 
 	// Applies seed = seed * mul + add (mod 2^48): the LCG state after any number
@@ -40,14 +40,17 @@ public:
 #if defined(DSI_PLATFORM)
 	// `count` calls of next(), 0..127, in one step (a shared table of jumps).
 	void skipDraws(int_t count);
-	// The state, to take a few draws again.
-	long_t currentState() const { return seed; }
-	void restoreState(long_t state) { seed = state; }
+	// The state (48 bits), to take a few draws again.
+	long_t currentState() const { return static_cast<long_t>(seed16 >> 16); }
+	void restoreState(long_t state) { seed16 = static_cast<ulong_t>(state) << 16; }
+	// The same as kept, no shifts: for a save and restore on a hot path.
+	ulong_t rawState() const { return seed16; }
+	void restoreRawState(ulong_t raw) { seed16 = raw; }
 	// The whole state a setSeed() and some draws left, `state` being
 	// currentState() after them: the same seed, no Gaussian pending.
 	void restoreSeededState(long_t state)
 	{
-		seed = state;
+		restoreState(state);
 		haveNextNextGaussian = false;
 		nextNextGaussian = 0.0;
 	}

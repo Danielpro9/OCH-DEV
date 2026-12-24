@@ -1592,6 +1592,7 @@
 11 .text._ZNK12_GLOBAL__N_112DsiPixelCopy9isCompactEv
 11 .text._ZNK12_GLOBAL__N_112DsiPixelCopyixEj
 24 .text._ZNK12_GLOBAL__N_114DsiFloodWindow14targetAtDirectEiii.constprop
+6 .text._ZNK12_GLOBAL__N_115LiteHeightNoise21surfaceNoiseColumnQ16EibRA16_lS2_
 1 .text._ZNK12_GLOBAL__N_19File_Impl5mkdirEv
 1 .text._ZNK12_GLOBAL__N_19File_Impl9listFilesEv
 4 .text._ZNK13BiomeGenSwamp18getBiomeGrassColorEv
