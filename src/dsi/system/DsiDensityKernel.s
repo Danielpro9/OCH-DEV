@@ -55,8 +55,10 @@
     stmia   r12!, {r1, r2, r3, r4}
 .endm
 
-// \out = lerp(fade x, gradient(hash r9, corner table \ta), (r10, \tb)).
-.macro CORNERS out, ta, tb
+// \out = lerp(fade x, gradient(hash r9, corner table \ta), (r10, \tb)),
+// times 4 when \x4 is 1 (the gradients are kept times 4: 4 * a + 4 * the
+// step, the same bits as the value shifted left by 2).
+.macro CORNERS out, ta, tb, x4
     and     r9, r9, #15
     and     r10, r10, #15
     add     r9, r0, r9, lsl #2
@@ -69,7 +71,11 @@
     mla     r10, r12, r6, r10
     sub     r10, r10, r9
     smull   r11, r12, r4, r10
+    .if \x4
+    add     \out, r9, r12, lsl #2
+    .else
     add     \out, r12, r9, asr #2
+    .endif
 .endm
 
 // The samples of one run: r0 = their bits, r1 = &fadeY[k = 0], r2 = &out[31],
@@ -136,21 +142,19 @@ dsiDensityColumn:
     ldrb    r2, [r2, #1]
     ldrb    r9, [r7, r3]!
     ldrb    r10, [r8, r3]!
-    CORNERS r5, XZ0, XZ2
+    CORNERS r5, XZ0, XZ2, 0
     ldrb    r9, [r7, #1]
     ldrb    r10, [r8, #1]
-    CORNERS lr, XZ1, XZ3
+    CORNERS lr, XZ1, XZ3, 0
     sub     r6, r6, #0x40000
     ldrb    r9, [r1, r3]!
     ldrb    r10, [r2, r3]!
-    CORNERS r7, XZ0, XZ2
+    CORNERS r7, XZ0, XZ2, 1
     ldrb    r9, [r1, #1]
     ldrb    r10, [r2, #1]
-    CORNERS r8, XZ1, XZ3
-    sub     r7, r7, r5
-    sub     r8, r8, lr
-    mov     r7, r7, lsl #2
-    mov     r8, r8, lsl #2
+    CORNERS r8, XZ1, XZ3, 1
+    sub     r7, r7, r5, lsl #2      // (y1 - y0) * 4: y1 came times 4
+    sub     r8, r8, lr, lsl #2
 
     add     r1, r0, #LOOP
     ldr     r12, [r0, #INNER]

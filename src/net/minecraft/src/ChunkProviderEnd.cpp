@@ -84,6 +84,12 @@ void ChunkProviderEnd::generateTerrain(int_t chunkX, int_t chunkZ, byte_t *block
 			interpolateCell(blocks, cellX, cellZ, 0, 32);
 }
 
+// ARM on the DS too, where this file is Thumb (code size): the column loop
+// holds more values than Thumb's eight registers. Not inlined: GCC inlines
+// across instruction sets, in the caller's.
+#if defined(DSI_NTR_BUILD) && defined(__arm__)
+__attribute__((target("arm"), noinline))
+#endif
 void ChunkProviderEnd::interpolateCell(byte_t *blocks, int_t cellX, int_t cellZ, int_t cellYBegin, int_t cellYEnd)
 {
 #if PLATFORM_DSI
