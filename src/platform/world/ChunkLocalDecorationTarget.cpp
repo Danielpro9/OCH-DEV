@@ -218,30 +218,55 @@ bool ChunkLocalDecorationTarget::replaceDisc(int_t x, int_t y, int_t z, int_t ra
         return false;
     const int_t lowY = y - vertical < 0 ? 0 : y - vertical;
     const int_t highY = y + vertical > BUFFER_HEIGHT - 1 ? BUFFER_HEIGHT - 1 : y + vertical;
+    // The cells the square walk kept (localX and localZ in 0..15, offsetX^2 +
+    // offsetZ^2 <= radius^2), in its order, without testing the rest: x
+    // clamped to the chunk, then each row's z to the circle and the chunk.
+    // halfWidth, the largest offsetZ inside the circle, grows towards the
+    // centre row and shrinks after it. The buffers are held in locals (the
+    // byte stores may alias the object, so its loop reloaded them every
+    // cell), and highestNonAirY() is raised once, to the highest cell
+    // replaced: where the per-cell calls left it.
+    constexpr int_t kZStride = 1 << 7; // index(): localX << 11 | localZ << 7 | y
     const int_t radiusSq = radius * radius;
-    for (int_t offsetX = -radius; offsetX <= radius; ++offsetX)
+    const int_t centreX = x - baseX;
+    const int_t centreZ = z - baseZ;
+    const int_t firstX = -radius > -centreX ? -radius : -centreX;
+    const int_t lastX = radius < 15 - centreX ? radius : 15 - centreX;
+    byte_t *const blockBuffer = blocks;
+    byte_t *const metadataBuffer = metadata;
+    const byte_t toId = static_cast<byte_t>(to);
+    int_t highestReplaced = -1;
+    int_t halfWidth = 0;
+    for (int_t offsetX = firstX; offsetX <= lastX; ++offsetX)
     {
-        const int_t localX = x + offsetX - baseX;
-        if (static_cast<std::uint32_t>(localX) >= 16u)
+        const int_t rowSq = offsetX * offsetX;
+        while (rowSq + (halfWidth + 1) * (halfWidth + 1) <= radiusSq)
+            ++halfWidth;
+        while (halfWidth > 0 && rowSq + halfWidth * halfWidth > radiusSq)
+            --halfWidth;
+        const int_t firstZ = -halfWidth > -centreZ ? -halfWidth : -centreZ;
+        const int_t lastZ = halfWidth < 15 - centreZ ? halfWidth : 15 - centreZ;
+        if (firstZ > lastZ)
             continue;
-        for (int_t offsetZ = -radius; offsetZ <= radius; ++offsetZ)
-        {
-            const int_t localZ = z + offsetZ - baseZ;
-            if (static_cast<std::uint32_t>(localZ) >= 16u || offsetX * offsetX + offsetZ * offsetZ > radiusSq)
-                continue;
-            const std::size_t column = index(localX, 0, localZ);
+        const std::size_t start = index(centreX + offsetX, 0, centreZ + firstZ);
+        byte_t *columnBlocks = blockBuffer + start;
+        byte_t *columnMetadata = metadataBuffer + start;
+        for (int_t columns = lastZ - firstZ; columns >= 0;
+             --columns, columnBlocks += kZStride, columnMetadata += kZStride)
             for (int_t cellY = lowY; cellY <= highY; ++cellY)
             {
-                const int_t blockId = blocks[column + static_cast<std::size_t>(cellY)] & 0xff;
+                const int_t blockId = columnBlocks[cellY] & 0xff;
                 if (blockId == from || blockId == orFrom)
                 {
-                    blocks[column + static_cast<std::size_t>(cellY)] = static_cast<byte_t>(to);
-                    metadata[column + static_cast<std::size_t>(cellY)] = 0;
-                    noteRawBlockAt(cellY);
+                    columnBlocks[cellY] = toId;
+                    columnMetadata[cellY] = 0;
+                    if (cellY > highestReplaced)
+                        highestReplaced = cellY;
                 }
             }
-        }
     }
+    if (highestReplaced >= 0)
+        noteRawBlockAt(highestReplaced);
     return true;
 }
 
