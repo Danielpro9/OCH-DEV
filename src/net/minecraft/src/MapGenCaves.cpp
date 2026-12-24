@@ -1852,6 +1852,11 @@ MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
             continue;
 
         bool carved;
+        // Whether the node took a carve call: one the bounds test below
+        // refuses took a few instructions, and reading the clock after it
+        // cost more than the node (6 of 10 nodes in Breeze; a pause waits
+        // for the next carved node instead).
+        bool timed = true;
         if (fixedNodes)
         {
             // carveCaveNodeQ16() returns true at once for a box that misses
@@ -1860,14 +1865,15 @@ MapGenCaves::CaveSegmentReplay MapGenCaves::replayCaveSegment(
             const std::int32_t lx = rec.xq + offsetX;
             const std::int32_t lz = rec.zq + offsetZ;
             const std::int32_t r = rec.radiusQ;
-            carved = lx + r < 0 || lz + r < 0 || lx - r >= (17 << 16) || lz - r >= (17 << 16) ||
+            timed = !(lx + r < 0 || lz + r < 0 || lx - r >= (17 << 16) || lz - r >= (17 << 16));
+            carved = !timed ||
                      carveCaveNodeQ16(chunkX, chunkZ, blocks, lx, rec.yq, lz, r, segment.verticalScaleQ16);
         }
         else
             carved = carveCaveNode(chunkX, chunkZ, blocks, x, rec.y, z, horizontalRadius, horizontalRadius * verticalScale);
         if (carved && segment.largeNode)
             return CaveSegmentReplay::Stopped;
-        if (overBudget())
+        if (timed && overBudget())
         {
             firstNode = n + 1;
             return CaveSegmentReplay::Paused;
