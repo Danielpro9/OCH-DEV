@@ -6,6 +6,7 @@
 
 #include "platform/Log.h"
 #include "dsi/system/DsiCodeCache.h"
+#include "dsi/DsiEarlyInit.h"
 #include "client/Minecraft.h"
 #include "net/minecraft/src/EntityLiving.h"
 
@@ -125,8 +126,33 @@ const char *const kNames[kDsiPhCount] = {"other", "tick", "world", "ents", "rend
 
 inline unsigned toUs(std::uint64_t ticks, int frames)
 {
-	// BUS_CLOCK / 64 ticks a second.
-	return static_cast<unsigned>(ticks * 64u * 1000000u / BUS_CLOCK / static_cast<unsigned>(frames));
+	// BUS_CLOCK / 64 ticks a second. One 64-bit division: floor(floor(a / b)
+	// / c) is floor(a / (b * c)) for positive integers.
+	return static_cast<unsigned>(ticks * 64u * 1000000u /
+		(static_cast<std::uint64_t>(BUS_CLOCK) * static_cast<unsigned>(frames)));
+}
+
+// " name=value" at line + n, what snprintf(line + n, ..., " %s=%u") wrote,
+// without vfprintf: 58 of them every 600 frames, in the frame that also
+// formats and writes the report (the callers leave 24 bytes for each: names
+// are at most 10 characters, values 10 digits).
+inline int appendNameValue(char *line, int n, const char *name, unsigned value)
+{
+	char digits[10];
+	int d = 0;
+	do
+	{
+		digits[d++] = static_cast<char>('0' + value % 10u);
+		value /= 10u;
+	} while (value != 0u);
+	line[n++] = ' ';
+	while (*name != 0)
+		line[n++] = *name++;
+	line[n++] = '=';
+	while (d > 0)
+		line[n++] = digits[--d];
+	line[n] = 0;
+	return n;
 }
 }
 
@@ -243,6 +269,7 @@ void dsiPhaseFrameEnd()
 		if (frames <= 0)
 			continue;
 		char line[448];
+		line[0] = 0;
 		int n = 0;
 		std::uint64_t total = 0;
 		for (int p = 0; p < kDsiPhCount; ++p)
@@ -250,7 +277,7 @@ void dsiPhaseFrameEnd()
 			total += acc[p];
 			const unsigned us = toUs(acc[p], frames);
 			if (us != 0 && n < static_cast<int>(sizeof(line)) - 24)
-				n += snprintf(line + n, sizeof(line) - n, " %s=%u", kNames[p], us);
+				n = appendNameValue(line, n, kNames[p], us);
 		}
 		if (pass == 0)
 			MC_LOG_INFO("dsi.perf", "phases us/frame (still, %d frames):%s | total=%u worst=%u\n", frames, line,
@@ -268,6 +295,7 @@ void dsiPhaseFrameEnd()
 		if (frames <= 0)
 			continue;
 		char line[448];
+		line[0] = 0;
 		int n = 0;
 		std::uint64_t total = 0;
 		for (int p = 0; p < kDsiPhCount; ++p)
@@ -275,7 +303,7 @@ void dsiPhaseFrameEnd()
 			total += acc[p];
 			const unsigned us = toUs(acc[p], frames);
 			if (us != 0 && n < static_cast<int>(sizeof(line)) - 24)
-				n += snprintf(line + n, sizeof(line) - n, " %s=%u", kNames[p], us);
+				n = appendNameValue(line, n, kNames[p], us);
 		}
 		MC_LOG_INFO("dsi.perf", "phases %s (%d frames, %d with a tick, started late %uus, code reads %u taking %uus):%s | total=%u\n", pass == 0 ? "late" : "ontime",
 			frames, pass == 0 ? g_slowTickFrames : g_fastTickFrames,
@@ -315,12 +343,23 @@ void dsiPhaseFrameEnd()
 	g_slowLateUs = g_fastLateUs = 0;
 	g_slowCcLoads = g_slowCcUs = g_fastCcLoads = g_fastCcUs = 0;
 #endif
+#if defined(DSI_NTR_BUILD)
+	// The allocator's own counts without mallinfo()'s walk of every chunk
+	// (~3 ms on the plain DS, in this one frame every 600): bytes in use as
+	// the allocator wrappers keep them, the heap's extent, the rest free.
+	const unsigned heapInUse = static_cast<unsigned>(dsiGetHeapInUseFast());
+	const unsigned heapArena = static_cast<unsigned>(dsiGetHeapCommitted());
+	const unsigned heapFree = heapArena > heapInUse ? heapArena - heapInUse : 0u;
+#else
 	struct mallinfo mi = mallinfo();
+	const unsigned heapInUse = static_cast<unsigned>(mi.uordblks);
+	const unsigned heapArena = static_cast<unsigned>(mi.arena);
+	const unsigned heapFree = static_cast<unsigned>(mi.fordblks);
+#endif
 	MC_LOG_INFO("dsi.perf", "mesh: rebuilds skipped (inputs unchanged)=%u, slab kept=%u refilled=%u, vis kept=%u, transl-only=%u, depth memo=%u/%d frames, "
 		"light marks=%u (+%u unchanged, skipped) | heap inUse=%uKB free=%uKB arena=%uKB\n",
 		g_dsiBuildsSkipped, g_slabReuses, g_slabRefills, g_dsiOpacityKept, g_dsiFluidOnlyBuilds, g_dsiDepthMemoHits, g_frames,
-		g_dsiLightMarks, g_dsiLightMarksSkipped, static_cast<unsigned>(mi.uordblks / 1024),
-		static_cast<unsigned>(mi.fordblks / 1024), static_cast<unsigned>(mi.arena / 1024));
+		g_dsiLightMarks, g_dsiLightMarksSkipped, heapInUse / 1024u, heapFree / 1024u, heapArena / 1024u);
 	g_dsiBuildsSkipped = g_slabReuses = g_slabRefills = g_dsiOpacityKept = g_dsiDepthMemoHits = 0;
 	g_dsiLightMarks = g_dsiLightMarksSkipped = 0;
 #if defined(DSI_CODE_CACHE)

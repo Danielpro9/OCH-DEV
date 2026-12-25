@@ -135,6 +135,14 @@ bool makeDirectory(const std::string& path, int mode)
 bool makeDirectories(const std::string& path, int mode)
 {
     const std::string normalized = normalizeSlashes(path);
+    // Most calls name a folder that is already there (every whole-file save,
+    // every DS chunk save into an area folder it has not remembered): one
+    // look-up of the whole path instead of a mkdir() and a stat() of each of
+    // its levels, each of them walking the path from the root again (~40
+    // directory look-ups on the DS SD card for a world's area folder). The
+    // same folders exist afterwards either way.
+    if (!normalized.empty() && isDirectory(normalized))
+        return true;
     for (std::size_t i = 1; i <= normalized.size(); ++i)
     {
         if (i != normalized.size() && normalized[i] != '/')

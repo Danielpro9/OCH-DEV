@@ -1177,15 +1177,48 @@ constexpr std::uint8_t kBayer4x4[4][4] = {
 	{ 15,  7, 13,  5 },
 };
 
+// A channel's quantized level as the two scans below compute it -- dsiExpand5,
+// plus the dither bias of the pixel's kBayer4x4 value, clamped to 255, >> 3,
+// masked to quantShift's levels -- for each of the 16 bias values and 32
+// levels, made once a scan. The scans used to do that arithmetic three times
+// a pixel, with two divisions (i % width, i / width) for the bias's x and y:
+// a 64x32 mob skin dithered at shift 1 and 2 was ~4000 divisions a pass.
+// Same values: the table is the same expression evaluated ahead.
+struct DsiQuantTable
+{
+	std::uint8_t level[16][32];
+	explicit DsiQuantTable(int quantShift)
+	{
+		const unsigned channelMask = ~((1u << quantShift) - 1u) & 0x1Fu;
+		const int ditherStep = quantShift > 0 ? (1 << (quantShift + 3)) : 0;
+		for (int bayer = 0; bayer < 16; ++bayer)
+		{
+			const int bias = ditherStep > 0 ? (bayer * ditherStep) / 16 : 0;
+			for (unsigned c = 0; c < 32; ++c)
+			{
+				const int v8 = std::min(255, static_cast<int>(dsiExpand5(c)) + bias);
+				level[bayer][c] = static_cast<std::uint8_t>((static_cast<unsigned>(v8) >> 3) & channelMask);
+			}
+		}
+	}
+	// The pixel's 15-bit colour (bit 15 clear) for its kBayer4x4 value.
+	// Always inlined: -Os otherwise keeps it a call per pixel.
+	__attribute__((always_inline)) std::uint16_t colour(unsigned bayer, std::uint16_t pixel) const
+	{
+		const std::uint8_t *q = level[bayer];
+		return static_cast<std::uint16_t>(q[pixel & 31u] | (q[(pixel >> 5) & 31u] << 5) | (q[(pixel >> 10) & 31u] << 10));
+	}
+};
+
 PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, int param,
 	int quantShift, std::size_t& outColorCount, std::vector<std::uint16_t>& outPalette, std::uint8_t& outBits)
 {
 	const std::size_t pixelCount = static_cast<std::size_t>(tex.width) * tex.height;
-	const std::uint8_t channelMask = static_cast<std::uint8_t>(~((1u << quantShift) - 1u) & 0x1Fu);
-	// Size, in 8-bit channel units, of the step that quantShift will round
-	// away -- the amount kBayer4x4's bias needs to cover so it can push a
-	// pixel into either neighbouring palette level depending on position.
-	const int ditherStep = quantShift > 0 ? (1 << (quantShift + 3)) : 0;
+	// Dithered with a bias of (kBayer4x4 value * ditherStep) / 16, ditherStep
+	// being the size, in 8-bit channel units, of the step that quantShift will
+	// round away -- the amount the bias needs to cover so it can push a pixel
+	// into either neighbouring palette level depending on position.
+	const DsiQuantTable quant(quantShift);
 
 	// A fixed 32768-entry (64KB) table regardless of image size -- always the
 	// same size, so a fresh std::vector here means a fresh malloc/free of the
@@ -1222,60 +1255,52 @@ PalettedUploadResult tryUploadPalettedAtDepth(int name, const DsiTexture& tex, i
 	std::vector<std::uint8_t> indices(pixelCount);
 
 	const DsiPixelCopy& src = tex.rgba;
-	for (std::size_t i = 0; i < pixelCount; ++i)
+	// Row by row: the dither position is (x, y) without dividing i by the width.
+	const int width = tex.width;
+	std::size_t i = 0;
+	for (int y = 0; y < tex.height; ++y)
 	{
-		if (!(src[i] & 0x8000u))
+		const std::uint8_t *const bayerRow = kBayer4x4[y & 3];
+		for (int x = 0; x < width; ++x, ++i)
 		{
-			indices[i] = 0;
-			continue;
-		}
-
-		std::uint8_t r8 = dsiExpand5(src[i] & 31u);
-		std::uint8_t g8 = dsiExpand5((src[i] >> 5) & 31u);
-		std::uint8_t b8 = dsiExpand5((src[i] >> 10) & 31u);
-		if (ditherStep > 0)
-		{
-			const int x = static_cast<int>(i % static_cast<std::size_t>(tex.width));
-			const int y = static_cast<int>(i / static_cast<std::size_t>(tex.width));
-			const int bias = (kBayer4x4[y & 3][x & 3] * ditherStep) / 16;
-			r8 = static_cast<std::uint8_t>(std::min(255, r8 + bias));
-			g8 = static_cast<std::uint8_t>(std::min(255, g8 + bias));
-			b8 = static_cast<std::uint8_t>(std::min(255, b8 + bias));
-		}
-		const std::uint8_t r = (r8 >> 3) & channelMask;
-		const std::uint8_t g = (g8 >> 3) & channelMask;
-		const std::uint8_t b = (b8 >> 3) & channelMask;
-		const std::uint16_t color15 = static_cast<std::uint16_t>(r | (g << 5) | (b << 10));
+			const std::uint16_t pixel = src[i];
+			if (!(pixel & 0x8000u))
+			{
+				indices[i] = 0;
+				continue;
+			}
+			const std::uint16_t color15 = quant.colour(bayerRow[x & 3], pixel);
 
 #if defined(DSI_NTR_BUILD)
-		std::uint8_t index = colorToIndex.find(color15, palette.data());
-		if (index == 0)
-		{
-			if (palette.size() >= 256)
+			std::uint8_t index = colorToIndex.find(color15, palette.data());
+			if (index == 0)
 			{
-				outColorCount = palette.size();
-				return PalettedUploadResult::ColorOverflow;
+				if (palette.size() >= 256)
+				{
+					outColorCount = palette.size();
+					return PalettedUploadResult::ColorOverflow;
+				}
+				index = static_cast<std::uint8_t>(palette.size());
+				palette.push_back(color15);
+				colorToIndex.add(color15, index);
 			}
-			index = static_cast<std::uint8_t>(palette.size());
-			palette.push_back(color15);
-			colorToIndex.add(color15, index);
-		}
-		indices[i] = index;
+			indices[i] = index;
 #else
-		std::int16_t index = colorToIndex[color15];
-		if (index < 0)
-		{
-			if (palette.size() >= 256)
+			std::int16_t index = colorToIndex[color15];
+			if (index < 0)
 			{
-				outColorCount = palette.size();
-				return PalettedUploadResult::ColorOverflow;
+				if (palette.size() >= 256)
+				{
+					outColorCount = palette.size();
+					return PalettedUploadResult::ColorOverflow;
+				}
+				index = static_cast<std::int16_t>(palette.size());
+				colorToIndex[color15] = index;
+				palette.push_back(color15);
 			}
-			index = static_cast<std::int16_t>(palette.size());
-			colorToIndex[color15] = index;
-			palette.push_back(color15);
-		}
-		indices[i] = static_cast<std::uint8_t>(index);
+			indices[i] = static_cast<std::uint8_t>(index);
 #endif
+		}
 	}
 
 	glBindTexture(0, name);
@@ -1406,9 +1431,7 @@ int nearestPaletteIndex(const std::vector<std::uint16_t>& palette, std::uint16_t
 bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 {
 	const std::size_t pixelCount = static_cast<std::size_t>(tex.width) * tex.height;
-	const int quantShift = tex.stableQuantShift;
-	const std::uint8_t channelMask = static_cast<std::uint8_t>(~((1u << quantShift) - 1u) & 0x1Fu);
-	const int ditherStep = quantShift > 0 ? (1 << (quantShift + 3)) : 0;
+	const DsiQuantTable quant(tex.stableQuantShift);
 
 #if defined(DSI_NTR_BUILD)
 	// Plain DS: 8-bit (32 KB, not 64, or the hashed form), 0 = not mapped yet.
@@ -1427,55 +1450,47 @@ bool tryUploadWithStablePalette(int name, DsiTexture& tex, int param)
 
 	std::vector<std::uint8_t> indices(pixelCount);
 	const DsiPixelCopy& src = tex.rgba;
-	for (std::size_t i = 0; i < pixelCount; ++i)
+	// Row by row, as tryUploadPalettedAtDepth() (no division for x and y).
+	const int width = tex.width;
+	std::size_t i = 0;
+	for (int y = 0; y < tex.height; ++y)
 	{
-		if (!(src[i] & 0x8000u))
+		const std::uint8_t *const bayerRow = kBayer4x4[y & 3];
+		for (int x = 0; x < width; ++x, ++i)
 		{
-			indices[i] = 0;
-			continue;
-		}
-
-		std::uint8_t r8 = dsiExpand5(src[i] & 31u);
-		std::uint8_t g8 = dsiExpand5((src[i] >> 5) & 31u);
-		std::uint8_t b8 = dsiExpand5((src[i] >> 10) & 31u);
-		if (ditherStep > 0)
-		{
-			const int x = static_cast<int>(i % static_cast<std::size_t>(tex.width));
-			const int y = static_cast<int>(i / static_cast<std::size_t>(tex.width));
-			const int bias = (kBayer4x4[y & 3][x & 3] * ditherStep) / 16;
-			r8 = static_cast<std::uint8_t>(std::min(255, r8 + bias));
-			g8 = static_cast<std::uint8_t>(std::min(255, g8 + bias));
-			b8 = static_cast<std::uint8_t>(std::min(255, b8 + bias));
-		}
-		const std::uint8_t r = (r8 >> 3) & channelMask;
-		const std::uint8_t g = (g8 >> 3) & channelMask;
-		const std::uint8_t b = (b8 >> 3) & channelMask;
-		const std::uint16_t color15 = static_cast<std::uint16_t>(r | (g << 5) | (b << 10));
+			const std::uint16_t pixel = src[i];
+			if (!(pixel & 0x8000u))
+			{
+				indices[i] = 0;
+				continue;
+			}
+			const std::uint16_t color15 = quant.colour(bayerRow[x & 3], pixel);
 
 #if defined(DSI_NTR_BUILD)
-		int index = colorToIndex.find(color15, tex.stablePalette.data());
-		if (index == 0)
+			int index = colorToIndex.find(color15, tex.stablePalette.data());
+			if (index == 0)
 #else
-		std::int16_t index = colorToIndex[color15];
-		if (index < 0)
+			std::int16_t index = colorToIndex[color15];
+			if (index < 0)
 #endif
-		{
-			if (tex.stablePalette.size() < 256)
 			{
-				index = static_cast<std::int16_t>(tex.stablePalette.size());
-				tex.stablePalette.push_back(color15);
+				if (tex.stablePalette.size() < 256)
+				{
+					index = static_cast<std::int16_t>(tex.stablePalette.size());
+					tex.stablePalette.push_back(color15);
 #if defined(DSI_NTR_BUILD)
-				colorToIndex.add(color15, static_cast<std::uint8_t>(index));
+					colorToIndex.add(color15, static_cast<std::uint8_t>(index));
 #else
-				colorToIndex[color15] = index;
+					colorToIndex[color15] = index;
 #endif
+				}
+				else
+				{
+					index = static_cast<std::int16_t>(nearestPaletteIndex(tex.stablePalette, color15));
+				}
 			}
-			else
-			{
-				index = static_cast<std::int16_t>(nearestPaletteIndex(tex.stablePalette, color15));
-			}
+			indices[i] = static_cast<std::uint8_t>(index);
 		}
-		indices[i] = static_cast<std::uint8_t>(index);
 	}
 
 	glBindTexture(0, name);

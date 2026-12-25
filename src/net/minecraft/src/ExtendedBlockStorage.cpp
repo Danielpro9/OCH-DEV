@@ -172,88 +172,98 @@ static void packSlots(ubyte_t *out, int lg, const ubyte_t *slots, int_t base)
 	packCells(out + (size_t)(base >> (3 - lg)), lg, slots, 256);
 }
 
-// A row of 16 ids into its place in a packed array of width lg (the layout
-// packSlots() writes, cells base..base+15 with base = row * 16). A row of one
-// id -- most rows: stone under the terrain, air above it -- is the one
-// pattern its slot makes, written as a word or a halfword.
+// The rows of a packed array of width LG (the layout packSlots() writes,
+// cells base..base+15 of row r at base = r * 16), from what the palette scan
+// in packIds() recorded: a row of one id -- most rows: stone under the
+// terrain, air above it -- is the one pattern its slot makes, written from
+// that slot alone (its sixteen bytes are not read again); any other row is
+// read as four words and packed a word at a time, every shift a constant.
+// The byte-at-a-time form (sixteen byte loads, an add and a table load a
+// cell, a byte store a packed byte) re-read every row, uniform or not, and
+// was half of packIds(); with the scan, a quarter of the frame-time
+// generation phase (emulator U27e).
 typedef std::uint32_t __attribute__((__may_alias__)) PackWord;
 typedef std::uint16_t __attribute__((__may_alias__)) PackHalf;
-static inline void packRow(ubyte_t *out, int lg, int_t row, const ubyte_t *ids, const PackWord *words,
-                           const ubyte_t *slotOf, const ubyte_t *lowOf, const ubyte_t *highOf)
+template <int LG>
+static void packRows(ubyte_t *out, const PackWord *words, const ubyte_t *rowSlot, const ubyte_t *slotOf,
+                     const ubyte_t *lowOf, const ubyte_t *highOf)
 {
-	const std::uint32_t w0 = words[0];
-	if (w0 == words[1] && w0 == words[2] && w0 == words[3] && w0 == (w0 & 0xffu) * 0x01010101u)
+	for (int_t r = 0; r < ExtendedBlockStorage::BLOCK_COUNT / 16; ++r)
 	{
-		const std::uint32_t s = slotOf[w0 & 0xffu];
-		switch (lg)
+		const std::uint32_t s = rowSlot[r];
+		if (s != 0xffu)
+		{
+			switch (LG)
+			{
+			case 2:
+			{
+				PackWord *o = reinterpret_cast<PackWord *>(out + (size_t)(r << 3));
+				o[0] = o[1] = s * 0x11111111u;
+				break;
+			}
+			case 1:
+				*reinterpret_cast<PackWord *>(out + (size_t)(r << 2)) = s * 0x55555555u;
+				break;
+			case 4:
+				*reinterpret_cast<PackWord *>(out + (size_t)(r << 2)) = (s & 3u) * 0x55555555u;
+				*reinterpret_cast<PackHalf *>(out + (size_t)(4096 >> 2) + (size_t)(r << 1)) =
+					(s & 4u) != 0u ? 0xffffu : 0u;
+				break;
+			default:
+				*reinterpret_cast<PackHalf *>(out + (size_t)(r << 1)) = s != 0u ? 0xffffu : 0u;
+				break;
+			}
+			continue;
+		}
+		const PackWord *q = words + (size_t)r * 4u;
+		const std::uint32_t q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3];
+		// Cell 4j + k of the row is byte k (little-endian) of word j.
+		switch (LG)
 		{
 		case 2:
 		{
-			PackWord *o = reinterpret_cast<PackWord *>(out + (size_t)(row << 3));
-			o[0] = o[1] = s * 0x11111111u;
-			return;
+			// Four cells to four nibbles, cell c at bit 4c.
+			const auto nibbles = [slotOf](std::uint32_t w) __attribute__((always_inline)) {
+				return (std::uint32_t)slotOf[w & 0xffu] | (std::uint32_t)slotOf[(w >> 8) & 0xffu] << 4 |
+					(std::uint32_t)slotOf[(w >> 16) & 0xffu] << 8 | (std::uint32_t)slotOf[w >> 24] << 12;
+			};
+			PackWord *o = reinterpret_cast<PackWord *>(out + (size_t)(r << 3));
+			o[0] = nibbles(q0) | nibbles(q1) << 16;
+			o[1] = nibbles(q2) | nibbles(q3) << 16;
+			break;
 		}
 		case 1:
-			*reinterpret_cast<PackWord *>(out + (size_t)(row << 2)) = s * 0x55555555u;
-			return;
 		case 4:
-			*reinterpret_cast<PackWord *>(out + (size_t)(row << 2)) = (s & 3u) * 0x55555555u;
-			*reinterpret_cast<PackHalf *>(out + (size_t)(4096 >> 2) + (size_t)(row << 1)) =
-				(s & 4u) != 0u ? 0xffffu : 0u;
-			return;
+		{
+			// packLog 4: lowOf/highOf are the slot's two low bits and its third.
+			const ubyte_t *const t = LG == 1 ? slotOf : lowOf;
+			const auto pairs = [t](std::uint32_t w) __attribute__((always_inline)) {
+				return (std::uint32_t)t[w & 0xffu] | (std::uint32_t)t[(w >> 8) & 0xffu] << 2 |
+					(std::uint32_t)t[(w >> 16) & 0xffu] << 4 | (std::uint32_t)t[w >> 24] << 6;
+			};
+			*reinterpret_cast<PackWord *>(out + (size_t)(r << 2)) =
+				pairs(q0) | pairs(q1) << 8 | pairs(q2) << 16 | pairs(q3) << 24;
+			if (LG == 1)
+				break;
+			const auto bits = [highOf](std::uint32_t w) __attribute__((always_inline)) {
+				return (std::uint32_t)highOf[w & 0xffu] | (std::uint32_t)highOf[(w >> 8) & 0xffu] << 1 |
+					(std::uint32_t)highOf[(w >> 16) & 0xffu] << 2 | (std::uint32_t)highOf[w >> 24] << 3;
+			};
+			*reinterpret_cast<PackHalf *>(out + (size_t)(4096 >> 2) + (size_t)(r << 1)) =
+				(PackHalf)(bits(q0) | bits(q1) << 4 | bits(q2) << 8 | bits(q3) << 12);
+			break;
+		}
 		default:
-			*reinterpret_cast<PackHalf *>(out + (size_t)(row << 1)) = s != 0u ? 0xffffu : 0u;
-			return;
-		}
-	}
-	// Each packed byte straight from the ids, every shift a constant.
-	switch (lg)
-	{
-	case 2:
-	{
-		ubyte_t *o = out + (size_t)(row << 3);
-#pragma GCC unroll 8
-		for (int_t k = 0; k < 8; ++k)
-			o[k] = (ubyte_t)(slotOf[ids[2 * k]] | slotOf[ids[2 * k + 1]] << 4);
-		return;
-	}
-	case 1:
-	case 4:
-	{
-		// packLog 4: lowOf/highOf are the slot's two low bits and its third.
-		const ubyte_t *const t = lg == 1 ? slotOf : lowOf;
-		ubyte_t *o = out + (size_t)(row << 2);
-#pragma GCC unroll 4
-		for (int_t k = 0; k < 4; ++k)
-			o[k] = (ubyte_t)(t[ids[4 * k]] | t[ids[4 * k + 1]] << 2 | t[ids[4 * k + 2]] << 4 | t[ids[4 * k + 3]] << 6);
-		if (lg == 1)
-			return;
-		ubyte_t *h = out + (size_t)(4096 >> 2) + (size_t)(row << 1);
-#pragma GCC unroll 2
-		for (int_t k = 0; k < 2; ++k)
 		{
-			unsigned v = 0;
-#pragma GCC unroll 8
-			for (int_t j = 0; j < 8; ++j)
-				v |= (unsigned)highOf[ids[8 * k + j]] << j;
-			h[k] = (ubyte_t)v;
+			const auto bits = [slotOf](std::uint32_t w) __attribute__((always_inline)) {
+				return (std::uint32_t)slotOf[w & 0xffu] | (std::uint32_t)slotOf[(w >> 8) & 0xffu] << 1 |
+					(std::uint32_t)slotOf[(w >> 16) & 0xffu] << 2 | (std::uint32_t)slotOf[w >> 24] << 3;
+			};
+			*reinterpret_cast<PackHalf *>(out + (size_t)(r << 1)) =
+				(PackHalf)(bits(q0) | bits(q1) << 4 | bits(q2) << 8 | bits(q3) << 12);
+			break;
 		}
-		return;
-	}
-	default:
-	{
-		ubyte_t *o = out + (size_t)(row << 1);
-#pragma GCC unroll 2
-		for (int_t k = 0; k < 2; ++k)
-		{
-			unsigned v = 0;
-#pragma GCC unroll 8
-			for (int_t j = 0; j < 8; ++j)
-				v |= (unsigned)slotOf[ids[8 * k + j]] << j;
-			o[k] = (ubyte_t)v;
 		}
-		return;
-	}
 	}
 }
 
@@ -265,35 +275,68 @@ bool ExtendedBlockStorage::packIds()
 	unsigned count = 0;
 	ubyte_t slotOf[256];
 	std::memset(slotOf, 0xff, sizeof(slotOf));
+	// Per row (16 cells), the slot of its one id, or 0xff for a row of more.
+	ubyte_t rowSlot[BLOCK_COUNT / 16];
 	// byte_t is int8_t: every id goes through ubyte_t before it indexes anything.
 	const ubyte_t *ids = reinterpret_cast<const ubyte_t *>(blockLSBArray.data());
 	const PackWord *words = reinterpret_cast<const PackWord *>(ids); // the vector's storage is malloc-aligned
-	// The palette in the order the ids first occur (it decides the slots). A
-	// word equal to the one before it holds no id not seen yet: most of a
-	// section is runs of one id, read here sixteen bytes at a time (one
-	// load-multiple and a compare a word, where a word at a time was six
-	// instructions and a stall on each load: a fifth of this function).
+	// The palette in the order the ids first occur (it decides the slots),
+	// a row (four words, one load-multiple) at a time. A row of one id
+	// takes its id's slot, and the row before's when it is the same word
+	// (runs of stone, air); in any other row a word equal to the last one
+	// looked at holds no id not seen yet, and a word whose four ids all have
+	// a slot (bit 7 of the 0xff an unseen id reads clear in all four) has
+	// nothing to add either: one test instead of four. Cells are visited in
+	// index order either way, so the slots are the ones the cell-by-cell
+	// scan gave.
 	// (Byte by byte, then the slots as a second pass and the cells as a
 	// third, this and the self-check below were ~240K instructions a section
 	// -- 46% of what loading a Breeze chunk cost on the DS, more than
 	// generating it.)
 	std::uint32_t previous = words[0] ^ 1u;
-	for (int_t w = 0; w < BLOCK_COUNT / 4; w += 4)
+	std::uint32_t lastUniform = words[0] ^ 1u; // never a row's word before the first uniform row
+	std::uint32_t lastUniformSlot = 0;
+	for (int_t r = 0; r < BLOCK_COUNT / 16; ++r)
 	{
-		const std::uint32_t q0 = words[w], q1 = words[w + 1], q2 = words[w + 2], q3 = words[w + 3];
-		if (((q0 ^ previous) | (q1 ^ previous) | (q2 ^ previous) | (q3 ^ previous)) == 0u)
+		const PackWord *q = words + (size_t)r * 4u;
+		const std::uint32_t q0 = q[0], q1 = q[1], q2 = q[2], q3 = q[3];
+		if (((q0 ^ lastUniform) | (q1 ^ lastUniform) | (q2 ^ lastUniform) | (q3 ^ lastUniform)) == 0u)
+		{
+			rowSlot[r] = (ubyte_t)lastUniformSlot;
 			continue;
+		}
+		if (((q0 ^ q1) | (q0 ^ q2) | (q0 ^ q3)) == 0u && q0 == (q0 & 0xffu) * 0x01010101u)
+		{
+			const unsigned id = q0 & 0xffu;
+			unsigned s = slotOf[id];
+			if (s == 0xffu)
+			{
+				if (count == 16)
+					return false;
+				s = count;
+				slotOf[id] = (ubyte_t)s;
+				palette[count++] = (ubyte_t)id;
+			}
+			rowSlot[r] = (ubyte_t)s;
+			lastUniform = q0;
+			lastUniformSlot = s;
+			continue;
+		}
+		rowSlot[r] = 0xff;
 		const std::uint32_t quad[4] = {q0, q1, q2, q3};
+#pragma GCC unroll 4
 		for (int_t j = 0; j < 4; ++j)
 		{
 			const std::uint32_t word = quad[j];
 			if (word == previous)
 				continue;
 			previous = word;
-#pragma GCC unroll 4
+			if (((slotOf[word & 0xffu] | slotOf[(word >> 8) & 0xffu] | slotOf[(word >> 16) & 0xffu] | slotOf[word >> 24]) &
+			     0x80u) == 0u)
+				continue;
 			for (int_t k = 0; k < 4; ++k)
 			{
-				const ubyte_t id = (ubyte_t)(word >> (k * 8)); // little-endian: cell 4w + 4j + k
+				const ubyte_t id = (ubyte_t)(word >> (k * 8)); // little-endian: cell 16r + 4j + k
 				if (slotOf[id] == 0xff)
 				{
 					if (count == 16)
@@ -328,40 +371,50 @@ bool ExtendedBlockStorage::packIds()
 			lowOf[palette[k]] = (ubyte_t)(k & 3u);
 			highOf[palette[k]] = (ubyte_t)((k >> 2) & 1u);
 		}
+	ubyte_t *const out = packedIds.get();
+	switch (lg)
+	{
+	case 0:
+		packRows<0>(out, words, rowSlot, slotOf, lowOf, highOf);
+		break;
+	case 1:
+		packRows<1>(out, words, rowSlot, slotOf, lowOf, highOf);
+		break;
+	case 2:
+		packRows<2>(out, words, rowSlot, slotOf, lowOf, highOf);
+		break;
+	case 4:
+		packRows<4>(out, words, rowSlot, slotOf, lowOf, highOf);
+		break;
+	default: // one id: no cells
+		break;
+	}
 	// Self-check before the plain bytes are let go: the rows checked must
 	// read back what was packed -- a row of one id through packedRowUniform()
 	// (all of its cells' bits and the palette entry), any other through
-	// unpackRow(). Each is read back right after it is packed (the rows'
-	// packed bytes do not overlap), while its sixteen plain bytes are still
-	// in the data cache. A section that does not stays plain (and the
-	// failures are counted for the memdiag line). One row in sixteen, a
-	// different sixteenth each section: the packer is the same code for
-	// every row of a width, so a fault in it shows within a few sections,
-	// and reading every row back cost as much as packing it (with the
-	// palette scan, packIds() was 40% of the frame-time generation phase,
-	// emulator U23e; idPackFail has stayed 0 in every flight and lab run).
+	// unpackRow(), against the plain bytes. One row in sixteen, a different
+	// sixteenth each section: the packer is the same code for every row of a
+	// width, so a fault in it shows within a few sections, and reading every
+	// row back cost as much as packing it (with the palette scan, packIds()
+	// was 40% of the frame-time generation phase, emulator U23e; idPackFail
+	// has stayed 0 in every flight and lab run).
 	bool ok = true;
 	alignas(4) byte_t row[16];
 	const PackWord *rowWords = reinterpret_cast<const PackWord *>(row);
-	ubyte_t *const out = packedIds.get();
 	static unsigned s_checkPhase = 0;
-	const unsigned checkRow = s_checkPhase++ & 15u;
-	for (int_t r = 0; r < BLOCK_COUNT / 16 && ok; ++r)
+	for (int_t r = (int_t)(s_checkPhase++ & 15u); r < BLOCK_COUNT / 16 && ok; r += 16)
 	{
 		const PackWord *plain = words + (size_t)r * 4u;
-		if (lg != 3)
-			packRow(out, lg, r, ids + (size_t)r * 16u, plain, slotOf, lowOf, highOf);
-		if (((unsigned)r & 15u) != checkRow)
-			continue;
 		const std::uint32_t w0 = plain[0];
 		if (w0 == plain[1] && w0 == plain[2] && w0 == plain[3] && w0 == (w0 & 0xffu) * 0x01010101u)
 		{
 			int_t id = -1;
-			ok = packedRowUniform(r, id) && id == (int_t)(w0 & 0xffu);
+			ok = rowSlot[r] != 0xffu && packedRowUniform(r, id) && id == (int_t)(w0 & 0xffu);
 			continue;
 		}
 		unpackRow(r, row);
-		ok = rowWords[0] == plain[0] && rowWords[1] == plain[1] && rowWords[2] == plain[2] && rowWords[3] == plain[3];
+		ok = rowSlot[r] == 0xffu && rowWords[0] == plain[0] && rowWords[1] == plain[1] && rowWords[2] == plain[2] &&
+			rowWords[3] == plain[3];
 	}
 	// And the cells through getExtBlockID(), whose decode (the fields
 	// setPackLog() derives from the width) does not depend on the cells:

@@ -1429,6 +1429,7 @@
 8 .text._ZN5World20dsiRunImmediateQueueEv
 6 .text._ZN5World20getBiomeGenForCoordsEii
 6 .text._ZN5World20markBlockNeedsUpdateEiii
+16 .text._ZN5World20populationBoxHasIdInEiiiiiiPKhiPKb.constprop
 6 .text._ZN5World21collectCollisionSweepEP6EntityP13AxisAlignedBBR22PlatformCollisionSweep.constprop
 6 .text._ZN5World21endPopulationFastPathEv
 6 .text._ZN5World21getBlockLightValue_doEiiib
@@ -1454,6 +1455,7 @@
 4 .text._ZN5World26handleMaterialAccelerationEP13AxisAlignedBBP8MaterialP6Entity
 4 .text._ZN5World26setBlockMetadataWithNotifyEiiii
 6 .text._ZN5World27calculateSkylightSubtractedEf.constprop
+24 .text._ZN5World27scheduleCellLightingUpdatesEiii
 2 .text._ZN5World27spawnPlayerWithLoadedChunksEP12EntityPlayer
 6 .text._ZN5World28notifyBlocksOfNeighborChangeEiiii
 2 .text._ZN5World28updateAllPlayersSleepingFlagEv
@@ -1669,11 +1671,12 @@
 6 .text._ZN9PathPointC2Eiii.isra
 4 .text._ZN9RailLogic13isConnectedToEPS_
 4 .text._ZN9RailLogic14canConnectFromEiii
+4 .text._ZN9RailLogic14pushConnectionEiii
 4 .text._ZN9RailLogic14setConnectionsEi
-4 .text._ZN9RailLogic21getMinecartTrackLogicERK13ChunkPosition
+4 .text._ZN9RailLogic21getMinecartTrackLogicERK13ChunkPositionRS_
 4 .text._ZN9RailLogic24removeInvalidConnectionsEv
+4 .text._ZN9RailLogic4initEP9BlockRailP5Worldiii
 4 .text._ZN9RailLogic9isInTrackEiii.isra
-4 .text._ZN9RailLogicC2EP9BlockRailP5Worldiii.isra
 6 .text._ZN9RenderCow14doRenderLivingEP12EntityLivingdddff
 6 .text._ZN9RenderPig14doRenderLivingEP12EntityLivingdddff
 6 .text._ZN9RenderPig16shouldRenderPassEP12EntityLivingif
@@ -2215,7 +2218,9 @@
 24 .text.deflateInit2_.constprop
 4 .text.deflateStateCheck
 32 .text.deflate_slow
+7 .text.dsiAdler32Blocks
 24 .text.dsiCopyBytes
+24 .text.dsiRleKernel
 6 .text.dsiViewEdgeBlocks
 4 .text.dsiViewRadius
 24 .text.fill_window
@@ -2233,8 +2238,7 @@
 7 .text.inflateStateCheck
 11 .text.inflate_table
 4 .text.init_block
-24 .text.opticraft_run_length
-4 .text.pqdownheap
+4 .text.oc_siftdown
 16 .text.putShortMSB
 4 .text.read_buf
 24 .text.scan_tree

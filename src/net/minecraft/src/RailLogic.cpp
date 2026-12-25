@@ -4,16 +4,20 @@
 #include "Block.h"
 #include "World.h"
 
-#include <memory>
-
-RailLogic::RailLogic(BlockRail *blockrail, World *world, int_t i, int_t j, int_t k) :
-    rail(blockrail),
-    worldObj(world),
-    trackX(i),
-    trackY(j),
-    trackZ(k),
-    isPoweredRail(false)
+RailLogic::RailLogic(BlockRail *blockrail, World *world, int_t i, int_t j, int_t k)
 {
+    init(blockrail, world, i, j, k);
+}
+
+void RailLogic::init(BlockRail *blockrail, World *world, int_t i, int_t j, int_t k)
+{
+    rail = blockrail;
+    worldObj = world;
+    trackX = i;
+    trackY = j;
+    trackZ = k;
+    connectionCount = 0;
+
     int_t l  = world->getBlockId(i, j, k);
     int_t i1 = world->getBlockMetadata(i, j, k);
 
@@ -23,57 +27,61 @@ RailLogic::RailLogic(BlockRail *blockrail, World *world, int_t i, int_t j, int_t
         powered = true;
         i1 &= ~8;
     }
-
-    // isPoweredRail is const — assign via const_cast in constructor only
-    const_cast<bool&>(isPoweredRail) = powered;
+    isPoweredRail = powered;
 
     setConnections(i1);
 }
 
+void RailLogic::pushConnection(int_t x, int_t y, int_t z)
+{
+    if (connectionCount < kMaxConnections)
+        connectedTracks[connectionCount++] = ChunkPosition(x, y, z);
+}
+
 void RailLogic::setConnections(int_t i)
 {
-    connectedTracks.clear();
+    connectionCount = 0;
     switch (i)
     {
     case 0:
-        connectedTracks.push_back(ChunkPosition(trackX,     trackY,     trackZ - 1));
-        connectedTracks.push_back(ChunkPosition(trackX,     trackY,     trackZ + 1));
+        pushConnection(trackX,     trackY,     trackZ - 1);
+        pushConnection(trackX,     trackY,     trackZ + 1);
         break;
     case 1:
-        connectedTracks.push_back(ChunkPosition(trackX - 1, trackY,     trackZ));
-        connectedTracks.push_back(ChunkPosition(trackX + 1, trackY,     trackZ));
+        pushConnection(trackX - 1, trackY,     trackZ);
+        pushConnection(trackX + 1, trackY,     trackZ);
         break;
     case 2:
-        connectedTracks.push_back(ChunkPosition(trackX - 1, trackY,     trackZ));
-        connectedTracks.push_back(ChunkPosition(trackX + 1, trackY + 1, trackZ));
+        pushConnection(trackX - 1, trackY,     trackZ);
+        pushConnection(trackX + 1, trackY + 1, trackZ);
         break;
     case 3:
-        connectedTracks.push_back(ChunkPosition(trackX - 1, trackY + 1, trackZ));
-        connectedTracks.push_back(ChunkPosition(trackX + 1, trackY,     trackZ));
+        pushConnection(trackX - 1, trackY + 1, trackZ);
+        pushConnection(trackX + 1, trackY,     trackZ);
         break;
     case 4:
-        connectedTracks.push_back(ChunkPosition(trackX,     trackY + 1, trackZ - 1));
-        connectedTracks.push_back(ChunkPosition(trackX,     trackY,     trackZ + 1));
+        pushConnection(trackX,     trackY + 1, trackZ - 1);
+        pushConnection(trackX,     trackY,     trackZ + 1);
         break;
     case 5:
-        connectedTracks.push_back(ChunkPosition(trackX,     trackY,     trackZ - 1));
-        connectedTracks.push_back(ChunkPosition(trackX,     trackY + 1, trackZ + 1));
+        pushConnection(trackX,     trackY,     trackZ - 1);
+        pushConnection(trackX,     trackY + 1, trackZ + 1);
         break;
     case 6:
-        connectedTracks.push_back(ChunkPosition(trackX + 1, trackY,     trackZ));
-        connectedTracks.push_back(ChunkPosition(trackX,     trackY,     trackZ + 1));
+        pushConnection(trackX + 1, trackY,     trackZ);
+        pushConnection(trackX,     trackY,     trackZ + 1);
         break;
     case 7:
-        connectedTracks.push_back(ChunkPosition(trackX - 1, trackY,     trackZ));
-        connectedTracks.push_back(ChunkPosition(trackX,     trackY,     trackZ + 1));
+        pushConnection(trackX - 1, trackY,     trackZ);
+        pushConnection(trackX,     trackY,     trackZ + 1);
         break;
     case 8:
-        connectedTracks.push_back(ChunkPosition(trackX - 1, trackY,     trackZ));
-        connectedTracks.push_back(ChunkPosition(trackX,     trackY,     trackZ - 1));
+        pushConnection(trackX - 1, trackY,     trackZ);
+        pushConnection(trackX,     trackY,     trackZ - 1);
         break;
     case 9:
-        connectedTracks.push_back(ChunkPosition(trackX + 1, trackY,     trackZ));
-        connectedTracks.push_back(ChunkPosition(trackX,     trackY,     trackZ - 1));
+        pushConnection(trackX + 1, trackY,     trackZ);
+        pushConnection(trackX,     trackY,     trackZ - 1);
         break;
     }
 }
@@ -81,17 +89,19 @@ void RailLogic::setConnections(int_t i)
 // func_785_b — remove connections that are no longer valid or not connected back
 void RailLogic::removeInvalidConnections()
 {
-    for (int_t i = 0; i < (int_t)connectedTracks.size(); i++)
+    for (int_t i = 0; i < connectionCount; i++)
     {
-        std::unique_ptr<RailLogic> other(getMinecartTrackLogic(connectedTracks[i]));
-        if (other == nullptr || !other->isConnectedTo(this))
+        RailLogic other;
+        if (!getMinecartTrackLogic(connectedTracks[i], other) || !other.isConnectedTo(this))
         {
-            connectedTracks.erase(connectedTracks.begin() + i);
+            for (int_t n = i + 1; n < connectionCount; ++n)
+                connectedTracks[n - 1] = connectedTracks[n];
+            --connectionCount;
             i--;
         }
         else
         {
-            connectedTracks[i] = ChunkPosition(other->trackX, other->trackY, other->trackZ);
+            connectedTracks[i] = ChunkPosition(other.trackX, other.trackY, other.trackZ);
         }
     }
 }
@@ -103,21 +113,31 @@ bool RailLogic::isMinecartTrack(int_t i, int_t j, int_t k)
     return BlockRail::isRailBlockAt(worldObj, i, j - 1, k);
 }
 
-RailLogic* RailLogic::getMinecartTrackLogic(const ChunkPosition &pos)
+bool RailLogic::getMinecartTrackLogic(const ChunkPosition &pos, RailLogic &out)
 {
     if (BlockRail::isRailBlockAt(worldObj, pos.x, pos.y,     pos.z))
-        return new RailLogic(rail, worldObj, pos.x, pos.y,     pos.z);
+    {
+        out.init(rail, worldObj, pos.x, pos.y,     pos.z);
+        return true;
+    }
     if (BlockRail::isRailBlockAt(worldObj, pos.x, pos.y + 1, pos.z))
-        return new RailLogic(rail, worldObj, pos.x, pos.y + 1, pos.z);
+    {
+        out.init(rail, worldObj, pos.x, pos.y + 1, pos.z);
+        return true;
+    }
     if (BlockRail::isRailBlockAt(worldObj, pos.x, pos.y - 1, pos.z))
-        return new RailLogic(rail, worldObj, pos.x, pos.y - 1, pos.z);
-    return nullptr;
+    {
+        out.init(rail, worldObj, pos.x, pos.y - 1, pos.z);
+        return true;
+    }
+    return false;
 }
 
 bool RailLogic::isConnectedTo(RailLogic *other)
 {
-    for (const ChunkPosition &pos : connectedTracks)
+    for (int_t n = 0; n < connectionCount; ++n)
     {
+        const ChunkPosition &pos = connectedTracks[n];
         if (pos.x == other->trackX && pos.z == other->trackZ)
             return true;
     }
@@ -126,8 +146,10 @@ bool RailLogic::isConnectedTo(RailLogic *other)
 
 bool RailLogic::isInTrack(int_t i, int_t j, int_t k)
 {
-    for (const ChunkPosition &pos : connectedTracks)
+    (void)j;
+    for (int_t n = 0; n < connectionCount; ++n)
     {
+        const ChunkPosition &pos = connectedTracks[n];
         if (pos.x == i && pos.z == k)
             return true;
     }
@@ -149,9 +171,9 @@ bool RailLogic::tryConnect(RailLogic *other)
 {
     if (isConnectedTo(other))
         return true;
-    if ((int_t)connectedTracks.size() == 2)
+    if (connectionCount == 2)
         return false;
-    if (connectedTracks.empty())
+    if (connectionCount == 0)
         return true;
     // Java always returns true in the else case here
     return true;
@@ -160,7 +182,7 @@ bool RailLogic::tryConnect(RailLogic *other)
 // func_788_d — add a connection and recalculate metadata
 void RailLogic::addConnection(RailLogic *other)
 {
-    connectedTracks.push_back(ChunkPosition(other->trackX, other->trackY, other->trackZ));
+    pushConnection(other->trackX, other->trackY, other->trackZ);
 
     bool flag  = isInTrack(trackX,     trackY, trackZ - 1);
     bool flag1 = isInTrack(trackX,     trackY, trackZ + 1);
@@ -201,11 +223,11 @@ void RailLogic::addConnection(RailLogic *other)
 // func_786_c
 bool RailLogic::canConnectFrom(int_t i, int_t j, int_t k)
 {
-    std::unique_ptr<RailLogic> other(getMinecartTrackLogic(ChunkPosition(i, j, k)));
-    if (other == nullptr)
+    RailLogic other;
+    if (!getMinecartTrackLogic(ChunkPosition(i, j, k), other))
         return false;
-    other->removeInvalidConnections();
-    return other->tryConnect(this);
+    other.removeInvalidConnections();
+    return other.tryConnect(this);
 }
 
 // func_792_a — main update function
@@ -275,14 +297,14 @@ void RailLogic::updateRail(bool flag, bool flag1)
     {
         worldObj->setBlockMetadataWithNotify(trackX, trackY, trackZ, finalMeta);
 
-        for (int_t j = 0; j < (int_t)connectedTracks.size(); j++)
+        for (int_t j = 0; j < connectionCount; j++)
         {
-            std::unique_ptr<RailLogic> neighbour(getMinecartTrackLogic(connectedTracks[j]));
-            if (neighbour == nullptr) continue;
+            RailLogic neighbour;
+            if (!getMinecartTrackLogic(connectedTracks[j], neighbour)) continue;
 
-            neighbour->removeInvalidConnections();
-            if (neighbour->tryConnect(this))
-                neighbour->addConnection(this);
+            neighbour.removeInvalidConnections();
+            if (neighbour.tryConnect(this))
+                neighbour.addConnection(this);
         }
     }
 }

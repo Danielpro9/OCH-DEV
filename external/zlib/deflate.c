@@ -2056,6 +2056,26 @@ local block_state deflate_slow(deflate_state *s, int flush) {
 }
 #endif /* FASTEST */
 
+#if defined(ARM9) && defined(__NDS__) && !defined(LIT_MEM) && !defined(ZLIB_DEBUG)
+/* OptiCraft: deflate_rle()'s loop below in ARM code
+ * (src/dsi/system/DsiRleKernel.s): the same symbols into sym_buf, the same
+ * literal and length frequencies; the distance codes it counts (all of them
+ * d_code(0) == 0, distance one) are added to dyn_dtree[0] before a block is
+ * flushed. */
+#  define OPTICRAFT_RLE_KERNEL
+typedef struct {
+    const Bytef *p;
+    const Bytef *pend;
+    uchf *sym;
+    uchf *symend;
+    ct_data *ltree;
+    const uch *lcode;
+    unsigned matches;
+} opticraft_rle_state;
+extern void dsiRleKernel(void *st);
+#endif
+
+#ifndef OPTICRAFT_RLE_KERNEL
 #if defined(__GNUC__) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #  define OPTICRAFT_RLE_WORDS
 typedef unsigned int __attribute__((may_alias)) opticraft_rle_word;
@@ -2101,6 +2121,8 @@ local uInt opticraft_run_length(const Bytef *p, uInt b) {
         len++;
     return len;
 }
+#endif /* !OPTICRAFT_RLE_KERNEL */
+
 
 /* ===========================================================================
  * For Z_RLE, simply look for runs of bytes, generate matches only of distance
@@ -2135,7 +2157,35 @@ local block_state deflate_rle(deflate_state *s, int flush) {
          * as below), so the same output; no fill_window() is due while the
          * lookahead stays above MAX_MATCH, and no run is cut by it.
          */
-#ifndef LIT_MEM
+#ifdef OPTICRAFT_RLE_KERNEL
+        if (s->lookahead > MAX_MATCH && s->strstart > 0) {
+            Bytef *const window = s->window;
+            uchf *const sym_buf = s->sym_buf;
+            opticraft_rle_state st;
+            st.ltree = s->dyn_ltree;
+            st.lcode = _length_code;
+            for (;;) {
+                st.p = window + s->strstart;
+                st.pend = st.p + (s->lookahead - MAX_MATCH);
+                st.sym = sym_buf + s->sym_next;
+                st.symend = sym_buf + s->sym_end;
+                st.matches = 0;
+                dsiRleKernel(&st);
+                s->dyn_dtree[0].Freq += (ush)st.matches;
+                s->lookahead -= (uInt)(st.p - (window + s->strstart));
+                s->strstart = (uInt)(st.p - window);
+                s->sym_next = (uInt)(st.sym - sym_buf);
+                s->match_length = 0;
+                if (st.sym != st.symend)
+                    break;
+                FLUSH_BLOCK(s, 0);
+                if (s->lookahead <= MAX_MATCH)
+                    break;
+            }
+            continue;
+        }
+#endif
+#if !defined(LIT_MEM) && !defined(OPTICRAFT_RLE_KERNEL)
         if (s->lookahead > MAX_MATCH) {
             Bytef *const window = s->window;
             uchf *const sym_buf = s->sym_buf;

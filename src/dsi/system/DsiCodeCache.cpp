@@ -113,6 +113,7 @@ struct Loaded
 	std::uint32_t addr;      // 0: not in RAM
 	std::uint32_t bytes;     // code + exception index
 	bool used;
+	std::uint8_t windowLoads; // reads since the last logStats() (saturates), in the padding
 };
 
 bool g_ready = false;
@@ -560,17 +561,24 @@ void load(std::uint32_t m)
 	const Module &md = g_mods[m];
 	const std::uint32_t raw = md.code + 4u * md.fixups + 8u * md.eh;
 	const std::uint32_t keep = md.code + 8u * md.eh;
+	// Whole 512-byte sectors from a sector start (ds_codecache.pl pads the
+	// modules so): FatFs then reads them straight into the arena in one SD
+	// call; from an unaligned offset it took three (the partial first sector
+	// at the seek, the whole ones, the partial last one), each paying the
+	// card's command time. The bytes past raw are padding, room only while
+	// the read lands (the module keeps `keep`).
+	const std::uint32_t readBytes = (md.blobOffset & 511u) == 0 ? (raw + 511u) & ~511u : raw;
 	const std::uint64_t t0 = PlatformCompat::getMonotonicMicros();
-	const std::uint32_t at = makeRoom(raw);
+	const std::uint32_t at = makeRoom(readBytes);
 	std::uint8_t *base = reinterpret_cast<std::uint8_t *>(at);
 	// Lines a module dropped from here left dirty must not be written back over
 	// the new code (the card driver may fill the buffer by DMA, behind the cache).
-	DC_FlushRange(base, raw);
+	DC_FlushRange(base, readBytes);
 	// The card may need interrupts (a DSi's SD card answers through the ARM7):
 	// a call made with them masked gets them back for the read.
 	const std::uint32_t ime = REG_IME;
 	REG_IME = 1;
-	const bool readOk = readAt(md.blobOffset, base, raw) || readAt(md.blobOffset, base, raw);
+	const bool readOk = readAt(md.blobOffset, base, readBytes) || readAt(md.blobOffset, base, readBytes);
 	REG_IME = ime;
 	if (!readOk)
 		fail("could not read a code module");
@@ -598,11 +606,13 @@ void load(std::uint32_t m)
 	if (g_inUse > g_peakBytes)
 		g_peakBytes = g_inUse;
 	++g_loads;
+	if (g_state[m].windowLoads != 0xffu)
+		++g_state[m].windowLoads;
 #if defined(DSI_EMU_TEST)
 	if (m < 512) // the profiling build has a module per function
 		++g_ccLoads[g_emuStage & 7][m];
 #endif
-	g_loadBytes += raw;
+	g_loadBytes += readBytes;
 	g_loadMicros += static_cast<std::uint32_t>(PlatformCompat::getMonotonicMicros() - t0);
 }
 } // namespace
@@ -735,6 +745,33 @@ void logStats()
 		(unsigned)(g_inUse / 1024u), (unsigned)(g_peakBytes / 1024u), (unsigned)(g_arenaBytes / 1024u),
 		(unsigned)g_orderCount, (unsigned)g_loads, (unsigned)(g_loadBytes / 1024u),
 		(unsigned)(g_loadMicros / 1000u), (unsigned)g_drops, (unsigned)g_softMisses);
+	// The modules read most often since the last line, as module:reads (the
+	// build's code cache report names each module's functions): on real
+	// hardware a read costs ~2.5 ms, and which code keeps coming back is
+	// what decides what to keep resident.
+	char line[128];
+	int len = 0;
+	for (int pick = 0; pick < 8; ++pick)
+	{
+		std::uint32_t best = 0, bestLoads = 1;
+		for (std::uint32_t m = 0; m < g_head.modules; ++m)
+			if (g_state[m].windowLoads > bestLoads)
+			{
+				best = m;
+				bestLoads = g_state[m].windowLoads;
+			}
+		if (bestLoads <= 1)
+			break;
+		len += std::snprintf(line + len, sizeof(line) - static_cast<std::size_t>(len), " %u:%u",
+			(unsigned)best, (unsigned)bestLoads);
+		g_state[best].windowLoads = 0;
+		if (len >= static_cast<int>(sizeof(line)) - 12)
+			break;
+	}
+	for (std::uint32_t m = 0; m < g_head.modules; ++m)
+		g_state[m].windowLoads = 0;
+	if (len > 0)
+		MC_LOG_INFO("dsi", "code cache reread:%s\n", line);
 }
 
 std::uint32_t linkAddress(std::uint32_t addr)

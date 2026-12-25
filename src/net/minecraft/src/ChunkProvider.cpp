@@ -2985,6 +2985,37 @@ bool ChunkProvider::unload100OldestChunks()
 			continue;
 		}
 
+#if PLATFORM_DSI
+		// Nearly every chunk is inside the radius, and the key is where it
+		// sits (chunkKey(xPosition, zPosition): every insert keys a chunk by
+		// its own position). The distance test from the key alone -- the
+		// first test isOutsideUnloadRadius() makes, every other one only
+		// turns "outside" into "inside" -- keeps this per-tick scan in the
+		// map's nodes: the chunk object (its position and last access tick,
+		// two cache lines a chunk, ~1.6 KB apart) is read only for a chunk
+		// past it.
+		{
+			const long_t dx = static_cast<long_t>(static_cast<std::int32_t>(it->first >> 32)) - static_cast<long_t>(curChunkX);
+			const long_t dz = static_cast<long_t>(static_cast<std::int32_t>(it->first & 0xffffffffu)) - static_cast<long_t>(curChunkZ);
+			const long_t radius = static_cast<long_t>(chunkUnloadRadius);
+			if (!(dx < -radius || dz < -radius || dx > radius || dz > radius))
+			{
+#if defined(DSI_EMU_TEST)
+				// Emulator test builds: one skip in 256 reads the chunk and
+				// checks its position against the key (none differed in
+				// flight U28x, every skip checked).
+				static unsigned s_keyMismatches = 0, s_keySkips = 0;
+				if ((++s_keySkips & 255u) == 0u && chunkKey(chunk->xPosition, chunk->zPosition) != it->first &&
+					++s_keyMismatches <= 8u)
+					MC_LOG_INFO("dsi.perf", "unload scan: chunk at key %d,%d says %d,%d\n",
+						(int)static_cast<std::int32_t>(it->first >> 32), (int)static_cast<std::int32_t>(it->first & 0xffffffffu),
+						(int)chunk->xPosition, (int)chunk->zPosition);
+#endif
+				++it;
+				continue;
+			}
+		}
+#endif
 		const long_t lastAccess = chunk->lastAccessTick;
 
 		if (isOutsideUnloadRadius(chunk->xPosition, chunk->zPosition)

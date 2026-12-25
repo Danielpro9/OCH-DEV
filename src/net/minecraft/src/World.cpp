@@ -1712,6 +1712,112 @@ bool World::batchPopulationLightingUpdate(EnumSkyBlock *type, int_t minX, int_t 
 #endif
 }
 
+void World::scheduleCellLightingUpdates(int x, int y, int z)
+{
+#if PLATFORM_BATCH_POPULATION_LIGHTING && !(PLATFORM_CONSOLE_LOW && PLATFORM_FORCE_FULLBRIGHT_TERRAIN)
+    // A cell inside a population pass's 2x2 chunks: the two batches
+    // batchPopulationLightingUpdate() grows for it (its one-cell case, same
+    // order, block light then sky light), without the two calls through
+    // scheduleLightingUpdate_do() -- ~110 instructions each, twice for every
+    // block a structure piece or spring writes. Anywhere else, the calls.
+    if (populationFastPathActive &&
+        static_cast<unsigned>(y - WorldHeight::MIN_Y) < static_cast<unsigned>(WorldHeight::HEIGHT - WorldHeight::MIN_Y))
+    {
+        const int_t dx = JavaArithmetic::intShr(x, 4) - populationFastBaseX;
+        const int_t dz = JavaArithmetic::intShr(z, 4) - populationFastBaseZ;
+        if (static_cast<std::uint32_t>(dx) <= 1u && static_cast<std::uint32_t>(dz) <= 1u)
+        {
+            auto grow = [&](PopulationLightingBatch &batch) __attribute__((always_inline))
+            {
+                if (!batch.valid)
+                {
+                    batch.valid = true;
+                    ++populationLightingBatches[0].pending;
+                    batch.minX = x;
+                    batch.minY = y;
+                    batch.minZ = z;
+                    batch.maxX = x;
+                    batch.maxY = y;
+                    batch.maxZ = z;
+                }
+                else
+                {
+                    if (x < batch.minX) batch.minX = x;
+                    if (y < batch.minY) batch.minY = y;
+                    if (z < batch.minZ) batch.minZ = z;
+                    if (x > batch.maxX) batch.maxX = x;
+                    if (y > batch.maxY) batch.maxY = y;
+                    if (z > batch.maxZ) batch.maxZ = z;
+                }
+            };
+            const int_t cell = (dz * 2 + dx) * WorldHeight::SECTION_COUNT + (y >> 4);
+            // typeIndex 1 (block light), then 0 (sky light).
+            grow(populationLightingBatches[POPULATION_LIGHTING_CHUNK_COUNT * WorldHeight::SECTION_COUNT + cell]);
+            if (!worldProvider->hasNoSky)
+                grow(populationLightingBatches[cell]);
+            return;
+        }
+    }
+#endif
+    scheduleLightingUpdate(EnumSkyBlock::Block, x, y, z, x, y, z);
+    if (!worldProvider->hasNoSky)
+        scheduleLightingUpdate(EnumSkyBlock::Sky, x, y, z, x, y, z);
+}
+
+int World::populationBoxHasIdIn(int_t x0, int_t y0, int_t z0, int_t x1, int_t y1, int_t z1,
+    const std::uint8_t *idBits, int_t idCount, const bool noneIn[256])
+{
+    // getBlockId()'s own redirects: a chunk-local decoration reads its buffer,
+    // a population pass the sections of its 2x2 chunks (0 where there is no
+    // section, and 0 above and below the world, as the general path answers).
+    if (chunkLocalDecoration.isActive() || !populationRegionAccessor.isActive() || x0 > x1 || z0 > z1)
+        return -1;
+    if (populationRegionAccessor.getChunk(x0, 0, z0) == nullptr || populationRegionAccessor.getChunk(x1, 0, z1) == nullptr)
+        return -1;
+    const int_t ya = std::max<int_t>(y0, 0);
+    const int_t yb = std::min<int_t>(y1, WorldHeight::HEIGHT - 1);
+    for (int_t cz = z0 >> 4; cz <= z1 >> 4; ++cz)
+    {
+        const int_t az = std::max<int_t>(z0, cz * 16);
+        const int_t bz = std::min<int_t>(z1, cz * 16 + 15);
+        for (int_t cx = x0 >> 4; cx <= x1 >> 4; ++cx)
+        {
+            const int_t ax = std::max<int_t>(x0, cx * 16);
+            const int_t bx = std::min<int_t>(x1, cx * 16 + 15);
+            const Chunk *chunk = populationRegionAccessor.getChunk(ax, 0, az);
+            if (chunk == nullptr)
+                return -1;
+            for (int_t sy = ya >> 4; sy <= yb >> 4; ++sy)
+            {
+                const ExtendedBlockStorage *section = chunk->sectionAt(sy);
+                if (section == nullptr)
+                    continue;
+#if defined(DSI_NTR_BUILD)
+                // Every id a packed section holds is in its palette.
+                if (section->isPacked() && section->allIdsIn(noneIn))
+                    continue;
+#endif
+                const int_t ay = std::max<int_t>(ya, sy * 16);
+                const int_t by = std::min<int_t>(yb, sy * 16 + 15);
+                const byte_t *ids = section->plainBlockIds();
+                for (int_t y = ay; y <= by; ++y)
+                    for (int_t z = az; z <= bz; ++z)
+                        for (int_t x = ax; x <= bx; ++x)
+                        {
+                            const int_t id = ids != nullptr
+                                ? (ids[(y & 15) << 8 | (z & 15) << 4 | (x & 15)] & 0xff)
+                                : section->getExtBlockID(x & 15, y & 15, z & 15);
+                            if (static_cast<std::uint32_t>(id) < static_cast<std::uint32_t>(idCount) &&
+                                (idBits[id >> 3] >> (id & 7) & 1u) != 0)
+                                return 1;
+                        }
+            }
+        }
+    }
+    (void)noneIn;
+    return 0;
+}
+
 void World::flushPopulationLightingBatches()
 {
 #if PLATFORM_BATCH_POPULATION_LIGHTING

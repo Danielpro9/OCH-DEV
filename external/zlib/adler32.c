@@ -57,10 +57,47 @@
 #  define MOD63(a) a %= BASE
 #endif
 
+/* OptiCraft (DS/DSi ARM9): no divide instruction -- NO_DIVIDE's reductions
+   above (65536 % BASE == 15, the same remainders) for MOD and MOD28 instead
+   of two __aeabi_uidivmod calls a buffer. MOD63 (adler32_combine64(), whose
+   z_off64_t is 32 bits here) keeps its division. */
+#if defined(ARM9) && defined(__NDS__) && !defined(NO_DIVIDE)
+#  undef MOD
+#  undef MOD28
+#  define OC_CHOP(a) \
+    do { \
+        unsigned long tmp = a >> 16; \
+        a &= 0xffffUL; \
+        a += (tmp << 4) - tmp; \
+    } while (0)
+#  define MOD28(a) \
+    do { \
+        OC_CHOP(a); \
+        if (a >= BASE) a -= BASE; \
+    } while (0)
+#  define MOD(a) \
+    do { \
+        OC_CHOP(a); \
+        MOD28(a); \
+    } while (0)
+#endif
+
+/* OptiCraft (DS/DSi ARM9): the bulk of the sums 64 bytes at a time, a word
+   per load, in system/DsiAdlerKernel.s (same sums; its comment has the
+   arithmetic). zlib's byte loop below stays for every other build. */
+#if defined(ARM9) && defined(__NDS__)
+#  define OPTICRAFT_ADLER_BLOCKS
+extern unsigned long long dsiAdler32Blocks(unsigned a, unsigned sum2,
+                                           const unsigned char *buf,
+                                           unsigned blocks);
+#endif
+
 /* ========================================================================= */
 uLong ZEXPORT adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
     unsigned long sum2;
+#ifndef OPTICRAFT_ADLER_BLOCKS
     unsigned n;
+#endif
 
     /* split Adler-32 into component sums */
     sum2 = (adler >> 16) & 0xffff;
@@ -93,6 +130,40 @@ uLong ZEXPORT adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
         return adler | (sum2 << 16);
     }
 
+#ifdef OPTICRAFT_ADLER_BLOCKS
+    /* the bytes up to a word boundary (at most 3), then 64-byte blocks for
+       the kernel, at most NMAX bytes between two reductions (the first run
+       counts those up to 3 bytes too: 3 + 86 * 64 = 5507 <= NMAX), then
+       what is left (< 64) a byte at a time */
+    {
+        unsigned head = (0u - (unsigned)(z_size_t)buf) & 3u;
+        len -= head;
+        while (head--) {
+            adler += *buf++;
+            sum2 += adler;
+        }
+    }
+    while (len >= 64) {
+        unsigned blocks = (unsigned)(len >> 6);
+        unsigned long long sums;
+        if (blocks > NMAX / 64)
+            blocks = NMAX / 64;
+        sums = dsiAdler32Blocks((unsigned)adler, (unsigned)sum2, buf, blocks);
+        adler = (unsigned long)(unsigned)sums;
+        sum2 = (unsigned long)(unsigned)(sums >> 32);
+        buf += (z_size_t)blocks << 6;
+        len -= (z_size_t)blocks << 6;
+        MOD(adler);
+        MOD(sum2);
+    }
+    while (len--) {
+        adler += *buf++;
+        sum2 += adler;
+    }
+    MOD(adler);
+    MOD(sum2);
+    return adler | (sum2 << 16);
+#else
     /* do length NMAX blocks -- requires just one modulo operation */
     while (len >= NMAX) {
         len -= NMAX;
@@ -122,6 +193,7 @@ uLong ZEXPORT adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
 
     /* return recombined sums */
     return adler | (sum2 << 16);
+#endif
 }
 
 /* ========================================================================= */

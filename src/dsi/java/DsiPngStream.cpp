@@ -155,34 +155,40 @@ inline int paeth(int a, int b, int c)
 	return c;
 }
 
-bool unfilter(unsigned char *row, const unsigned char *prev, std::size_t rowBytes, std::size_t bpp, int type)
+// One scanline unfiltered from src (as inflated, after its filter byte) into
+// dst, with prev the scanline above, unfiltered (zeros for the first). The
+// arithmetic of unfiltering in place: a byte's left neighbour is the one
+// already unfiltered, in dst.
+bool unfilterInto(unsigned char *dst, const unsigned char *src, const unsigned char *prev,
+	std::size_t rowBytes, std::size_t bpp, int type)
 {
+	const std::size_t lead = bpp < rowBytes ? bpp : rowBytes;
 	switch (type)
 	{
 		case 0:
+			std::memcpy(dst, src, rowBytes);
 			break;
 		case 1:
-			for (std::size_t i = bpp; i < rowBytes; ++i)
-				row[i] = static_cast<unsigned char>(row[i] + row[i - bpp]);
+			for (std::size_t i = 0; i < lead; ++i)
+				dst[i] = src[i];
+			for (std::size_t i = lead; i < rowBytes; ++i)
+				dst[i] = static_cast<unsigned char>(src[i] + dst[i - bpp]);
 			break;
 		case 2:
 			for (std::size_t i = 0; i < rowBytes; ++i)
-				row[i] = static_cast<unsigned char>(row[i] + prev[i]);
+				dst[i] = static_cast<unsigned char>(src[i] + prev[i]);
 			break;
 		case 3:
-			for (std::size_t i = 0; i < rowBytes; ++i)
-			{
-				const int left = i >= bpp ? row[i - bpp] : 0;
-				row[i] = static_cast<unsigned char>(row[i] + ((left + prev[i]) >> 1));
-			}
+			for (std::size_t i = 0; i < lead; ++i)
+				dst[i] = static_cast<unsigned char>(src[i] + (prev[i] >> 1));
+			for (std::size_t i = lead; i < rowBytes; ++i)
+				dst[i] = static_cast<unsigned char>(src[i] + ((dst[i - bpp] + prev[i]) >> 1));
 			break;
 		case 4:
-			for (std::size_t i = 0; i < rowBytes; ++i)
-			{
-				const int a = i >= bpp ? row[i - bpp] : 0;
-				const int c = i >= bpp ? prev[i - bpp] : 0;
-				row[i] = static_cast<unsigned char>(row[i] + paeth(a, prev[i], c));
-			}
+			for (std::size_t i = 0; i < lead; ++i)
+				dst[i] = static_cast<unsigned char>(src[i] + paeth(0, prev[i], 0));
+			for (std::size_t i = lead; i < rowBytes; ++i)
+				dst[i] = static_cast<unsigned char>(src[i] + paeth(dst[i - bpp], prev[i], prev[i - bpp]));
 			break;
 		default:
 			return false;
@@ -513,8 +519,24 @@ static bool decodeImpl(std::istream &in, int targetWidth, int targetHeight,
 
 		IdatSource source(in, idatLength);
 		std::vector<unsigned char> inbuf(4096);
-		std::vector<unsigned char> line(rowBytes + 1u);
-		std::vector<unsigned char> prev(rowBytes, 0);
+		// The image data is inflated several rows at a time into `stage`, not
+		// a row per call: zlib's fast decoder (inflate_fast) runs only while
+		// at least 258 bytes of output room are left, so a 64-pixel RGBA row
+		// (257 bytes with its filter byte) was decoded by its byte-at-a-time
+		// state machine for the whole image -- ~22 ms of a ~70 ms mob skin
+		// load (emulator flight U28x). The rows are unfiltered from there into
+		// two aligned row buffers taking turns as "this row" and "the row
+		// above", which also drops the per-row copy of the previous row (from
+		// an odd address, a byte at a time). Same bytes in, same pixels out.
+		const std::size_t rowLen = rowBytes + 1u;
+		const std::size_t stageCap = 2u * rowLen + 258u > 8192u ? 2u * rowLen + 258u : 8192u;
+		std::vector<unsigned char> stage(stageCap);
+		std::size_t stageHave = 0, stagePos = 0;
+		bool streamEnded = false;
+		const std::size_t rowStride = (rowBytes + 3u) & ~static_cast<std::size_t>(3u);
+		std::vector<unsigned char> rowPair(2u * rowStride, 0);
+		unsigned char *prevRow = rowPair.data();
+		unsigned char *curRow = rowPair.data() + rowStride;
 		std::vector<unsigned char> rgbaRow(static_cast<std::size_t>(hdr.width) * 4u);
 		if (sink == nullptr)
 		{
@@ -530,12 +552,39 @@ static bool decodeImpl(std::istream &in, int targetWidth, int targetHeight,
 		BoxScaler *scaler = scaled ? new BoxScaler(hdr.width, hdr.height, dstW, dstH, result.get()) : nullptr;
 
 		bool rowsOk = true;
+		// A row-at-a-time call failed on an error for the row it was filling:
+		// the row the error's output position falls in, or, at a row's end,
+		// that row (its call went on decoding what followed, the stream's
+		// check value included, until it needed room for another byte). An
+		// error past the image's last byte was never reached. (Only the rows
+		// a row sink sees before a failure can differ: when one call ran out
+		// of input exactly at a row's end, the error after it was the next
+		// row's.)
+		const std::uint64_t imageBytes = static_cast<std::uint64_t>(rowLen) * hdr.height;
+		std::uint32_t failRow = 0xffffffffu;
 		for (std::uint32_t y = 0; y < hdr.height && rowsOk; ++y)
 		{
-			strm.next_out = line.data();
-			strm.avail_out = static_cast<uInt>(rowBytes + 1u);
-			while (strm.avail_out > 0)
+			if (y >= failRow)
 			{
+				rowsOk = false;
+				break;
+			}
+			// Inflate only while this row is not all there. Whatever stops the
+			// stream keeps what came out before it: a row that needs more
+			// fails, as the row the call was for did.
+			while (stageHave - stagePos < rowLen)
+			{
+				if (streamEnded)
+				{
+					rowsOk = false;
+					break;
+				}
+				if (stagePos > 0)
+				{
+					std::memmove(stage.data(), stage.data() + stagePos, stageHave - stagePos);
+					stageHave -= stagePos;
+					stagePos = 0;
+				}
 				if (strm.avail_in == 0)
 				{
 					std::size_t got = 0;
@@ -547,29 +596,43 @@ static bool decodeImpl(std::istream &in, int targetWidth, int targetHeight,
 					strm.next_in = inbuf.data();
 					strm.avail_in = static_cast<uInt>(got);
 				}
+				strm.next_out = stage.data() + stageHave;
+				strm.avail_out = static_cast<uInt>(stageCap - stageHave);
 				const int status = inflate(&strm, Z_NO_FLUSH);
-				if (status == Z_STREAM_END)
-				{
-					if (strm.avail_out > 0)
-						rowsOk = false;
-					break;
-				}
+				stageHave = stageCap - strm.avail_out;
 				if (status != Z_OK)
 				{
-					rowsOk = false;
-					break;
+					streamEnded = true;
+					const std::uint64_t produced = strm.total_out;
+					if (status != Z_STREAM_END && produced <= imageBytes)
+					{
+						// A back-reference reaching before the window is found
+						// only with room to copy into: at a row's end, by the
+						// next row's call.
+						const bool foundWithRoom = strm.msg != nullptr &&
+							std::strcmp(strm.msg, "invalid distance too far back") == 0;
+						std::uint64_t row = produced / rowLen;
+						if (produced != 0 && produced % rowLen == 0 && !foundWithRoom)
+							--row;
+						failRow = row < 0xffffffffu ? static_cast<std::uint32_t>(row) : 0xfffffffeu;
+					}
 				}
 			}
-			if (!rowsOk)
+			if (!rowsOk || y >= failRow)
+			{
+				rowsOk = false;
 				break;
-			if (!unfilter(line.data() + 1, prev.data(), rowBytes, bpp, line[0]))
+			}
+			const unsigned char *line = stage.data() + stagePos;
+			stagePos += rowLen;
+			if (!unfilterInto(curRow, line + 1, prevRow, rowBytes, bpp, line[0]))
 			{
 				rowsOk = false;
 				break;
 			}
 			unsigned char *dst = (scaled || sink != nullptr) ? rgbaRow.data()
 				: result.get() + static_cast<std::size_t>(y) * hdr.width * 4u;
-			rowToRgba(line.data() + 1, hdr.width, hdr.colorType, hdr.depth, palette, trns, dst);
+			rowToRgba(curRow, hdr.width, hdr.colorType, hdr.depth, palette, trns, dst);
 			if (sink != nullptr && !sink(sinkUser, static_cast<int>(y), dst, static_cast<int>(hdr.width), static_cast<int>(hdr.height)))
 			{
 				rowsOk = false;
@@ -577,7 +640,9 @@ static bool decodeImpl(std::istream &in, int targetWidth, int targetHeight,
 			}
 			if (scaled)
 				scaler->addRow(y, rgbaRow.data(), hdr.width);
-			std::memcpy(prev.data(), line.data() + 1, rowBytes);
+			unsigned char *const done = curRow;
+			curRow = prevRow;
+			prevRow = done;
 		}
 		if (scaler != nullptr)
 		{

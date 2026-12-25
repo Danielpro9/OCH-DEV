@@ -807,6 +807,17 @@ public:
 #endif
 	void unloadAllChunks();
 	void initializeWeatherStrengths();
+	// The block-light and (with a sky) sky-light updates of one cell: what
+	// scheduleLightingUpdate(Block, cell) then scheduleLightingUpdate(Sky,
+	// cell) queue, in one call (a population pass batches both in place).
+	void scheduleCellLightingUpdates(int x, int y, int z);
+	// Whether a cell of the box (inclusive) holds an id whose bit is set in
+	// idBits (ids below idCount), as getBlockId() reads them: 1 or 0, or -1
+	// when the box is not wholly inside a population pass's 2x2 chunks (ask
+	// getBlockId() cell by cell). noneIn[id] marks the ids 0-255 without the
+	// bit: a packed section whose palette is all noneIn is skipped whole.
+	int populationBoxHasIdIn(int_t x0, int_t y0, int_t z0, int_t x1, int_t y1, int_t z1,
+		const std::uint8_t *idBits, int_t idCount, const bool noneIn[256]);
 
 private:
 	Chunk *getPopulationFastChunk(int_t x, int_t y, int_t z) const;

@@ -38,6 +38,7 @@
 #endif
 #if PLATFORM_DSI
 #include <cstring>
+#include "dsi/DsiEmuScope.h"
 #include "dsi/system/DsiArm7Compress.h"
 #include "java/System.h"
 #endif
@@ -726,6 +727,9 @@ struct DirectNbt
 // Each call replaces the contents of `out`.
 void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out, int part = -1)
 {
+#if PLATFORM_DSI
+    DSI_EMU_SCOPE("save:part");
+#endif
     // Constructed first: VectorOutputBuffer clears the vector it is given.
     // It has no put area of its own (every write lands in `out` at once), so
     // its writes and DirectNbt's interleave in order.
@@ -736,6 +740,9 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out, i
     ExtendedBlockStorage **storage = chunk->getBlockStorageArray();
     if (wantHeader)
     {
+#if PLATFORM_DSI
+    DSI_EMU_SCOPE("save:head");
+#endif
     w.head(10, "");      // root compound, unnamed
     w.head(10, "Level");
     w.tagInt("xPos", chunk->xPosition);
@@ -776,6 +783,9 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out, i
         ExtendedBlockStorage *section = storage[i];
         if (section == nullptr || section->func_48700_f() == 0)
             continue;
+#if PLATFORM_DSI
+        DSI_EMU_SCOPE("save:section");
+#endif
         w.tagByte("Y", (byte_t)(section->getYLocation() >> 4));
         // The arrays go straight into `out` (DirectNbt::arrayHead()): the
         // packed ids decoded there, the nibble arrays filled or copied
@@ -801,6 +811,9 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out, i
     // Entities: the same checks as writeChunkToLevel(), each one's own NBT
     // from the normal tree.
     {
+#if PLATFORM_DSI
+        DSI_EMU_SCOPE("save:entities");
+#endif
         chunk->hasEntities = false;
         std::vector<std::unique_ptr<NBTTagCompound>> tags;
         for (int_t sectionIndex = 0; sectionIndex < Chunk::SECTION_COUNT; ++sectionIndex)
@@ -839,6 +852,9 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out, i
             tag->writeTagContents(stream);
     }
     {
+#if PLATFORM_DSI
+        DSI_EMU_SCOPE("save:tileEntities");
+#endif
         std::vector<std::unique_ptr<NBTTagCompound>> tags;
         for (const ChunkPosition &position : chunk->chunkTileEntityOrder.valuesInIterationOrder())
         {
@@ -874,6 +890,9 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out, i
             tag->writeTagContents(stream);
     }
     {
+#if PLATFORM_DSI
+        DSI_EMU_SCOPE("save:pendingTicks");
+#endif
         const std::vector<NextTickListEntry *> pending = world->getPendingBlockUpdates(chunk, false);
         int count = 0;
         for (NextTickListEntry *entry : pending)
@@ -1393,11 +1412,23 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
         slicedSave.active = true;
 
 #if defined(DSI_NTR_BUILD)
+        const std::uint64_t dirStartUs = PlatformCompat::getMonotonicMicros();
         ntrEnsureAreaDir(worldDir, chunk->xPosition, chunk->zPosition);
+        const std::uint64_t openStartUs = PlatformCompat::getMonotonicMicros();
         slicedSave.ntrWritten = 0;
         slicedSave.ntrPart = 0;
         slicedSave.ntrFile = std::fopen(
             ntrTmpPath(ntrChunkPath(worldDir, chunk->xPosition, chunk->zPosition)).c_str(), "wb");
+        {
+            // Real-hardware log 4f1d9928: four single calls of 213-233 ms outside the
+            // compression steps. Said here when the folder or the file creation is the
+            // slow part (a new area folder: the card clears a whole cluster for it).
+            const std::uint64_t endUs = PlatformCompat::getMonotonicMicros();
+            if (endUs - dirStartUs >= 30000u)
+                MC_LOG_INFO("dsi.perf", "ntr save start at %d,%d: area folder %uus, file open %uus\n",
+                    (int)chunk->xPosition, (int)chunk->zPosition,
+                    (unsigned)(openStartUs - dirStartUs), (unsigned)(endUs - openStartUs));
+        }
         if (slicedSave.ntrFile == nullptr)
         {
             slicedSave.active = false;

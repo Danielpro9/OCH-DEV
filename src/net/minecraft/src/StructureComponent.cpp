@@ -303,6 +303,43 @@ bool StructureComponent::isLiquidInStructureBoundingBox(
 		       (s_liquidBits[blockId >> 3] >> (blockId & 7) & 1u) != 0;
 	};
 
+	// The six faces read a section at a time (World::populationBoxHasIdIn()):
+	// a packed section whose palette holds no liquid is passed whole, the
+	// others read straight from their cells -- the per-cell getBlockId() calls
+	// below were ~80 instructions each, 14% of placing a mineshaft (lab). The
+	// answer is the same, whatever order the cells are read in; outside a
+	// population pass, or for an empty range, the cell by cell loops.
+	if (minX <= maxX && minY <= maxY && minZ <= maxZ)
+	{
+		static bool s_noLiquid[256];
+		static bool s_noLiquidReady = false;
+		if (!s_noLiquidReady)
+		{
+			for (int_t id = 0; id < 256; ++id)
+				s_noLiquid[id] = !(id < Block::BLOCK_REGISTRY_SIZE && (s_liquidBits[id >> 3] >> (id & 7) & 1u) != 0);
+			s_noLiquidReady = true;
+		}
+		const int_t faces[6][6] = {
+			{minX, minY, minZ, maxX, minY, maxZ}, {minX, maxY, minZ, maxX, maxY, maxZ},
+			{minX, minY, minZ, maxX, maxY, minZ}, {minX, minY, maxZ, maxX, maxY, maxZ},
+			{minX, minY, minZ, minX, maxY, maxZ}, {maxX, minY, minZ, maxX, maxY, maxZ}};
+		bool answered = true;
+		for (const auto &f : faces)
+		{
+			const int found = world->populationBoxHasIdIn(f[0], f[1], f[2], f[3], f[4], f[5],
+				s_liquidBits, Block::BLOCK_REGISTRY_SIZE, s_noLiquid);
+			if (found > 0)
+				return true;
+			if (found < 0)
+			{
+				answered = false;
+				break;
+			}
+		}
+		if (answered)
+			return false;
+	}
+
 	for (int_t x = minX; x <= maxX; ++x)
 	{
 		for (int_t z = minZ; z <= maxZ; ++z)
@@ -475,6 +512,79 @@ int_t StructureComponent::getMetadataWithOffset(int_t blockId, int_t metadata) c
 	return metadata;
 }
 
+namespace
+{
+// getXWithOffset(), getYWithOffset() and getZWithOffset() of one piece, its
+// box and mode read once for a whole fill instead of in every call.
+struct PieceFrame
+{
+	bool box = false;
+	int_t mode = -1;
+	int_t minX = 0, maxX = 0, minY = 0, minZ = 0, maxZ = 0;
+
+	PieceFrame(const PieceBox &b, int_t coordBaseMode)
+	{
+		if (b)
+		{
+			box = true;
+			mode = coordBaseMode;
+			minX = b->minX;
+			maxX = b->maxX;
+			minY = b->minY;
+			minZ = b->minZ;
+			maxZ = b->maxZ;
+		}
+	}
+	int_t worldX(int_t x, int_t z) const
+	{
+		if (!box)
+			return x;
+		switch (mode)
+		{
+		case 0:
+		case 2:
+			return JavaArithmetic::intAdd(minX, x);
+		case 1:
+			return JavaArithmetic::intSub(maxX, z);
+		case 3:
+			return JavaArithmetic::intAdd(minX, z);
+		default:
+			return x;
+		}
+	}
+	int_t worldY(int_t y) const
+	{
+		return mode == -1 || !box ? y : JavaArithmetic::intAdd(y, minY);
+	}
+	int_t worldZ(int_t x, int_t z) const
+	{
+		if (!box)
+			return z;
+		switch (mode)
+		{
+		case 0:
+			return JavaArithmetic::intAdd(minZ, z);
+		case 1:
+		case 3:
+			return JavaArithmetic::intAdd(minZ, x);
+		case 2:
+			return JavaArithmetic::intSub(maxZ, z);
+		default:
+			return z;
+		}
+	}
+};
+
+inline bool insideXZ(const StructureBoundingBox &b, int_t x, int_t z)
+{
+	return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
+}
+inline bool insideY(const StructureBoundingBox &b, int_t y)
+{
+	return y >= b.minY && y <= b.maxY;
+}
+}
+
 void StructureComponent::placeBlockAtCurrentPosition(
 	World *world, int_t blockId, int_t metadata,
 	int_t x, int_t y, int_t z, const StructureBoundingBox &chunkBounds) const
@@ -504,17 +614,28 @@ void StructureComponent::fillWithBlocks(
 	int_t maxX, int_t maxY, int_t maxZ,
 	int_t boundaryBlockId, int_t insideBlockId, bool onlyReplaceNonAir) const
 {
+	// A cell outside chunkBounds reads as air and is not written: only the
+	// cells inside do anything, in the same order. A piece reaching into the
+	// next chunk had most of its cells go through the frame transform and
+	// the bounds test twice for nothing (~60% of a mineshaft's, lab).
+	const PieceFrame frame(boundingBox, coordBaseMode);
 	for (int_t y = minY; y <= maxY; ++y)
 	{
+		const int_t worldY = frame.worldY(y);
+		if (!insideY(chunkBounds, worldY))
+			continue;
 		for (int_t x = minX; x <= maxX; ++x)
 		{
 			for (int_t z = minZ; z <= maxZ; ++z)
 			{
-				if (onlyReplaceNonAir && getBlockIdAtCurrentPosition(world, x, y, z, chunkBounds) == 0)
+				const int_t worldX = frame.worldX(x, z);
+				const int_t worldZ = frame.worldZ(x, z);
+				if (!insideXZ(chunkBounds, worldX, worldZ))
+					continue;
+				if (onlyReplaceNonAir && world->getBlockId(worldX, worldY, worldZ) == 0)
 					continue;
 				const bool boundary = y == minY || y == maxY || x == minX || x == maxX || z == minZ || z == maxZ;
-				placeBlockAtCurrentPosition(world, boundary ? boundaryBlockId : insideBlockId, 0,
-				                            x, y, z, chunkBounds);
+				world->setBlockAndMetadata(worldX, worldY, worldZ, boundary ? boundaryBlockId : insideBlockId, 0);
 			}
 		}
 	}
@@ -527,18 +648,30 @@ void StructureComponent::fillWithRandomizedBlocks(
 	bool onlyReplaceNonAir, Random &random,
 	StructurePieceBlockSelector &selector) const
 {
+	// The selector draws its randoms for every cell it is asked about: a cell
+	// outside chunkBounds still asks it unless onlyReplaceNonAir (where such
+	// a cell reads as air and is passed), and is then not written, as before.
+	const PieceFrame frame(boundingBox, coordBaseMode);
 	for (int_t y = minY; y <= maxY; ++y)
 	{
+		const int_t worldY = frame.worldY(y);
+		const bool layerInside = insideY(chunkBounds, worldY);
+		if (onlyReplaceNonAir && !layerInside)
+			continue;
 		for (int_t x = minX; x <= maxX; ++x)
 		{
 			for (int_t z = minZ; z <= maxZ; ++z)
 			{
-				if (onlyReplaceNonAir && getBlockIdAtCurrentPosition(world, x, y, z, chunkBounds) == 0)
+				const int_t worldX = frame.worldX(x, z);
+				const int_t worldZ = frame.worldZ(x, z);
+				const bool inside = layerInside && insideXZ(chunkBounds, worldX, worldZ);
+				if (onlyReplaceNonAir && (!inside || world->getBlockId(worldX, worldY, worldZ) == 0))
 					continue;
 				const bool boundary = y == minY || y == maxY || x == minX || x == maxX || z == minZ || z == maxZ;
 				selector.selectBlocks(random, x, y, z, boundary);
-				placeBlockAtCurrentPosition(world, selector.getSelectedBlockId(), selector.getSelectedBlockMetaData(),
-				                            x, y, z, chunkBounds);
+				if (inside)
+					world->setBlockAndMetadata(worldX, worldY, worldZ, selector.getSelectedBlockId(),
+						selector.getSelectedBlockMetaData());
 			}
 		}
 	}
@@ -551,18 +684,28 @@ void StructureComponent::randomlyFillWithBlocks(
 	int_t maxX, int_t maxY, int_t maxZ,
 	int_t boundaryBlockId, int_t insideBlockId, bool onlyReplaceNonAir) const
 {
+	// Every cell still draws its float (the sequence stays the same); a cell
+	// outside chunkBounds then does nothing, as before.
+	const PieceFrame frame(boundingBox, coordBaseMode);
 	for (int_t y = minY; y <= maxY; ++y)
 	{
+		const int_t worldY = frame.worldY(y);
+		const bool layerInside = insideY(chunkBounds, worldY);
 		for (int_t x = minX; x <= maxX; ++x)
 		{
 			for (int_t z = minZ; z <= maxZ; ++z)
 			{
-				if (random.nextFloat() > chance ||
-				    (onlyReplaceNonAir && getBlockIdAtCurrentPosition(world, x, y, z, chunkBounds) == 0))
+				const float roll = random.nextFloat();
+				if (!layerInside)
+					continue;
+				const int_t worldX = frame.worldX(x, z);
+				const int_t worldZ = frame.worldZ(x, z);
+				if (!insideXZ(chunkBounds, worldX, worldZ))
+					continue;
+				if (roll > chance || (onlyReplaceNonAir && world->getBlockId(worldX, worldY, worldZ) == 0))
 					continue;
 				const bool boundary = y == minY || y == maxY || x == minX || x == maxX || z == minZ || z == maxZ;
-				placeBlockAtCurrentPosition(world, boundary ? boundaryBlockId : insideBlockId, 0,
-				                            x, y, z, chunkBounds);
+				world->setBlockAndMetadata(worldX, worldY, worldZ, boundary ? boundaryBlockId : insideBlockId, 0);
 			}
 		}
 	}
@@ -588,6 +731,56 @@ void StructureComponent::randomlyRareFillWithBlocks(
 	const float sizeZ = static_cast<float>(maxZ - minZ + 1);
 	const float centerX = static_cast<float>(minX) + sizeX / 2.0f;
 	const float centerZ = static_cast<float>(minZ) + sizeZ / 2.0f;
+
+	// The same float operations on the same values, each done once: z's
+	// square for each z, x's for each (y, x), then (x^2 + y^2) + z^2 against
+	// 1.05 per cell -- before, two divisions and three products a cell, for
+	// every cell of the room's box, inside chunkBounds or not (a mineshaft
+	// room's dome was ~180000 instructions of software float, lab). A cell
+	// outside chunkBounds reads as air and is not written: skipped first.
+	constexpr int_t kMaxSpan = 64;
+	const int_t spanZ = maxZ - minZ + 1;
+	if (spanZ > 0 && spanZ <= kMaxSpan)
+	{
+		float squareZ[kMaxSpan];
+		for (int_t z = minZ; z <= maxZ; ++z)
+		{
+			const float normalizedZ = (static_cast<float>(z) - centerZ) / (sizeZ * 0.5f);
+			squareZ[z - minZ] = normalizedZ * normalizedZ;
+		}
+		const PieceFrame frame(boundingBox, coordBaseMode);
+		for (int_t y = minY; y <= maxY; ++y)
+		{
+			const int_t worldY = frame.worldY(y);
+			if (!insideY(chunkBounds, worldY))
+				continue;
+			const float normalizedY = static_cast<float>(y - minY) / sizeY;
+			const float squareY = normalizedY * normalizedY;
+			for (int_t x = minX; x <= maxX; ++x)
+			{
+				bool haveSquareXY = false;
+				float squareXY = 0.0f;
+				for (int_t z = minZ; z <= maxZ; ++z)
+				{
+					const int_t worldX = frame.worldX(x, z);
+					const int_t worldZ = frame.worldZ(x, z);
+					if (!insideXZ(chunkBounds, worldX, worldZ))
+						continue;
+					if (onlyReplaceNonAir && world->getBlockId(worldX, worldY, worldZ) == 0)
+						continue;
+					if (!haveSquareXY)
+					{
+						const float normalizedX = (static_cast<float>(x) - centerX) / (sizeX * 0.5f);
+						squareXY = normalizedX * normalizedX + squareY;
+						haveSquareXY = true;
+					}
+					if (squareXY + squareZ[z - minZ] <= 1.05f)
+						world->setBlockAndMetadata(worldX, worldY, worldZ, blockId, 0);
+				}
+			}
+		}
+		return;
+	}
 
 	for (int_t y = minY; y <= maxY; ++y)
 	{

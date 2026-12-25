@@ -151,6 +151,22 @@ local TCONST static_tree_desc static_bl_desc =
  * method would use a table)
  * IN assertion: 1 <= len <= 15
  */
+#if defined(__GNUC__) && !defined(ZLIB_DEBUG) && defined(__BYTE_ORDER__) && \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && __SIZEOF_INT__ == 4
+#  define OPTICRAFT_FAST_TREES
+#endif
+
+#ifdef OPTICRAFT_FAST_TREES
+/* OptiCraft: the same reversal in four swaps of the 16-bit code (code is
+ * below 1 << len, len <= 15) instead of a loop a bit. */
+local unsigned bi_reverse(unsigned code, int len) {
+    code = ((code >> 1) & 0x5555u) | ((code & 0x5555u) << 1);
+    code = ((code >> 2) & 0x3333u) | ((code & 0x3333u) << 2);
+    code = ((code >> 4) & 0x0F0Fu) | ((code & 0x0F0Fu) << 4);
+    code = ((code >> 8) & 0x00FFu) | ((code & 0x00FFu) << 8);
+    return code >> (16 - len);
+}
+#else
 local unsigned bi_reverse(unsigned code, int len) {
     register unsigned res = 0;
     do {
@@ -159,6 +175,7 @@ local unsigned bi_reverse(unsigned code, int len) {
     } while (--len > 0);
     return res >> 1;
 }
+#endif
 
 /* ===========================================================================
  * Flush the bit buffer, keeping at most 7 bits in it.
@@ -504,6 +521,47 @@ void ZLIB_INTERNAL _tr_init(deflate_state *s) {
  * when the heap property is re-established (each father smaller than its
  * two sons).
  */
+#ifdef OPTICRAFT_FAST_TREES
+/* OptiCraft: the same heap, compared one word at a time. While a node is in
+ * the heap its dl field (Dad, not yet set) holds its depth instead of
+ * s->depth[], so the 32-bit word of tree[n], turned by 16 bits, reads
+ * Freq << 16 | depth -- and smaller(n, m) is that word of n <= that of m.
+ * Every node leaves the heap merged (Dad set) or as the root (Len set by
+ * gen_bitlen()), so the trees end as they did; the heap moves are the same
+ * ones, in the same order.
+ */
+typedef unsigned oc_tree_word __attribute__((may_alias));
+local unsigned oc_key(const ct_data *tree, int n) {
+    const unsigned w = ((const oc_tree_word *)tree)[n];
+    return (w >> 16) | (w << 16);
+}
+#  define OC_KEY(tree, n) oc_key(tree, n)
+
+local void oc_siftdown(int *heap, int len, const ct_data *tree, int k) {
+    const int v = heap[k];
+    const unsigned kv = OC_KEY(tree, v);
+    int j = k << 1;
+    while (j <= len) {
+        int hj = heap[j];
+        unsigned kj = OC_KEY(tree, hj);
+        if (j < len) {
+            const int hr = heap[j + 1];
+            const unsigned kr = OC_KEY(tree, hr);
+            if (kr <= kj) {
+                j++;
+                hj = hr;
+                kj = kr;
+            }
+        }
+        if (kv <= kj) break;
+        heap[k] = hj;
+        k = j;
+        j <<= 1;
+    }
+    heap[k] = v;
+}
+#endif
+
 local void pqdownheap(deflate_state *s, ct_data *tree, int k) {
     int v = s->heap[k];
     int j = k << 1;  /* left son of k */
@@ -636,6 +694,52 @@ local void build_tree(deflate_state *s, tree_desc *desc) {
      */
     s->heap_len = 0, s->heap_max = HEAP_SIZE;
 
+#ifdef OPTICRAFT_FAST_TREES
+    {
+        int *const heap = s->heap;
+        int len = 0, hmax = HEAP_SIZE;
+        for (n = 0; n < elems; n++) {
+            if (tree[n].Freq != 0) {
+                heap[++len] = max_code = n;
+                tree[n].Dad = 0; /* depth */
+            } else {
+                tree[n].Len = 0;
+            }
+        }
+        while (len < 2) {
+            node = heap[++len] = (max_code < 2 ? ++max_code : 0);
+            tree[node].Freq = 1;
+            tree[node].Dad = 0; /* depth */
+            s->opt_len--; if (stree) s->static_len -= stree[node].Len;
+        }
+        desc->max_code = max_code;
+        for (n = len/2; n >= 1; n--) oc_siftdown(heap, len, tree, n);
+        node = elems;
+        do {
+            unsigned dn, dm;
+            n = heap[SMALLEST];
+            heap[SMALLEST] = heap[len--];
+            oc_siftdown(heap, len, tree, SMALLEST);
+            m = heap[SMALLEST];
+            heap[--hmax] = n;
+            heap[--hmax] = m;
+            dn = tree[n].Dad;
+            dm = tree[m].Dad;
+            tree[node].Freq = tree[n].Freq + tree[m].Freq;
+            tree[node].Dad = (ush)(uch)((dn >= dm ? dn : dm) + 1);
+            tree[n].Dad = tree[m].Dad = (ush)node;
+            heap[SMALLEST] = node++;
+            oc_siftdown(heap, len, tree, SMALLEST);
+        } while (len >= 2);
+        heap[--hmax] = heap[SMALLEST];
+        s->heap_len = len;
+        s->heap_max = hmax;
+        gen_bitlen(s, (tree_desc *)desc);
+        gen_codes ((ct_data *)tree, max_code, s->bl_count);
+        return;
+    }
+#endif
+
     for (n = 0; n < elems; n++) {
         if (tree[n].Freq != 0) {
             s->heap[++(s->heap_len)] = max_code = n;
@@ -719,6 +823,45 @@ local void scan_tree(deflate_state *s, ct_data *tree, int max_code) {
     if (nextlen == 0) max_count = 138, min_count = 3;
     tree[max_code + 1].Len = (ush)0xffff; /* guard */
 
+#ifdef OPTICRAFT_FAST_TREES
+    /* OptiCraft: the same pieces, each run of equal lengths walked in one
+     * tight loop (the guard ends the last one). */
+    {
+        ct_data *const bl = s->bl_tree;
+        n = 0;
+        while (n <= max_code) {
+            curlen = nextlen;
+            count = 1;
+            nextlen = tree[n + 1].Len;
+            while (count < max_count && curlen == nextlen) {
+                n++;
+                count++;
+                nextlen = tree[n + 1].Len;
+            }
+            if (count < min_count) {
+                bl[curlen].Freq += count;
+            } else if (curlen != 0) {
+                if (curlen != prevlen) bl[curlen].Freq++;
+                bl[REP_3_6].Freq++;
+            } else if (count <= 10) {
+                bl[REPZ_3_10].Freq++;
+            } else {
+                bl[REPZ_11_138].Freq++;
+            }
+            prevlen = curlen;
+            if (nextlen == 0) {
+                max_count = 138, min_count = 3;
+            } else if (curlen == nextlen) {
+                max_count = 6, min_count = 3;
+            } else {
+                max_count = 7, min_count = 4;
+            }
+            n++;
+        }
+        return;
+    }
+#endif
+
     for (n = 0; n <= max_code; n++) {
         curlen = nextlen; nextlen = tree[n + 1].Len;
         if (++count < max_count && curlen == nextlen) {
@@ -759,6 +902,67 @@ local void send_tree(deflate_state *s, ct_data *tree, int max_code) {
 
     /* tree[max_code + 1].Len = -1; */  /* guard already set */
     if (nextlen == 0) max_count = 138, min_count = 3;
+
+#ifdef OPTICRAFT_FAST_TREES
+    /* OptiCraft: compress_block()'s local bit buffer (see there); the same
+     * codes in the same order. */
+    {
+        const ct_data *const bl = s->bl_tree;
+        uchf *out = s->pending_buf + s->pending;
+        ulg bb = s->bi_buf;
+        unsigned bv = (unsigned)s->bi_valid;
+#  define OC_SEND(value, length) { \
+        bb |= (ulg)(value) << bv; \
+        bv += (unsigned)(length); \
+        if (bv > Buf_size) { \
+            out[0] = (uch)bb; \
+            out[1] = (uch)(bb >> 8); \
+            out += 2; \
+            bb >>= 16; \
+            bv -= Buf_size; \
+        } \
+    }
+#  define OC_CODE(c) OC_SEND(bl[c].Code, bl[c].Len)
+        n = 0;
+        while (n <= max_code) {
+            curlen = nextlen;
+            count = 1;
+            nextlen = tree[n + 1].Len;
+            while (count < max_count && curlen == nextlen) {
+                n++;
+                count++;
+                nextlen = tree[n + 1].Len;
+            }
+            if (count < min_count) {
+                do { OC_CODE(curlen); } while (--count != 0);
+            } else if (curlen != 0) {
+                if (curlen != prevlen) {
+                    OC_CODE(curlen); count--;
+                }
+                OC_CODE(REP_3_6); OC_SEND(count - 3, 2);
+            } else if (count <= 10) {
+                OC_CODE(REPZ_3_10); OC_SEND(count - 3, 3);
+            } else {
+                OC_CODE(REPZ_11_138); OC_SEND(count - 11, 7);
+            }
+            prevlen = curlen;
+            if (nextlen == 0) {
+                max_count = 138, min_count = 3;
+            } else if (curlen == nextlen) {
+                max_count = 6, min_count = 3;
+            } else {
+                max_count = 7, min_count = 4;
+            }
+            n++;
+        }
+#  undef OC_CODE
+#  undef OC_SEND
+        s->pending = (ulg)(out - s->pending_buf);
+        s->bi_buf = (ush)bb;
+        s->bi_valid = (int)bv;
+        return;
+    }
+#endif
 
     for (n = 0; n <= max_code; n++) {
         curlen = nextlen; nextlen = tree[n + 1].Len;
@@ -902,6 +1106,67 @@ local void compress_block(deflate_state *s, const ct_data *ltree,
     unsigned sx = 0;    /* running index in symbol buffers */
     unsigned code;      /* the code to send */
     int extra;          /* number of extra bits to send */
+
+#if !defined(LIT_MEM) && !defined(ZLIB_DEBUG)
+    /* OptiCraft: the same bits from locals. send_bits() stores bytes through
+     * s->pending_buf, which may alias any field of *s, so the loop below
+     * reloaded bi_buf, bi_valid, pending, pending_buf and sym_buf after each
+     * of them (~35 ARM instructions a symbol, a fifth of a DS chunk save's
+     * deflate). Here the bit buffer is a 32-bit local that takes a code
+     * whole and gives 16 bits back once it holds more than 16 -- send_bits()'s
+     * own rule (bi_valid + length > Buf_size) -- so every byte lands where
+     * put_short() put it and bi_buf/bi_valid end as they did.
+     */
+    {
+        const uchf *sym = s->sym_buf;
+        const uchf *const sym_end = sym + s->sym_next;
+        uchf *out = s->pending_buf + s->pending;
+        ulg bb = s->bi_buf;
+        unsigned bv = (unsigned)s->bi_valid;
+#  define OC_SEND(value, length) { \
+        bb |= (ulg)(value) << bv; \
+        bv += (unsigned)(length); \
+        if (bv > Buf_size) { \
+            out[0] = (uch)bb; \
+            out[1] = (uch)(bb >> 8); \
+            out += 2; \
+            bb >>= 16; \
+            bv -= Buf_size; \
+        } \
+    }
+        while (sym != sym_end) {
+            dist = sym[0] | ((unsigned)sym[1] << 8);
+            lc = sym[2];
+            sym += 3;
+            if (dist == 0) {
+                OC_SEND(ltree[lc].Code, ltree[lc].Len);
+            } else {
+                code = _length_code[lc];
+                OC_SEND(ltree[code + LITERALS + 1].Code, ltree[code + LITERALS + 1].Len);
+                extra = extra_lbits[code];
+                if (extra != 0) {
+                    lc -= base_length[code];
+                    OC_SEND(lc, extra);
+                }
+                dist--;
+                code = d_code(dist);
+                OC_SEND(dtree[code].Code, dtree[code].Len);
+                extra = extra_dbits[code];
+                if (extra != 0) {
+                    dist -= (unsigned)base_dist[code];
+                    OC_SEND(dist, extra);
+                }
+            }
+        }
+        OC_SEND(ltree[END_BLOCK].Code, ltree[END_BLOCK].Len);
+#  undef OC_SEND
+        s->pending = (ulg)(out - s->pending_buf);
+        s->bi_buf = (ush)bb;
+        s->bi_valid = (int)bv;
+        (void)sx;
+        return;
+    }
+#endif
 
     if (s->sym_next != 0) do {
 #ifdef LIT_MEM

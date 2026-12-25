@@ -1606,11 +1606,7 @@ bool Chunk::setBlockIDWithMetadata(int_t i, int_t j, int_t k, int_t l, int_t i1)
 	}
 
 	if (worldObj != nullptr && !lightUnchanged)
-	{
-		worldObj->scheduleLightingUpdate(EnumSkyBlock::Block, worldX, j, worldZ, worldX, j, worldZ);
-		if (!worldObj->worldProvider->hasNoSky)
-			worldObj->scheduleLightingUpdate(EnumSkyBlock::Sky, worldX, j, worldZ, worldX, j, worldZ);
-	}
+		worldObj->scheduleCellLightingUpdates(worldX, j, worldZ);
 
 	if (l != 0 && Block::blocksList[l] != nullptr)
 	{
