@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "BlockSapling.h"
 #include "World.h"
 #include "WorldGenTaiga2.h"
@@ -14,6 +15,7 @@ BlockSapling::BlockSapling(int_t i, int_t j) : BlockFlower(i, j)
 
 void BlockSapling::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
+    DSI_EMU_SCOPE("BlockSapling::updateTick");
 	if (world->multiplayerWorld) return;
 	BlockFlower::updateTick(world, i, j, k, random);
 	if (world->getBlockLightValue(i, j + 1, k) >= 9 && random.nextInt(7) == 0)

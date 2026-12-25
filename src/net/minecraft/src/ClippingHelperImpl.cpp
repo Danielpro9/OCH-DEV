@@ -8,6 +8,7 @@
 #include "platform/RenderAPI.h"
 
 ClippingHelperImpl ClippingHelperImpl::instance;
+unsigned ClippingHelperImpl::s_planeSerial = 1;
 
 ClippingHelperImpl::ClippingHelperImpl()
 {
@@ -67,6 +68,7 @@ void ClippingHelperImpl::init()
 	}
 	s_computed = true;
 #endif
+	++s_planeSerial;
 	for (int i = 0; i < 16; i++)
 	{
 		projectionMatrix[i] = projectionMatrixBuffer[i];

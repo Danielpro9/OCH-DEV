@@ -36,7 +36,7 @@ public:
 	{
 #if defined(DSI_NTR_BUILD)
 		if (packLog >= 0)
-			return packedIdAt(getStorageIndex(x, y, z));
+			return packedIdAtHot(getStorageIndex(x, y, z));
 #endif
 		int_t blockId = blockLSBArray[(size_t)getStorageIndex(x, y, z)] & 0xff;
 		if (blockMSBArray != nullptr)
@@ -71,6 +71,52 @@ public:
 			const int_t v = getExtBlockID(x, y, z);
 			out[z] = (std::uint8_t)(v < 0 ? 0 : (v > 254 ? 254 : v));
 		}
+	}
+	// Cells (x, y0 .. y0 + n - 1, z) of this section (y0 + n <= 16) as
+	// getExtBlockID() | getExtBlockMetadata() << 12, with the packed layout's
+	// fields read once: along y every step is the same bit of a byte
+	// 256 >> packDiv further on (0 for one id, which reads its zero byte).
+	void cellsAlongY(int_t x, int_t y0, int_t z, int_t n, std::uint16_t *out) const
+	{
+		const unsigned index0 = (unsigned)(y0 << 8 | z << 4 | x);
+#if defined(DSI_NTR_BUILD)
+		if (packLog >= 0)
+		{
+			const ubyte_t *const read = packedRead + (index0 >> packDiv);
+			const unsigned step = 256u >> packDiv;
+			const unsigned bit = (index0 & packCellMask) << packShift;
+			const unsigned valMask = packValMask;
+			if (packHigh == nullptr)
+			{
+				for (int_t i = 0; i < n; ++i)
+					out[i] = (std::uint16_t)idPalette[((unsigned)read[(unsigned)i * step] >> bit) & valMask];
+			}
+			else
+			{
+				const ubyte_t *const high = packHigh + (index0 >> 3);
+				const unsigned highBit = index0 & 7u;
+				for (int_t i = 0; i < n; ++i)
+				{
+					const unsigned slot = (((unsigned)read[(unsigned)i * step] >> bit) & valMask) |
+						((((unsigned)high[(unsigned)i * 32u] >> highBit) & 1u) << 2);
+					out[i] = (std::uint16_t)idPalette[slot];
+				}
+			}
+		}
+		else
+#endif
+		if (blockMSBArray == nullptr)
+		{
+			const byte_t *const ids = blockLSBArray.data() + index0;
+			for (int_t i = 0; i < n; ++i)
+				out[i] = (std::uint16_t)(std::uint8_t)ids[(unsigned)i * 256u];
+		}
+		else
+		{
+			for (int_t i = 0; i < n; ++i)
+				out[i] = (std::uint16_t)getExtBlockID(x, y0 + i, z);
+		}
+		blockMetadataArray.orColumnY(x, y0, z, n, out, 12);
 	}
 	// The id of storage cell `index` ([y << 8 | z << 4 | x]), either form.
 	int_t idAtIndex(int_t index) const
@@ -205,6 +251,12 @@ public:
 
 	std::vector<byte_t> &func_48692_g();
 	const std::vector<byte_t> &func_48692_g() const;
+#ifdef DSI_PLATFORM
+	// The const func_48692_g()'s bytes, appended to `out` in place (a packed
+	// section decoded straight into it): what the chunk save writes.
+	std::size_t blockIdByteCount() const;
+	void appendBlockIds(std::vector<byte_t> &out) const;
+#endif
 	void func_48715_h();
 
 	NibbleArray *getBlockMSBArray();
@@ -349,6 +401,14 @@ private:
 	{
 		return idPalette[packedSlotAt(index)];
 	}
+	// packedIdAt() as ARM in ITCM (ExtendedBlockStorage.cpp), what
+	// getExtBlockID() calls for a packed section: lighting, collision,
+	// population and the mesher's border reads. The inline decode was
+	// emitted once, as Thumb in main RAM (~38 instructions with the call),
+	// and called from ARM and Thumb code alike. noinline: without it LTO
+	// put the decode back into that Thumb copy (getExtBlockID().part.0 in
+	// main RAM, 42 Thumb instructions; 1.8% of all samples in emulator U23e).
+	__attribute__((noinline)) int_t packedIdAtHot(int_t index) const;
 	bool widenPacked();
 #endif
 	std::unique_ptr<NibbleArray> blockMSBArray;

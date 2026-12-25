@@ -1,3 +1,5 @@
+#include <cstdint>
+#include <cstring>
 #include "ActiveRenderInfo.h"
 
 #include "Block.h"
@@ -157,17 +159,61 @@ int ActiveRenderInfo::getBlockIdAtEntityViewpoint(World* world, EntityLiving* en
 {
     if (world == nullptr || entity == nullptr)
         return 0;
+#if defined(DSI_PLATFORM)
+    // Four times a frame (the fog colour, the fog, then the world's and the
+    // hand's field of view) for the same position and partial tick. The view
+    // position is three interpolations, the eye height, the near-plane
+    // offset and three floors -- ~20 soft-float double operations and a pool
+    // Vec3D on the FPU-less ARM9 -- and a function of these inputs alone, so
+    // it is worked out once for them; the blocks are still read every call.
+    static std::uint32_t s_viewKey[17];
+    static bool s_viewValid = false;
+    static int s_viewX = 0, s_viewY = 0, s_viewZ = 0;
+    static double s_viewYCoord = 0.0;
+    const float eyeHeight = entity->getEyeHeight();
+    std::uint32_t key[17];
+    std::memcpy(key + 0, &entity->prevPosX, 8);
+    std::memcpy(key + 2, &entity->prevPosY, 8);
+    std::memcpy(key + 4, &entity->prevPosZ, 8);
+    std::memcpy(key + 6, &entity->posX, 8);
+    std::memcpy(key + 8, &entity->posY, 8);
+    std::memcpy(key + 10, &entity->posZ, 8);
+    std::memcpy(key + 12, &partialTick, 4);
+    std::memcpy(key + 13, &eyeHeight, 4);
+    std::memcpy(key + 14, &objectX, 4);
+    std::memcpy(key + 15, &objectY, 4);
+    std::memcpy(key + 16, &objectZ, 4);
+    std::uint32_t diff = s_viewValid ? 0u : 1u;
+    for (int i = 0; i < 17; ++i)
+        diff |= key[i] ^ s_viewKey[i];
+    if (diff != 0u)
+    {
+        Vec3D* view = projectViewFromEntity(entity, partialTick);
+        s_viewX = MathHelper::floor_double(view->xCoord);
+        s_viewY = MathHelper::floor_double(view->yCoord);
+        s_viewZ = MathHelper::floor_double(view->zCoord);
+        s_viewYCoord = view->yCoord;
+        std::memcpy(s_viewKey, key, sizeof(key));
+        s_viewValid = true;
+    }
+    const int x = s_viewX;
+    const int y = s_viewY;
+    const int z = s_viewZ;
+    const double viewYCoord = s_viewYCoord;
+#else
     Vec3D* view = projectViewFromEntity(entity, partialTick);
     const int x = MathHelper::floor_double(view->xCoord);
     const int y = MathHelper::floor_double(view->yCoord);
     const int z = MathHelper::floor_double(view->zCoord);
+    const double viewYCoord = view->yCoord;
+#endif
     int blockId = world->getBlockId(x, y, z);
     if (blockId > 0 && blockId < Block::BLOCK_REGISTRY_SIZE && Block::blocksList[blockId] != nullptr
         && Block::blocksList[blockId]->blockMaterial->getIsLiquid())
     {
         const float fluidHeight = BlockFluid::getFluidHeightPercent(world->getBlockMetadata(x, y, z)) - 1.0f / 9.0f;
         const float surface = static_cast<float>(y + 1) - fluidHeight;
-        if (view->yCoord >= static_cast<double>(surface))
+        if (viewYCoord >= static_cast<double>(surface))
             blockId = world->getBlockId(x, y + 1, z);
     }
     // projectViewFromEntity() hands back a Vec3D::createVector() slot, which is

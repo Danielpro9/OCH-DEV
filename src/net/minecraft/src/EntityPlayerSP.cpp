@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "EntityPlayerSP.h"
 
 #include "GameSettings.h"
@@ -152,6 +153,7 @@ EntityPlayerSP::~EntityPlayerSP()
 
 void EntityPlayerSP::moveEntity(double d, double d1, double d2)
 {
+    DSI_EMU_SCOPE("EntityPlayerSP::moveEntity");
 	const double prevX = posX;
 	const double prevZ = posZ;
 	EntityPlayer::moveEntity(d, d1, d2);
@@ -285,6 +287,7 @@ void EntityPlayerSP::jump()
 
 void EntityPlayerSP::onLivingUpdate()
 {
+    DSI_EMU_SCOPE("EntityPlayerSP::onLivingUpdate");
 	if (sprintingTicksLeft > 0)
 	{
 		--sprintingTicksLeft;

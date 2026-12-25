@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "BlockSand.h"
 #include "Material.h"
 #include "World.h"
@@ -29,6 +30,7 @@ void BlockSand::onNeighborBlockChange(World *world, int_t i, int_t j, int_t k, i
 
 void BlockSand::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
+    DSI_EMU_SCOPE("BlockSand::updateTick");
     tryToFall(world, i, j, k);
 }
 

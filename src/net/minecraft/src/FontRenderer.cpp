@@ -7,6 +7,8 @@
 #include <cctype>
 #include <sstream>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 
 #include "ChatAllowedCharacters.h"
 #include "java/String.h"
@@ -327,7 +329,40 @@ int_t FontRenderer::renderString(const std::string &s, int_t i, int_t j, int_t k
 	return JavaArithmetic::floatToInt(renderStringScaled(s, (float_t)i, (float_t)j, k, flag, 1.0f));
 }
 
+namespace
+{
+// std::string("0123456789abcdefklmnor").find(code) without building the
+// string (22 characters: a heap block) for every string drawn.
+std::size_t formatCodeIndex(char code)
+{
+	static const char kCodes[] = "0123456789abcdefklmnor";
+	for (std::size_t i = 0; i + 1 < sizeof(kCodes); ++i)
+		if (kCodes[i] == code)
+			return i;
+	return std::string::npos;
+}
+}
+
 #ifdef DSI_PLATFORM
+namespace
+{
+// static_cast<int>(f) without the soft-float call when |f| < 2^23 (truncation
+// toward zero from the bits); anything larger, infinite or NaN goes to the
+// cast itself.
+inline int dsiTruncFloat(float f)
+{
+	std::uint32_t bits;
+	std::memcpy(&bits, &f, sizeof(bits));
+	const int e = static_cast<int>((bits >> 23) & 0xFFu) - 127;
+	if (e < 0)
+		return 0;
+	if (e >= 23)
+		return static_cast<int>(f);
+	const int m = static_cast<int>(((bits & 0x7FFFFFu) | 0x800000u) >> (23 - e));
+	return (bits >> 31) != 0 ? -m : m;
+}
+}
+
 float_t FontRenderer::dsiRenderStringToCanvas(const std::string &s, float_t x, float_t y, int_t k, bool shadow, DsiGlyphSink *sink)
 {
 	auto shaded = [shadow](int_t colour)
@@ -342,18 +377,59 @@ float_t FontRenderer::dsiRenderStringToCanvas(const std::string &s, float_t x, f
 	bool bold = false;
 	bool strikethrough = false;
 	bool underline = false;
-	const std::vector<char_t> units = String::toUtf16(jstring(s));
-	const std::string formatCodes = "0123456789abcdefklmnor";
+	// The string's UTF-16 code units. An ASCII string's are its bytes
+	// (String::toUtf16() copies a byte below 0x80 as it is), so only a string
+	// with other bytes is converted: the conversion was a copy of the string
+	// and a vector -- two heap blocks -- for every string drawn, ~20 of them
+	// ten times a second with the debug screen open.
+	const char *const bytes = s.data();
+	const std::size_t byteCount = s.size();
+	bool ascii = true;
+	for (std::size_t i = 0; i < byteCount; ++i)
+		if (static_cast<unsigned char>(bytes[i]) >= 0x80u)
+		{
+			ascii = false;
+			break;
+		}
+	std::vector<char_t> converted;
+	if (!ascii)
+		converted = String::toUtf16(jstring(s));
+	const std::size_t unitCount = ascii ? byteCount : converted.size();
+	auto unitAt = [&](std::size_t i) -> char_t
+	{
+		return ascii ? static_cast<char_t>(static_cast<unsigned char>(bytes[i])) : converted[i];
+	};
 	int_t cursor = 0;
 	const int_t originX = JavaArithmetic::floatToInt(x);
 	const int_t originY = JavaArithmetic::floatToInt(y);
-	for (std::size_t i = 0; i < units.size(); ++i)
+	// Asked once for the string instead of once a glyph: the texture is the
+	// same for all of them, and getCharIndex() answers code units below 256
+	// from this table.
+	const int_t texture = currentFontTexture();
+	const std::int16_t *const indexBelow256 = ChatAllowedCharacters::indicesBelow256();
+	// The top-screen layer gets the glyphs as runs of one colour, one call a
+	// run; a fill, a colour change or a full buffer sends what is waiting
+	// first, so the layer is drawn the same things in the same order.
+	constexpr int kRunMax = 32;
+	DsiGlyphRunItem run[kRunMax];
+	int runCount = 0;
+	unsigned int runColour = 0;
+	auto flushRun = [&]()
 	{
-		if (units[i] == 0x00a7u && i + 1 < units.size())
+		if (runCount > 0)
 		{
-			const char_t codeUnit = units[++i];
+			sink->glyphRun(texture, originY, runColour, run, runCount);
+			runCount = 0;
+		}
+	};
+	for (std::size_t i = 0; i < unitCount; ++i)
+	{
+		const char_t unit = unitAt(i);
+		if (unit == 0x00a7u && i + 1 < unitCount)
+		{
+			const char_t codeUnit = unitAt(++i);
 			const char code = codeUnit <= 0x7fu ? static_cast<char>(std::tolower(static_cast<unsigned char>(codeUnit))) : '\0';
-			const std::size_t found = formatCodes.find(code);
+			const std::size_t found = formatCodeIndex(code);
 			if (found < 16)
 			{
 				bold = strikethrough = underline = false;
@@ -384,34 +460,43 @@ float_t FontRenderer::dsiRenderStringToCanvas(const std::string &s, float_t x, f
 			}
 			continue;
 		}
-		const int_t charIndex = getCharIndex(units[i]);
+		const int_t charIndex = static_cast<unsigned>(unit) < 256u ? indexBelow256[unit] : getCharIndex(unit);
 		if (charIndex < 0)
 			continue;
 		const int_t glyph = charIndex + 32;
-		const int_t advance = static_cast<int_t>(charWidth[glyph]) + (bold ? 1 : 0);
-		auto drawGlyph = [&](int gx)
+		const int_t advance = dsiTruncFloat(charWidth[glyph]) + (bold ? 1 : 0);
+		const int_t gx = originX + cursor;
+		if (sink != nullptr)
 		{
-			if (sink != nullptr)
-				sink->glyph(currentFontTexture(), glyph, gx, originY, static_cast<unsigned int>(colour));
-			else
-				dsiBottomCanvasGlyph(currentFontTexture(), glyph, gx, originY, static_cast<unsigned int>(colour));
-		};
-		auto fill = [&](int x0, int y0, int x1, int y1)
+			if (runCount > 0 && (runColour != static_cast<unsigned int>(colour) || runCount > kRunMax - 2))
+				flushRun();
+			runColour = static_cast<unsigned int>(colour);
+			run[runCount++] = DsiGlyphRunItem{gx, glyph};
+			if (bold)
+				run[runCount++] = DsiGlyphRunItem{gx + 1, glyph};
+			if (strikethrough || underline)
+			{
+				flushRun();
+				if (strikethrough)
+					sink->fill(gx, originY + 4, gx + advance, originY + 5, static_cast<unsigned int>(colour) | 0xff000000u);
+				if (underline)
+					sink->fill(gx - 1, originY + 8, gx + advance, originY + 9, static_cast<unsigned int>(colour) | 0xff000000u);
+			}
+		}
+		else
 		{
-			if (sink != nullptr)
-				sink->fill(x0, y0, x1, y1, static_cast<unsigned int>(colour) | 0xff000000u);
-			else
-				dsiBottomCanvasFill(x0, y0, x1, y1, static_cast<unsigned int>(colour) | 0xff000000u);
-		};
-		drawGlyph(originX + cursor);
-		if (bold)
-			drawGlyph(originX + cursor + 1);
-		if (strikethrough)
-			fill(originX + cursor, originY + 4, originX + cursor + advance, originY + 5);
-		if (underline)
-			fill(originX + cursor - 1, originY + 8, originX + cursor + advance, originY + 9);
+			dsiBottomCanvasGlyph(texture, glyph, gx, originY, static_cast<unsigned int>(colour));
+			if (bold)
+				dsiBottomCanvasGlyph(texture, glyph, gx + 1, originY, static_cast<unsigned int>(colour));
+			if (strikethrough)
+				dsiBottomCanvasFill(gx, originY + 4, gx + advance, originY + 5, static_cast<unsigned int>(colour) | 0xff000000u);
+			if (underline)
+				dsiBottomCanvasFill(gx - 1, originY + 8, gx + advance, originY + 9, static_cast<unsigned int>(colour) | 0xff000000u);
+		}
 		cursor += advance;
 	}
+	if (sink != nullptr)
+		flushRun();
 	return x + static_cast<float_t>(cursor);
 }
 #endif
@@ -487,7 +572,6 @@ float_t FontRenderer::renderStringScaled(const std::string &s, float_t x, float_
 	};
 
 	const std::vector<char_t> units = String::toUtf16(jstring(s));
-	const std::string formatCodes = "0123456789abcdefklmnor";
 
 #if PLATFORM_FONT_IMMEDIATE
 	const bool ownsBatch = !textBatchActive;
@@ -505,7 +589,7 @@ float_t FontRenderer::renderStringScaled(const std::string &s, float_t x, float_
 			const char code = codeUnit <= 0x7fu
 				? static_cast<char>(std::tolower(static_cast<unsigned char>(codeUnit)))
 				: '\0';
-			const std::size_t found = formatCodes.find(code);
+			const std::size_t found = formatCodeIndex(code);
 			if (found < 16)
 			{
 				resetStyles();
@@ -613,7 +697,7 @@ float_t FontRenderer::renderStringScaled(const std::string &s, float_t x, float_
 			const char code = codeUnit <= 0x7fu
 				? static_cast<char>(std::tolower(static_cast<unsigned char>(codeUnit)))
 				: '\0';
-			const std::size_t found = formatCodes.find(code);
+			const std::size_t found = formatCodeIndex(code);
 			if (found < 16)
 			{
 				resetStyles();

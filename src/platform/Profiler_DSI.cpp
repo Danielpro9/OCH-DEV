@@ -27,6 +27,47 @@ PLATFORM_FAST_CODE __attribute__((target("arm"), noinline)) uint64_t dsiMonotoni
 	return micros;
 }
 
+// PlatformCompat::getTicks() (System::currentTimeMillis(), the input clock):
+// milliseconds from the whole 64-bit tick count. libnds'
+// systemCounterTicksToMsec() takes a u32, so the clock fell back by 8,201,826
+// ms every 2^32 ticks -- 2 h 16 min 42 s of uptime -- after which every
+// "now - last >= N" gate (ChunkProvider's 50 ms load drain gate, for one)
+// stayed shut for as long again; and its u64 division was an __aeabi_uldivmod call
+// (~170 instructions) a read. Here the two halves of the count times
+// 1000 / 523655 in 0.32 fixed point, two UMULLs: within 1 ms of the division,
+// still monotonic (the low half wrapping moves it on by exactly 1), and it
+// wraps at 2^32 ms (49.7 days).
+PLATFORM_FAST_CODE __attribute__((target("arm"), noinline)) uint32_t dsiMonotonicMillis()
+{
+	static_assert(BUS_CLOCK / 64 == 523655, "tick rate the factor below is for");
+	const uint64_t ticks = systemCounterGetTicks();
+	std::uint32_t factor = 8201826u; // floor(1000 / 523655 * 2^32)
+	__asm__("" : "+r"(factor));
+	const std::uint32_t high = static_cast<std::uint32_t>(ticks >> 32);
+	const std::uint32_t low = static_cast<std::uint32_t>(ticks);
+	return high * factor + static_cast<std::uint32_t>((static_cast<uint64_t>(low) * factor) >> 32);
+}
+
+// x / 1000 (C++ division: towards zero) for any 64-bit x, without the
+// __aeabi_ldivmod call -- ~300 cycles a call, and the timer and the game loop
+// turn nanoseconds into micro- or milliseconds several times a frame. Long
+// division by 1000 in one 32-bit and two 16-bit steps, each a 32-bit division
+// by a constant (a UMULL in ARM code). Exact.
+PLATFORM_FAST_CODE __attribute__((target("arm"), noinline)) int64_t dsiDiv1000(int64_t x)
+{
+	const bool negative = x < 0;
+	const uint64_t u = negative ? 0ull - static_cast<uint64_t>(x) : static_cast<uint64_t>(x);
+	const std::uint32_t high = static_cast<std::uint32_t>(u >> 32);
+	const std::uint32_t low = static_cast<std::uint32_t>(u);
+	const std::uint32_t qHigh = high / 1000u;
+	const std::uint32_t mid = ((high - qHigh * 1000u) << 16) | (low >> 16); // < 1000 * 65536
+	const std::uint32_t qMid = mid / 1000u;
+	const std::uint32_t rest = ((mid - qMid * 1000u) << 16) | (low & 0xffffu); // < 1000 * 65536
+	const std::uint32_t qLow = rest / 1000u;
+	const uint64_t q = (static_cast<uint64_t>(qHigh) << 32) + (static_cast<uint64_t>(qMid) << 16) + qLow;
+	return negative ? -static_cast<int64_t>(q) : static_cast<int64_t>(q);
+}
+
 // Named tick phases and (as of 2026-09-28) render phases are wired up; the
 // rest are still no-ops. Wii's/PS2's equivalents accumulate more of this into
 // an on-screen/logged performance window (see ClientProfilerBackend_WII.cpp);
@@ -191,6 +232,16 @@ void reportTickPhasesIfDue()
 
 void platformProfileTickPhase(const char* name, long long ns)
 {
+	// The only reader is reportTickPhasesIfDue()'s debug-level line: below
+	// that level (every device build, MC_LOG_LEVEL=1) the ~22 calls a tick
+	// each walked the slots with strncmp for nothing -- an eighth of the
+	// client tick phase in an emulated-time profile.
+	if (!MC_LOG_ENABLED(2))
+	{
+		(void)name;
+		(void)ns;
+		return;
+	}
 	if (name == nullptr)
 		return;
 	if (ns < 0)

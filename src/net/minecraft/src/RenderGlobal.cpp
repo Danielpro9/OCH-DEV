@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "platform/WorkProfiler.h"
 #include "platform/PlatformConfig.h"
 #if PLATFORM_DSI
@@ -88,6 +89,7 @@
 #include "MathHelper.h"
 #include "ActiveRenderInfo.h"
 #include "Chunk.h"
+#include "ExtendedBlockStorage.h"
 #include "MovingObjectPosition.h"
 #include "RenderBlocks.h"
 #include "RenderEngine.h"
@@ -118,10 +120,66 @@
 #endif
 #include "platform/PlatformCompat.h"
 #include "platform/Profiler.h"
+#if PLATFORM_DSI
+#include <cstring>
+#include <memory>
+#include <new>
+#endif
+
+#if PLATFORM_DSI
+unsigned g_dsiRendererFlagSerial = 0; // see WorldRenderer.h
+#endif
 
 namespace
 {
 #if PLATFORM_DSI
+// std::sort(list, list + n, EntitySorter(entity)), with the same permutation:
+// the comparator's squared distances are the same double expressions, worked
+// out once per renderer (by its unique chunkIndex) instead of twice in every
+// comparison -- ~1500 cycles of soft-float doubles each, n log n of them
+// (~5000 for 500 sections) whenever the player had moved 4 blocks: a frame
+// of tens of milliseconds. The same answer to every comparison makes
+// std::sort take the same steps; non-negative doubles order as their bits.
+// Falls back to the comparator if the keys cannot be had.
+void dsiSortRenderersByDistance(WorldRenderer **list, int_t n, Entity *entity)
+{
+	DSI_RENDERER_FLAGS_CHANGED();
+	int_t maxIndex = -1;
+	bool indexed = true;
+	for (int_t i = 0; i < n; ++i)
+	{
+		const int_t index = list[i]->chunkIndex;
+		indexed = indexed && index >= 0;
+		maxIndex = index > maxIndex ? index : maxIndex;
+	}
+	std::unique_ptr<std::uint64_t[]> keys(indexed && maxIndex >= 0 ? new (std::nothrow) std::uint64_t[maxIndex + 1] : nullptr);
+	if (keys)
+	{
+		constexpr std::uint64_t kUnset = ~std::uint64_t{0}; // a NaN: no sum of squares is that
+		for (int_t i = 0; i <= maxIndex; ++i)
+			keys[i] = kUnset;
+		const double fx = -entity->posX, fy = -entity->posY, fz = -entity->posZ;
+		for (int_t i = 0; i < n && keys; ++i)
+		{
+			const WorldRenderer *r = list[i];
+			const double d = (double)r->posXPlus + fx;
+			const double d1 = (double)r->posYPlus + fy;
+			const double d2 = (double)r->posZPlus + fz;
+			const double distSq = d * d + d1 * d1 + d2 * d2;
+			if (keys[r->chunkIndex] != kUnset)
+				keys.reset(); // two renderers on one index: not a key
+			else
+				std::memcpy(&keys[r->chunkIndex], &distSq, sizeof(distSq));
+		}
+	}
+	if (!keys)
+	{
+		std::sort(list, list + n, EntitySorter(entity));
+		return;
+	}
+	const std::uint64_t *k = keys.get();
+	std::sort(list, list + n, [k](WorldRenderer *a, WorldRenderer *b) { return k[a->chunkIndex] < k[b->chunkIndex]; });
+}
 // Diagnostic counter for clipRenderersByFrustrum()'s own comment: how many
 // of this platform's (up to 18) sections flipped from rejected to accepted
 // in frustum this single frame. Reset and logged there; not read anywhere
@@ -174,13 +232,9 @@ inline bool dsiSectionBeyondFog(WorldRenderer *renderer,
 // see-through), so their columns are followed down to the first block under
 // them that is neither: a lake or sea floor seen from afar stays drawn.
 // Cached in the chunk against its block revisions.
-int_t dsiChunkMinSolidSurfaceY(Chunk *chunk)
+// The walk below, one block at a time through the chunk's virtual reader.
+int_t dsiChunkMinSolidSurfaceYSlow(Chunk *chunk)
 {
-	std::uint32_t key = 0;
-	for (int_t s = 0; s < Chunk::SECTION_COUNT; ++s)
-		key += chunk->blockSectionRevision[s];
-	if (chunk->dsiSurfaceKey == key)
-		return chunk->dsiMinSolidSurfaceY;
 	int_t minY = WorldHeight::HEIGHT;
 	for (int_t i = 0; i < 256 && minY > 0; ++i)
 	{
@@ -196,6 +250,96 @@ int_t dsiChunkMinSolidSurfaceY(Chunk *chunk)
 		if (y < minY)
 			minY = y;
 	}
+	return minY;
+}
+
+// The same walk, exact, without a virtual call and a block lookup per block:
+// "liquid or ice" from a table of the 256 byte ids (worked out once from the
+// same test), the ids read straight from the sections, and a section made only
+// of such ids (allIdsIn(): on the plain DS just its palette -- a sea's water
+// layers are one id) crossed whole by every column. Over a sea each column
+// walked 10-40 blocks of water: ~0.9 ms a chunk, and a chunk loading asked it
+// of five chunks per column of sections at once (select:minSolid, up to
+// 16.8 ms in one mesh selection pass).
+int_t dsiChunkMinSolidSurfaceYFast(Chunk *chunk)
+{
+	static bool s_passReady = false;
+	static bool s_pass[256];
+	if (!s_passReady)
+	{
+		for (int_t id = 0; id < 256; ++id)
+		{
+			Block *block = id > 0 ? Block::blocksList[id] : nullptr;
+			s_pass[id] = block != nullptr && (block->blockMaterial->isLiquid() || block == Block::ice);
+		}
+		s_passReady = true;
+	}
+	auto passes = [](int_t id) -> bool
+	{
+		if (static_cast<unsigned>(id) < 256u)
+			return s_pass[id];
+		Block *block = id > 0 ? Block::blocksList[id] : nullptr;
+		return block != nullptr && (block->blockMaterial->isLiquid() || block == Block::ice);
+	};
+	bool wholeSection[Chunk::SECTION_COUNT];
+	for (int_t sy = 0; sy < Chunk::SECTION_COUNT; ++sy)
+	{
+		const ExtendedBlockStorage *section = chunk->sectionAt(sy);
+		wholeSection[sy] = section != nullptr && section->allIdsIn(s_pass);
+	}
+	int_t minY = WorldHeight::HEIGHT;
+	for (int_t i = 0; i < 256 && minY > 0; ++i)
+	{
+		const int_t x = i & 15, z = i >> 4;
+		int_t y = chunk->heightMap[i];
+		while (y > 0)
+		{
+			if (y - 1 >= WorldHeight::HEIGHT)
+				break; // getBlockID(): outside the chunk, 0
+			const int_t sy = (y - 1) >> 4;
+			if (wholeSection[sy])
+			{
+				y = sy << 4; // every cell of it, down to its bottom, passes
+				continue;
+			}
+			const ExtendedBlockStorage *section = chunk->sectionAt(sy);
+			const int_t id = section != nullptr ? section->getExtBlockID(x, (y - 1) & 15, z) : 0;
+			if (!passes(id))
+				break;
+			--y;
+		}
+		if (y < minY)
+			minY = y;
+	}
+	return minY;
+}
+
+int_t dsiChunkMinSolidSurfaceY(Chunk *chunk)
+{
+	std::uint32_t key = 0;
+	for (int_t s = 0; s < Chunk::SECTION_COUNT; ++s)
+		key += chunk->blockSectionRevision[s];
+	if (chunk->dsiSurfaceKey == key)
+		return chunk->dsiMinSolidSurfaceY;
+	DSI_EMU_SCOPE("select:minSolid");
+	// An empty chunk answers through its own reader.
+	int_t minY = chunk->isEmptyChunk() ? dsiChunkMinSolidSurfaceYSlow(chunk) : dsiChunkMinSolidSurfaceYFast(chunk);
+#if defined(DSI_EMU_TEST)
+	{
+		static unsigned s_turn = 0, s_checked = 0, s_mismatches = 0;
+		if ((++s_turn & 3u) == 0u)
+		{
+			++s_checked;
+			const int_t reference = dsiChunkMinSolidSurfaceYSlow(chunk);
+			if (reference != minY && ++s_mismatches <= 8u)
+				MC_LOG_INFO("dsi.perf", "minSolid MISMATCH chunk %d,%d ref=%d got=%d", (int)chunk->xPosition,
+					(int)chunk->zPosition, (int)reference, (int)minY);
+			if ((s_checked & 63u) == 0u)
+				MC_LOG_INFO("dsi.perf", "minSolid checked=%u mismatches=%u", s_checked, s_mismatches);
+			minY = reference;
+		}
+	}
+#endif
 	chunk->dsiSurfaceKey = key;
 	chunk->dsiMinSolidSurfaceY = minY;
 	return minY;
@@ -218,17 +362,93 @@ inline float dsiNetherViewDistance()
 // A section wholly beyond that distance (horizontally) from the viewer, when
 // it is short of the loaded radius: not meshed until the viewer comes nearer
 // -- it could only ever be drawn as fog.
-inline bool dsiNetherBeyondView(World *world, WorldRenderer *renderer, double eyeX, double eyeZ)
+inline bool dsiNetherBeyondViewDouble(const WorldRenderer *renderer, double eyeX, double eyeZ, double limit)
 {
-	if (world == nullptr || renderer == nullptr || PLATFORM_VISIBLE_CHUNK_RADIUS < 2 ||
-		dsiViewEdgeBlocks() >= PLATFORM_VISIBLE_CHUNK_RADIUS * 16)
-		return false;
 	const double minX = renderer->posX, maxX = renderer->posX + 16.0;
 	const double minZ = renderer->posZ, maxZ = renderer->posZ + 16.0;
 	const double dx = eyeX < minX ? minX - eyeX : (eyeX > maxX ? eyeX - maxX : 0.0);
 	const double dz = eyeZ < minZ ? minZ - eyeZ : (eyeZ > maxZ ? eyeZ - maxZ : 0.0);
-	const double limit = dsiNetherViewDistance();
 	return dx * dx + dz * dz > limit * limit;
+}
+
+// The test above for the selection scan (RenderGlobal::updateRenderers()),
+// the only place it is asked: when the drawn edge is short of the loaded
+// radius (the "1.5" stop, the Nether at 2-3), worked out once a pass, and its
+// distance in integers. At "1.5" -- the plain DS's default -- it ran for every
+// queued section on the surface: thirteen libgcc soft-float calls a section
+// (int and float to double, compares, subtracts, three multiplies), and two
+// calls for the settings on top, a few hundred sections a pass.
+//
+// Same answers. floor(eye) <= eye < floor(eye) + 1 puts the distance on each
+// axis from the eye to the section's 16 blocks between two integers a block
+// apart, so the sum of squares lies between two integers too: past the limit
+// on both, or short of it on both, the double test can only agree -- its
+// rounding is a few ulps of values under 2^25 (the 4096 bound), nowhere near
+// a whole step. Between them (a band about a block wide at the edge of the
+// view) the double test itself is run.
+struct DsiViewCutPass
+{
+	bool active = false;
+	bool integerEye = false;
+	int_t limitSq = 0;
+	int_t eyeFloorX = 0, eyeFloorZ = 0;
+	double eyeX = 0.0, eyeZ = 0.0, limit = 0.0;
+};
+
+inline DsiViewCutPass dsiViewCutPass(World *world, double eyeX, double eyeZ)
+{
+	DsiViewCutPass pass;
+	if (world == nullptr)
+		return pass;
+	const int_t radius = PLATFORM_VISIBLE_CHUNK_RADIUS;
+	if (radius < 2)
+		return pass;
+	const int_t edge = dsiViewEdgeBlocks();
+	if (edge >= radius * 16)
+		return pass;
+	pass.active = true;
+	pass.eyeX = eyeX;
+	pass.eyeZ = eyeZ;
+	pass.limit = dsiNetherViewDistance();
+	pass.limitSq = edge * edge;
+	pass.eyeFloorX = MathHelper::floor_double(eyeX);
+	pass.eyeFloorZ = MathHelper::floor_double(eyeZ);
+	// The integer bounds hold only for an eye floor_double() really floored
+	// (inside int range, not NaN): checked once, here.
+	pass.integerEye = edge >= 0 && edge < 4096 &&
+		(double)pass.eyeFloorX <= eyeX && eyeX < (double)pass.eyeFloorX + 1.0 &&
+		(double)pass.eyeFloorZ <= eyeZ && eyeZ < (double)pass.eyeFloorZ + 1.0 &&
+		pass.eyeFloorX > -(1 << 29) && pass.eyeFloorX < (1 << 29) &&
+		pass.eyeFloorZ > -(1 << 29) && pass.eyeFloorZ < (1 << 29);
+	return pass;
+}
+
+// Bounds of max(0, minX - e, e - (minX + 16)) for e in [eyeFloor, eyeFloor + 1).
+inline void dsiViewCutAxis(int_t minX, int_t eyeFloor, int_t &lo, int_t &hi)
+{
+	const int_t below = minX - eyeFloor;            // minX - e lies in (below - 1, below]
+	const int_t above = eyeFloor - (minX + 16);     // e - maxX lies in [above, above + 1)
+	lo = std::max<int_t>(0, std::max(below - 1, above));
+	hi = std::max<int_t>(0, std::max(below, above + 1));
+}
+
+inline bool dsiBeyondViewCut(const DsiViewCutPass &pass, const WorldRenderer *renderer)
+{
+	const int_t posX = renderer->posX, posZ = renderer->posZ;
+	if (pass.integerEye && posX > -(1 << 29) && posX < (1 << 29) && posZ > -(1 << 29) && posZ < (1 << 29))
+	{
+		int_t loX, hiX, loZ, hiZ;
+		dsiViewCutAxis(posX, pass.eyeFloorX, loX, hiX);
+		dsiViewCutAxis(posZ, pass.eyeFloorZ, loZ, hiZ);
+		if (hiX < 4096 && hiZ < 4096)
+		{
+			if (loX * loX + loZ * loZ > pass.limitSq)
+				return true;
+			if (hiX * hiX + hiZ * hiZ < pass.limitSq)
+				return false;
+		}
+	}
+	return dsiNetherBeyondViewDouble(renderer, pass.eyeX, pass.eyeZ, pass.limit);
 }
 
 // Vertical band (the plain-DS fork's Y band, user request): a section of the
@@ -277,13 +497,6 @@ inline bool dsiOutsideYBand(WorldRenderer *renderer, int_t feetY)
 	return renderer->dsiYBandHidden;
 }
 
-// Built only once within eight blocks of being drawn, so stepping down into
-// it finds it ready.
-inline bool dsiYBandParked(const WorldRenderer *renderer, int_t feetY)
-{
-	const int_t band = dsiYBandBlocks();
-	return band > 0 && dsiYBandDistance(renderer, feetY) >= band + 8;
-}
 
 unsigned g_dsiUndergroundFrame = 0;
 
@@ -299,6 +512,20 @@ unsigned g_dsiUndergroundFrame = 0;
 // and no rebuild waits more than DSI_REBUILD_DECORATION_WAIT_US.
 #define DSI_REBUILD_DECORATION_WAIT_US 3000000ULL
 #define DSI_FIRST_RING_DECORATION_WAIT_US 600000ULL
+// Bumped at the start of each keyed selection pass (RenderGlobal::
+// updateRenderers()): nothing in the world changes during one, so the chunk
+// part of the test below -- the same for the 8 sections of a column, 16
+// load-window tests and up to 4 chunk lookups -- is worked out once a column
+// per pass (it was ~62 us a section, ~11 sections a pass).
+unsigned g_dsiDecorationPass = 0;
+struct DsiDecorationColumn
+{
+	int_t x, z;
+	unsigned pass;
+	bool waiting, atEdge;
+};
+DsiDecorationColumn s_dsiDecorationColumns[64];
+
 inline bool dsiRebuildAwaitsDecoration(World *world, WorldRenderer *renderer, std::uint64_t nowUs,
 	std::uint64_t maxWaitUs = DSI_REBUILD_DECORATION_WAIT_US)
 {
@@ -309,21 +536,42 @@ inline bool dsiRebuildAwaitsDecoration(World *world, WorldRenderer *renderer, st
 	renderer->dsiDecorationCheckFrame = g_dsiUndergroundFrame;
 	const int_t chunkX = renderer->posX >> 4;
 	const int_t chunkZ = renderer->posZ >> 4;
-	bool waiting = false;
-	bool atEdge = false;
-	for (int_t source = 0; source < 4 && !waiting; ++source)
+	DsiDecorationColumn &column = s_dsiDecorationColumns[((chunkX & 7) << 3) | (chunkZ & 7)];
+	if (column.pass != g_dsiDecorationPass || column.x != chunkX || column.z != chunkZ)
 	{
-		const int_t sx = chunkX - (source & 1);
-		const int_t sz = chunkZ - (source >> 1);
-		if (!world->isChunkInLoadRadius(sx, sz) || !world->isChunkInLoadRadius(sx + 1, sz) ||
-			!world->isChunkInLoadRadius(sx, sz + 1) || !world->isChunkInLoadRadius(sx + 1, sz + 1))
+		DSI_EMU_SCOPE("select:decor");
+		bool waiting = false;
+		bool atEdge = false;
+		// The four sources' 2x2 blocks overlap in a 3x3 of chunks: each of
+		// those is asked once (up to 9 load-window tests instead of 16, in the
+		// same order, with the same answers -- the test reads nothing that
+		// changes during the pass).
+		signed char inRadius[3][3] = {{-1, -1, -1}, {-1, -1, -1}, {-1, -1, -1}};
+		auto loaded = [&](int_t dx, int_t dz)
 		{
-			atEdge = true;
-			continue;
+			signed char &known = inRadius[dx + 1][dz + 1];
+			if (known < 0)
+				known = world->isChunkInLoadRadius(chunkX + dx, chunkZ + dz) ? 1 : 0;
+			return known != 0;
+		};
+		for (int_t source = 0; source < 4 && !waiting; ++source)
+		{
+			const int_t ox = -(source & 1);
+			const int_t oz = -(source >> 1);
+			const int_t sx = chunkX + ox;
+			const int_t sz = chunkZ + oz;
+			if (!loaded(ox, oz) || !loaded(ox + 1, oz) || !loaded(ox, oz + 1) || !loaded(ox + 1, oz + 1))
+			{
+				atEdge = true;
+				continue;
+			}
+			Chunk *chunk = world->getChunkIfExists(sx, sz);
+			waiting = chunk == nullptr || chunk->isEmptyChunk() || !chunk->isTerrainPopulated;
 		}
-		Chunk *chunk = world->getChunkIfExists(sx, sz);
-		waiting = chunk == nullptr || chunk->isEmptyChunk() || !chunk->isTerrainPopulated;
+		column = DsiDecorationColumn{chunkX, chunkZ, g_dsiDecorationPass, waiting, atEdge};
 	}
+	const bool waiting = column.waiting;
+	const bool atEdge = column.atEdge;
 	if (!waiting)
 	{
 		renderer->dsiDecorationHoldSinceUs = 0;
@@ -336,12 +584,18 @@ inline bool dsiRebuildAwaitsDecoration(World *world, WorldRenderer *renderer, st
 	return nowUs - renderer->dsiDecorationHoldSinceUs < maxWaitUs;
 }
 
-inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ,
+// The settings side of dsiUndergroundBeyondNear(): the same for every section
+// of a pass.
+inline bool dsiUndergroundTestApplies(World *world)
+{
+	return world != nullptr && PLATFORM_VISIBLE_CHUNK_RADIUS >= 2 && world->worldProvider != nullptr &&
+		!world->worldProvider->hasNoSky;
+}
+
+// dsiUndergroundBeyondNear() past dsiUndergroundTestApplies(world).
+inline bool dsiUndergroundBeyondNearIn(World *world, WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ,
 	float eyeY)
 {
-	if (world == nullptr || renderer == nullptr || PLATFORM_VISIBLE_CHUNK_RADIUS < 2 ||
-		world->worldProvider == nullptr || world->worldProvider->hasNoSky)
-		return false;
 	const int_t chunkX = renderer->posX >> 4;
 	const int_t chunkZ = renderer->posZ >> 4;
 	const int_t dx = chunkX - playerChunkX;
@@ -371,6 +625,7 @@ inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_
 		}
 		else
 		{
+			DSI_EMU_SCOPE("select:column");
 			static const int_t kNeighbours[5][2] = {{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1}};
 			minY = WorldHeight::HEIGHT;
 			for (const auto &n : kNeighbours)
@@ -394,6 +649,14 @@ inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_
 	if (renderer->dsiMinSurfaceY < 0 || renderer->posY + renderer->sizeHeight >= renderer->dsiMinSurfaceY)
 		return false;
 	return !nearRing || eyeY > static_cast<float>(renderer->dsiMinSurfaceY + 4);
+}
+
+inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ,
+	float eyeY)
+{
+	if (renderer == nullptr || !dsiUndergroundTestApplies(world))
+		return false;
+	return dsiUndergroundBeyondNearIn(world, renderer, playerChunkX, playerChunkZ, eyeY);
 }
 #endif
 }
@@ -737,7 +1000,7 @@ void RenderGlobal::loadRenderers()
 #if (PLATFORM_PS2 || PLATFORM_WII || PLATFORM_DSI) && PLATFORM_CENTER_VERTICAL_RENDERERS
 	verticalWindowInitialized = false;
 #endif
-#if !defined(PS2_PLATFORM)
+#if !defined(PS2_PLATFORM) && !defined(DSI_PLATFORM)
 	worldRenderersQueuedForUpdate.clear();
 #endif
 	tileEntities.clear();
@@ -789,13 +1052,14 @@ void RenderGlobal::loadRenderers()
 	if (totalRenderers <= 0)
 		throw std::length_error("Invalid renderer grid size");
 	worldRenderersToUpdate.reserve(totalRenderers);
-#if !defined(PS2_PLATFORM)
+#if !defined(PS2_PLATFORM) && !defined(DSI_PLATFORM)
 	worldRenderersQueuedForUpdate.reserve(totalRenderers);
 #endif
 	rendererUpdateCandidates.clear();
 	rendererUpdateCandidates.reserve(totalRenderers);
 	worldRenderers = new WorldRenderer *[totalRenderers]();
 	sortedWorldRenderers = new WorldRenderer *[totalRenderers]();
+	DSI_RENDERER_FLAGS_CHANGED();
 
 #if PLATFORM_PC
 	int_t k = 0;
@@ -830,6 +1094,7 @@ void RenderGlobal::loadRenderers()
 #endif
 				worldRenderers[index]->isVisible = true;
 				worldRenderers[index]->isInFrustum = true;
+				DSI_RENDERER_FLAGS_CHANGED();
 				worldRenderers[index]->chunkIndex = l++;
 				worldRenderers[index]->markDirty();
 				sortedWorldRenderers[index] = worldRenderers[index];
@@ -852,7 +1117,11 @@ void RenderGlobal::loadRenderers()
 			// here. Advanced OpenGL relies on the near-to-far order before the first
 			// occlusion-query pass; without this initial sort, chunks can be queried
 			// before closer occluders are in the depth buffer and disappear incorrectly.
+#if PLATFORM_DSI
+			dsiSortRenderersByDistance(sortedWorldRenderers, totalRenderers, entityliving);
+#else
 			std::sort(sortedWorldRenderers, sortedWorldRenderers + totalRenderers, EntitySorter(entityliving));
+#endif
 		}
 	}
 
@@ -1525,7 +1794,7 @@ void RenderGlobal::enqueueRendererUpdate(WorldRenderer *worldrenderer)
 #if PLATFORM_DSI
 	++g_dsiRendererQueueRevision;
 #endif
-#ifdef PS2_PLATFORM
+#if defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
 	if (worldrenderer == nullptr || worldrenderer->queuedForUpdate)
 		return;
 	worldrenderer->queuedForUpdate = true;
@@ -1548,7 +1817,7 @@ void RenderGlobal::enqueueRendererUpdatePriority(WorldRenderer *worldrenderer)
 	// Block edits are tiny, but a console queue can already contain many
 	// slow chunk-build jobs. Put edited sections first so breaking/placing a
 	// block updates visually without waiting behind terrain streaming.
-#ifdef PS2_PLATFORM
+#if defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
 	if (!worldrenderer->queuedForUpdate)
 	{
 		worldrenderer->queuedForUpdate = true;
@@ -1578,7 +1847,7 @@ void RenderGlobal::dequeueRendererUpdate(WorldRenderer *worldrenderer)
 {
 	if (worldrenderer == nullptr)
 		return;
-#ifdef PS2_PLATFORM
+#if defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
 	worldrenderer->queuedForUpdate = false;
 #else
 	worldRenderersQueuedForUpdate.erase(worldrenderer);
@@ -1722,7 +1991,11 @@ int_t RenderGlobal::sortAndRender(EntityLiving *entityliving, int_t i, double d)
 		// culling: the nearest chunks must be rendered first so the depth buffer
 		// holds the closest occluders before farther chunks' boxes are queried.
 		int_t totalRenderers = renderChunksWide * renderChunksTall * renderChunksDeep;
+#if PLATFORM_DSI
+		dsiSortRenderersByDistance(sortedWorldRenderers, totalRenderers, entityliving);
+#else
 		std::sort(sortedWorldRenderers, sortedWorldRenderers + totalRenderers, EntitySorter(entityliving));
+#endif
 	}
 
 	// Keep the display-list cache below its high-water mark before the per-frame
@@ -2035,8 +2308,45 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 #endif
 
 	int_t l = 0;
+#if PLATFORM_DSI
+	// The transparent pass (k == 1) draws water and ice: a few sections in a
+	// hundred. It used to visit every renderer again all the same -- a cache
+	// line fetched per renderer, ~400 at radius 2 (U12 sampler: the first
+	// read of each renderer was the hottest instruction of sortAndRender()).
+	// The opaque pass, which visits them all anyway, notes the ones pass 1
+	// can draw (the same three tests pass 1 starts with); pass 1 visits only
+	// those, and only while no flag those tests read and no sorted position
+	// has changed since (g_dsiRendererFlagSerial) -- the same renderers in
+	// the same order, each still tested in full below.
+	struct DsiPass1Candidates
+	{
+		const RenderGlobal *owner = nullptr;
+		unsigned serial = 0;
+		int_t begin = 0, end = 0;
+		bool valid = false;
+		std::vector<std::uint16_t> positions;
+	};
+	static DsiPass1Candidates s_pass1;
+	const bool usePass1List = k == 1 && s_pass1.valid && s_pass1.owner == this &&
+		s_pass1.serial == g_dsiRendererFlagSerial && s_pass1.begin == i && s_pass1.end == j;
+	const unsigned pass0Serial = g_dsiRendererFlagSerial;
+	bool notePass1 = false;
+	if (k == 0)
+	{
+		s_pass1.positions.clear();
+		if (s_pass1.positions.capacity() < static_cast<std::size_t>(j > i ? j - i : 0))
+			s_pass1.positions.reserve(static_cast<std::size_t>(j - i));
+		notePass1 = j <= 65536 && s_pass1.positions.capacity() >= static_cast<std::size_t>(j > i ? j - i : 0);
+	}
+	s_pass1.valid = false;
+	const int_t loopEnd = usePass1List ? static_cast<int_t>(s_pass1.positions.size()) : j;
+	for (int_t n1 = usePass1List ? 0 : i; n1 < loopEnd; n1++)
+	{
+		const int_t i1 = usePass1List ? static_cast<int_t>(s_pass1.positions[static_cast<std::size_t>(n1)]) : n1;
+#else
 	for (int_t i1 = i; i1 < j; i1++)
 	{
+#endif
 		WorldRenderer *sortedRenderer = sortedWorldRenderers[i1];
 #if PLATFORM_PC_LEGACY
 		const bool cpuOccluded = !sortedRenderer->pcLegacyCpuVisible;
@@ -2055,6 +2365,10 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 		const bool cpuOccluded = (DSI_CPU_SECTION_OCCLUSION && !sortedRenderer->dsiCpuVisible) || sortedRenderer->dsiDepthOccluded;
 #else
 		const bool cpuOccluded = false;
+#endif
+#if PLATFORM_DSI
+		if (notePass1 && !sortedRenderer->skipRenderPass(1) && sortedRenderer->isInFrustum && !cpuOccluded)
+			s_pass1.positions.push_back(static_cast<std::uint16_t>(i1));
 #endif
 		if (k == 0)
 		{
@@ -2110,6 +2424,48 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 		}
 #endif
 	}
+#if PLATFORM_DSI
+	if (notePass1 && g_dsiRendererFlagSerial == pass0Serial)
+	{
+		s_pass1.owner = this;
+		s_pass1.serial = pass0Serial;
+		s_pass1.begin = i;
+		s_pass1.end = j;
+		s_pass1.valid = true;
+	}
+#if defined(DSI_EMU_TEST)
+	static unsigned s_pass1Turn = 0;
+	if (usePass1List && (++s_pass1Turn & 7u) == 0u)
+	{
+		// Emulator test builds: the full scan's candidates, compared (one
+		// pass in 8, so the flights still time the list).
+		static unsigned s_checked = 0, s_mismatches = 0, s_listed = 0, s_total = 0;
+		++s_checked;
+		s_listed += static_cast<unsigned>(s_pass1.positions.size());
+		s_total += static_cast<unsigned>(j - i);
+		std::size_t at = 0;
+		bool same = true;
+		for (int_t i1 = i; i1 < j; i1++)
+		{
+			WorldRenderer *r = sortedWorldRenderers[i1];
+			const bool occluded = (DSI_CPU_SECTION_OCCLUSION && !r->dsiCpuVisible) || r->dsiDepthOccluded;
+			if (!r->skipRenderPass(1) && r->isInFrustum && !occluded)
+			{
+				if (at >= s_pass1.positions.size() || s_pass1.positions[at] != i1)
+					same = false;
+				++at;
+			}
+		}
+		if (at != s_pass1.positions.size())
+			same = false;
+		if (!same && ++s_mismatches <= 8u)
+			MC_LOG_INFO("dsi.perf", "pass1 list MISMATCH listed=%u full=%u", (unsigned)s_pass1.positions.size(), (unsigned)at);
+		if ((s_checked & 127u) == 0u)
+			MC_LOG_INFO("dsi.perf", "pass1 list checked=%u avg listed=%u of %u mismatches=%u", s_checked,
+				s_listed / s_checked, s_total / s_checked, s_mismatches);
+	}
+#endif
+#endif
 
 	EntityLiving *entityliving = mc->renderViewEntity;
 	double d1 = entityliving->lastTickPosX + (entityliving->posX - entityliving->lastTickPosX) * d;
@@ -2236,6 +2592,7 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 
 void RenderGlobal::updateClouds()
 {
+    DSI_EMU_SCOPE("RenderGlobal::updateClouds");
 	cloudOffsetX++;
 }
 
@@ -3091,6 +3448,7 @@ void RenderGlobal::dsiUpdateSubmergedView(EntityLiving *viewer)
 
 bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 {
+	DSI_EMU_SCOPE("updateRenderers");
 #ifdef DSI_PLATFORM
 	dsiUpdateSubmergedView(entityliving);
 	// Runs every call regardless of whether anything below needs updating:
@@ -3176,6 +3534,7 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	const uint64_t dsiSelectStartUs = PlatformCompat::getMonotonicMicros();
 	if (!dsiReuseSelection)
 	{
+	DSI_EMU_SCOPE("select:scan");
 #endif
 	rendererUpdateCandidates.clear();
 #ifdef DSI_PLATFORM
@@ -3190,6 +3549,13 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	const int_t dsiEyeIX = MathHelper::floor_double(entityliving->posX);
 	const int_t dsiEyeIY = MathHelper::floor_double(entityliving->posY);
 	const int_t dsiEyeIZ = MathHelper::floor_double(entityliving->posZ);
+	// The settings side of the three parking tests below, once a pass
+	// instead of once a section (they read the options and the world's
+	// provider, which a scan does not change; each was one to three calls a
+	// section).
+	const bool dsiUndergroundApplies = dsiUndergroundTestApplies(worldObj);
+	const DsiViewCutPass dsiViewCut = dsiViewCutPass(worldObj, entityliving->posX, entityliving->posZ);
+	const int_t dsiBand = dsiYBandBlocks();
 #endif
 	for (WorldRenderer *candidate : worldRenderersToUpdate)
 	{
@@ -3215,9 +3581,12 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		if (!candidate->isTerrainBuildInProgress() && !candidate->urgentRebuild &&
 			// The ring around the player is still built (only not drawn while
 			// on the surface), so going down into a cave shows it at once.
-			(dsiUndergroundBeyondNear(worldObj, candidate, dsiPlayerChunkX, dsiPlayerChunkZ, -1.0e9f) ||
-			 dsiNetherBeyondView(worldObj, candidate, entityliving->posX, entityliving->posZ) ||
-			 dsiYBandParked(candidate, dsiPlayerFeetY)))
+			((dsiUndergroundApplies && dsiUndergroundBeyondNearIn(worldObj, candidate, dsiPlayerChunkX,
+				dsiPlayerChunkZ, -1.0e9f)) ||
+			 (dsiViewCut.active && dsiBeyondViewCut(dsiViewCut, candidate)) ||
+			 // Outside the Y band: built only once within eight blocks of
+			 // being drawn, so stepping down into it finds it ready.
+			 (dsiBand > 0 && dsiYBandDistance(candidate, dsiPlayerFeetY) >= dsiBand + 8)))
 		{
 			++dsiParkedCount;
 			continue;
@@ -3318,6 +3687,10 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	}
 	else if (sortedCandidateCount > 0)
 	{
+		DSI_EMU_SCOPE("select:key");
+		// A new pass: the decoration column answers of the last one are stale
+		// (a chunk may have been decorated or loaded since).
+		++g_dsiDecorationPass;
 		struct DsiKeyedCandidate
 		{
 			std::uint64_t key;
@@ -4913,7 +5286,7 @@ void RenderGlobal::clearWorldRenderers() // func_28137_f
 	delete[] sortedWorldRenderers;
 	sortedWorldRenderers = nullptr;
 	std::vector<WorldRenderer *>().swap(worldRenderersToUpdate);
-#if !defined(PS2_PLATFORM)
+#if !defined(PS2_PLATFORM) && !defined(DSI_PLATFORM)
 	std::unordered_set<WorldRenderer *>().swap(worldRenderersQueuedForUpdate);
 #endif
 	std::vector<TileEntity *>().swap(tileEntities);

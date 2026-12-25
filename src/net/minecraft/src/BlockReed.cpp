@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "BlockReed.h"
 #include "Material.h"
 #include "World.h"
@@ -16,6 +17,7 @@ BlockReed::BlockReed(int_t i, int_t j) : Block(i, Material::plants)
 
 void BlockReed::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
+    DSI_EMU_SCOPE("BlockReed::updateTick");
 	if (world->isAirBlock(i, j + 1, k))
 	{
 		int_t l;

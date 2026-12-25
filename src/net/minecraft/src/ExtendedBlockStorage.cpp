@@ -5,7 +5,14 @@
 #include <utility>
 
 #include "Block.h"
+#include "platform/PlatformCompat.h"
+#ifdef DSI_PLATFORM
+#include "dsi/system/DsiCopyBytes.h"
+#endif
 #include "platform/PlatformTuning.h"
+#if defined(DSI_EMU_TEST)
+#include "platform/Log.h"
+#endif
 
 namespace
 {
@@ -263,27 +270,37 @@ bool ExtendedBlockStorage::packIds()
 	const PackWord *words = reinterpret_cast<const PackWord *>(ids); // the vector's storage is malloc-aligned
 	// The palette in the order the ids first occur (it decides the slots). A
 	// word equal to the one before it holds no id not seen yet: most of a
-	// section is runs of one id, read here four at a time. (Byte by byte, then
-	// the slots as a second pass and the cells as a third, this and the
-	// self-check below were ~240K instructions a section -- 46% of what
-	// loading a Breeze chunk cost on the DS, more than generating it.)
+	// section is runs of one id, read here sixteen bytes at a time (one
+	// load-multiple and a compare a word, where a word at a time was six
+	// instructions and a stall on each load: a fifth of this function).
+	// (Byte by byte, then the slots as a second pass and the cells as a
+	// third, this and the self-check below were ~240K instructions a section
+	// -- 46% of what loading a Breeze chunk cost on the DS, more than
+	// generating it.)
 	std::uint32_t previous = words[0] ^ 1u;
-	for (int_t w = 0; w < BLOCK_COUNT / 4; ++w)
+	for (int_t w = 0; w < BLOCK_COUNT / 4; w += 4)
 	{
-		const std::uint32_t word = words[w];
-		if (word == previous)
+		const std::uint32_t q0 = words[w], q1 = words[w + 1], q2 = words[w + 2], q3 = words[w + 3];
+		if (((q0 ^ previous) | (q1 ^ previous) | (q2 ^ previous) | (q3 ^ previous)) == 0u)
 			continue;
-		previous = word;
-#pragma GCC unroll 4
-		for (int_t k = 0; k < 4; ++k)
+		const std::uint32_t quad[4] = {q0, q1, q2, q3};
+		for (int_t j = 0; j < 4; ++j)
 		{
-			const ubyte_t id = (ubyte_t)(word >> (k * 8)); // little-endian: cell 4w + k
-			if (slotOf[id] == 0xff)
+			const std::uint32_t word = quad[j];
+			if (word == previous)
+				continue;
+			previous = word;
+#pragma GCC unroll 4
+			for (int_t k = 0; k < 4; ++k)
 			{
-				if (count == 16)
-					return false;
-				slotOf[id] = (ubyte_t)count;
-				palette[count++] = id;
+				const ubyte_t id = (ubyte_t)(word >> (k * 8)); // little-endian: cell 4w + 4j + k
+				if (slotOf[id] == 0xff)
+				{
+					if (count == 16)
+						return false;
+					slotOf[id] = (ubyte_t)count;
+					palette[count++] = id;
+				}
 			}
 		}
 	}
@@ -295,17 +312,6 @@ bool ExtendedBlockStorage::packIds()
 		packed.reset(new (std::nothrow) ubyte_t[packBytesFor(lg)]);
 		if (!packed)
 			return false;
-		// packLog 4 (three bits, two planes): each palette id's low two bits
-		// and third bit. Only ids of the palette are ever read from these.
-		ubyte_t lowOf[256], highOf[256];
-		if (lg == 4)
-			for (unsigned k = 0; k < count; ++k)
-			{
-				lowOf[palette[k]] = (ubyte_t)(k & 3u);
-				highOf[palette[k]] = (ubyte_t)((k >> 2) & 1u);
-			}
-		for (int_t r = 0; r < BLOCK_COUNT / 16; ++r)
-			packRow(packed.get(), lg, r, ids + (size_t)r * 16u, words + (size_t)r * 4u, slotOf, lowOf, highOf);
 	}
 	std::memcpy(idPalette, palette, count);
 	for (unsigned k = count; k < 16; ++k)
@@ -313,17 +319,40 @@ bool ExtendedBlockStorage::packIds()
 	idPaletteSize = (ubyte_t)count;
 	packedIds = std::move(packed);
 	setPackLog(lg);
-	// Self-check before the plain bytes are let go: every row must read back
-	// what was packed -- a row of one id through packedRowUniform() (all of
-	// its cells' bits and the palette entry), any other through unpackRow() --
-	// and a stride of cells through getExtBlockID(). A section that does not
-	// stays plain (and the failures are counted for the memdiag line).
+	// packLog 4 (three bits, two planes): each palette id's low two bits
+	// and third bit. Only ids of the palette are ever read from these.
+	ubyte_t lowOf[256], highOf[256];
+	if (lg == 4)
+		for (unsigned k = 0; k < count; ++k)
+		{
+			lowOf[palette[k]] = (ubyte_t)(k & 3u);
+			highOf[palette[k]] = (ubyte_t)((k >> 2) & 1u);
+		}
+	// Self-check before the plain bytes are let go: the rows checked must
+	// read back what was packed -- a row of one id through packedRowUniform()
+	// (all of its cells' bits and the palette entry), any other through
+	// unpackRow(). Each is read back right after it is packed (the rows'
+	// packed bytes do not overlap), while its sixteen plain bytes are still
+	// in the data cache. A section that does not stays plain (and the
+	// failures are counted for the memdiag line). One row in sixteen, a
+	// different sixteenth each section: the packer is the same code for
+	// every row of a width, so a fault in it shows within a few sections,
+	// and reading every row back cost as much as packing it (with the
+	// palette scan, packIds() was 40% of the frame-time generation phase,
+	// emulator U23e; idPackFail has stayed 0 in every flight and lab run).
 	bool ok = true;
 	alignas(4) byte_t row[16];
 	const PackWord *rowWords = reinterpret_cast<const PackWord *>(row);
+	ubyte_t *const out = packedIds.get();
+	static unsigned s_checkPhase = 0;
+	const unsigned checkRow = s_checkPhase++ & 15u;
 	for (int_t r = 0; r < BLOCK_COUNT / 16 && ok; ++r)
 	{
 		const PackWord *plain = words + (size_t)r * 4u;
+		if (lg != 3)
+			packRow(out, lg, r, ids + (size_t)r * 16u, plain, slotOf, lowOf, highOf);
+		if (((unsigned)r & 15u) != checkRow)
+			continue;
 		const std::uint32_t w0 = plain[0];
 		if (w0 == plain[1] && w0 == plain[2] && w0 == plain[3] && w0 == (w0 & 0xffu) * 0x01010101u)
 		{
@@ -334,8 +363,19 @@ bool ExtendedBlockStorage::packIds()
 		unpackRow(r, row);
 		ok = rowWords[0] == plain[0] && rowWords[1] == plain[1] && rowWords[2] == plain[2] && rowWords[3] == plain[3];
 	}
-	for (int_t i = 0; i < BLOCK_COUNT && ok; i += 7)
-		ok = getExtBlockID(i & 15, i >> 8, (i >> 4) & 15) == (int_t)ids[i];
+	// And the cells through getExtBlockID(), whose decode (the fields
+	// setPackLog() derives from the width) does not depend on the cells:
+	// every cell of the first section packed at each width. It was a stride
+	// of 586 cells of every section, each an out-of-line packedSlotAt() --
+	// as much as the rest of this function (U18 sampler: a quarter of the
+	// frame-time generation phase).
+	static bool s_cellDecodeChecked[5] = {};
+	if (ok && !s_cellDecodeChecked[lg])
+	{
+		for (int_t i = 0; i < BLOCK_COUNT && ok; ++i)
+			ok = getExtBlockID(i & 15, i >> 8, (i >> 4) & 15) == (int_t)ids[i];
+		s_cellDecodeChecked[lg] = ok;
+	}
 	if (!ok)
 	{
 		packedIds.reset();
@@ -346,6 +386,11 @@ bool ExtendedBlockStorage::packIds()
 	}
 	std::vector<byte_t>().swap(blockLSBArray);
 	return true;
+}
+
+PLATFORM_NTR_HOT_CODE __attribute__((noinline)) int_t ExtendedBlockStorage::packedIdAtHot(int_t index) const
+{
+	return idPalette[packedSlotAt(index)];
 }
 
 // The palette outgrew the cells (packLog 3 -> 0 -> 1 -> 2): re-pack the same
@@ -359,13 +404,72 @@ bool ExtendedBlockStorage::widenPacked()
 	std::unique_ptr<ubyte_t[]> packed(new (std::nothrow) ubyte_t[packBytesFor(lg)]);
 	if (!packed)
 		return false;
-	ubyte_t slots[256];
-	for (int_t base = 0; base < BLOCK_COUNT; base += 256)
+	// Whole words at a time, the bytes the cell-by-cell re-encode wrote
+	// (packedSlotAt() and packSlots() for each of the 4096 cells, ~1 ms of
+	// ARM9 time a step; a mineshaft piece adds planks, fences, webs and rails
+	// to its sections' palettes and widened each of them two or three times).
+	// Cell i of a width-w array is at bit i * w, little-endian.
+	ubyte_t *const out = packed.get();
+	const ubyte_t *const in = packedIds.get();
+	switch (packLog)
 	{
-		for (int_t k = 0; k < 256; ++k)
-			slots[k] = (ubyte_t)packedSlotAt(base + k); // packLog 3 reads slot 0
-		packSlots(packed.get(), lg, slots, base);
+	case 3: // every cell slot 0 -> one bit each
+		std::memset(out, 0, packBytesFor(0));
+		break;
+	case 0: // one bit -> two: bit k of 16 cells to bit 2k
+		for (int_t h = 0; h < BLOCK_COUNT / 16; ++h)
+		{
+			std::uint32_t x = reinterpret_cast<const PackHalf *>(in)[h];
+			x = (x | (x << 8)) & 0x00FF00FFu;
+			x = (x | (x << 4)) & 0x0F0F0F0Fu;
+			x = (x | (x << 2)) & 0x33333333u;
+			x = (x | (x << 1)) & 0x55555555u;
+			reinterpret_cast<PackWord *>(out)[h] = x;
+		}
+		break;
+	case 1: // two bits -> planar three: the same low plane, no high bits
+		std::memcpy(out, in, kPlanarHighOffset);
+		std::memset(out + kPlanarHighOffset, 0, (size_t)(BLOCK_COUNT >> 3));
+		break;
+	default: // planar three -> four: a nibble of (low 2 bits | high bit << 2) for 8 cells
+		for (int_t g = 0; g < BLOCK_COUNT / 8; ++g)
+		{
+			std::uint32_t lo = reinterpret_cast<const PackHalf *>(in)[g];
+			lo = (lo | (lo << 8)) & 0x00FF00FFu;
+			lo = (lo | (lo << 4)) & 0x0F0F0F0Fu;
+			lo = (lo | (lo << 2)) & 0x33333333u;
+			std::uint32_t hi = in[kPlanarHighOffset + (size_t)g];
+			hi = (hi | (hi << 12)) & 0x000F000Fu;
+			hi = (hi | (hi << 6)) & 0x03030303u;
+			hi = (hi | (hi << 3)) & 0x11111111u;
+			reinterpret_cast<PackWord *>(out)[g] = lo | (hi << 2);
+		}
+		break;
 	}
+#if defined(DSI_EMU_TEST)
+	{
+		// Emulator test builds: the cell-by-cell encode as well, byte for byte,
+		// one call in 16 (every call would put the old cost back in the
+		// flights' structure timings).
+		static unsigned s_calls = 0, s_checked = 0, s_mismatches = 0;
+		std::unique_ptr<ubyte_t[]> reference((++s_calls & 15u) == 1u ? new (std::nothrow) ubyte_t[packBytesFor(lg)] : nullptr);
+		if (reference)
+		{
+			ubyte_t slots[256];
+			for (int_t base = 0; base < BLOCK_COUNT; base += 256)
+			{
+				for (int_t k = 0; k < 256; ++k)
+					slots[k] = (ubyte_t)packedSlotAt(base + k); // packLog 3 reads slot 0
+				packSlots(reference.get(), lg, slots, base);
+			}
+			++s_checked;
+			if (std::memcmp(reference.get(), out, packBytesFor(lg)) != 0 && ++s_mismatches <= 8u)
+				MC_LOG_INFO("dsi.perf", "widen MISMATCH %d -> %d", (int)packLog, lg);
+			if ((s_checked & 63u) == 0u)
+				MC_LOG_INFO("dsi.perf", "widen checked=%u of %u mismatches=%u", s_checked, s_calls, s_mismatches);
+		}
+	}
+#endif
 	packedIds = std::move(packed);
 	setPackLog(lg);
 	return true;
@@ -700,6 +804,34 @@ const std::vector<byte_t> &ExtendedBlockStorage::func_48692_g() const
 	return blockLSBArray;
 #endif
 }
+
+#ifdef DSI_PLATFORM
+std::size_t ExtendedBlockStorage::blockIdByteCount() const
+{
+#if defined(DSI_NTR_BUILD)
+	if (packLog >= 0)
+		return (std::size_t)BLOCK_COUNT;
+#endif
+	return blockLSBArray.size();
+}
+
+void ExtendedBlockStorage::appendBlockIds(std::vector<byte_t> &out) const
+{
+	const std::size_t pos = out.size();
+#if defined(DSI_NTR_BUILD)
+	if (packLog >= 0)
+	{
+		out.resize(pos + (std::size_t)BLOCK_COUNT);
+		byte_t *const dst = out.data() + pos;
+		for (int_t r = 0; r < BLOCK_COUNT / 16; ++r)
+			unpackRow(r, dst + (size_t)r * 16u);
+		return;
+	}
+#endif
+	out.resize(pos + blockLSBArray.size());
+	dsiCopyBytes(out.data() + pos, blockLSBArray.data(), blockLSBArray.size());
+}
+#endif
 
 void ExtendedBlockStorage::func_48715_h()
 {

@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "BlockFlower.h"
 #include "Material.h"
 #include "World.h"
@@ -35,6 +36,7 @@ void BlockFlower::onNeighborBlockChange(World *world, int_t i, int_t j, int_t k,
 
 void BlockFlower::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
+    DSI_EMU_SCOPE("BlockFlower::updateTick");
     getPlantColor(world, i, j, k);
 }
 

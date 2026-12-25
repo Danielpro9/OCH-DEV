@@ -75,6 +75,10 @@
 #if defined(DSI_PLATFORM)
 // PlatformCompat::getMonotonicMicros() for Thumb code (Profiler_DSI.cpp).
 uint64_t dsiMonotonicMicros();
+// PlatformCompat::getTicks(): milliseconds off the 64-bit tick count (Profiler_DSI.cpp).
+uint32_t dsiMonotonicMillis();
+// x / 1000 without a 64-bit division call (Profiler_DSI.cpp).
+int64_t dsiDiv1000(int64_t x);
 #endif
 
 // Small platform layer for code that is shared by PC and the console ports.
@@ -94,8 +98,9 @@ inline uint32_t getTicks()
     return static_cast<uint32_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 #elif defined(DSI_PLATFORM)
     // See getMonotonicMicros() below for why this reads the hardware tick
-    // counter rather than std::chrono on this toolchain.
-    return systemCounterTicksToMsec(static_cast<u32>(systemCounterGetTicks()));
+    // counter rather than std::chrono on this toolchain, and
+    // dsiMonotonicMillis() for why not systemCounterTicksToMsec().
+    return dsiMonotonicMillis();
 #else
     return SDL_GetTicks();
 #endif

@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "EntityPlayer.h"
 #include "java/Math.h"
 #include "java/Arithmetic.h"
@@ -179,6 +180,7 @@ bool EntityPlayer::isBlocking()
 
 void EntityPlayer::onUpdate()
 {
+    DSI_EMU_SCOPE("EntityPlayer::onUpdate");
 	if (itemInUse != nullptr)
 	{
 		ItemStack *current = inventory->getCurrentItem();
@@ -416,6 +418,7 @@ void EntityPlayer::updatePlayerActionState()
 
 void EntityPlayer::onLivingUpdate()
 {
+    DSI_EMU_SCOPE("EntityPlayer::onLivingUpdate");
 	if (flyToggleTimer > 0)
 		--flyToggleTimer;
 
@@ -1230,6 +1233,7 @@ void EntityPlayer::jump()
 
 void EntityPlayer::moveEntityWithHeading(float f, float f1)
 {
+    DSI_EMU_SCOPE("EntityPlayer::moveEntityWithHeading");
 	double d  = posX;
 	double d1 = posY;
 	double d2 = posZ;

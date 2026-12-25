@@ -43,6 +43,7 @@ enum DsiFramePhase
 	kDsiPhSelect,      // block breaking overlay and selection box
 	kDsiPhRenderPre,   // updateCameraAndRender() before renderWorld() (inputs, camera turn, lightmap, setup)
 	kDsiPhRenderPost,  // updateCameraAndRender() after renderWorld(), the HUD call around its own phases
+	kDsiPhStructures,  // one structure piece being placed (MapGenStructure, inside whichever phase runs it)
 	kDsiPhCount
 };
 

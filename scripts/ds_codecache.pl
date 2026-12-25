@@ -44,6 +44,7 @@
 #     perl ds_codecache.pl append  rom.nds blob.bin B.elf
 #     perl ds_codecache.pl profile report.txt use.bin profile.txt [intervals.bin min_share]
 #     perl ds_codecache.pl stubs   report.txt misses.bin profile.txt [min [often [kb elf]]]
+#     perl ds_codecache.pl stubsgui report.txt guimisses.bin profile.txt [min]
 #
 # `stubs` takes a play run of an ordinary test build instead (DSI_EMU_TEST:
 # g_ccStubMisses, one 16-bit count per stub of how often a call went through
@@ -56,6 +57,13 @@
 # resident ("play", 4) up to kb KB: tiny ones called all the time (a 44-byte
 # getter was 175 module loads in one flight) cost less RAM there than the
 # loads they cause.
+#
+# `stubsgui` takes the same build's misses with a screen open in play
+# (g_ccStubMissesGui: the inventory, the pause menu): the functions play itself
+# does not need are marked "screen in play" (32) and packed together after
+# play's, not among the menus' code -- with the world still drawn and ticked
+# under an open inventory, the two did not fit the arena together and each
+# frame read ~10 modules again (an emulator flight: 3196 loads, 5.7 s).
 use strict;
 use warnings;
 
@@ -655,12 +663,42 @@ sub plan
     push @{$by_secname{$U->[$_][1]}}, $_ for 0 .. $#$U;
     # Functions that run together sit together, so a module read for one brings
     # its companions and not code that never runs: what play calls often, what
-    # it needs now and then, start-up and menus, world creation, then the rest
-    # (each in link order).
-    my $group = sub {
-        my $bits = $prof->{normalize($U->[$_[0]][1])} || 0;
-        return ($bits & 16) ? 0 : ($bits & 8) ? 1 : ($bits & 1) ? 2 : ($bits & 2) ? 3 : 4;
-    };
+    # it needs now and then, what a screen open in play (inventory, pause menu)
+    # runs, start-up and menus, world creation, then the rest (each in link
+    # order).
+    # A function the profile does not name (a lambda, a template instance, a
+    # helper a later edit added or renamed) goes with the code that calls it:
+    # what play code calls, to "play now and then" (never to "often": only a
+    # run says that), what menus or world creation call, to theirs. Without
+    # it such a function went to the rest, a module of code play never runs
+    # loaded for it alone.
+    my %grp;
+    for my $i (0 .. $#$U)
+    {
+        my $bits = $prof->{normalize($U->[$i][1])} || 0;
+        next unless $bits;
+        $grp{$i} = ($bits & 16) ? 0 : ($bits & 8) ? 1 : ($bits & 32) ? 2 : ($bits & 1) ? 3 : ($bits & 2) ? 4 :
+            ($bits & 4) ? 0 : 5;
+    }
+    my %inherited;
+    {
+        my @work = grep { $grp{$_} < 5 } sort { $a <=> $b } keys %grp;
+        while (@work)
+        {
+            my $x = shift @work;
+            my $g = $grp{$x} < 1 ? 1 : $grp{$x};
+            for my $t (sort { $a <=> $b } keys %{$calls{$x} || {}})
+            {
+                next if !$cand{$t} || exists $keep{$t};
+                next if ($prof->{normalize($U->[$t][1])} || 0);
+                next if exists $grp{$t} && $grp{$t} <= $g;
+                $grp{$t} = $g;
+                $inherited{$t} = 1;
+                push @work, $t;
+            }
+        }
+    }
+    my $group = sub { exists $grp{$_[0]} ? $grp{$_[0]} : 5 };
     my @cold;
     for my $i (sort { $group->($a) <=> $group->($b) || $U->[$a][2] <=> $U->[$b][2] } keys %cand)
     {
@@ -694,6 +732,11 @@ sub plan
     my %first;
     $first{$why_order[$_]} = $_ for 0 .. $#why_order;
     my @reasons = sort { $why{$b} <=> $why{$a} || $first{$a} <=> $first{$b} } @why_order;
+    my @inh = (0) x 6;
+    $inh[$grp{$_}] += $U->[$_][3] for grep { !exists $keep{$_} } keys %inherited;
+    printf "ds_codecache plan: unlisted code placed by its callers: play now and then %d KB, screens in play %d KB, " .
+        "menus %d KB, world creation %d KB\n", int($inh[1] / 1024), int($inh[2] / 1024), int($inh[3] / 1024),
+        int($inh[4] / 1024);
     printf "ds_codecache plan: %d of %d KB of code cold (%d sections); kept resident: %s\n",
         int($cold_bytes / 1024), int($text_bytes / 1024), scalar @cold,
         join(', ', map { sprintf('%s %d KB', $_, int($why{$_} / 1024)) } @reasons);
@@ -1101,7 +1144,8 @@ sub write_profile
     for my $x (keys %$prof) { $prof->{$x} &= ~24 & 0xff if $prof->{$x} & 4; }
     my $text = "# Plain DS code cache profile (scripts/ds_codecache.pl profile): the phases\n"
         . "# each section ran in: 1 start-up and menus, 2 world creation, 4 play (stays\n"
-        . "# in RAM), 8 play now and then, 16 play often (cold, packed first).\n"
+        . "# in RAM), 8 play now and then, 16 play often (cold, packed first), 32 a\n"
+        . "# screen open in play (cold, packed after play's).\n"
         . "# Clone numbers are dropped from the names.\n";
     $text .= "$prof->{$_} $_\n" for sort keys %$prof;
     spew($path, $text);
@@ -1156,6 +1200,32 @@ sub stub_profile
         $marked, $added, scalar(grep { $_ & 16 } values %prof), scalar(grep { ($_ & 24) == 8 } values %prof);
 }
 
+# See `stubsgui` at the top: the stub misses of a test build's play with a
+# screen open (g_ccStubMissesGui), marked 32 unless play itself needs them.
+sub stub_profile_gui
+{
+    my ($report_path, $miss_path, $out_path, $min) = @_;
+    $min = defined $min ? 0 + $min : 1;
+    my @miss = unpack('v*', slurp($miss_path));
+    my %prof = read_profile($out_path);
+    my ($added, $marked) = (0, 0);
+    for my $line (text_lines($report_path))
+    {
+        next unless $line =~ /^stub (\d+) \S+ (\S+)/;
+        my ($i, $name) = ($1, $2);
+        next if $i >= @miss || $miss[$i] < $min;
+        my $x = normalize(".text.$name");
+        my $b = $prof{$x} || 0;
+        next if $b & (4 | 8 | 16 | 32);
+        $added++ unless exists $prof{$x};
+        $marked++;
+        $prof{$x} = $b | 32;
+    }
+    write_profile($out_path, \%prof);
+    printf "ds_codecache stubsgui: %d functions newly marked (%d new sections); screens in play %d\n",
+        $marked, $added, scalar(grep { $_ & 32 } values %prof);
+}
+
 # ----------------------------------------------------------------------- main
 
 my @a = @ARGV;
@@ -1165,8 +1235,9 @@ elsif ($cmd eq 'build' && (@a == 4 || @a == 5)) { build(@a); }
 elsif ($cmd eq 'append' && @a == 3) { append_blob(@a); }
 elsif ($cmd eq 'profile' && (@a >= 3 && @a <= 5)) { profile(@a); }
 elsif ($cmd eq 'stubs' && (@a >= 3 && @a <= 7)) { stub_profile(@a); }
+elsif ($cmd eq 'stubsgui' && (@a >= 3 && @a <= 4)) { stub_profile_gui(@a); }
 else
 {
-    print STDERR "usage: perl ds_codecache.pl plan|build|append|profile|stubs ... (see the comment at the top)\n";
+    print STDERR "usage: perl ds_codecache.pl plan|build|append|profile|stubs|stubsgui ... (see the comment at the top)\n";
     exit 2;
 }

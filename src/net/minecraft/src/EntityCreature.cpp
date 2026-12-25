@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "EntityCreature.h"
 
 #include "java/Arithmetic.h"
@@ -186,6 +187,7 @@ void EntityCreature::updatePlayerActionState()
 
 void EntityCreature::updateWanderPath()
 {
+	DSI_EMU_SCOPE("EntityCreature::updateWanderPath");
 	bool flag = false;
 	int_t i = -1;
 	int_t j = -1;

@@ -10,6 +10,7 @@
 #include <nds.h>
 
 #include "client/Minecraft.h"
+#include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/EntityPlayerSP.h"
 #include "net/minecraft/src/EnumOptions.h"
 #include "net/minecraft/src/GameSettings.h"
@@ -18,6 +19,8 @@
 #include "net/minecraft/src/GuiMainMenu.h"
 #include "net/minecraft/src/RenderEngine.h"
 #include "net/minecraft/src/GuiSelectWorld.h"
+#include "net/minecraft/src/InventoryPlayer.h"
+#include "net/minecraft/src/ItemStack.h"
 #include "net/minecraft/src/Material.h"
 #include "net/minecraft/src/PlayerControllerCreative.h"
 #include "net/minecraft/src/PlayerControllerSP.h"
@@ -27,6 +30,7 @@
 #include "net/minecraft/src/WorldType.h"
 #include "platform/Log.h"
 #include "dsi/system/DsiCodeCache.h"
+#include "dsi/DsiEarlyInit.h"
 
 // Set from the debugger before the run when wanted.
 extern "C" {
@@ -65,6 +69,35 @@ volatile int g_emuVramAt = 0;
 // Which census moment's top screen to capture into VRAM D for the debugger
 // (1 play, 2 pause, 3 play again; 0 none).
 volatile int g_emuShot = 0;
+// > 0: emulated-time PC sampling (scratch tool rspprof2.py): once a world is
+// started, timer 3 calls dsiEmuSampleTick() this many times an emulated
+// second; the debugger breaks there and reads the interrupted PC off the IRQ
+// stack. Samples spaced by the DS's own clock, not the host's.
+volatile int g_emuSampleHz = 0;
+// 1: the player holds a stack of torches from the first frame of play (the
+// dynamic lights then follow them).
+volatile int g_emuHoldTorch = 0;
+// 1: the 60 FPS mode is switched on when play starts (every boot starts at
+// 30 FPS, the F3/Video switch turns it on in the world).
+volatile int g_emuUnlock60 = 0;
+// > 0: from this play frame on, the code cache records which modules each frame
+// enters (DsiCodeCache::emuFrame(), g_ccTrace) until its buffer is full.
+volatile int g_emuCcTrace = 0;
+// 1: a screen (inventory, pause menu) is open in play (DsiCodeCache.cpp counts
+// its stub misses apart).
+volatile int g_emuGuiOpen = 0;
+// 1: the RAM counter (Legacy debug options, not saved) is shown from the first
+// frame of play.
+volatile int g_emuShowRam = 0;
+// 1: the debug screen (F3) is shown from the first frame of play.
+volatile int g_emuShowDebug = 0;
+
+// The sampling interrupt's handler: does nothing; the debugger's breakpoint
+// is the point (an IRQ root in ld/ds_codecache_resident.txt: never cold).
+__attribute__((noinline, used)) void dsiEmuSampleTick()
+{
+	asm volatile("" ::: "memory");
+}
 }
 
 namespace
@@ -122,6 +155,22 @@ void captureTopScreen(Minecraft *mc, int which, const char *when)
 void dsiEmuAutopilotFrame()
 {
 	++g_emuFrame;
+	{
+		Minecraft *now = Minecraft::getMinecraft();
+		g_emuGuiOpen = now != nullptr && now->theWorld != nullptr && now->currentScreen != nullptr ? 1 : 0;
+#if defined(DSI_CODE_CACHE)
+		DsiCodeCache::emuFrame(g_emuCcTrace > 0 && g_emuStage == 2 && g_playFrames >= g_emuCcTrace, g_emuGuiOpen != 0);
+#endif
+	}
+	{
+		static bool s_sampling = false;
+		if (!s_sampling && g_emuSampleHz > 0 && g_emuStage >= 1)
+		{
+			s_sampling = true;
+			timerStart(3, ClockDivider_64, TIMER_FREQ_64(g_emuSampleHz), dsiEmuSampleTick);
+			MC_LOG_INFO("emu", "autopilot: PC sampling at %d Hz (timer 3)", g_emuSampleHz);
+		}
+	}
 	const std::uint32_t real = keysHeld();
 	std::uint32_t scripted = 0;
 	Minecraft *mc = Minecraft::getMinecraft();
@@ -161,6 +210,27 @@ void dsiEmuAutopilotFrame()
 		{
 			g_emuStage = 2;
 			MC_LOG_INFO("emu", "autopilot: playing");
+			if (g_emuUnlock60)
+			{
+				dsiSetFrameUnlock60(true);
+				MC_LOG_INFO("emu", "autopilot: 60 FPS mode on");
+			}
+			if (g_emuShowRam && mc->gameSettings != nullptr)
+			{
+				mc->gameSettings->showRam = true;
+				MC_LOG_INFO("emu", "autopilot: RAM counter on");
+			}
+			if (g_emuShowDebug && mc->gameSettings != nullptr)
+			{
+				mc->gameSettings->showDebugInfo = true;
+				MC_LOG_INFO("emu", "autopilot: debug screen on");
+			}
+			if (g_emuHoldTorch && mc->thePlayer->inventory != nullptr && Block::torchWood != nullptr)
+			{
+				InventoryPlayer *inv = mc->thePlayer->inventory;
+				inv->setInventorySlotContents(inv->currentItem, new ItemStack(Block::torchWood, 64));
+				MC_LOG_INFO("emu", "autopilot: holding torches");
+			}
 		}
 		++g_playFrames;
 		if (g_emuLeaveAfter > 0 && g_playFrames >= g_emuLeaveAfter)
@@ -284,5 +354,152 @@ void dsiEmuAutopilotFrame()
 
 std::uint32_t dsiEmuKeysHeld() { return g_held; }
 std::uint32_t dsiEmuKeysDown() { return g_down; }
+
+// -----------------------------------------------------------------------------
+// dynamic_cast call sites (-Wl,--wrap=__dynamic_cast in emulator test builds,
+// Makefile.game): every call counted by its return address -- as the linker
+// placed it, for code the cache loaded -- and the busiest sites logged with
+// the frame phases (dsiEmuRttiReport()). A cast that fails walks the whole
+// class hierarchy, comparing type names as strings on ARM.
+// -----------------------------------------------------------------------------
+#include <cstddef>
+#include <cstdio>
+
+extern "C" void *__real___dynamic_cast(const void *src, const void *srcType, const void *dstType, std::ptrdiff_t hint);
+
+namespace
+{
+struct RttiSite
+{
+	std::uint32_t site;
+	std::uint32_t calls;
+	std::uint32_t failed;
+};
+constexpr unsigned kRttiSlots = 256;
+RttiSite g_rttiSites[kRttiSlots];
+std::uint32_t g_rttiCalls = 0, g_rttiDropped = 0;
+}
+
+extern "C" __attribute__((used)) void *__wrap___dynamic_cast(const void *src, const void *srcType, const void *dstType, std::ptrdiff_t hint)
+{
+	void *const result = __real___dynamic_cast(src, srcType, dstType, hint);
+	std::uint32_t site = reinterpret_cast<std::uint32_t>(__builtin_return_address(0));
+#if defined(DSI_CODE_CACHE)
+	site = DsiCodeCache::linkAddress(site);
+#endif
+	++g_rttiCalls;
+	unsigned slot = (site >> 1) * 2654435761u >> 24;
+	for (unsigned probe = 0; probe < 16; ++probe, slot = (slot + 1) & (kRttiSlots - 1))
+	{
+		RttiSite &s = g_rttiSites[slot];
+		if (s.site == site || s.site == 0)
+		{
+			s.site = site;
+			++s.calls;
+			s.failed += result == nullptr ? 1u : 0u;
+			return result;
+		}
+	}
+	++g_rttiDropped;
+	return result;
+}
+
+namespace
+{
+// dsiEmuCountCall() (DsiEmuScope.h): per kind, call sites like the casts'.
+constexpr unsigned kCallKinds = 8;
+constexpr unsigned kCallSlots = 64;
+const char *const kCallKindNames[kCallKinds] = {"canChunkExist", "getChunkIfExists", "provideChunk", "chunkExists",
+	"frontLookup", "reclaimPendingSave", "kind6", "kind7"};
+RttiSite g_callSites[kCallKinds][kCallSlots];
+std::uint32_t g_callTotals[kCallKinds], g_callFlagged[kCallKinds], g_callDropped[kCallKinds];
+}
+
+extern "C" void dsiEmuCountCall(unsigned kind, unsigned long site32, unsigned flag)
+{
+	if (kind >= kCallKinds)
+		return;
+	std::uint32_t site = static_cast<std::uint32_t>(site32);
+#if defined(DSI_CODE_CACHE)
+	site = DsiCodeCache::linkAddress(site);
+#endif
+	++g_callTotals[kind];
+	g_callFlagged[kind] += flag;
+	unsigned slot = (site >> 1) * 2654435761u >> 26;
+	for (unsigned probe = 0; probe < 16; ++probe, slot = (slot + 1) & (kCallSlots - 1))
+	{
+		RttiSite &s = g_callSites[kind][slot];
+		if (s.site == site || s.site == 0)
+		{
+			s.site = site;
+			++s.calls;
+			s.failed += flag;
+			return;
+		}
+	}
+	++g_callDropped[kind];
+}
+
+static void dsiEmuCallReport(int frames)
+{
+	for (unsigned kind = 0; kind < kCallKinds; ++kind)
+	{
+		if (g_callTotals[kind] == 0)
+			continue;
+		char line[400];
+		int n = 0;
+		bool used[kCallSlots] = {};
+		for (int k = 0; k < 12; ++k)
+		{
+			int best = -1;
+			for (unsigned i = 0; i < kCallSlots; ++i)
+				if (!used[i] && g_callSites[kind][i].site != 0 &&
+					(best < 0 || g_callSites[kind][i].calls > g_callSites[kind][best].calls))
+					best = static_cast<int>(i);
+			if (best < 0 || n > static_cast<int>(sizeof(line)) - 40)
+				break;
+			used[best] = true;
+			n += snprintf(line + n, sizeof(line) - n, " %08lx=%lu/%lu",
+				static_cast<unsigned long>(g_callSites[kind][best].site),
+				static_cast<unsigned long>(g_callSites[kind][best].calls),
+				static_cast<unsigned long>(g_callSites[kind][best].failed));
+		}
+		line[n] = 0;
+		MC_LOG_INFO("dsi.perf", "calls %s per %d frames: %lu (slow %lu, dropped %lu), site=calls/slow:%s\n",
+			kCallKindNames[kind], frames, static_cast<unsigned long>(g_callTotals[kind]),
+			static_cast<unsigned long>(g_callFlagged[kind]), static_cast<unsigned long>(g_callDropped[kind]), line);
+		for (RttiSite &s : g_callSites[kind])
+			s = RttiSite{0, 0, 0};
+		g_callTotals[kind] = g_callFlagged[kind] = g_callDropped[kind] = 0;
+	}
+}
+
+void dsiEmuRttiReport(int frames)
+{
+	dsiEmuCallReport(frames);
+	if (frames <= 0 || g_rttiCalls == 0)
+		return;
+	char line[400];
+	int n = 0;
+	bool used[kRttiSlots] = {};
+	for (int k = 0; k < 14; ++k)
+	{
+		int best = -1;
+		for (unsigned i = 0; i < kRttiSlots; ++i)
+			if (!used[i] && g_rttiSites[i].site != 0 && (best < 0 || g_rttiSites[i].calls > g_rttiSites[best].calls))
+				best = static_cast<int>(i);
+		if (best < 0 || n > static_cast<int>(sizeof(line)) - 40)
+			break;
+		used[best] = true;
+		n += snprintf(line + n, sizeof(line) - n, " %08lx=%lu/%lu", static_cast<unsigned long>(g_rttiSites[best].site),
+			static_cast<unsigned long>(g_rttiSites[best].calls), static_cast<unsigned long>(g_rttiSites[best].failed));
+	}
+	line[n] = 0;
+	MC_LOG_INFO("dsi.perf", "rtti casts per %d frames: %lu (dropped %lu), site=calls/failed:%s\n", frames,
+		static_cast<unsigned long>(g_rttiCalls), static_cast<unsigned long>(g_rttiDropped), line);
+	for (RttiSite &s : g_rttiSites)
+		s = RttiSite{0, 0, 0};
+	g_rttiCalls = g_rttiDropped = 0;
+}
 
 #endif

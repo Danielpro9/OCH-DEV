@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #if defined(DSI_PLATFORM)
 #include "platform/PlatformConfig.h"
 #if PLATFORM_DSI
@@ -1020,6 +1021,9 @@ __attribute__((noinline)) int World::getBlockIdNear(int x, int y, int z)
                 return 0;
             if (const byte_t *ids = section->plainBlockIds())
                 return ids[(y & 0xf) << 8 | (z & 0xf) << 4 | (x & 0xf)] & 0xff;
+            // A packed (DS) or wide section: the decode getBlockIdGeneral()
+            // reaches for it after looking this same chunk up a second time.
+            return section->getExtBlockID(x & 0xf, y & 0xf, z & 0xf);
         }
     }
     return getBlockIdGeneral(x, y, z);
@@ -2707,10 +2711,26 @@ MovingObjectPosition *rayMarchBlocksFloat(World *world, Vec3D *vec1, Vec3D *vec2
     const float endPosY = (float)(vec2->yCoord - (double)baseY);
     const float endPosZ = (float)(vec2->zCoord - (double)baseZ);
 
+    // vec1 is written where it is read -- before collisionRayTrace() and on
+    // the way out (the caller's vector, as the Java march leaves it) -- not
+    // at every step: three int-to-double, three float-to-double and three
+    // soft-float double adds a step, through air for most of a ray. The same
+    // expression of the same floats, so the same doubles. Always inline: left
+    // to itself -Os made the lambda a function of its own, outside the
+    // resident code (an unlisted function goes with the cold code).
+    bool moved = false;
+    const auto writeVec1 = [&]() __attribute__((always_inline)) {
+        vec1->xCoord = (double)baseX + (double)posX;
+        vec1->yCoord = (double)baseY + (double)posY;
+        vec1->zCoord = (double)baseZ + (double)posZ;
+    };
+
     for (int_t l1 = 200; l1-- >= 0;)
     {
         if (startX == endX && startY == endY && startZ == endZ)
         {
+            if (moved)
+                writeVec1();
             return nullptr;
         }
 
@@ -2830,9 +2850,7 @@ MovingObjectPosition *rayMarchBlocksFloat(World *world, Vec3D *vec1, Vec3D *vec2
             posZ = d2;
         }
 
-        vec1->xCoord = (double)baseX + (double)posX;
-        vec1->yCoord = (double)baseY + (double)posY;
-        vec1->zCoord = (double)baseZ + (double)posZ;
+        moved = true;
 
         // floor(base + local) == base + floor(local) for an integer base, so the
         // block the march lands on is the one the double path would have picked.
@@ -2861,12 +2879,16 @@ MovingObjectPosition *rayMarchBlocksFloat(World *world, Vec3D *vec1, Vec3D *vec2
         }
 
         int_t j2 = world->getBlockId(startX, startY, startZ);
-        int_t k2 = world->getBlockMetadata(startX, startY, startZ);
         Block* block1 = Block::blocksList[j2];
 
+        // The metadata only for canCollideCheck(), where the id is a block:
+        // a second chunk lookup for every cell of air the ray crossed. (A
+        // plain read of a cell getBlockId() just read, so after the
+        // collision box query as well as before it.)
         if ((!ignoreNonCollidable || block1 == nullptr || block1->getCollisionBoundingBoxFromPool(world, startX, startY, startZ) != nullptr)
-            && j2 > 0 && block1->canCollideCheck(k2, stopOnLiquid))
+            && j2 > 0 && block1->canCollideCheck(world->getBlockMetadata(startX, startY, startZ), stopOnLiquid))
         {
+            writeVec1();
             MovingObjectPosition* movingObjectPosition1 = block1->collisionRayTrace(world, startX, startY, startZ, vec1, vec2);
             if (movingObjectPosition1 != nullptr)
             {
@@ -2875,6 +2897,8 @@ MovingObjectPosition *rayMarchBlocksFloat(World *world, Vec3D *vec1, Vec3D *vec2
         }
     }
 
+    if (moved)
+        writeVec1();
     return nullptr;
 }
 }
@@ -2899,11 +2923,11 @@ MovingObjectPosition* World::rayTraceBlocks(Vec3D* vec1, Vec3D* vec2, bool flag,
     int startY = MathHelper::floor_double(vec1->yCoord);
     int startZ = MathHelper::floor_double(vec1->zCoord);
     int blockId = getBlockId(startX, startY, startZ);
-    int metadata = getBlockMetadata(startX, startY, startZ);
     Block* block = Block::blocksList[blockId];
     
+    // The metadata read only where canCollideCheck() takes it (a plain read).
     if ((!flag1 || block == nullptr || block->getCollisionBoundingBoxFromPool(this, startX, startY, startZ) != nullptr) 
-        && blockId > 0 && block->canCollideCheck(metadata, flag))
+        && blockId > 0 && block->canCollideCheck(getBlockMetadata(startX, startY, startZ), flag))
     {
         MovingObjectPosition* movingObjectPosition = block->collisionRayTrace(this, startX, startY, startZ, vec1, vec2);
         if (movingObjectPosition != nullptr)
@@ -3400,6 +3424,7 @@ void World::collectCollisionSweep(Entity *entity, AxisAlignedBB *aabb, PlatformC
 
 int World::calculateSkylightSubtracted(float partialTicks)
 {
+    DSI_EMU_SCOPE("World::calculateSkylightSubtracted");
     float celestialAngle = getCelestialAngle(partialTicks);
     float f2 = 1.0f - (MathHelper::cos(celestialAngle * 3.1415927f * 2.0f) * 2.0f + 0.5f);
     
@@ -3980,8 +4005,89 @@ bool dsiMobNeedsEveryTick(Entity *entity)
 int g_dsiMoveScale = 1;
 #endif
 
+#if defined(DSI_EMU_TEST)
+// Emulator test builds: entity tick time by class, logged every 200 world
+// ticks (a 60 FPS flight shows which entities the tick's cost is in).
+namespace
+{
+struct DsiEmuEntityTickRow
+{
+    const char *name;
+    std::uint64_t us;
+    unsigned count;
+};
+DsiEmuEntityTickRow g_dsiEmuEntityTicks[16];
+unsigned g_dsiEmuEntityTickWorldTicks = 0;
+void dsiEmuEntityTickCharge(const char *name, std::uint64_t us)
+{
+    for (DsiEmuEntityTickRow &row : g_dsiEmuEntityTicks)
+    {
+        if (row.name == name || row.name == nullptr)
+        {
+            row.name = name;
+            row.us += us;
+            ++row.count;
+            return;
+        }
+    }
+}
+}
+DsiEmuScopeSlot g_dsiEmuScopes[96];
+DsiEmuScopeSlot *dsiEmuScopeSlot(const char *name)
+{
+    constexpr int kSlots = static_cast<int>(sizeof(g_dsiEmuScopes) / sizeof(g_dsiEmuScopes[0]));
+    for (int i = 0; i < kSlots - 1; ++i)
+    {
+        DsiEmuScopeSlot &slot = g_dsiEmuScopes[i];
+        if (slot.name == nullptr || slot.name == name)
+        {
+            slot.name = name;
+            return &slot;
+        }
+    }
+    // Out of slots: one shared, plainly named row rather than another scope's.
+    g_dsiEmuScopes[kSlots - 1].name = "(scopes past the table)";
+    return &g_dsiEmuScopes[kSlots - 1];
+}
+void dsiEmuScopeReport(unsigned ticks)
+{
+    for (DsiEmuScopeSlot &slot : g_dsiEmuScopes)
+    {
+        if (slot.name == nullptr)
+            continue;
+        if (slot.calls > 0)
+            MC_LOG_INFO("dsi.perf", "scope %s calls=%u/%uticks us/tick=%u us/call=%u max=%u", slot.name, slot.calls, ticks,
+                static_cast<unsigned>(slot.us / ticks), static_cast<unsigned>(slot.us / slot.calls), slot.maxUs);
+        slot.us = 0;
+        slot.calls = 0;
+        slot.maxUs = 0;
+    }
+}
+namespace
+{
+void dsiEmuEntityTickReport()
+{
+    if (++g_dsiEmuEntityTickWorldTicks < 200)
+        return;
+    dsiEmuScopeReport(200);
+    for (DsiEmuEntityTickRow &row : g_dsiEmuEntityTicks)
+    {
+        if (row.name == nullptr)
+            break;
+        if (row.count > 0)
+            MC_LOG_INFO("dsi.perf", "enttick %s n=%u us/tick=%u us/each=%u", row.name, row.count / 200u,
+                static_cast<unsigned>(row.us / 200u), static_cast<unsigned>(row.us / row.count));
+        row.us = 0;
+        row.count = 0;
+    }
+    g_dsiEmuEntityTickWorldTicks = 0;
+}
+}
+#endif
+
 void World::updateEntities()
 {
+    DSI_EMU_SCOPE("World::updateEntities");
     MC_ACTIVITY("world: entities");
 #if PLATFORM_DSI
     // Last tick's count of near mobs decides this tick's grouping: with up to
@@ -4141,7 +4247,13 @@ void World::updateEntities()
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
             const std::uint32_t entityTickStart = platformProfileRenderPhaseBegin();
 #endif
+#if defined(DSI_EMU_TEST)
+            const std::uint64_t emuTickStartUs = PlatformCompat::getMonotonicMicros();
+#endif
             updateEntity(entity);
+#if defined(DSI_EMU_TEST)
+            dsiEmuEntityTickCharge(typeid(*entity).name(), PlatformCompat::getMonotonicMicros() - emuTickStartUs);
+#endif
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
             platformProfileEntityTick(entityTickStart, entity);
 #endif
@@ -4175,6 +4287,9 @@ void World::updateEntities()
     platformPhaseStartNs = System::nanoTime();
 #endif
 
+#if defined(DSI_EMU_TEST)
+    dsiEmuEntityTickReport();
+#endif
     // Update tile entities
     updatingTileEntities = true;
     
@@ -4364,6 +4479,7 @@ void World::updateEntity(Entity* entity)
 
 void World::updateEntityWithOptionalForce(Entity* entity, bool flag)
 {
+    DSI_EMU_SCOPE("World::updateEntityWithOptionalForce");
 #if PLATFORM_ENTITY_CHUNK_RETENTION
     if (flag)
         ensureEntityChunkRetention(entity);
@@ -4815,6 +4931,7 @@ bool World::isBoundingBoxBurning(AxisAlignedBB* aabb)
 
 bool World::handleMaterialAcceleration(AxisAlignedBB* aabb, Material* material, Entity* entity)
 {
+    DSI_EMU_SCOPE("World::handleMaterialAcceleration");
     int minX = MathHelper::floor_double(aabb->minX);
     int maxX = MathHelper::floor_double(aabb->maxX + 1.0);
     int minY = MathHelper::floor_double(aabb->minY);
@@ -4876,12 +4993,395 @@ __attribute__((noinline)) bool dsiBoxMayHaveMaterial(int minX, int minY, int min
 }
 #endif
 
+#if PLATFORM_DSI
+namespace
+{
+// handleMaterialAccelerationBlocks()'s loop for a box with water or lava in
+// it, exact: the same cells in the same order, each fluid cell's flow vector
+// from BlockFluid::getFlowVector()'s own integer steps and the same double
+// normalisation (Vec3D::normalizeComponents()), added to the sum in the same
+// order -- but the ids and metadata it reads are gathered once into a window
+// (the box, one block around it sideways, one below and one above) straight
+// from the resident chunks. getFlowVector() made 10-25 virtual world reads
+// per cell (the cell, its four neighbours, the cells under the open ones, and
+// for falling fluid eight solidity tests) and five pooled vectors: a squid,
+// which asks this three times a tick, cost ~2.5 ms a tick, most of it here.
+// False (nothing done, nothing changed) when it cannot answer exactly that
+// way: a window chunk the provider's cache does not hold (getBlockId() would
+// look further and might load it), or a window larger than the buffer (the
+// Ender Dragon's box).
+constexpr int kDsiFluidWindowCells = 216; // 6 x 6 x 6: an entity up to 4 blocks wide and tall
+
+struct DsiFluidFlowMemo
+{
+	int key = -1;
+	double out[3] = {0.0, 0.0, 0.0};
+};
+
+template <class GetChunk>
+__attribute__((noinline)) bool dsiFluidAccelerationWindow(World *world, int minX, int minY, int minZ, int maxX, int maxY,
+	int maxZ, Material *material, Entity *entity, double accum[3], bool &flagOut, bool &usedBlockVirtual, GetChunk getChunk)
+{
+	DSI_EMU_SCOPE("fluid:window");
+	if (minX >= maxX || minY >= maxY || minZ >= maxZ)
+	{
+		flagOut = false;
+		return true; // the loop runs no cell
+	}
+	const int x0 = minX - 1, y0 = minY - 1, z0 = minZ - 1;
+	const int nx = maxX - minX + 2, ny = maxY - minY + 2, nz = maxZ - minZ + 2;
+	if (nx * ny * nz > kDsiFluidWindowCells)
+		return false;
+	if (x0 < -30000000 || z0 < -30000000 || x0 + nx > 30000000 || z0 + nz > 30000000)
+		return false;
+	// id | metadata << 12, by (x, z, y).
+	std::uint16_t cells[kDsiFluidWindowCells];
+	{
+	DSI_EMU_SCOPE("fluid:fill");
+	// Each column a section at a time (ExtendedBlockStorage::cellsAlongY():
+	// the same values as getExtBlockID() | getExtBlockMetadata() << 12, the
+	// packed layout's fields read once), and the chunk looked up once per
+	// chunk instead of per column (the provider's cache cannot change in
+	// between). Cell by cell it was two out-of-line calls each, ~3 us a cell
+	// (U12: 170-190 us of a 270-300 us window).
+	Chunk *chunk = nullptr;
+	int chunkX = 0, chunkZ = 0;
+	for (int ix = 0; ix < nx; ++ix)
+	{
+		const int x = x0 + ix;
+		for (int iz = 0; iz < nz; ++iz)
+		{
+			const int z = z0 + iz;
+			if (chunk == nullptr || (x >> 4) != chunkX || (z >> 4) != chunkZ)
+			{
+				chunkX = x >> 4;
+				chunkZ = z >> 4;
+				chunk = getChunk(chunkX, chunkZ);
+				if (chunk == nullptr)
+					return false;
+			}
+			std::uint16_t *column = cells + (ix * nz + iz) * ny;
+			int iy = 0;
+			while (iy < ny)
+			{
+				const int y = y0 + iy;
+				if (static_cast<unsigned>(y) >= static_cast<unsigned>(WorldHeight::HEIGHT))
+				{
+					column[iy++] = 0;
+					continue;
+				}
+				const int run = std::min(ny - iy, 16 - (y & 15));
+				const ExtendedBlockStorage *section = chunk->sectionAt(y >> 4);
+				if (section == nullptr)
+				{
+					for (int k = 0; k < run; ++k)
+						column[iy + k] = 0;
+				}
+				else
+					section->cellsAlongY(x & 15, y & 15, z & 15, run, column + iy);
+				iy += run;
+			}
+		}
+	}
+	}
+	auto cellAt = [&](int x, int y, int z) -> unsigned
+	{
+		return cells[((x - x0) * nz + (z - z0)) * ny + (y - y0)];
+	};
+	// World::getBlockMaterial().
+	auto materialAt = [&](int x, int y, int z) -> Material *
+	{
+		const unsigned id = cellAt(x, y, z) & 0xFFFu;
+		return id == 0 ? Material::air : Block::blocksList[id]->blockMaterial;
+	};
+	// BlockFluid::getEffectiveFlowDecay() of a block made of `material`.
+	auto decayAt = [&](int x, int y, int z) -> int
+	{
+		const unsigned cell = cellAt(x, y, z);
+		const unsigned id = cell & 0xFFFu;
+		if ((id == 0 ? Material::air : Block::blocksList[id]->blockMaterial) != material)
+			return -1;
+		const int meta = static_cast<int>(cell >> 12);
+		return meta >= 8 ? 0 : meta;
+	};
+	// BlockFluid::getIsBlockSolid() for the sides 2-5 getFlowVector() asks.
+	auto sideSolidAt = [&](int x, int y, int z) -> bool
+	{
+		Material *m = materialAt(x, y, z);
+		if (m == material || m == Material::ice)
+			return false;
+		return m->isSolid();
+	};
+	static DsiFluidFlowMemo s_memo[8];
+	static const int kStepX[4] = {-1, 0, 1, 0};
+	static const int kStepZ[4] = {0, -1, 0, 1};
+
+	bool flag = false;
+	for (int x = minX; x < maxX; x++)
+	{
+		for (int y = minY; y < maxY; y++)
+		{
+			for (int z = minZ; z < maxZ; z++)
+			{
+				const unsigned cell = cellAt(x, y, z);
+				Block *block = Block::blocksList[cell & 0xFFFu];
+				if (block == nullptr || block->blockMaterial != material)
+					continue;
+				const float fluidSurface = (float)(y + 1) - BlockFluid::getPercentAir(static_cast<int>(cell >> 12));
+				if (!((float)maxY >= fluidSurface))
+					continue;
+				flag = true;
+				if (block != Block::waterMoving && block != Block::waterStill && block != Block::lavaMoving &&
+					block != Block::lavaStill)
+				{
+					// Not one of the four fluids: its own virtual, reading the world.
+					usedBlockVirtual = true;
+					Vec3D *v = Vec3D::createVector(accum[0], accum[1], accum[2]);
+					block->velocityToAddToEntity(world, x, y, z, entity, v);
+					accum[0] = v->xCoord;
+					accum[1] = v->yCoord;
+					accum[2] = v->zCoord;
+					continue;
+				}
+				// BlockFluid::getFlowVector(): the x and z sums are whole
+				// numbers (each step adds +-decay difference), y stays 0.
+				const int l = decayAt(x, y, z);
+				int sumX = 0, sumZ = 0;
+				for (int n = 0; n < 4; ++n)
+				{
+					const int jx = x + kStepX[n], jz = z + kStepZ[n];
+					int i2 = decayAt(jx, y, jz);
+					if (i2 < 0)
+					{
+						if (materialAt(jx, y, jz)->getIsSolid())
+							continue;
+						i2 = decayAt(jx, y - 1, jz);
+						if (i2 >= 0)
+						{
+							const int j2 = i2 - (l - 8);
+							sumX += kStepX[n] * j2;
+							sumZ += kStepZ[n] * j2;
+						}
+						continue;
+					}
+					const int k2 = i2 - l;
+					sumX += kStepX[n] * k2;
+					sumZ += kStepZ[n] * k2;
+				}
+				bool falling = false;
+				if ((cell >> 12) >= 8u)
+					falling = sideSolidAt(x, y, z - 1) || sideSolidAt(x, y, z + 1) || sideSolidAt(x - 1, y, z) ||
+						sideSolidAt(x + 1, y, z) || sideSolidAt(x, y + 1, z - 1) || sideSolidAt(x, y + 1, z + 1) ||
+						sideSolidAt(x - 1, y + 1, z) || sideSolidAt(x + 1, y + 1, z);
+				// The vector is a function of (sumX, sumZ, falling) alone.
+				const int key = ((sumX + 64) << 8 | (sumZ + 64)) << 1 | (falling ? 1 : 0);
+				DsiFluidFlowMemo &memo = s_memo[(sumX * 3 + sumZ * 5 + (falling ? 1 : 0)) & 7];
+				if (memo.key != key)
+				{
+					double vx = static_cast<double>(sumX), vy = 0.0, vz = static_cast<double>(sumZ);
+					if (falling)
+					{
+						double n0[3];
+						Vec3D::normalizeComponents(vx, vy, vz, n0);
+						vx = n0[0] + 0.0;
+						vy = n0[1] + -6.0;
+						vz = n0[2] + 0.0;
+					}
+					Vec3D::normalizeComponents(vx, vy, vz, memo.out);
+					memo.key = key;
+				}
+				accum[0] += memo.out[0];
+				accum[1] += memo.out[1];
+				accum[2] += memo.out[2];
+			}
+		}
+	}
+	flagOut = flag;
+	return true;
+}
+}
+#endif
+
+#if PLATFORM_DSI
+namespace
+{
+// What handleMaterialAccelerationBlocks() did for a box -- the flag it
+// returned and the motion it added -- kept with what it read: the chunks of
+// its window (the box, one block around it on every side: all that
+// dsiBoxMayHaveMaterial() and dsiFluidAccelerationWindow() look at), each
+// by its instance serial and the sum of the revisions of the sections the
+// window crosses. Every change of an id or a metadata in a published chunk
+// adds one to its section's revision, so while all of them are what they
+// were the cells are too, and so is the answer, bit for bit. A squid asks
+// three times a tick (EntitySquid::isInWater() twice, handleWaterMovement()
+// once) about a box that changes only when it swims into the next block;
+// each answer was ~300 us of ARM9 time, most of it the window's ~80 cell
+// reads, each a cache miss (U16r: 413 us a call with the emulator checks).
+struct DsiFluidMemoEntry
+{
+	int box[6];
+	Material *material;
+	int chunks; // 0: empty slot
+	std::uint32_t serial[4];
+	std::uint32_t revision[4];
+	bool flag;
+	bool move;
+	double delta[3]; // normalize(sum) * 0.014, the motion added when move
+};
+constexpr int kDsiFluidMemoSlots = 8;
+DsiFluidMemoEntry g_dsiFluidMemo[kDsiFluidMemoSlots];
+
+// The key of a box; false when it cannot have one (a window chunk the
+// provider's cache does not hold, or more than four chunks).
+template <class GetChunk>
+bool dsiFluidMemoKey(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Material *material,
+	GetChunk getChunk, DsiFluidMemoEntry &key)
+{
+	if (minX >= maxX || minY >= maxY || minZ >= maxZ)
+		return false;
+	key.box[0] = minX;
+	key.box[1] = minY;
+	key.box[2] = minZ;
+	key.box[3] = maxX;
+	key.box[4] = maxY;
+	key.box[5] = maxZ;
+	key.material = material;
+	int ya = minY - 1, yb = maxY + 1;
+	if (ya < 0)
+		ya = 0;
+	if (yb > WorldHeight::HEIGHT)
+		yb = WorldHeight::HEIGHT;
+	const int sy0 = ya >> 4, sy1 = ya < yb ? (yb - 1) >> 4 : sy0 - 1;
+	int n = 0;
+	for (int cx = (minX - 1) >> 4; cx <= maxX >> 4; ++cx)
+		for (int cz = (minZ - 1) >> 4; cz <= maxZ >> 4; ++cz)
+		{
+			if (n == 4)
+				return false;
+			Chunk *chunk = getChunk(cx, cz);
+			if (chunk == nullptr)
+				return false;
+			const std::uint32_t *rev = chunk->sectionRevisions();
+			std::uint32_t sum = 0;
+			for (int sy = sy0; sy <= sy1; ++sy)
+				sum += rev[sy];
+			key.serial[n] = chunk->dsiInstanceSerial;
+			key.revision[n] = sum;
+			++n;
+		}
+	key.chunks = n;
+	return true;
+}
+
+DsiFluidMemoEntry &dsiFluidMemoSlot(const DsiFluidMemoEntry &key)
+{
+	const unsigned h = static_cast<unsigned>(key.box[0] * 3 + key.box[1] * 5 + key.box[2] * 7);
+	return g_dsiFluidMemo[h & (kDsiFluidMemoSlots - 1)];
+}
+
+bool dsiFluidMemoMatches(const DsiFluidMemoEntry &entry, const DsiFluidMemoEntry &key)
+{
+	if (entry.chunks != key.chunks || entry.material != key.material)
+		return false;
+	for (int i = 0; i < 6; ++i)
+		if (entry.box[i] != key.box[i])
+			return false;
+	for (int i = 0; i < key.chunks; ++i)
+		if (entry.serial[i] != key.serial[i] || entry.revision[i] != key.revision[i])
+			return false;
+	return true;
+}
+}
+#endif
+
 bool World::handleMaterialAccelerationBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Material* material, Entity* entity)
 {
     if (!checkChunksExist(minX, minY, minZ, maxX, maxY, maxZ))
     {
         return false;
     }
+
+#if PLATFORM_DSI
+    // The same conditions as getBlockId()'s chunk fast path (below).
+    DsiFluidMemoEntry dsiMemoKey;
+    const bool dsiMemoUsable = !chunkLocalDecoration.isActive() &&
+#if PLATFORM_POPULATION_BLOCK_WRITER
+        !populationRegionAccessor.isActive() &&
+#endif
+        !populationFastPathActive &&
+        dsiFluidMemoKey(minX, minY, minZ, maxX, maxY, maxZ, material, [this](int cx, int cz) {
+            return dsiCachedChunk(this, chunkProvider, dsiDirectProvider, dsiDirectProviderOf, cx, cz);
+        }, dsiMemoKey);
+#if defined(DSI_EMU_TEST)
+    // Emulator test builds: one hit in four is worked out again below and
+    // compared (dsiFluidMemoStore()'s check).
+    static unsigned s_memoTurn = 0;
+    bool dsiMemoVerify = false;
+    DsiFluidMemoEntry dsiMemoHit;
+#endif
+    if (dsiMemoUsable)
+    {
+        const DsiFluidMemoEntry &entry = dsiFluidMemoSlot(dsiMemoKey);
+        if (dsiFluidMemoMatches(entry, dsiMemoKey))
+        {
+#if defined(DSI_EMU_TEST)
+            if ((++s_memoTurn & 3u) == 0u)
+            {
+                dsiMemoVerify = true;
+                dsiMemoHit = entry;
+            }
+            else
+#endif
+            {
+                if (entry.move)
+                {
+                    entity->motionX += entry.delta[0];
+                    entity->motionY += entry.delta[1];
+                    entity->motionZ += entry.delta[2];
+                }
+                return entry.flag;
+            }
+        }
+    }
+#if !defined(DSI_NTR_BUILD)
+    // A miss, or a box with no key: the rest, out of line. The DSi runs this
+    // function from ITCM (itcm_hot.txt), and with the memo's miss path inlined
+    // -- the window scan, the store, the original loop -- it grew from 804 to
+    // 2632 bytes, 1056 past the 32 KB region. The lookup and a hit stay
+    // there; a miss runs from main RAM. The DS build has it all inline.
+    auto dsiMissPath = [&]() __attribute__((noinline)) {
+#endif
+    // Keeps the answer worked out below (and, in emulator test builds,
+    // compares a hit with it).
+    bool dsiMemoStore = dsiMemoUsable;
+    auto dsiMemoFinish = [&](bool flag, bool move, const double delta[3])
+    {
+        if (!dsiMemoStore)
+            return;
+#if defined(DSI_EMU_TEST)
+        if (dsiMemoVerify)
+        {
+            static unsigned s_checked = 0, s_mismatches = 0;
+            ++s_checked;
+            const bool same = dsiMemoHit.flag == flag && dsiMemoHit.move == move &&
+                (!move || std::memcmp(dsiMemoHit.delta, delta, sizeof(dsiMemoHit.delta)) == 0);
+            if (!same && ++s_mismatches <= 8u)
+                MC_LOG_INFO("dsi.perf", "fluid memo MISMATCH box=%d,%d,%d..%d,%d,%d flag %d/%d move %d/%d",
+                    minX, minY, minZ, maxX, maxY, maxZ, dsiMemoHit.flag ? 1 : 0, flag ? 1 : 0,
+                    dsiMemoHit.move ? 1 : 0, move ? 1 : 0);
+            if ((s_checked & 255u) == 0u)
+                MC_LOG_INFO("dsi.perf", "fluid memo checked=%u mismatches=%u", s_checked, s_mismatches);
+        }
+#endif
+        DsiFluidMemoEntry &slot = dsiFluidMemoSlot(dsiMemoKey);
+        slot = dsiMemoKey;
+        slot.flag = flag;
+        slot.move = move;
+        slot.delta[0] = move ? delta[0] : 0.0;
+        slot.delta[1] = move ? delta[1] : 0.0;
+        slot.delta[2] = move ? delta[2] : 0.0;
+    };
+#endif
     
 #if PLATFORM_DSI
     // Nothing of that material in the box: no block adds velocity and the
@@ -4898,10 +5398,86 @@ bool World::handleMaterialAccelerationBlocks(int minX, int minY, int minZ, int m
                 chunk = chunkProvider->provideChunk(cx, cz); // the chunk getBlockId() reads
             return chunk;
         }))
+    {
+        static const double kNoMotion[3] = {0.0, 0.0, 0.0};
+        dsiMemoFinish(false, false, kNoMotion);
         return false;
+    }
 #endif
     bool flag = false;
     Vec3D* vec3d = Vec3D::createVector(0.0, 0.0, 0.0);
+#if PLATFORM_DSI
+    // The same conditions as getBlockId()'s chunk fast path (above).
+    if (!chunkLocalDecoration.isActive() &&
+#if PLATFORM_POPULATION_BLOCK_WRITER
+        !populationRegionAccessor.isActive() &&
+#endif
+        !populationFastPathActive)
+    {
+        double sum[3] = {0.0, 0.0, 0.0};
+        bool windowFlag = false;
+        bool usedBlockVirtual = false;
+        if (dsiFluidAccelerationWindow(this, minX, minY, minZ, maxX, maxY, maxZ, material, entity, sum, windowFlag,
+                usedBlockVirtual, [this](int cx, int cz) {
+                    return dsiCachedChunk(this, chunkProvider, dsiDirectProvider, dsiDirectProviderOf, cx, cz);
+                }))
+        {
+#if defined(DSI_EMU_TEST)
+            // Emulator test builds: one call in four also runs the loop below
+            // and compares, bit for bit (its result is the one used then).
+            static unsigned s_verifyTurn = 0;
+            if ((++s_verifyTurn & 3u) == 0u)
+            {
+                DSI_EMU_SCOPE("fluid:selfcheck");
+                static unsigned s_checked = 0, s_mismatches = 0;
+                ++s_checked;
+                Vec3D *reference = Vec3D::createVector(0.0, 0.0, 0.0);
+                bool referenceFlag = false;
+                for (int x = minX; x < maxX; x++)
+                    for (int y = minY; y < maxY; y++)
+                        for (int z = minZ; z < maxZ; z++)
+                        {
+                            Block *block = Block::blocksList[getBlockId(x, y, z)];
+                            if (block == nullptr || block->blockMaterial != material)
+                                continue;
+                            const float fluidSurface = (float)(y + 1) - BlockFluid::getPercentAir(getBlockMetadata(x, y, z));
+                            if ((float)maxY >= fluidSurface)
+                            {
+                                referenceFlag = true;
+                                block->velocityToAddToEntity(this, x, y, z, entity, reference);
+                            }
+                        }
+                if (std::memcmp(&reference->xCoord, &sum[0], sizeof(double)) != 0 ||
+                    std::memcmp(&reference->yCoord, &sum[1], sizeof(double)) != 0 ||
+                    std::memcmp(&reference->zCoord, &sum[2], sizeof(double)) != 0 || referenceFlag != windowFlag)
+                {
+                    if (++s_mismatches <= 8u)
+                        MC_LOG_INFO("dsi.perf", "fluid window MISMATCH box=%d,%d,%d..%d,%d,%d ref=%.17g,%.17g,%.17g/%d got=%.17g,%.17g,%.17g/%d",
+                            minX, minY, minZ, maxX, maxY, maxZ, reference->xCoord, reference->yCoord, reference->zCoord,
+                            referenceFlag ? 1 : 0, sum[0], sum[1], sum[2], windowFlag ? 1 : 0);
+                }
+                if ((s_checked & 255u) == 0u)
+                    MC_LOG_INFO("dsi.perf", "fluid window checked=%u mismatches=%u", s_checked, s_mismatches);
+                sum[0] = reference->xCoord;
+                sum[1] = reference->yCoord;
+                sum[2] = reference->zCoord;
+                windowFlag = referenceFlag;
+            }
+#endif
+            vec3d->xCoord = sum[0];
+            vec3d->yCoord = sum[1];
+            vec3d->zCoord = sum[2];
+            flag = windowFlag;
+            // A block of the material that is not one of the four fluids
+            // answered through its own virtual: not kept.
+            if (usedBlockVirtual)
+                dsiMemoStore = false;
+            goto dsiFluidAccelerationDone;
+        }
+    }
+    // The general loop below (a window too large for the buffer): not kept.
+    dsiMemoStore = false;
+#endif
     
     for (int x = minX; x < maxX; x++)
     {
@@ -4934,6 +5510,33 @@ bool World::handleMaterialAccelerationBlocks(int minX, int minY, int minZ, int m
             }
         }
     }
+#if PLATFORM_DSI
+dsiFluidAccelerationDone:
+    {
+        // The same products, kept for the memo: motion += (v * d) adds the
+        // same double whether the product is made now or was made before.
+        bool move = false;
+        double delta[3] = {0.0, 0.0, 0.0};
+        if (vec3d->lengthVector() > 0.0)
+        {
+            vec3d = vec3d->normalize();
+            double d = 0.014;
+            delta[0] = vec3d->xCoord * d;
+            delta[1] = vec3d->yCoord * d;
+            delta[2] = vec3d->zCoord * d;
+            entity->motionX += delta[0];
+            entity->motionY += delta[1];
+            entity->motionZ += delta[2];
+            move = true;
+        }
+        dsiMemoFinish(flag, move, delta);
+        return flag;
+    }
+#if !defined(DSI_NTR_BUILD)
+    };
+    return dsiMissPath();
+#endif
+#else
     
     if (vec3d->lengthVector() > 0.0)
     {
@@ -4945,6 +5548,7 @@ bool World::handleMaterialAccelerationBlocks(int minX, int minY, int minZ, int m
     }
     
     return flag;
+#endif
 }
 
 bool World::isMaterialInBB(AxisAlignedBB* aabb, Material* material)
@@ -7032,6 +7636,7 @@ void World::setAllowedSpawnTypes(bool hostile, bool peaceful)
 
 void World::tick()
 {
+    DSI_EMU_SCOPE("World::tick");
     MC_ACTIVITY("world: tick");
     if (worldInfo != nullptr && worldInfo->isHardcoreModeEnabled() && difficultySetting < 3)
         difficultySetting = 3;
@@ -7289,6 +7894,7 @@ void World::stopPrecipitation()
 
 void World::func_48461_r()
 {
+    DSI_EMU_SCOPE("World::func_48461_r");
     const int_t range = PLATFORM_RANDOM_TICK_CHUNK_RADIUS;
 
 #if PLATFORM_CACHE_RANDOM_TICK_CHUNKS
@@ -7382,6 +7988,7 @@ void World::func_48461_r()
 
 void World::func_48458_a(int_t chunkOriginX, int_t chunkOriginZ, Chunk *chunk)
 {
+    DSI_EMU_SCOPE("World::func_48458_a");
     if (chunk == nullptr)
         return;
 
@@ -7421,6 +8028,7 @@ void World::func_48458_a(int_t chunkOriginX, int_t chunkOriginZ, Chunk *chunk)
 
 void World::updateBlocksAndPlayCaveSounds()
 {
+    DSI_EMU_SCOPE("World::updateBlocksAndPlayCaveSounds");
     func_48461_r();
 
 #if PLATFORM_CACHE_RANDOM_TICK_CHUNKS
@@ -7607,6 +8215,7 @@ void World::updateBlocksAndPlayCaveSounds()
 
         if (tickableSectionCount > 0)
         {
+            DSI_EMU_SCOPE("rt:blockTicks");
 #if PLATFORM_DSI
             // The Nether has no crops, grass or leaves: what random-ticks there
             // is lava (a rare fire-spread probe), so a quarter of the probes
@@ -7676,6 +8285,7 @@ void World::updateBlocksAndPlayCaveSounds()
 
 bool World::TickUpdates(bool flag)
 {
+    DSI_EMU_SCOPE("World::TickUpdates");
 #if PLATFORM_PC_LEGACY && PC_LEGACY_TICK_SCHEDULER
     int size = pcLegacyTickScheduler != nullptr ? static_cast<int>(pcLegacyTickScheduler->size()) : 0;
 #else
@@ -7870,6 +8480,7 @@ void World::randomDisplayUpdates(int x, int y, int z)
 
 std::vector<Entity*> &World::getEntitiesWithinAABBExcludingEntity(Entity* entity, AxisAlignedBB* aabb)
 {
+    DSI_EMU_SCOPE("World::getEntitiesWithinAABBExcludingEntity");
     entitiesWithinAABBExcludingEntity.clear();
     
     int minChunkX = MathHelper::floor_double((aabb->minX - 2.0) * 0.0625);
@@ -8163,11 +8774,13 @@ PathEntity* World::getPathToEntity(Entity* entity, Entity* target, float maxRang
 PathEntity *World::getPathEntityToEntity(Entity *entity, Entity *target, float maxRange,
                                          bool openDoors, bool breakDoors, bool avoidWater, bool canSwim)
 {
+	DSI_EMU_SCOPE("World::getPathEntityToEntity");
     return getPathToEntity(entity, target, maxRange, openDoors, breakDoors, avoidWater, canSwim);
 }
 
 PathEntity* World::getEntityPathToXYZ(Entity* entity, int x, int y, int z, float maxRange)
 {
+	DSI_EMU_SCOPE("World::getEntityPathToXYZ");
     return getEntityPathToXYZ(entity, x, y, z, maxRange, true, false, false, false);
 }
 

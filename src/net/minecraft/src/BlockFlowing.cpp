@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "BlockFlowing.h"
 #include "World.h"
 #include "WorldProvider.h"
@@ -29,6 +30,7 @@ void BlockFlowing::getFlowDirection(World *world, int_t i, int_t j, int_t k)
 
 void BlockFlowing::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
+    DSI_EMU_SCOPE("BlockFlowing::updateTick");
     int_t l    = getFlowDecay(world, i, j, k);
     byte_t byte0 = 1;
     if (blockMaterial == Material::lava && !world->worldProvider->isHellWorld) byte0 = 2;

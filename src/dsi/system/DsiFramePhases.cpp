@@ -18,6 +18,9 @@ extern unsigned g_dsiOpacityKept;             // WorldRendererDsi.cpp
 extern unsigned g_dsiFluidOnlyBuilds;         // WorldRendererDsi.cpp
 extern unsigned g_dsiDepthMemoHits;           // RenderGlobalDsi.cpp
 extern unsigned g_dsiBuildsSkipped;          // WorldRendererDsi.cpp
+#if defined(DSI_EMU_TEST)
+void dsiEmuRttiReport(int frames);    // DsiEmuAutopilot.cpp
+#endif
 
 // -----------------------------------------------------------------------------
 // Simulated slow CPU (DSI_SLOW_CPU_SIM=N, N = percent of the CPU to keep, e.g.
@@ -75,6 +78,35 @@ std::uint64_t g_frame[kDsiPhCount];
 std::uint64_t g_accTurn[kDsiPhCount];
 std::uint64_t g_worstFrame = 0;
 int g_frames = 0, g_turnFrames = 0;
+#if defined(DSI_EMU_TEST)
+// Emulator test builds: the frames whose flush came after the vblank they
+// were due on (they went up a display period late: the stutter) apart from
+// the rest, each its own average -- what the late frames spend their time
+// on -- and the worst of them one by one. Counted from one flush to the
+// next (dsiPhaseFlushPoint()), not from one frame end to the next: the loop
+// ticks, then flushes and presents what the iteration before it rendered,
+// then renders, so a flush's work is the previous iteration's render and
+// this iteration's ticks.
+std::uint64_t g_flushWin[kDsiPhCount];
+std::uint64_t g_accSlow[kDsiPhCount];
+std::uint64_t g_accFast[kDsiPhCount];
+int g_slowFrames = 0, g_slowTickFrames = 0, g_fastFrames = 0, g_fastTickFrames = 0;
+std::uint64_t g_slowLateUs = 0, g_fastLateUs = 0;
+struct WorstFrame
+{
+	long workUs;
+	long lateUs;
+	std::uint32_t ccLoads, ccUs; // code cache modules read in the frame, and how long that took
+	std::uint16_t us[kDsiPhCount];
+};
+// Code cache reads (DSI_CODE_CACHE) by late and on-time frames, and the
+// totals at the last flush.
+std::uint32_t g_ccLoadsAt = 0, g_ccUsAt = 0;
+std::uint64_t g_slowCcLoads = 0, g_slowCcUs = 0, g_fastCcLoads = 0, g_fastCcUs = 0;
+constexpr int kWorstFrames = 6;
+WorstFrame g_worst[kWorstFrames];
+int g_worstCount = 0;
+#endif
 float g_lastYaw = 0.0f, g_lastPitch = 0.0f;
 
 inline std::uint64_t now() { return systemCounterGetTicks(); }
@@ -82,11 +114,14 @@ inline std::uint64_t now() { return systemCounterGetTicks(); }
 inline void charge(std::uint64_t t)
 {
 	g_frame[g_current] += t - g_since;
+#if defined(DSI_EMU_TEST)
+	g_flushWin[g_current] += t - g_since;
+#endif
 	g_since = t;
 }
 
 const char *const kNames[kDsiPhCount] = {"other", "tick", "world", "ents", "render", "sky", "mesh", "terrain0",
-	"entities", "particles", "terrain1", "weather", "clouds", "hand", "hud", "bottom", "swap", "world3d", "visibility", "screen", "pick", "framegen", "frustum", "window", "camera", "select", "rpre", "rpost"};
+	"entities", "particles", "terrain1", "weather", "clouds", "hand", "hud", "bottom", "swap", "world3d", "visibility", "screen", "pick", "framegen", "frustum", "window", "camera", "select", "rpre", "rpost", "struct"};
 
 inline unsigned toUs(std::uint64_t ticks, int frames)
 {
@@ -108,6 +143,67 @@ void dsiPhaseLeave(int saved)
 	g_current = saved;
 }
 
+#if defined(DSI_EMU_TEST)
+void dsiPhaseFlushPoint(bool missed, long workUs, long lateUs)
+{
+	charge(now());
+	const bool ticked = g_flushWin[kDsiPhTick] + g_flushWin[kDsiPhTickWorld] + g_flushWin[kDsiPhTickEntities] != 0;
+	std::uint32_t ccLoads = 0, ccUs = 0;
+#if defined(DSI_CODE_CACHE)
+	{
+		std::uint32_t loads = 0, us = 0;
+		DsiCodeCache::emuLoadTotals(loads, us);
+		ccLoads = loads - g_ccLoadsAt;
+		ccUs = us - g_ccUsAt;
+		g_ccLoadsAt = loads;
+		g_ccUsAt = us;
+	}
+#endif
+	(missed ? g_slowCcLoads : g_fastCcLoads) += ccLoads;
+	(missed ? g_slowCcUs : g_fastCcUs) += ccUs;
+	std::uint64_t *split = missed ? g_accSlow : g_accFast;
+	for (int p = 0; p < kDsiPhCount; ++p)
+		split[p] += g_flushWin[p];
+	if (missed)
+	{
+		++g_slowFrames;
+		g_slowTickFrames += ticked ? 1 : 0;
+		g_slowLateUs += static_cast<std::uint64_t>(lateUs);
+		// One of the worst late frames of the window: kept phase by phase.
+		int at = g_worstCount < kWorstFrames ? g_worstCount++ : -1;
+		if (at < 0)
+		{
+			int least = 0;
+			for (int i = 1; i < kWorstFrames; ++i)
+				if (g_worst[i].workUs + g_worst[i].lateUs < g_worst[least].workUs + g_worst[least].lateUs)
+					least = i;
+			if (g_worst[least].workUs + g_worst[least].lateUs < workUs + lateUs)
+				at = least;
+		}
+		if (at >= 0)
+		{
+			g_worst[at].workUs = workUs;
+			g_worst[at].lateUs = lateUs;
+			g_worst[at].ccLoads = ccLoads;
+			g_worst[at].ccUs = ccUs;
+			for (int p = 0; p < kDsiPhCount; ++p)
+			{
+				const unsigned us = toUs(g_flushWin[p], 1);
+				g_worst[at].us[p] = static_cast<std::uint16_t>(us > 65535u ? 65535u : us);
+			}
+		}
+	}
+	else
+	{
+		++g_fastFrames;
+		g_fastTickFrames += ticked ? 1 : 0;
+		g_fastLateUs += static_cast<std::uint64_t>(lateUs);
+	}
+	for (int p = 0; p < kDsiPhCount; ++p)
+		g_flushWin[p] = 0;
+}
+#endif
+
 void dsiGxDmaReportFrame(); // RenderAPI_DSI.cpp
 
 void dsiPhaseFrameEnd()
@@ -116,8 +212,9 @@ void dsiPhaseFrameEnd()
 	DSI_SLOW_CPU_START();
 	const std::uint64_t t = now();
 	charge(t);
-	if (g_frameStart != 0 && t - g_frameStart > g_worstFrame)
-		g_worstFrame = t - g_frameStart;
+	const std::uint64_t frameTicks = g_frameStart != 0 ? t - g_frameStart : 0;
+	if (frameTicks > g_worstFrame)
+		g_worstFrame = frameTicks;
 	g_frameStart = t;
 	bool turning = false;
 	if (Minecraft *mc = Minecraft::getMinecraft())
@@ -145,7 +242,7 @@ void dsiPhaseFrameEnd()
 		const int frames = pass == 0 ? g_frames - g_turnFrames : g_turnFrames;
 		if (frames <= 0)
 			continue;
-		char line[384];
+		char line[448];
 		int n = 0;
 		std::uint64_t total = 0;
 		for (int p = 0; p < kDsiPhCount; ++p)
@@ -163,6 +260,61 @@ void dsiPhaseFrameEnd()
 				toUs(total, frames));
 	}
 
+#if defined(DSI_EMU_TEST)
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		const std::uint64_t *acc = pass == 0 ? g_accSlow : g_accFast;
+		const int frames = pass == 0 ? g_slowFrames : g_fastFrames;
+		if (frames <= 0)
+			continue;
+		char line[448];
+		int n = 0;
+		std::uint64_t total = 0;
+		for (int p = 0; p < kDsiPhCount; ++p)
+		{
+			total += acc[p];
+			const unsigned us = toUs(acc[p], frames);
+			if (us != 0 && n < static_cast<int>(sizeof(line)) - 24)
+				n += snprintf(line + n, sizeof(line) - n, " %s=%u", kNames[p], us);
+		}
+		MC_LOG_INFO("dsi.perf", "phases %s (%d frames, %d with a tick, started late %uus, code reads %u taking %uus):%s | total=%u\n", pass == 0 ? "late" : "ontime",
+			frames, pass == 0 ? g_slowTickFrames : g_fastTickFrames,
+			static_cast<unsigned>((pass == 0 ? g_slowLateUs : g_fastLateUs) / static_cast<unsigned>(frames)),
+			static_cast<unsigned>(pass == 0 ? g_slowCcLoads : g_fastCcLoads), static_cast<unsigned>(pass == 0 ? g_slowCcUs : g_fastCcUs),
+			line, toUs(total, frames));
+	}
+	// The worst late frames, their six largest phases each (the slack and
+	// vblank wait after the flush left out: they come after the deadline).
+	for (int i = 0; i < g_worstCount; ++i)
+	{
+		const WorstFrame &w = g_worst[i];
+		char line[200];
+		int n = 0;
+		bool used[kDsiPhCount] = {};
+		used[kDsiPhSwap] = true;
+		for (int k = 0; k < 6; ++k)
+		{
+			int best = -1;
+			for (int p = 0; p < kDsiPhCount; ++p)
+				if (!used[p] && (best < 0 || w.us[p] > w.us[best]))
+					best = p;
+			if (best < 0 || w.us[best] == 0)
+				break;
+			used[best] = true;
+			n += snprintf(line + n, sizeof(line) - n, " %s=%u", kNames[best], static_cast<unsigned>(w.us[best]));
+		}
+		line[n] = 0;
+		MC_LOG_INFO("dsi.perf", "late frame work=%ldus started late %ldus code reads %lu (%luus):%s\n", w.workUs, w.lateUs,
+			static_cast<unsigned long>(w.ccLoads), static_cast<unsigned long>(w.ccUs), line);
+	}
+	g_worstCount = 0;
+	dsiEmuRttiReport(g_frames);
+	for (int p = 0; p < kDsiPhCount; ++p)
+		g_accSlow[p] = g_accFast[p] = 0;
+	g_slowFrames = g_slowTickFrames = g_fastFrames = g_fastTickFrames = 0;
+	g_slowLateUs = g_fastLateUs = 0;
+	g_slowCcLoads = g_slowCcUs = g_fastCcLoads = g_fastCcUs = 0;
+#endif
 	struct mallinfo mi = mallinfo();
 	MC_LOG_INFO("dsi.perf", "mesh: rebuilds skipped (inputs unchanged)=%u, slab kept=%u refilled=%u, vis kept=%u, transl-only=%u, depth memo=%u/%d frames, "
 		"light marks=%u (+%u unchanged, skipped) | heap inUse=%uKB free=%uKB arena=%uKB\n",

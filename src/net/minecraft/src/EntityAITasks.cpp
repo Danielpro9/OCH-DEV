@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "EntityAITasks.h"
 
 #include <algorithm>
@@ -31,6 +32,7 @@ void EntityAITasks::addTask(int_t priority, EntityAIBase *action)
 
 void EntityAITasks::onUpdateTasks(bool evaluateTransitions)
 {
+	DSI_EMU_SCOPE("EntityAITasks::onUpdateTasks");
 	// The tasks that start this tick, in order. A mob has a handful of tasks:
 	// a fixed array instead of a heap vector allocated on every tick that
 	// starts one (a vector only when one has more than kInline).

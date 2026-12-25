@@ -380,6 +380,17 @@ CXXFLAGS	+= $(WARNFLAGS) $(INCLUDEFLAGS) $(DEFINES) \
 # (8 KB left; past it lies main RAM the heap owns), so keep this tight: the
 # link fails, rather than the game, if the data outgrows it.
 LDFLAGS		+= -Wl,--defsym=__dtcm_data_size=5696
+ifeq ($(NTR_COMPAT),1)
+# Plain DS: every call to the C allocator goes through DsiEarlyMemory.cpp's
+# wrappers, which keep the bytes in use (the RAM counter reads them in O(1)
+# instead of mallinfo()'s walk of the whole heap).
+LDFLAGS		+= -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=realloc -Wl,--wrap=calloc \
+		   -Wl,--wrap=memalign -Wl,--wrap=aligned_alloc
+endif
+ifneq ($(findstring DSI_EMU_TEST,$(EXTRA_DEFINES)),)
+# Emulator test builds: dynamic_cast call sites counted (DsiEmuAutopilot.cpp).
+LDFLAGS		+= -Wl,--wrap=__dynamic_cast
+endif
 LDFLAGS		+= $(ARCH) $(LIBDIRSFLAGS) -Wl,-Map,$(MAP) $(DEFINES) $(LTOFLAGS) \
 		   -Wl,--gc-sections \
 		   -Wl,--start-group $(LIBS) -Wl,--end-group -specs=$(if $(CC_SPECS),$(CC_SPECS),$(SPECS))
@@ -737,7 +748,21 @@ NTR_ARM_CPP += ../platform/RenderAPI_DSI.cpp \
 		   ../net/minecraft/src/Render.cpp \
 		   ../net/minecraft/src/EntityAITasks.cpp
 $(addsuffix .o,$(addprefix $(OBJDIR)/,$(NTR_ARM_CPP))) : CXXFLAGS += -marm
+# zlib's compressor (chunk saves) and the Adler-32 both directions use: the
+# run/literal loop, the Huffman tree build and the bit writer keep more state
+# than Thumb's eight low registers hold (emulator profile U14s: deflate,
+# compress_block, adler32, pqdownheap and build_tree were ~20% of the world
+# phase while exploring). Same output, ARM instructions.
+NTR_ARM_C := ../../external/zlib/deflate.c \
+		   ../../external/zlib/trees.c \
+		   ../../external/zlib/adler32.c
+$(addsuffix .o,$(addprefix $(OBJDIR)/,$(NTR_ARM_C))) : CFLAGS += -marm
 endif
+# zlib's copy of its input into the window goes through dsiCopyBytes()
+# (system/DsiCopyBytes.cpp): word stores where the two addresses differ in
+# their low bits, which memcpy copies a byte at a time. The ARM7's own zlib
+# build (arm7/Makefile) has no such function and keeps zmemcpy.
+$(OBJDIR)/../../external/zlib/deflate.c.o : CFLAGS += -DOPTICRAFT_DSI_COPY
 
 $(OBJDIR)/%.c.o : %.c
 	@echo "  CC      $<"

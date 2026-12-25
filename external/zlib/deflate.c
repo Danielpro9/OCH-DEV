@@ -215,6 +215,9 @@ local void slide_hash(deflate_state *s) {
  * allocating a large strm->next_in buffer and copying from it.
  * (See also flush_pending()).
  */
+#ifdef OPTICRAFT_DSI_COPY
+void dsiCopyBytes(void *dst, const void *src, size_t n); /* src/dsi/system/DsiCopyBytes.h */
+#endif
 local unsigned read_buf(z_streamp strm, Bytef *buf, unsigned size) {
     unsigned len = strm->avail_in;
 
@@ -223,7 +226,13 @@ local unsigned read_buf(z_streamp strm, Bytef *buf, unsigned size) {
 
     strm->avail_in  -= len;
 
+#ifdef OPTICRAFT_DSI_COPY
+    /* OptiCraft: the window offset and the input's differ in their low bits
+     * as often as not, and memcpy then copies byte by byte. */
+    dsiCopyBytes(buf, strm->next_in, len);
+#else
     zmemcpy(buf, strm->next_in, len);
+#endif
     if (strm->state->wrap == 1) {
         strm->adler = adler32(strm->adler, buf, len);
     }
@@ -2047,6 +2056,52 @@ local block_state deflate_slow(deflate_state *s, int flush) {
 }
 #endif /* FASTEST */
 
+#if defined(__GNUC__) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#  define OPTICRAFT_RLE_WORDS
+typedef unsigned int __attribute__((may_alias)) opticraft_rle_word;
+#endif
+
+/* OptiCraft: the length of the run of byte b at p, whose first three bytes
+ * are b, up to MAX_MATCH -- what deflate_rle()'s byte loop counts, a word at
+ * a time once p + len is word-aligned (little-endian: the first byte that
+ * differs is the lowest non-zero byte of the XOR).
+ */
+#ifdef OPTICRAFT_RLE_WORDS
+/* Out of line: inlined into deflate_rle(), whose own state fills the
+ * registers, its word loop kept the pointer and the pattern on the stack
+ * (eleven instructions and three stack accesses a word); as a leaf it is a
+ * load, an exclusive or, a compare and the loop test. */
+local __attribute__((noinline)) uInt opticraft_run_length(const Bytef *p, uInt b) {
+#else
+local uInt opticraft_run_length(const Bytef *p, uInt b) {
+#endif
+    uInt len = MIN_MATCH;
+#ifdef OPTICRAFT_RLE_WORDS
+    while (len < MAX_MATCH && ((size_t)(p + len) & 3u) != 0u) {
+        if (p[len] != b)
+            return len;
+        len++;
+    }
+    {
+        const unsigned int pat = b * 0x01010101u;
+        const opticraft_rle_word *w = (const opticraft_rle_word *)(p + len);
+        const opticraft_rle_word *const end = w + ((MAX_MATCH - len) >> 2);
+        for (; w != end; ++w) {
+            const unsigned int d = *w ^ pat;
+            if (d != 0)
+                return (uInt)((const Bytef *)w - p) +
+                       ((d & 0xffu) != 0 ? 0 :
+                        (d & 0xff00u) != 0 ? 1 :
+                        (d & 0xff0000u) != 0 ? 2 : 3);
+        }
+        len = (uInt)((const Bytef *)w - p);
+    }
+#endif
+    while (len < MAX_MATCH && p[len] == b)
+        len++;
+    return len;
+}
+
 /* ===========================================================================
  * For Z_RLE, simply look for runs of bytes, generate matches only of distance
  * one.  Do not maintain a hash table.  (It will be regenerated if this run of
@@ -2069,6 +2124,71 @@ local block_state deflate_rle(deflate_state *s, int flush) {
             }
             if (s->lookahead == 0) break; /* flush the current block */
         }
+
+        /* OptiCraft: every position with more than MAX_MATCH bytes of
+         * lookahead (all of a stream's but its last 258) in one loop that
+         * keeps the state in locals. The byte stores into sym_buf may alias
+         * any field of *s, so the loop below reloaded strstart, lookahead,
+         * sym_next and sym_buf after each of them: ~60% of a DS chunk save's
+         * deflate time was the literal path. The same symbols, the same
+         * frequencies, the same block ends (a block ends when sym_buf is full,
+         * as below), so the same output; no fill_window() is due while the
+         * lookahead stays above MAX_MATCH, and no run is cut by it.
+         */
+#ifndef LIT_MEM
+        if (s->lookahead > MAX_MATCH) {
+            Bytef *const window = s->window;
+            uchf *const sym_buf = s->sym_buf;
+            const uInt sym_end = s->sym_end;
+            uInt strstart = s->strstart;
+            uInt lookahead = s->lookahead;
+            uInt sym_next = s->sym_next;
+            do {
+                uInt len = 0;
+                if (strstart > 0) {
+                    const Bytef *const p = window + strstart;
+                    const uInt b = p[-1];
+                    if (p[0] == b && p[1] == b && p[2] == b)
+                        len = opticraft_run_length(p, b);
+                }
+                if (len >= MIN_MATCH) {
+                    /* _tr_tally_dist(s, 1, len - MIN_MATCH, bflush) */
+                    const uch l = (uch)(len - MIN_MATCH);
+                    sym_buf[sym_next] = 1;
+                    sym_buf[sym_next + 1] = 0;
+                    sym_buf[sym_next + 2] = l;
+                    sym_next += 3;
+                    s->dyn_ltree[_length_code[l] + LITERALS + 1].Freq++;
+                    s->dyn_dtree[d_code(0)].Freq++;
+                    lookahead -= len;
+                    strstart += len;
+                } else {
+                    /* _tr_tally_lit(s, window[strstart], bflush) */
+                    const uch cc = window[strstart];
+                    sym_buf[sym_next] = 0;
+                    sym_buf[sym_next + 1] = 0;
+                    sym_buf[sym_next + 2] = cc;
+                    sym_next += 3;
+                    s->dyn_ltree[cc].Freq++;
+                    lookahead--;
+                    strstart++;
+                }
+                if (sym_next == sym_end) {
+                    s->strstart = strstart;
+                    s->lookahead = lookahead;
+                    s->sym_next = sym_next;
+                    s->match_length = 0;
+                    FLUSH_BLOCK(s, 0);
+                    sym_next = s->sym_next;
+                }
+            } while (lookahead > MAX_MATCH);
+            s->strstart = strstart;
+            s->lookahead = lookahead;
+            s->sym_next = sym_next;
+            s->match_length = 0;
+            continue;
+        }
+#endif
 
         /* See how many times the previous byte repeats */
         s->match_length = 0;

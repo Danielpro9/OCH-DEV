@@ -1,3 +1,4 @@
+#include "platform/PlatformCompat.h"
 #include "Timer.h"
 
 #include "java/Arithmetic.h"
@@ -21,7 +22,13 @@ void Timer::updateTimer()
 {
 	long_t l = System::currentTimeMillis();
 	long_t l1 = JavaArithmetic::longSub(l, lastSyncSysClock);
+#if defined(DSI_PLATFORM)
+	// System::nanoTime() is the microsecond clock times 1000 here, so this is
+	// the same floor(us / 1000), without the 64-bit division call.
+	long_t l2 = dsiDiv1000(static_cast<long_t>(PlatformCompat::getMonotonicMicros()));
+#else
 	long_t l2 = System::nanoTime() / 0xf4240LL;
+#endif
 	double d = (double)l2 / 1000.0;
 	if (l1 > 1000LL)
 	{

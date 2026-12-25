@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "BlockCrops.h"
 #include "Block.h"
 #include "World.h"
@@ -20,6 +21,7 @@ bool BlockCrops::canThisPlantGrowOnThisBlockID(int_t i)
 
 void BlockCrops::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
+    DSI_EMU_SCOPE("BlockCrops::updateTick");
 	BlockFlower::updateTick(world, i, j, k, random);
 	if (world->getBlockLightValue(i, j + 1, k) >= 9)
 	{

@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "BlockStationary.h"
 #include "Material.h"
 #include "World.h"
@@ -38,6 +39,7 @@ void BlockStationary::getLiquidMaterial(World *world, int_t i, int_t j, int_t k)
 
 void BlockStationary::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
+    DSI_EMU_SCOPE("BlockStationary::updateTick");
 	if (blockMaterial != Material::lava)
 		return;
 

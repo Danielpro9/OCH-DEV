@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "BlockLeaves.h"
 #include "Config.h"
 #include "Material.h"
@@ -87,6 +88,7 @@ void BlockLeaves::onBlockRemoval(World *world, int_t i, int_t j, int_t k)
 
 void BlockLeaves::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
+    DSI_EMU_SCOPE("BlockLeaves::updateTick");
 	if (world->multiplayerWorld) return;
 	int_t l = world->getBlockMetadata(i, j, k);
 	if ((l & 8) != 0 && (l & 4) == 0)

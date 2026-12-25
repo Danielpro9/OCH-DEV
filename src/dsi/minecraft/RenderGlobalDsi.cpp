@@ -1,6 +1,7 @@
 #ifdef DSI_PLATFORM
 
 #include <cstring>
+#include <cstdlib>
 #include "net/minecraft/src/RenderGlobal.h"
 #include "net/minecraft/src/WorldRenderer.h"
 
@@ -12,6 +13,7 @@
 #include "dsi/render/DsiDepthOcclusion.h"
 #include "dsi/DsiEarlyInit.h"
 #include "net/minecraft/src/ClippingHelperImpl.h"
+#include "platform/PlatformCompat.h"
 #include <algorithm>
 #include "dsi/tuning/DsiWorldTuning.h"
 
@@ -21,6 +23,23 @@
 // The perf log reads these whether or not depth occlusion is built in.
 unsigned g_dsiDepthMemoHits = 0;
 long g_dsiDepthTested = 0, g_dsiDepthHidden = 0, g_dsiDepthOccluders = 0, g_dsiDepthPixels = 0, g_dsiDepthFrames = 0;
+#if defined(DSI_EMU_TEST)
+long g_dsiDepthPasses = 0, g_dsiDepthPassUs = 0, g_dsiDepthParts = 0, g_dsiDepthEdgeLines = 0;
+// Whole passes recorded for a replay on a host (the flight script sets
+// g_emuOccRecPasses and dumps the words at the end): one pass in
+// g_emuOccRecGap, its matrices, eye and every section it visits in order.
+extern "C" {
+volatile int g_emuOccRecPasses = 0;
+volatile int g_emuOccRecGap = 30;
+std::uint32_t *volatile g_emuOccBuf = nullptr;
+volatile int g_emuOccWords = 0;
+}
+namespace
+{
+constexpr int kEmuOccRecWords = 24 * 1024;
+int s_emuOccRecSkip = 0;
+}
+#endif
 
 
 // PS2's section-to-section visibility graph culling (Ps2SectionVisibility.cpp/
@@ -113,6 +132,7 @@ void RenderGlobal::updateDsiSectionVisibility(EntityLiving *viewer)
     {
         if (worldRenderers[i] != nullptr)
             worldRenderers[i]->dsiDepthOccluded = false;
+            DSI_RENDERER_FLAGS_CHANGED();
     }
 
     // The DSi renderer grid is tiny by construction (18 sections). If tuning
@@ -124,6 +144,7 @@ void RenderGlobal::updateDsiSectionVisibility(EntityLiving *viewer)
         {
             if (worldRenderers[i] != nullptr)
                 worldRenderers[i]->dsiCpuVisible = true;
+                DSI_RENDERER_FLAGS_CHANGED();
         }
         s_cameraIndex = -1; // the flags no longer hold a walk's answer
         return;
@@ -139,6 +160,7 @@ void RenderGlobal::updateDsiSectionVisibility(EntityLiving *viewer)
         {
             if (worldRenderers[i] != nullptr)
                 worldRenderers[i]->dsiCpuVisible = true;
+                DSI_RENDERER_FLAGS_CHANGED();
         }
         s_cameraIndex = -1; // the flags no longer hold a walk's answer
         return;
@@ -199,6 +221,7 @@ void RenderGlobal::updateDsiSectionVisibility(EntityLiving *viewer)
     {
         if (worldRenderers[i] != nullptr)
             worldRenderers[i]->dsiCpuVisible = visible[static_cast<std::size_t>(i)];
+            DSI_RENDERER_FLAGS_CHANGED();
     }
     s_graphEpoch = g_dsiSectionGraphEpoch;
     s_cameraIndex = cameraIndex;
@@ -214,6 +237,25 @@ void RenderGlobal::updateDsiSectionVisibility(EntityLiving *viewer)
 // The second, finer pass over what the BFS left (DsiDepthOcclusion.h):
 // sections nearest first; each is tested against the occluders drawn so
 // far, and if still visible draws its own occluders for those behind it.
+namespace
+{
+// updateDsiDepthOcclusion()'s cost rule. A terrain quad costs ~2.6 us of the
+// frame to draw (the 60 FPS flight: terrain0 3.3-4.5 ms for 1300-1560 quads,
+// the GX FIFO and its DMA, the same 33 MHz geometry engine on both consoles):
+// 2 us credited per hidden quad leaves the pass a margin to prove itself.
+constexpr long kDepthQuadUs = 2;
+constexpr int kDepthRestMin = 30;
+constexpr int kDepthRestMax = 960;
+// Occluder drawing per pass at most (the plain DS: ~50 us an occluder part).
+#if defined(DSI_NTR_BUILD) && DSI_NTR_BUILD
+constexpr long kDepthDrawCapUs60 = 2500;
+constexpr long kDepthDrawCapUs30 = 6000;
+#else
+constexpr long kDepthDrawCapUs60 = 2000;
+constexpr long kDepthDrawCapUs30 = 5000;
+#endif
+}
+
 void RenderGlobal::updateDsiDepthOcclusion(int_t total)
 {
     // Only worth its CPU when the terrain in view is heavy (caves, mines,
@@ -230,28 +272,39 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
     s_depthSkippedQuads = 0;
     if (s_depthOnFrames == 0)
         return;
-    // A pass that keeps hiding nothing (open ground: the log had hidden=0 in
-    // every window) pays its rasterising on every frame the camera turns
-    // (4-5 ms) for nothing: after 20 such passes in a row it rests for 120
-    // frames, then tries again. Resting only draws what it would not have
-    // skipped, the picture is the same.
-    static int s_emptyPasses = 0, s_restFrames = 0;
+    // Cost against benefit. In the emulated 60 FPS flight a pass cost 9-12.5
+    // ms of the plain DS's CPU on the frames the camera moved (most of them)
+    // and hid 0-6 sections, ~110 quads: 0.3 ms of drawing, 35 times less than
+    // it cost. So each pass is timed and the pass goes on only while what it
+    // hides pays for it: hidden quads x kDepthQuadUs at least its time (four times
+    // that allowance at 30 FPS, where a frame has room). One that does not
+    // pay rests the next 30 frames, doubling up to 960 while passes keep not
+    // paying; moving to another section starts the doubling again. Resting
+    // only draws what a pass would have skipped: the picture is the same.
+    static int s_restFrames = 0, s_restLength = kDepthRestMin;
+    static int s_restSectionKey = 0;
+    double eyeX, eyeY, eyeZ;
+    if (!dsiGetTerrainViewerPosition(eyeX, eyeY, eyeZ))
+        return;
+    const int_t ex = MathHelper::floor_double(eyeX), ey = MathHelper::floor_double(eyeY), ez = MathHelper::floor_double(eyeZ);
+    const int sectionKey = static_cast<int>((ex >> 4 & 0x3FF) | (ey >> 4 & 0x3FF) << 10 | (ez >> 4 & 0x3FF) << 20);
+    if (sectionKey != s_restSectionKey)
+    {
+        s_restSectionKey = sectionKey;
+        s_restLength = kDepthRestMin;
+        s_restFrames = std::min(s_restFrames, kDepthRestMin);
+    }
     if (s_restFrames > 0)
     {
         --s_restFrames;
         return;
     }
-
-    double eyeX, eyeY, eyeZ;
-    if (!dsiGetTerrainViewerPosition(eyeX, eyeY, eyeZ))
-        return;
     const ClippingHelper *clip = ClippingHelperImpl::current();
     if (clip == nullptr)
         return;
 
     static std::uint32_t order[DsiSectionOcclusion::kMaxSections];
     int count = 0;
-    const int_t ex = MathHelper::floor_double(eyeX), ey = MathHelper::floor_double(eyeY), ez = MathHelper::floor_double(eyeZ);
     for (int_t i = 0; i < total && count < DsiSectionOcclusion::kMaxSections; ++i)
     {
         WorldRenderer *r = worldRenderers[i];
@@ -298,6 +351,7 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
             if ((memo.hidden[i >> 5] >> (i & 31)) & 1u)
             {
                 worldRenderers[i]->dsiDepthOccluded = true;
+                DSI_RENDERER_FLAGS_CHANGED();
                 s_depthSkippedQuads += worldRenderers[i]->dsiLiveQuadCount();
             }
         }
@@ -306,11 +360,58 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
         return;
     }
     memo.valid = false;
+    const std::uint64_t passStartUs = PlatformCompat::getMonotonicMicros();
     if (!DsiDepthOcclusion::beginFrame(clip->modelviewMatrix, clip->projectionMatrix, eyeX, eyeY, eyeZ))
         return;
     std::memset(memo.hidden, 0, sizeof(memo.hidden));
+#if defined(DSI_EMU_TEST)
+    if (g_emuOccRecPasses > 0 && --s_emuOccRecSkip <= 0)
+    {
+        if (g_emuOccBuf == nullptr)
+            g_emuOccBuf = static_cast<std::uint32_t *>(std::malloc(kEmuOccRecWords * sizeof(std::uint32_t)));
+        int need = 1 + 16 + 16 + 6 + 1;
+        for (int n = 0; n < count; ++n)
+            need += 4 + worldRenderers[order[n] & 511u]->dsiOccluderCount;
+        if (g_emuOccBuf != nullptr && g_emuOccWords + need <= kEmuOccRecWords)
+        {
+            std::uint32_t *w = g_emuOccBuf + g_emuOccWords;
+            *w++ = 0xFFFFFFFFu;
+            std::memcpy(w, clip->modelviewMatrix, 16 * sizeof(float));
+            w += 16;
+            std::memcpy(w, clip->projectionMatrix, 16 * sizeof(float));
+            w += 16;
+            const double eye[3] = {eyeX, eyeY, eyeZ};
+            std::memcpy(w, eye, sizeof(eye));
+            w += 6;
+            *w++ = static_cast<std::uint32_t>(count);
+            for (int n = 0; n < count; ++n)
+            {
+                WorldRenderer *r = worldRenderers[order[n] & 511u];
+                const bool drawsMesh = !r->skipRenderPass(0) || !r->skipRenderPass(1);
+                const bool originOk = r->dsiOccluderOriginX == r->posX && r->dsiOccluderOriginY == r->posY &&
+                    r->dsiOccluderOriginZ == r->posZ;
+                *w++ = static_cast<std::uint32_t>(r->posX);
+                *w++ = static_cast<std::uint32_t>(r->posY);
+                *w++ = static_cast<std::uint32_t>(r->posZ);
+                *w++ = (drawsMesh ? 1u : 0u) | (originOk ? 2u : 0u) | static_cast<std::uint32_t>(r->dsiOccluderCount) << 2 |
+                    static_cast<std::uint32_t>(r->dsiLiveQuadCount()) << 8;
+                for (int b = 0; b < r->dsiOccluderCount; ++b)
+                    *w++ = r->dsiOccluders[b];
+            }
+            g_emuOccWords = static_cast<int>(w - g_emuOccBuf);
+            --g_emuOccRecPasses;
+        }
+        s_emuOccRecSkip = g_emuOccRecGap;
+    }
+#endif
 
+    // The occluders stop at a time cap (the sections go nearest first, so the
+    // ones that cover the most are drawn); the tests go on to the end. What
+    // is hidden can only shrink by it, never be wrong.
+    const bool fps60 = dsiGetFrameUnlock60();
+    const std::uint64_t drawCapUs = passStartUs + static_cast<std::uint64_t>(fps60 ? kDepthDrawCapUs60 : kDepthDrawCapUs30);
     int budget = DSI_DEPTH_OCCLUDERS_PER_FRAME;
+    int hiddenQuads = 0;
     for (int n = 0; n < count; ++n)
     {
         WorldRenderer *r = worldRenderers[order[n] & 511u];
@@ -319,10 +420,15 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
                 r->posX + 16, r->posY + 16, r->posZ + 16))
         {
             r->dsiDepthOccluded = true;
-            s_depthSkippedQuads += r->dsiLiveQuadCount();
+            DSI_RENDERER_FLAGS_CHANGED();
+            const int quads = r->dsiLiveQuadCount();
+            s_depthSkippedQuads += quads;
+            hiddenQuads += quads;
             memo.hidden[(order[n] & 511u) >> 5] |= 1u << ((order[n] & 511u) & 31u);
             continue;
         }
+        if (budget > 0 && PlatformCompat::getMonotonicMicros() >= drawCapUs)
+            budget = 0;
         if (r->dsiOccluderCount == 0 || budget <= 0 || r->dsiOccluderOriginX != r->posX ||
             r->dsiOccluderOriginY != r->posY || r->dsiOccluderOriginZ != r->posZ)
             continue;
@@ -348,21 +454,26 @@ void RenderGlobal::updateDsiDepthOcclusion(int_t total)
     std::memcpy(memo.order, order, sizeof(std::uint32_t) * static_cast<std::size_t>(count));
     memo.valid = true;
     const DsiDepthOcclusion::Stats &st = DsiDepthOcclusion::stats();
-    if (st.hidden == 0)
-    {
-        if (++s_emptyPasses >= 20)
-        {
-            s_emptyPasses = 0;
-            s_restFrames = 120;
-        }
-    }
+    const long passUs = static_cast<long>(PlatformCompat::getMonotonicMicros() - passStartUs);
+    const long savedUs = static_cast<long>(hiddenQuads) * (fps60 ? kDepthQuadUs : 4 * kDepthQuadUs);
+    if (savedUs >= passUs)
+        s_restLength = kDepthRestMin;
     else
-        s_emptyPasses = 0;
+    {
+        s_restFrames = s_restLength;
+        s_restLength = std::min(2 * s_restLength, kDepthRestMax);
+    }
     g_dsiDepthTested += st.tested;
     g_dsiDepthHidden += st.hidden;
     g_dsiDepthOccluders += st.occluders;
     g_dsiDepthPixels += st.pixels;
     ++g_dsiDepthFrames;
+#if defined(DSI_EMU_TEST)
+    ++g_dsiDepthPasses;
+    g_dsiDepthPassUs += passUs;
+    g_dsiDepthParts += st.parts;
+    g_dsiDepthEdgeLines += st.edgeLines;
+#endif
 }
 #endif
 

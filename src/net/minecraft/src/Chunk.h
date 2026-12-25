@@ -230,6 +230,11 @@ public:
 	// against the sum of blockSectionRevision (~0u: not computed yet).
 	std::uint32_t dsiSurfaceKey = ~0u;
 	int_t dsiMinSolidSurfaceY = -1;
+	// A number no other Chunk object of this run has had (never 0): with the
+	// section revisions, what a cache of results read from this chunk's cells
+	// keys on -- a chunk unloaded and another allocated at the same address
+	// starts its revisions at 0 again.
+	std::uint32_t dsiInstanceSerial = 0;
 #endif
 #if PLATFORM_ENTITY_QUERY_CACHE
 	std::uint32_t entitySectionRevision[SECTION_COUNT];

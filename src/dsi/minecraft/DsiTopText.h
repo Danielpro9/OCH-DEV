@@ -33,10 +33,20 @@ unsigned dsiTopTextWrites();
 // Once a frame, after the frame (ClientProfilerBackend_DSI.cpp).
 void dsiTopTextAfterFrame();
 
+// One glyph of a run (DsiGlyphSink::glyphRun()).
+struct DsiGlyphRunItem
+{
+	int x;
+	int glyph;
+};
+
 // FontRenderer's sink while a text is being written (nullptr otherwise).
 struct DsiGlyphSink
 {
 	virtual void glyph(int textureId, int glyph, int x, int y, unsigned int argb) = 0;
+	// glyph() for each item in turn, all on row y in one colour: one call for
+	// a string's glyphs between colour changes instead of one per glyph.
+	virtual void glyphRun(int textureId, int y, unsigned int argb, const DsiGlyphRunItem *items, int count) = 0;
 	virtual void fill(int x0, int y0, int x1, int y1, unsigned int argb) = 0;
 protected:
 	~DsiGlyphSink() = default;

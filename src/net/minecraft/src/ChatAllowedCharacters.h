@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include "java/Type.h"
 
@@ -19,6 +20,9 @@ public:
 	// glyph drawn, every frame, and used to re-decode the whole ~256-
 	// character haystack from UTF-8 on every single call.
 	static int_t indexOfAllowedCharacter(char_t c);
+	// indexOfAllowedCharacter() of the code units 0-255 (-1: not allowed), as
+	// the table it answers them from, for a loop over a string's characters.
+	static const std::int16_t *indicesBelow256();
 	static std::string filterAllowedCharacters(const std::string &text);
 	static std::string func_52019_a(const std::string &text) { return filterAllowedCharacters(text); }
 

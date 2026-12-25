@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #ifndef DSI_STATUS_ROW_Y
 #define DSI_STATUS_ROW_Y 44 // user's pick of the test builds (V60 _44)
 #endif
@@ -369,7 +370,9 @@ struct DsiTextCache
 // texture changed, the text key changed, or (refreshUs > 0) it is that old.
 bool dsiTextCacheStale(const DsiTextCache &c, FontRenderer *fr, const std::string *key, long long refreshUs)
 {
-	if (!c.valid || c.font != fr->fontTextureName || c.epoch != RenderEngine::textureEpoch())
+	// The font's own deletion stamp: the block is the font's glyphs and
+	// nothing else (RenderEngine::textureDeletionStamp()).
+	if (!c.valid || c.font != fr->fontTextureName || c.epoch != RenderEngine::textureDeletionStamp(fr->fontTextureName))
 		return true;
 	if (key != nullptr && c.key != *key)
 		return true;
@@ -383,7 +386,7 @@ void dsiTextCacheStore(DsiTextCache &c, FontRenderer *fr, const std::string *key
 	c.valid = fr->captureTextBatch(c.mesh);
 	c.key = key != nullptr ? *key : std::string();
 	c.font = fr->fontTextureName;
-	c.epoch = RenderEngine::textureEpoch();
+	c.epoch = RenderEngine::textureDeletionStamp(fr->fontTextureName);
 	c.stage = c.cursor = c.retries = 0;
 	c.builtUs = PlatformCompat::getMonotonicMicros();
 }
@@ -413,7 +416,8 @@ struct DsiTextOverlay
 
 bool dsiTextOverlayCurrent(const DsiTextOverlay &o, FontRenderer *fr)
 {
-	return o.shown.valid && o.shown.font == fr->fontTextureName && o.shown.epoch == RenderEngine::textureEpoch();
+	return o.shown.valid && o.shown.font == fr->fontTextureName &&
+		o.shown.epoch == RenderEngine::textureDeletionStamp(fr->fontTextureName);
 }
 
 // True when the caller must now draw the text into a fresh batch and hand it to
@@ -1326,7 +1330,11 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 	renderBlendFunc(RenderBlendFactor::SrcAlpha, RenderBlendFactor::OneMinusSrcAlpha);
 	renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 
-	renderBossHealth();
+	// Its own first test, here: on the plain DS the function is cold code (ROM),
+	// and calling it every frame only to return reloaded it after each eviction
+	// (148 loads of its 4 KB module in a 6-minute flight, no dragon anywhere).
+	if (RenderDragon::entityDragon != nullptr)
+		renderBossHealth();
 
 	if (mc->playerController->shouldDrawHUD())
 	{
@@ -1772,6 +1780,7 @@ void GuiIngame::renderInventorySlot(int_t slot, int_t x, int_t y, float_t partia
 
 void GuiIngame::updateTick()
 {
+    DSI_EMU_SCOPE("GuiIngame::updateTick");
 	// Tips only age while they can be seen, so one queued behind a loading or
 	// pause screen is not spent before the player is back in the world.
 	if (mc->currentScreen == nullptr)

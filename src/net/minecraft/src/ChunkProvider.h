@@ -214,6 +214,18 @@ private:
 	void drainPendingSaves(int_t budget);
 	Chunk *reclaimPendingSave(std::uint64_t key);
 	std::deque<Chunk *> pendingSaveQueue;
+	// Every push onto pendingSaveQueue goes through queuePendingSave(), which
+	// also sets the key's bit in this 128-bit summary: reclaimPendingSave()
+	// runs on every lookup of a chunk that is not loaded (several a frame,
+	// from the mesh builds and light floods at the edge of the loaded area)
+	// and its scan reads each queued Chunk -- a cache line apiece -- for an
+	// answer that is nearly always "not here". A clear bit means the key was
+	// never queued since the last rebuild, so the scan is skipped. Bits are
+	// only cleared by a rebuild from the queue itself, so they can only ever
+	// say "maybe" for a chunk that left: never "no" for one still queued.
+	std::uint32_t pendingSaveKeyBits[4] = {0u, 0u, 0u, 0u};
+	std::size_t pendingSaveKeysNoted = 0;
+	void queuePendingSave(Chunk *chunk);
 
 	// Deferred chunk-load queue -- the load-side mirror of pendingSaveQueue
 	// above. prepareChunkInternal() enqueues a coordinate here instead of

@@ -123,6 +123,7 @@ WorldRenderer::WorldRenderer(World *world, std::vector<TileEntity *> *tileEntiti
 #endif
 	isVisible      = true;
 	isInFrustum    = false;
+	DSI_RENDERER_FLAGS_CHANGED();
 #if PLATFORM_PC || PLATFORM_PS2
 	isFullyInFrustum = false;
 #endif
@@ -152,6 +153,7 @@ WorldRenderer::WorldRenderer(World *world, std::vector<TileEntity *> *tileEntiti
 	isInitialized  = false;
 	_skipRenderPass[0] = false;
 	_skipRenderPass[1] = false;
+	DSI_RENDERER_FLAGS_CHANGED();
 	rendererBoundingBox = nullptr;
 
 	this->posX = -999;
@@ -231,6 +233,7 @@ WorldRenderer::WorldRenderer(World *world, std::vector<TileEntity *> *tileEntiti
 	for (int_t face = 0; face < 6; ++face)
 		dsiPublishedVisibility[face] = 0x3f;
 	dsiCpuVisible = true;
+	DSI_RENDERER_FLAGS_CHANGED();
 	++g_dsiSectionLayoutEpoch;
 #endif
 }
@@ -401,6 +404,7 @@ void WorldRenderer::updateInFrustrum(ICamera *icamera)
 	// PS2 needs the three-state result for its per-section clip fast path.
 	const int cls = icamera->classifyBoundingBox(rendererBoundingBox);
 	isInFrustum = (cls != 0);
+	DSI_RENDERER_FLAGS_CHANGED();
 	isFullyInFrustum = (cls == 2);
 #elif PLATFORM_WII || PLATFORM_DSI
 	// GX has no occlusion queries, so the stronger fully-inside classification
@@ -412,26 +416,32 @@ void WorldRenderer::updateInFrustrum(ICamera *icamera)
 		// Fixed-point planes captured once this frame (EntityRenderer, just
 		// before clipRenderersByFrustrum): integer box, no doubles.
 		constexpr int_t m = static_cast<int_t>(PLATFORM_RENDERER_AABB_MARGIN + 0.999f);
-		const int r = dsiSectionBoxInFrustum(posX - m, posY - m, posZ - m,
-			posX + sizeWidth + m, posY + sizeHeight + m, posZ + sizeDepth + m);
+		const int r = sizeWidth == 16 && sizeHeight == 16 && sizeDepth == 16
+			? dsiSection16InFrustum(posX, posY, posZ, m)
+			: dsiSectionBoxInFrustum(posX - m, posY - m, posZ - m,
+				posX + sizeWidth + m, posY + sizeHeight + m, posZ + sizeDepth + m);
 		if (r >= 0)
 		{
 			isInFrustum = r != 0;
+			DSI_RENDERER_FLAGS_CHANGED();
 			return;
 		}
 	}
 #endif
 	isInFrustum = icamera->isBoundingBoxInFrustum(rendererBoundingBox);
+	DSI_RENDERER_FLAGS_CHANGED();
 #else
 	if (Config::isOcclusionFancy())
 	{
 		const int cls = icamera->classifyBoundingBox(rendererBoundingBox);
 		isInFrustum = (cls != 0);
+		DSI_RENDERER_FLAGS_CHANGED();
 		isFullyInFrustum = (cls == 2);
 	}
 	else
 	{
 		isInFrustum = icamera->isBoundingBoxInFrustum(rendererBoundingBox);
+		DSI_RENDERER_FLAGS_CHANGED();
 		isFullyInFrustum = false;
 	}
 #endif
@@ -482,6 +492,7 @@ void WorldRenderer::updateRenderer()
 	std::vector<TessellatorTextureMesh> stagedExtraTextureMeshes[2];
 	for (int_t k1 = 0; k1 < 2; k1++)
 		_skipRenderPass[k1] = true;
+		DSI_RENDERER_FLAGS_CHANGED();
 
 	Chunk::isLit = false;
 
@@ -576,6 +587,7 @@ void WorldRenderer::updateRenderer()
 			if (drewAnything || !stagedExtraTextureMeshes[pass].empty())
 		{
 			_skipRenderPass[pass] = false;
+			DSI_RENDERER_FLAGS_CHANGED();
 		}
 
 		if (!hasOtherPass)
@@ -765,6 +777,7 @@ void WorldRenderer::setDontDraw()
 #else
 	_skipRenderPass[0] = true;
 	_skipRenderPass[1] = true;
+	DSI_RENDERER_FLAGS_CHANGED();
 #endif
 #ifdef PS2_PLATFORM
 	// clear(), NOT a swap-to-empty.
@@ -847,11 +860,13 @@ void WorldRenderer::setDontDraw()
 	dsiOpacityDigestValid = false;
 	dsiInputDigestValid = false;
 	dsiCpuVisible = true;
+	DSI_RENDERER_FLAGS_CHANGED();
 	dsiResetBuildState();
 	dsiFirstSoftMarkUs = 0;
 	dsiLastSoftMarkUs = 0;
 #endif
 	isInFrustum = false;
+	DSI_RENDERER_FLAGS_CHANGED();
 #if PLATFORM_PC || PLATFORM_PS2
 	isFullyInFrustum = false;
 #endif

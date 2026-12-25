@@ -7,6 +7,8 @@
 
 #include <nds.h>
 #include <malloc.h>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 
 extern "C" char __dtcm_start[]; // the main thread's stack: from __sp_usr down to here
@@ -150,6 +152,123 @@ u32 dsiGetHeapInUse()
 	struct mallinfo mi;
 	return dsiReadMallinfo(mi) ? static_cast<u32>(mi.uordblks) : 0u;
 }
+
+#if defined(DSI_NTR_BUILD)
+// -----------------------------------------------------------------------------
+// Bytes in use, kept as blocks come and go
+// -----------------------------------------------------------------------------
+// mallinfo() walks every chunk of the heap, live and free: ~4500 of them in
+// play, ~3 ms on the plain DS (emulator flight U14r: "ram:read" 2881 us), and
+// the RAM counter asked every 15 frames -- one frame in fifteen over the 60 FPS
+// budget for as long as the counter is shown. The linker routes every call to
+// the C allocator here instead (-Wl,--wrap=malloc,... in Makefile.game, plain
+// DS only), and each block's chunk is added when handed out and taken off when
+// given back: the same sum mallinfo() makes (uordblks: each in-use chunk's
+// size, malloc_usable_size() plus the 4-byte size word), read in O(1).
+// Calls the allocator makes to itself (realloc moving a block, memalign's
+// trims) stay inside libnds's dlmalloc.c.o and are not seen here; their
+// result is. The chunks it holds for itself (its state) are not counted: the
+// first read takes the difference from one mallinfo() (dsiGetHeapInUse()).
+namespace
+{
+std::uint32_t g_liveChunkBytes = 0;
+inline std::uint32_t chunkBytes(void *p)
+{
+	return static_cast<std::uint32_t>(malloc_usable_size(p)) + 4u;
+}
+}
+
+extern "C"
+{
+void *__real_malloc(std::size_t n);
+void __real_free(void *p);
+void *__real_realloc(void *p, std::size_t n);
+void *__real_calloc(std::size_t count, std::size_t n);
+void *__real_memalign(std::size_t align, std::size_t n);
+void *__real_aligned_alloc(std::size_t align, std::size_t n);
+
+__attribute__((used)) void *__wrap_malloc(std::size_t n)
+{
+	void *p = __real_malloc(n);
+	if (p != nullptr)
+		g_liveChunkBytes += chunkBytes(p);
+	return p;
+}
+
+__attribute__((used)) void __wrap_free(void *p)
+{
+	if (p == nullptr)
+		return;
+	g_liveChunkBytes -= chunkBytes(p);
+	__real_free(p);
+}
+
+__attribute__((used)) void *__wrap_realloc(void *p, std::size_t n)
+{
+	const std::uint32_t before = p != nullptr ? chunkBytes(p) : 0u;
+	void *q = __real_realloc(p, n);
+	if (q != nullptr)
+		g_liveChunkBytes += chunkBytes(q) - before;
+	else if (p != nullptr && n == 0)
+		g_liveChunkBytes -= before; // dlmalloc's realloc(p, 0) frees p
+	return q;
+}
+
+__attribute__((used)) void *__wrap_calloc(std::size_t count, std::size_t n)
+{
+	void *p = __real_calloc(count, n);
+	if (p != nullptr)
+		g_liveChunkBytes += chunkBytes(p);
+	return p;
+}
+
+__attribute__((used)) void *__wrap_memalign(std::size_t align, std::size_t n)
+{
+	void *p = __real_memalign(align, n);
+	if (p != nullptr)
+		g_liveChunkBytes += chunkBytes(p);
+	return p;
+}
+
+__attribute__((used)) void *__wrap_aligned_alloc(std::size_t align, std::size_t n)
+{
+	void *p = __real_aligned_alloc(align, n);
+	if (p != nullptr)
+		g_liveChunkBytes += chunkBytes(p);
+	return p;
+}
+}
+
+u32 dsiGetHeapInUseFast()
+{
+	// What the allocator holds for itself, from one walk (the first read).
+	static bool s_haveBase = false;
+	static std::uint32_t s_base = 0;
+	if (!s_haveBase)
+	{
+		struct mallinfo mi;
+		if (!dsiReadMallinfo(mi))
+			return 0u;
+		s_base = static_cast<std::uint32_t>(mi.uordblks) - g_liveChunkBytes;
+		s_haveBase = true;
+	}
+	const std::uint32_t inUse = g_liveChunkBytes + s_base;
+#if defined(DSI_EMU_TEST)
+	// Emulator test builds: one read in eight also walks the heap and compares.
+	static unsigned s_reads = 0, s_mismatches = 0;
+	if ((++s_reads & 7u) == 0u)
+	{
+		struct mallinfo mi;
+		if (dsiReadMallinfo(mi) && static_cast<std::uint32_t>(mi.uordblks) != inUse && ++s_mismatches <= 8u)
+			MC_LOG_INFO("dsi.perf", "heap in-use counter MISMATCH counted=%u mallinfo=%u\n", (unsigned)inUse,
+				(unsigned)mi.uordblks);
+		if ((s_reads & 255u) == 0u)
+			MC_LOG_INFO("dsi.perf", "heap in-use counter checked=%u mismatches=%u\n", s_reads / 8u, s_mismatches);
+	}
+#endif
+	return inUse;
+}
+#endif
 
 u32 dsiGetHeapFreeInside()
 {

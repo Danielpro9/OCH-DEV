@@ -276,15 +276,43 @@ struct DsiCompiledGroups
     bool droppedTiles;
     // false: grouped only to keep the tile part separate -- never cull.
     bool cullable;
-    // Draw-time cache (drawn meshes are final): which groups hold words, per
-    // part (bit = cell), and the total it was worked out for (a mismatch =
-    // the table changed: worked out again). mutable: filled by the first draw.
-    mutable std::uint64_t dsiNonEmpty[2] = {0u, 0u};
-    mutable std::uint32_t dsiNonEmptyTotal = 0xFFFFFFFFu;
     // Plain DS: the final command list could not be allocated (heap fragmented): the groups
     // are left empty, the write sweep copies nothing, and droppedTiles asks for a rebuild.
     bool aborted;
 };
+
+// The drawn form of a grouped mesh's table (RenderCapturedMesh::dsiTable): the
+// clusters' bounds and only the groups that hold words, in group order. The
+// compile-time DsiCompiledGroups (~1 KB a section, its 128 slots mostly
+// empty) is freed when the compile ends; this is ~100 bytes plus 8 a kept
+// group, read front to back by every frame's draw. Group k spans
+// [end of group k-1 (0 for the first), end of group k). Words:
+//   [0, 12)   clusterMin[8][3]  int16 (min > max: empty cluster)
+//   [12, 24)  clusterMax[8][3]  int16
+//   24        tileEpoch | count << 16 | flags << 24
+//   25        clusters holding quads (bit c) | index of the first part-1 group << 8
+//   26 + 2k   end word of group k | its group index (part * 64 + cell) << 24
+//   27 + 2k   planeMin of its cell (low 16 bits) | planeMax << 16
+namespace DsiDrawTable
+{
+    constexpr int kHeaderWords = 26;
+    constexpr int kMaxWords = kHeaderWords + 2 * DsiCompiledGroups::kGroupCount;
+    constexpr std::uint32_t kHasTilePart = 1u, kDroppedTiles = 2u, kCullable = 4u;
+    inline const std::int16_t *clusterMin(const std::uint32_t *t, int c)
+    {
+        return reinterpret_cast<const std::int16_t *>(t) + 3 * c;
+    }
+    inline const std::int16_t *clusterMax(const std::uint32_t *t, int c)
+    {
+        return reinterpret_cast<const std::int16_t *>(t) + 24 + 3 * c;
+    }
+    inline std::uint16_t tileEpoch(const std::uint32_t *t) { return static_cast<std::uint16_t>(t[24] & 0xFFFFu); }
+    inline int count(const std::uint32_t *t) { return static_cast<int>((t[24] >> 16) & 0xFFu); }
+    inline std::uint32_t flags(const std::uint32_t *t) { return t[24] >> 24; }
+    inline unsigned usedClusters(const std::uint32_t *t) { return t[25] & 0xFFu; }
+    inline int part1First(const std::uint32_t *t) { return static_cast<int>((t[25] >> 8) & 0xFFu); }
+    inline const std::uint32_t *entries(const std::uint32_t *t) { return t + kHeaderWords; }
+}
 #endif
 
 struct RenderCapturedMesh
@@ -344,10 +372,17 @@ struct RenderCapturedMesh
     // DSi-only (RenderAPI_DSI.cpp's dsiRepackCapturedMeshStep()/
     // drawCapturedMeshFast()): how compiledCommands is laid out. Empty means
     // "one undivided run, replay it whole" -- every mesh that is not opaque
-    // terrain, and every mesh compiled in the legacy fixed-size format. One
-    // element (kept on the heap so the many small entity/HUD meshes do not
-    // pay for it) means the run is split into DsiCompiledGroups' groups.
-    std::vector<DsiCompiledGroups> dsiGroups;
+    // terrain, and every mesh compiled in the legacy fixed-size format.
+    // Otherwise (kept on the heap so the many small entity/HUD meshes do not
+    // pay for it) the run is split into DsiCompiledGroups' groups, and this
+    // holds their table in one of two forms:
+    //  - while the mesh compiles (dsiTableDrawn false): one DsiCompiledGroups
+    //    (dsiCompileTable(), ~1 KB);
+    //  - once compiled (dsiTableDrawn true): its drawn form, DsiDrawTable
+    //    (~100 bytes plus 8 a group that holds words).
+    // A compile that ends aborted keeps the first form and no words: nothing
+    // is drawn, and droppedTiles asks for a rebuild.
+    std::vector<std::uint32_t> dsiTable;
 
     // Copying a mesh writes its compiled words into a new buffer: the copy
     // bumps g_dsiCompiledWriteSerial so the next DMA replay cleans the data
@@ -368,6 +403,7 @@ struct RenderCapturedMesh
     // draw time) so a compiled mesh never has to read raw again -- which is
     // what lets a published terrain mesh drop raw altogether.
     std::uint8_t compiledAlpha31 = 31;
+    bool dsiTableDrawn = false; // dsiTable's form (see there)
 
     // dsiCompileCompactStep()'s working set between its two sweeps: every
     // quad's finished record in quad order, and per quad (group << 8 | words)
@@ -464,7 +500,8 @@ struct RenderCapturedMesh
         texCoordIsT16 = false;
         compiledCommands.clear();
 #ifdef DSI_PLATFORM
-        dsiGroups.clear();
+        dsiTable.clear();
+        dsiTableDrawn = false;
         compiledAlpha31 = 31;
         tileTagged = false;
         RenderWordVector().swap(compileRecords);
@@ -482,6 +519,30 @@ struct RenderCapturedMesh
 #endif
     }
 };
+
+#ifdef DSI_PLATFORM
+// RenderCapturedMesh::dsiTable's two forms.
+constexpr std::size_t kDsiCompileTableWords = sizeof(DsiCompiledGroups) / sizeof(std::uint32_t);
+static_assert(sizeof(DsiCompiledGroups) % sizeof(std::uint32_t) == 0 &&
+    alignof(DsiCompiledGroups) <= alignof(std::uint32_t), "DsiCompiledGroups held in a word vector");
+inline bool dsiHasCompileTable(const RenderCapturedMesh &m)
+{
+    return !m.dsiTable.empty() && !m.dsiTableDrawn;
+}
+inline DsiCompiledGroups &dsiCompileTable(RenderCapturedMesh &m)
+{
+    return *reinterpret_cast<DsiCompiledGroups *>(m.dsiTable.data());
+}
+inline const DsiCompiledGroups &dsiCompileTable(const RenderCapturedMesh &m)
+{
+    return *reinterpret_cast<const DsiCompiledGroups *>(m.dsiTable.data());
+}
+// The drawn table, or nullptr (an undivided mesh, one still compiling or an aborted one).
+inline const std::uint32_t *dsiDrawnTable(const RenderCapturedMesh &m)
+{
+    return m.dsiTableDrawn && !m.dsiTable.empty() ? m.dsiTable.data() : nullptr;
+}
+#endif
 
 #ifdef DSI_PLATFORM
 // The fast pre-converted terrain stream (v16 positions, t16 texture

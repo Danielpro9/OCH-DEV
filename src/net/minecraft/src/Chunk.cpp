@@ -88,6 +88,10 @@ Chunk::Chunk(World *world, int_t i, int_t j)
 	std::fill(populationSkylightDirty, populationSkylightDirty + 8, 0u);
 	std::fill(blockSectionRevision, blockSectionRevision + SECTION_COUNT, 0u);
 #if PLATFORM_DSI
+	{
+		static std::uint32_t s_instanceSerial = 0;
+		dsiInstanceSerial = ++s_instanceSerial;
+	}
 	resetChangeBoxes();
 	std::fill(entityValidEpoch, entityValidEpoch + SECTION_COUNT, 0xffffffffu);
 #endif

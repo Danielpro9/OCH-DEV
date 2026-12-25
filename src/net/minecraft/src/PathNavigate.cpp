@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "PathNavigate.h"
 
 #include <cmath>
@@ -96,6 +97,7 @@ void PathNavigate::setCanSwim(bool value)
 
 PathEntity *PathNavigate::getPathToXYZ(double x, double y, double z)
 {
+	DSI_EMU_SCOPE("PathNavigate::getPathToXYZ");
 	if (!canNavigate() || worldObj == nullptr || theEntity == nullptr)
 		return nullptr;
 	return worldObj->getEntityPathToXYZ(theEntity, MathHelper::floor_double(x), JavaArithmetic::doubleToInt(y), MathHelper::floor_double(z),
@@ -119,6 +121,7 @@ PathEntity *PathNavigate::func_48679_a(EntityLiving *target)
 
 PathEntity *PathNavigate::getPathToEntityLiving(EntityLiving *target)
 {
+	DSI_EMU_SCOPE("PathNavigate::getPathToEntityLiving");
 	if (!canNavigate() || worldObj == nullptr || theEntity == nullptr || target == nullptr)
 		return nullptr;
 	return worldObj->getPathToEntity(theEntity, target, pathSearchRange,
@@ -169,6 +172,7 @@ PathEntity *PathNavigate::getPath() const
 
 void PathNavigate::onUpdateNavigation()
 {
+	DSI_EMU_SCOPE("PathNavigate::onUpdateNavigation");
 	totalTicks = JavaArithmetic::intAdd(totalTicks, 1);
 	if (noPath())
 		return;

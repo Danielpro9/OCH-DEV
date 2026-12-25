@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #if defined(DSI_PLATFORM)
 #include "dsi/DsiEarlyInit.h"
 extern "C" int dsiJavaTerrain(void);
@@ -181,6 +182,7 @@ ChunkPosition SpawnerAnimals::getRandomSpawningPointInChunk(World *world, int_t 
 
 int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spawnPeaceful)
 {
+    DSI_EMU_SCOPE("SpawnerAnimals::performSpawning");
 #if PLATFORM_DSI
     if (g_dsiLanSuppressSpawns)
         return 0; // Open to LAN: this console's mobs come from the host
@@ -560,7 +562,11 @@ int_t SpawnerAnimals::performSpawning(World *world, bool spawnHostiles, bool spa
                         if (factory == getEntityFactory().end())
                             return totalSpawned;
 
-                        EntityLiving *entity = factory->second(world);
+                        EntityLiving *entity;
+                        {
+                            DSI_EMU_SCOPE("SpawnerAnimals:construct");
+                            entity = factory->second(world);
+                        }
                         if (entity == nullptr)
                             return totalSpawned;
 

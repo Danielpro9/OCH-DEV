@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "RandomPositionGenerator.h"
 
 #include "ChunkCoordinates.h"
@@ -29,6 +30,7 @@ Vec3D *RandomPositionGenerator::findRandomTargetBlockAwayFrom(EntityCreature *en
 Vec3D *RandomPositionGenerator::findRandomTargetBlock(EntityCreature *entity, int_t horizontalRange, int_t verticalRange,
 	double directionX, double directionY, double directionZ, bool hasDirection)
 {
+	DSI_EMU_SCOPE("RandomPositionGenerator::findRandomTargetBlock");
 	if (entity == nullptr)
 		return nullptr;
 	Random &random = entity->getRNG();

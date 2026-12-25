@@ -7,7 +7,8 @@
 #elif defined(DSI_PLATFORM)
 // Same hardware tick counter PlatformCompat::getTicks() already reads on
 // this platform -- see that file's comment for why std::chrono is avoided.
-#include <nds/system_counter.h>
+#include <cstdint>
+uint32_t dsiMonotonicMillis(); // platform/Profiler_DSI.cpp
 #else
 #include <ogc/lwp_watchdog.h>
 #endif
@@ -26,7 +27,9 @@ inline int consoleInputNowMs()
 #if defined(PS2_PLATFORM)
 	return (int)(getTimeS() * 1000.0f);
 #elif defined(DSI_PLATFORM)
-	return (int)systemCounterTicksToMsec(static_cast<u32>(systemCounterGetTicks()));
+	// Not systemCounterTicksToMsec(): its u32 tick count wrapped every
+	// 2 h 16 min (see dsiMonotonicMillis()).
+	return (int)dsiMonotonicMillis();
 #else
 	return (int)ticks_to_millisecs(gettime());
 #endif

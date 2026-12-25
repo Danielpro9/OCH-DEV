@@ -29,6 +29,7 @@
 // but run while RenderGlobal may be mid world change.
 #ifdef DSI_PLATFORM
 
+#include "platform/CastMemo.h"
 #include <nds.h>
 
 #include "client/Minecraft.h"
@@ -75,6 +76,19 @@ long g_dsiFrameTickUs = 0;
 long g_dsiRenderWorkEstUs = 12000;
 // Frames by CPU work time (to the flush): <8 ms, <12, <16.7 (one period), <33, more.
 int g_dsiWorkBuckets[5] = {};
+}
+
+#if defined(DSI_EMU_TEST)
+// Emulator test builds, DsiFramePhases' missed-frame split: whether this
+// flush came after the vblank it was due on (the frame then goes up one
+// display period late, the stutter a player sees), its CPU work to the
+// flush, and how long after that vblank it started (the slack of the frame
+// before ran past it).
+void dsiPhaseFlushPoint(bool missed, long workUs, long lateUs); // DsiFramePhases.cpp
+#endif
+
+namespace
+{
 
 // When the last swiWaitForVBlank() returned, i.e. (to within interrupt
 // latency) when the vblank the previous frame was presented on started.
@@ -285,7 +299,7 @@ void dsiRunVBlankSlackWork()
 	}
 
 	const long budgetUs = (long)(slackEndUs - PlatformCompat::getMonotonicMicros()) - DSI_VBLANK_SLACK_GUARD_US;
-	ChunkProvider *provider = dynamic_cast<ChunkProvider *>(mc->theWorld->getIChunkProvider());
+	ChunkProvider *provider = CAST_MEMO(ChunkProvider, mc->theWorld->getIChunkProvider());
 	if (budgetUs < DSI_VBLANK_SLACK_MIN_US)
 	{
 		// No room before this vblank: say what is waiting, so the frame's own
@@ -515,6 +529,15 @@ void dsiPaceFrameBeforeFlush()
 		++g_dsiProbeFrames;
 #endif
 		++g_dsiWorkBuckets[workUs < 8000 ? 0 : workUs < 12000 ? 1 : workUs < kDsiVBlankPeriodUs ? 2 : workUs < 2 * kDsiVBlankPeriodUs ? 3 : 4];
+#if defined(DSI_EMU_TEST)
+		{
+			// A vblank started since the one the previous frame went up on
+			// (the pacing's own test below): this flush is late.
+			const long long sinceUs = (long long)(PlatformCompat::getMonotonicMicros() - g_dsiLastVBlankUs);
+			dsiPhaseFlushPoint((sinceUs - dsiMicrosSinceVBlankStart() + kDsiVBlankPeriodUs / 2) / kDsiVBlankPeriodUs > 0,
+				(long)workUs, g_dsiFrameStartUs > g_dsiLastVBlankUs ? (long)(g_dsiFrameStartUs - g_dsiLastVBlankUs) : 0L);
+		}
+#endif
 		// What a frame costs without its game tick: how much of the next
 		// period a tick run ahead in this slack may take (see the slack).
 		long renderUs = (long)workUs - g_dsiFrameTickUs;

@@ -6,6 +6,9 @@
 #include <cctype>
 #include <unordered_set>
 #include "platform/Log.h"
+#if defined(DSI_EMU_TEST)
+#include "platform/PlatformCompat.h"
+#endif
 #include "platform/PlatformConfig.h"
 #include "platform/TextureResidencyPolicy.h"
 #include "legacy/LegacyPanoramaUpload.h"
@@ -478,12 +481,21 @@ bool RenderEngine::isDynamicTextureResource(const std::string &s) const
 	return false;
 }
 
+#if defined(DSI_EMU_TEST)
+static std::uint64_t g_emuStreamMicros = 0; // the pak read of the last first load (getTexture)
+#endif
 bool RenderEngine::loadTextureInto(const std::string &s, int_t texture, bool applyResidencyPolicy)
 {
 	TexturePackBase *texturepackbase = texturePack != nullptr ? texturePack->getSelectedTexturePack() : nullptr;
+#if defined(DSI_EMU_TEST)
+	const std::uint64_t emuT0 = PlatformCompat::getMonotonicMicros();
+#endif
 	std::istream *inputstream = texturepackbase != nullptr
 		? texturepackbase->getResourceAsStream(normalizedTexturePath(s))
 		: nullptr;
+#if defined(DSI_EMU_TEST)
+	g_emuStreamMicros += PlatformCompat::getMonotonicMicros() - emuT0;
+#endif
 	const bool loaded = loadTextureStreamInto(s, texture, inputstream, applyResidencyPolicy);
 	// The atlases come back with terrain.png's / items.png's own pictures in
 	// the procedural tiles (the "Fire" placeholder, the portal): those not
@@ -1285,7 +1297,15 @@ int_t RenderEngine::getTexture(const std::string &s)
 	// a fresh failure would reach, exactly as if loadTextureInto() had just
 	// failed again -- same bound result, none of the repeated SD/VRAM cost.
 	const bool dsiAlreadyGaveUp = !dsiIsReloadableWorldTexture(s) && dsiTextureRetryAttempts[s] >= DSI_TEXTURE_MAX_RETRIES;
+#if defined(DSI_EMU_TEST)
+	const std::uint64_t emuT0 = PlatformCompat::getMonotonicMicros();
+	g_emuStreamMicros = 0;
+#endif
 	bool loaded = dsiAlreadyGaveUp ? false : loadTextureInto(s, texture);
+#if defined(DSI_EMU_TEST)
+	MC_LOG_INFO("emu", "first-load texture '%s' %lluus (stream %lluus)\n", s.c_str(),
+		(unsigned long long)(PlatformCompat::getMonotonicMicros() - emuT0), (unsigned long long)g_emuStreamMicros);
+#endif
 	if (!dsiAlreadyGaveUp && !renderTextureIsValid(texture) && dsiEvictReloadableTextures(s))
 		loaded = loadTextureInto(s, texture);
 #else
@@ -2426,6 +2446,11 @@ namespace
 	// ConnectedTextures.cpp/NaturalTextures.cpp's own file-local texture-id
 	// caches this counter exists to keep correct.
 	unsigned int g_textureEpoch = 0;
+	// The epoch each texture id was last deleted at, by id modulo the table
+	// size (see textureDeletionStamp()). Two ids sharing a slot only make a
+	// cache keyed on one of them drop itself when the other goes: never wrong.
+	constexpr unsigned kDeletionSlots = 64;
+	unsigned int g_textureDeletedAt[kDeletionSlots];
 }
 
 unsigned int RenderEngine::textureEpoch()
@@ -2433,14 +2458,24 @@ unsigned int RenderEngine::textureEpoch()
 	return g_textureEpoch;
 }
 
+unsigned int RenderEngine::textureDeletionStamp(int_t id)
+{
+	return g_textureDeletedAt[static_cast<unsigned>(id) % kDeletionSlots];
+}
+
 void RenderEngine::deleteTexture(int_t i)
 {
+#if defined(DSI_EMU_TEST)
+	MC_LOG_INFO("emu", "deleteTexture %d (epoch %u) from %08x\n", (int)i, g_textureEpoch + 1u,
+		(unsigned)reinterpret_cast<std::uintptr_t>(__builtin_return_address(0)));
+#endif
 	textureNameToImageMap.erase(i);
 	textureHighPrecision.erase(i);
 	textureDimensions.erase(i);
 	int texture = static_cast<int>(i);
 	renderDeleteTextures(1, &texture);
 	++g_textureEpoch;
+	g_textureDeletedAt[static_cast<unsigned>(i) % kDeletionSlots] = g_textureEpoch;
 }
 
 void RenderEngine::releaseTexture(const std::string &s)

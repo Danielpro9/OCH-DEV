@@ -711,6 +711,12 @@ struct DirectNbt
         u32((std::uint32_t)v.size());
         out.insert(out.end(), v.begin(), v.end());
     }
+    // A byte-array tag's head; the caller appends its `size` bytes.
+    void arrayHead(const char *name, std::size_t size)
+    {
+        head(7, name);
+        u32((std::uint32_t)size);
+    }
     void end() { u8(0); }
 };
 
@@ -738,7 +744,10 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out, i
     w.head(11, "HeightMap");
     w.u32(256);
     {
-        byte_t buf[256 * 4];
+        // Big-endian ints, written in place.
+        const std::size_t pos = out.size();
+        out.resize(pos + 256 * 4);
+        byte_t *const buf = out.data() + pos;
         for (int i = 0; i < 256; ++i)
         {
             const std::uint32_t v = (std::uint32_t)chunk->heightMap[i];
@@ -747,7 +756,6 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out, i
             buf[i * 4 + 2] = (byte_t)(v >> 8);
             buf[i * 4 + 3] = (byte_t)v;
         }
-        out.insert(out.end(), buf, buf + sizeof(buf));
     }
     w.tagByte("TerrainPopulated", chunk->isTerrainPopulated ? 1 : 0);
     if (chunk->hasEdits())
@@ -769,14 +777,21 @@ void writeChunkNbtDirect(Chunk *chunk, World *world, std::vector<byte_t> &out, i
         if (section == nullptr || section->func_48700_f() == 0)
             continue;
         w.tagByte("Y", (byte_t)(section->getYLocation() >> 4));
-        w.tagBytes("Blocks", static_cast<const ExtendedBlockStorage *>(section)->func_48692_g());
-        if (const NibbleArray *add = static_cast<const ExtendedBlockStorage *>(section)->getBlockMSBArray())
+        // The arrays go straight into `out` (DirectNbt::arrayHead()): the
+        // packed ids decoded there, the nibble arrays filled or copied
+        // there, the same bytes the scratch-array copies gave.
+        const ExtendedBlockStorage *readOnly = section;
+        w.arrayHead("Blocks", readOnly->blockIdByteCount());
+        readOnly->appendBlockIds(out);
+        if (const NibbleArray *add = readOnly->getBlockMSBArray())
             w.tagBytes("Add", add->data);
         // Written whole, without giving uniform arrays their bytes back.
-        static std::vector<byte_t> s_nibbleScratch;
-        w.tagBytes("Data", section->metadataNibbles().bytes(s_nibbleScratch));
-        w.tagBytes("SkyLight", section->skylightNibbles().bytes(s_nibbleScratch));
-        w.tagBytes("BlockLight", section->blocklightNibbles().bytes(s_nibbleScratch));
+        w.arrayHead("Data", section->metadataNibbles().storedByteCount());
+        section->metadataNibbles().appendBytes(out);
+        w.arrayHead("SkyLight", section->skylightNibbles().storedByteCount());
+        section->skylightNibbles().appendBytes(out);
+        w.arrayHead("BlockLight", section->blocklightNibbles().storedByteCount());
+        section->blocklightNibbles().appendBytes(out);
         w.end();
     }
     if (wantTail)
@@ -940,7 +955,21 @@ Chunk *AnvilChunkLoader::loadChunk(World *world, int_t x, int_t z, ChunkLoadStat
 #if defined(DSI_NTR_BUILD)
         {
             std::unique_ptr<NBTTagCompound> root;
+#if defined(DSI_EMU_TEST)
+            const std::uint64_t emuT0 = PlatformCompat::getMonotonicMicros();
+#endif
             const int read = ntrReadChunkCompound(worldDir, x, z, root);
+#if defined(DSI_EMU_TEST)
+            if (read > 0)
+            {
+                const std::uint64_t emuT1 = PlatformCompat::getMonotonicMicros();
+                Chunk *loaded = loadChunkFromCompound(world, x, z, root.get(), status);
+                MC_LOG_INFO("emu", "ntr chunk %d,%d read+parse %lluus import %lluus\n", (int)x, (int)z,
+                    (unsigned long long)(emuT1 - emuT0),
+                    (unsigned long long)(PlatformCompat::getMonotonicMicros() - emuT1));
+                return loaded;
+            }
+#endif
             if (read > 0)
                 return loadChunkFromCompound(world, x, z, root.get(), status);
             if (read < 0)

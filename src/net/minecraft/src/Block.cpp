@@ -1,5 +1,7 @@
 #include "Block.h"
 #include "platform/BootCode.h"
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 #include "AxisAlignedBB.h"
@@ -150,14 +152,29 @@ bool Block::tickOnLoad[Block::BLOCK_REGISTRY_SIZE] = {false};
 // solid block's six neighbours during meshing (dsiFullyEnclosedOpaqueCube()),
 // on top of the usual per-face render/culling checks -- 256 bytes each,
 // small enough to both fit in DTCM alongside MathHelper::SIN_TABLE.
-PLATFORM_FAST_RODATA bool Block::opaqueCubeLookup[Block::BLOCK_REGISTRY_SIZE] = {false};
+PLATFORM_FAST_RODATA alignas(4) bool Block::opaqueCubeLookup[Block::BLOCK_REGISTRY_SIZE] = {false};
 #ifdef DSI_PLATFORM
 namespace
 {
 // Reference copies for Block::repairOpaqueLookups(), deliberately outside DTCM
 // (see MathHelper's s_sinTableReference).
-bool s_opaqueCubeLookupReference[Block::BLOCK_REGISTRY_SIZE];
-bool s_staticOpaqueLookupReference[Block::BLOCK_REGISTRY_SIZE];
+alignas(4) bool s_opaqueCubeLookupReference[Block::BLOCK_REGISTRY_SIZE];
+alignas(4) bool s_staticOpaqueLookupReference[Block::BLOCK_REGISTRY_SIZE];
+
+// Whether two word-aligned tables differ, a word at a time and without an
+// early exit: the intact case (every tick) is one pass of loads and ORs, where
+// the per-entry loop below compared bytes with a branch each (~8% of the
+// client tick in an emulated-time profile).
+inline bool dsiTableWordsDiffer(const void *a, const void *b, std::size_t bytes)
+{
+	const std::uint32_t *x = static_cast<const std::uint32_t *>(a);
+	const std::uint32_t *y = static_cast<const std::uint32_t *>(b);
+	std::uint32_t diff = 0;
+	for (std::size_t i = 0; i < bytes / 4; i += 4)
+		diff |= (x[i] ^ y[i]) | (x[i + 1] ^ y[i + 1]) | (x[i + 2] ^ y[i + 2]) | (x[i + 3] ^ y[i + 3]);
+	return diff != 0;
+}
+static_assert(Block::BLOCK_REGISTRY_SIZE % 16 == 0, "dsiTableWordsDiffer() reads 16 bytes a step");
 }
 
 // Log ed893918: a stack overflow into DTCM rewrote MathHelper::SIN_TABLE (caught
@@ -167,6 +184,9 @@ bool s_staticOpaqueLookupReference[Block::BLOCK_REGISTRY_SIZE];
 // afterwards had a trunk and no leaves for the rest of the session.
 int_t Block::repairOpaqueLookups()
 {
+	if (!dsiTableWordsDiffer(opaqueCubeLookup, s_opaqueCubeLookupReference, sizeof(opaqueCubeLookup)) &&
+		!dsiTableWordsDiffer(staticOpaqueCubeLookupSafe, s_staticOpaqueLookupReference, sizeof(staticOpaqueCubeLookupSafe)))
+		return 0;
 	int_t bad = 0;
 	for (int_t i = 0; i < BLOCK_REGISTRY_SIZE; ++i)
 	{
@@ -187,7 +207,7 @@ int_t Block::repairOpaqueLookups()
 
 bool Block::treeReplaceableLookup[Block::BLOCK_REGISTRY_SIZE] = {false};
 bool Block::vineAttachableLookup[Block::BLOCK_REGISTRY_SIZE] = {false};
-PLATFORM_FAST_RODATA bool Block::staticOpaqueCubeLookupSafe[Block::BLOCK_REGISTRY_SIZE] = {false};
+PLATFORM_FAST_RODATA alignas(4) bool Block::staticOpaqueCubeLookupSafe[Block::BLOCK_REGISTRY_SIZE] = {false};
 bool Block::usesDefaultFaceCullingLookup[Block::BLOCK_REGISTRY_SIZE] = {false};
 bool Block::isBlockContainer[Block::BLOCK_REGISTRY_SIZE] = {false};
 int_t Block::lightOpacity[Block::BLOCK_REGISTRY_SIZE] = {0};

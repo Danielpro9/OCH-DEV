@@ -12,6 +12,7 @@ _ZN12_GLOBAL__N_1L15logCrashAndHaltEv*
 ?*onCompressResponse*
 ?*dsiSlowCpuIrq*
 ?*dsiSampleIrqEntry*
+?*dsiEmuSampleTick*
 
 # The code cache itself: what runs while a module is being read.
 [loader_roots]
@@ -20,6 +21,9 @@ __gnu_Unwind_Find_exidx
 
 # Kept in RAM for speed or because it must be there before anything else.
 [resident]
+# Emulator test builds: the dynamic_cast counter runs at every cast.
+__wrap___dynamic_cast
+_ZN12DsiCodeCache11linkAddressEm
 # The entity collision tests (were in ITCM until it filled up): every moving
 # entity runs them every tick.
 _ZN13AxisAlignedBB16calculateXOffsetEPS_d*

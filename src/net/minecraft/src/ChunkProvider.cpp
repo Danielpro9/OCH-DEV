@@ -1,3 +1,5 @@
+#include "platform/CastMemo.h"
+#include "dsi/DsiEmuScope.h"
 #include "platform/Log.h"
 #include <new>
 #include "ChunkProvider.h"
@@ -354,9 +356,9 @@ void ChunkProvider::setCurrentChunkOver(int_t i, int_t j)
 	// as you walk (the 32 MB "OOM after ~30 s of moving"). Both cache tiers must be
 	// centred on the player. dynamic_cast because setCurrentChunkOver is not on the
 	// IChunkProvider interface.
-	if (ChunkProviderLoadOrGenerate *inner = dynamic_cast<ChunkProviderLoadOrGenerate *>(chunkProvider))
+	if (ChunkProviderLoadOrGenerate *inner = CAST_MEMO(ChunkProviderLoadOrGenerate, chunkProvider))
 		inner->setCurrentChunkOver(i, j);
-	else if (ChunkProvider *inner2 = dynamic_cast<ChunkProvider *>(chunkProvider))
+	else if (ChunkProvider *inner2 = CAST_MEMO(ChunkProvider, chunkProvider))
 		inner2->setCurrentChunkOver(i, j);
 }
 
@@ -468,6 +470,7 @@ bool ChunkProvider::canChunkExist(int_t i, int_t j) const
 	minZ += dsiWindowTrimLowZ;
 	maxZ -= dsiWindowTrimHighZ;
 #endif
+	DSI_EMU_COUNT_CALL(0, !(i >= minX && j >= minZ && i <= maxX && j <= maxZ));
 	if (i >= minX && j >= minZ && i <= maxX && j <= maxZ)
 		return true;
 #if defined(DSI_NTR_BUILD)
@@ -495,6 +498,17 @@ long_t ChunkProvider::currentWorldTime() const
 
 bool ChunkProvider::isOutsideUnloadRadius(int_t i, int_t j) const
 {
+	// The distance first: every exception below only ever turns "outside"
+	// into "inside", and the per-tick scans ask this of every loaded chunk,
+	// nearly all of them inside -- where the residency, edge and retention
+	// lookups were paid for nothing.
+	{
+		const long_t dx = static_cast<long_t>(i) - static_cast<long_t>(curChunkX);
+		const long_t dz = static_cast<long_t>(j) - static_cast<long_t>(curChunkZ);
+		const long_t radius = static_cast<long_t>(chunkUnloadRadius);
+		if (!(dx < -radius || dz < -radius || dx > radius || dz > radius))
+			return false;
+	}
 	if (worldObj != nullptr && worldObj->isChunkResident(i, j))
 		return false;
 #if defined(DSI_NTR_BUILD)
@@ -505,15 +519,14 @@ bool ChunkProvider::isOutsideUnloadRadius(int_t i, int_t j) const
 	if (worldObj != nullptr && worldObj->isChunkRetainedByEntity(i, j))
 		return false;
 #endif
-	const long_t dx = static_cast<long_t>(i) - static_cast<long_t>(curChunkX);
-	const long_t dz = static_cast<long_t>(j) - static_cast<long_t>(curChunkZ);
-	const long_t radius = static_cast<long_t>(chunkUnloadRadius);
-	return dx < -radius || dz < -radius || dx > radius || dz > radius;
+	return true;
 }
 
 bool ChunkProvider::chunkExists(int_t i, int_t j)
 {
-	if (frontLookup(i, j) != nullptr)
+	const bool front = frontLookup(i, j) != nullptr;
+	DSI_EMU_COUNT_CALL(3, !front);
+	if (front)
 		return true;
 	auto it = chunkMap.find(chunkKey(i, j));
 	if (it == chunkMap.end())
@@ -525,6 +538,7 @@ bool ChunkProvider::chunkExists(int_t i, int_t j)
 Chunk *ChunkProvider::getChunkIfExists(int_t i, int_t j)
 {
 	Chunk *chunk = frontLookup(i, j);
+	DSI_EMU_COUNT_CALL(1, chunk == nullptr);
 	if (chunk == nullptr)
 	{
 		const std::uint64_t key = chunkKey(i, j);
@@ -646,7 +660,7 @@ bool ChunkProvider::drainAsyncGeneratedChunks(int_t budget)
 			{
 			case ChunkGenerationScheduler::ResultKind::LoadedData:
 			{
-				McRegionChunkLoader* regionLoader = dynamic_cast<McRegionChunkLoader*>(chunkLoader);
+				McRegionChunkLoader* regionLoader = CAST_MEMO(McRegionChunkLoader, chunkLoader);
 				if (regionLoader != nullptr)
 				{
 					ChunkLoadStatus loadStatus = ChunkLoadStatus::ReadError;
@@ -666,7 +680,7 @@ bool ChunkProvider::drainAsyncGeneratedChunks(int_t budget)
 				break;
 			case ChunkGenerationScheduler::ResultKind::GeneratedData:
 			{
-				ChunkProviderGenerate *generator = dynamic_cast<ChunkProviderGenerate *>(chunkProvider);
+				ChunkProviderGenerate *generator = CAST_MEMO(ChunkProviderGenerate, chunkProvider);
 				if (generator != nullptr)
 					chunk = generator->finishAsyncChunkData(result.x, result.z, result.data);
 				break;
@@ -827,7 +841,7 @@ Chunk *ChunkProvider::prepareChunkInternal(int_t i, int_t j, bool deferGeneratio
 	// before.
 	if (deferGeneration && loadQueued.count(key) == 0)
 	{
-		McRegionChunkLoader *mcLoader = dynamic_cast<McRegionChunkLoader *>(chunkLoader);
+		McRegionChunkLoader *mcLoader = CAST_MEMO(McRegionChunkLoader, chunkLoader);
 		if (mcLoader != nullptr && mcLoader->hasChunkOnDisk(i, j))
 		{
 			loadQueued.insert(key);
@@ -1473,7 +1487,9 @@ Chunk *ChunkProvider::provideChunk(int_t i, int_t j)
 	// it passed: skip the check (this runs for every block read an entity makes).
 	// The last chunk, or one of its neighbours, checked under this same window
 	// and still loaded (see hotCache).
-	if (Chunk *cached = cachedChunk(i, j))
+	Chunk *const cached = cachedChunk(i, j);
+	DSI_EMU_COUNT_CALL(2, cached == nullptr);
+	if (cached != nullptr)
 		return cached;
 #endif
 #if PLATFORM_BOUNDED_WORLD
@@ -1632,7 +1648,15 @@ Chunk *ChunkProvider::loadChunkFromFile(int_t i, int_t j, bool &readFailed)
 	try
 	{
 		ChunkLoadStatus status = ChunkLoadStatus::Missing;
+#if defined(DSI_EMU_TEST)
+		const std::uint64_t emuT0 = PlatformCompat::getMonotonicMicros();
+#endif
 		Chunk *chunk = chunkLoader->loadChunk(worldObj, i, j, &status);
+#if defined(DSI_EMU_TEST)
+		if (chunk != nullptr)
+			MC_LOG_INFO("emu", "save load %d,%d %lluus\n", (int)i, (int)j,
+				(unsigned long long)(PlatformCompat::getMonotonicMicros() - emuT0));
+#endif
 		readFailed = status == ChunkLoadStatus::ReadError;
 		lastLoadOutOfMemory = status == ChunkLoadStatus::OutOfMemory;
 		if (chunk != nullptr)
@@ -1736,8 +1760,7 @@ void ChunkProvider::unloadChunk(std::uint64_t key, Chunk *chunk)
 		// cancels the now-unnecessary deferred save by construction (the
 		// reclaimed chunk simply unloads and re-queues normally, next time,
 		// if it is still dirty then).
-		chunk->pendingSaveQueuedTick = currentWorldTime();
-		pendingSaveQueue.push_back(chunk);
+		queuePendingSave(chunk);
 		// Absolute cap, not expected to matter in practice (see
 		// drainPendingSaves()'s own per-tick rate vs. how rarely a dirty
 		// chunk unloads in the real-hardware logs this was measured against):
@@ -1908,7 +1931,7 @@ void ChunkProvider::drainPendingSaves(int_t budget)
 	// 100-700ms+ for one chunk on real hardware. See that method's own
 	// comment for why only the compression loop needs slicing -- NBT
 	// building and the final sector write both stay single atomic steps.
-	IDsiSlicedChunkSaver *mcLoader = dynamic_cast<IDsiSlicedChunkSaver *>(chunkLoader);
+	IDsiSlicedChunkSaver *mcLoader = CAST_MEMO(IDsiSlicedChunkSaver, chunkLoader);
 	//
 	// Through IDsiSlicedChunkSaver, not a McRegionChunkLoader cast: this
 	// platform's worlds are Anvil, so that cast always failed and every unload
@@ -1962,8 +1985,7 @@ void ChunkProvider::drainPendingSaves(int_t budget)
 			std::free(a);
 			if (!roomForSave && pendingSaveQueue.size() < 8)
 			{
-				chunk->pendingSaveQueuedTick = currentWorldTime();
-				pendingSaveQueue.push_back(chunk);
+				queuePendingSave(chunk);
 				return;
 			}
 		}
@@ -2023,7 +2045,7 @@ void ChunkProvider::drainPendingSaves(int_t budget)
 void ChunkProvider::drainPendingLoads(int_t budget, bool &publishedChunk)
 {
 	publishedChunk = false;
-	McRegionChunkLoader *mcLoader = dynamic_cast<McRegionChunkLoader *>(chunkLoader);
+	McRegionChunkLoader *mcLoader = CAST_MEMO(McRegionChunkLoader, chunkLoader);
 	if (mcLoader == nullptr)
 	{
 		// Not McRegion (shouldn't happen on this platform -- defensive only):
@@ -2181,6 +2203,23 @@ void ChunkProvider::flushPendingSaves()
 // whatever the player does next. The queue is small (capped at 16, typically
 // far less), so a linear scan here costs nothing next to the disk read this
 // replaces.
+namespace
+{
+unsigned pendingSaveKeyBit(std::uint64_t key)
+{
+	return (static_cast<std::uint32_t>(key) ^ static_cast<std::uint32_t>(key >> 32)) * 2654435761u >> 25;
+}
+}
+
+void ChunkProvider::queuePendingSave(Chunk *chunk)
+{
+	chunk->pendingSaveQueuedTick = currentWorldTime();
+	pendingSaveQueue.push_back(chunk);
+	const unsigned bit = pendingSaveKeyBit(chunkKey(chunk->xPosition, chunk->zPosition));
+	pendingSaveKeyBits[bit >> 5] |= 1u << (bit & 31u);
+	++pendingSaveKeysNoted;
+}
+
 Chunk *ChunkProvider::reclaimPendingSave(std::uint64_t key)
 {
 	// The chunk mid-sliced-save is not in pendingSaveQueue any more (it was
@@ -2190,7 +2229,7 @@ Chunk *ChunkProvider::reclaimPendingSave(std::uint64_t key)
 	// partial data was ever written -- see continueSlicedSave()'s own
 	// comment) and hand it back; it re-queues normally next time it unloads,
 	// if still dirty then.
-	if (IDsiSlicedChunkSaver *mcLoader = dynamic_cast<IDsiSlicedChunkSaver *>(chunkLoader))
+	if (IDsiSlicedChunkSaver *mcLoader = CAST_MEMO(IDsiSlicedChunkSaver, chunkLoader))
 	{
 		if (Chunk *active = mcLoader->slicedSaveChunk())
 		{
@@ -2208,6 +2247,33 @@ Chunk *ChunkProvider::reclaimPendingSave(std::uint64_t key)
 				return active;
 			}
 		}
+	}
+	// See pendingSaveKeyBits (ChunkProvider.h).
+	if (pendingSaveQueue.empty())
+	{
+		pendingSaveKeyBits[0] = pendingSaveKeyBits[1] = pendingSaveKeyBits[2] = pendingSaveKeyBits[3] = 0u;
+		pendingSaveKeysNoted = 0;
+		DSI_EMU_COUNT_CALL(5, false);
+		return nullptr;
+	}
+	if (pendingSaveKeysNoted > pendingSaveQueue.size() + 8u)
+	{
+		pendingSaveKeyBits[0] = pendingSaveKeyBits[1] = pendingSaveKeyBits[2] = pendingSaveKeyBits[3] = 0u;
+		for (const Chunk *queued : pendingSaveQueue)
+		{
+			if (queued == nullptr)
+				continue;
+			const unsigned bit = pendingSaveKeyBit(chunkKey(queued->xPosition, queued->zPosition));
+			pendingSaveKeyBits[bit >> 5] |= 1u << (bit & 31u);
+		}
+		pendingSaveKeysNoted = pendingSaveQueue.size();
+	}
+	{
+		const unsigned bit = pendingSaveKeyBit(key);
+		const bool maybeQueued = (pendingSaveKeyBits[bit >> 5] & (1u << (bit & 31u))) != 0u;
+		DSI_EMU_COUNT_CALL(5, maybeQueued);
+		if (!maybeQueued)
+			return nullptr;
 	}
 	for (auto it = pendingSaveQueue.begin(); it != pendingSaveQueue.end(); ++it)
 	{
@@ -2609,6 +2675,7 @@ bool ChunkProvider::saveChunks(bool flag, IProgressUpdate *iprogressupdate)
 
 bool ChunkProvider::unload100OldestChunks()
 {
+    DSI_EMU_SCOPE("ChunkProvider::unload100OldestChunks");
 #if PLATFORM_DSI
 	// Breakdown of this call, logged only when the whole call is slow. Real-
 	// hardware log b0fe6c9d: World::tick's "chunkDrain" phase (this call)

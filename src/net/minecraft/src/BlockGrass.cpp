@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "BlockGrass.h"
 #include "Material.h"
 #include "IBlockAccess.h"
@@ -61,12 +62,16 @@ int_t BlockGrass::colorMultiplier(IBlockAccess *iblockaccess, int_t i, int_t, in
 
 void BlockGrass::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
+    DSI_EMU_SCOPE("BlockGrass::updateTick");
 	if (world->multiplayerWorld) return;
-	if (world->getBlockLightValue(i, j + 1, k) < 4 && Block::lightOpacity[world->getBlockId(i, j + 1, k)] > 2)
+	// The light above is read once: both tests ask for the same cell with
+	// nothing written in between.
+	const int_t lightAbove = world->getBlockLightValue(i, j + 1, k);
+	if (lightAbove < 4 && Block::lightOpacity[world->getBlockId(i, j + 1, k)] > 2)
 	{
 		world->setBlockWithNotify(i, j, k, Block::dirt->blockID);
 	}
-	else if (world->getBlockLightValue(i, j + 1, k) >= 9)
+	else if (lightAbove >= 9)
 	{
 		for (int_t attempt = 0; attempt < 4; ++attempt)
 		{

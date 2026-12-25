@@ -14,6 +14,10 @@
 #include "platform/world/StructureReservation.h"
 #include "platform/PlatformCompat.h"
 #include "java/Arithmetic.h"
+#include "platform/PlatformConfig.h"
+#if PLATFORM_DSI
+#include "dsi/system/DsiFramePhases.h"
+#endif
 
 namespace
 {
@@ -332,7 +336,15 @@ bool MapGenStructure::dsiPlaceStructuresStep(World *world, Random &random, int_t
 					continue;
 				}
 				const std::uint64_t pieceStartUs = PlatformCompat::getMonotonicMicros();
+#if PLATFORM_DSI
+				bool pieceKept;
+				{
+					DSI_PHASE(kDsiPhStructures);
+					pieceKept = component->addComponentParts(world, random, chunkBounds);
+				}
+#else
 				const bool pieceKept = component->addComponentParts(world, random, chunkBounds);
+#endif
 				{
 					// Which piece type is behind a long structure step (village houses,
 					// wells, fields...): logged when one piece alone takes 6 ms or more.

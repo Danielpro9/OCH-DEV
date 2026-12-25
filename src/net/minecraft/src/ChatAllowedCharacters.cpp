@@ -9,6 +9,12 @@
 
 #include <memory>
 
+namespace
+{
+// indexOfAllowedCharacter()'s table of the code units 0-255, once it is made.
+const std::int16_t *g_indicesBelow256 = nullptr;
+}
+
 const std::string &ChatAllowedCharacters::allowedCharacters()
 {
 	static const std::string characters = getAllowedCharacters();
@@ -64,12 +70,20 @@ int_t ChatAllowedCharacters::indexOfAllowedCharacter(char_t c)
 			for (const auto &entry : lookup)
 				if (entry.first < 256 && entry.second < 0x7fff)
 					index[entry.first] = static_cast<std::int16_t>(entry.second);
+			g_indicesBelow256 = index;
 		}
 	} direct;
 	if (static_cast<unsigned>(c) < 256u)
 		return direct.index[static_cast<unsigned>(c)];
 	auto it = lookup.find(c);
 	return it != lookup.end() ? it->second : -1;
+}
+
+const std::int16_t *ChatAllowedCharacters::indicesBelow256()
+{
+	if (g_indicesBelow256 == nullptr)
+		(void)indexOfAllowedCharacter(0);
+	return g_indicesBelow256;
 }
 
 bool ChatAllowedCharacters::isAllowedCharacter(char_t c)

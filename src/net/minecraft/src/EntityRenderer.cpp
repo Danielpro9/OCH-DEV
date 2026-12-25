@@ -1,3 +1,5 @@
+#include "platform/CastMemo.h"
+#include "dsi/DsiEmuScope.h"
 #include "dsi/system/DsiActivity.h"
 #include "platform/PlatformConfig.h"
 #if PLATFORM_DSI
@@ -112,9 +114,11 @@ void dsiDrawRamCounter(Minecraft *mc)
     // Walking the heap is not free: re-read it every 15 frames.
     static unsigned peakKb = 0, inUseKb = 0, ceilingKb = 0, frame = 0;
     static char text[48] = "";
+    DSI_EMU_SCOPE("ram:counter");
     if (frame++ % 15u == 0u)
     {
-        inUseKb = dsiGetHeapInUse() / 1024u;
+        DSI_EMU_SCOPE("ram:read");
+        inUseKb = dsiGetHeapInUseFast() / 1024u;
         ceilingKb = dsiGetHeapCeiling() / 1024u;
         if (inUseKb > peakKb)
             peakKb = inUseKb;
@@ -138,6 +142,7 @@ void dsiDrawRamCounter(Minecraft *mc)
             dsiTopTextKeep();
             return;
         }
+        DSI_EMU_SCOPE("ram:layer");
         const int pixelScale = sr.getScaledWidth() > 0 ? mc->displayWidth / sr.getScaledWidth() : 1;
         dsiTopTextBegin(pixelScale);
         mc->fontRenderer->drawStringWithShadow(text, 2, sr.getScaledHeight() - 10, 0xFFFF55);
@@ -197,7 +202,7 @@ namespace
 
         const int radius = platformPrefetchRadius(renderDistance);
 #if PLATFORM_ASYNC_CHUNK_GENERATION || PLATFORM_INCREMENTAL_CHUNK_GENERATION
-        ChunkProvider* streamingProvider = dynamic_cast<ChunkProvider*>(chunkProvider);
+        ChunkProvider* streamingProvider = CAST_MEMO(ChunkProvider, chunkProvider);
 #endif
         int forwardX = 0;
         int forwardZ = 0;
@@ -214,7 +219,7 @@ namespace
         // across chunks, the next row used to start generating only when the
         // window reached it -- terrain filled in behind the player. Same
         // generation budget as before; it is only started earlier.
-        ChunkProvider* lookaheadProvider = dynamic_cast<ChunkProvider*>(chunkProvider);
+        ChunkProvider* lookaheadProvider = CAST_MEMO(ChunkProvider, chunkProvider);
         if (lookaheadProvider != nullptr)
             lookaheadProvider->setDsiLookahead(forwardX, forwardZ);
         const int scanRadius = (forwardX != 0 || forwardZ != 0) && lookaheadProvider != nullptr ? radius + 1 : radius;
@@ -348,12 +353,75 @@ static void perspectiveGL(double fovY, double aspect, double zNear, double zFar)
     // taking the float path can drop the whole object from a link that has a
     // 16 KB instruction cache to fit into. The result feeds a float projection
     // matrix either way.
+#if defined(DSI_PLATFORM)
+    // Twice a frame (the world, then the hand), with the same field of view
+    // on nearly every frame -- and newlib's tanf() is the double-precision
+    // tan() kernel underneath: ~90 us a frame of soft-float on the FPU-less
+    // ARM9 (2808 samples in 32262 frames, emulator, U21e). The two half sizes
+    // are a function of these three floats alone, so the last two calls'
+    // are handed back bit for bit. A miss replaces the entry the last hit
+    // did not use: a world field of view that changes every frame (speed
+    // changes) then leaves the hand's constant one in place.
+    struct PerspectiveMemoF
+    {
+        std::uint32_t fov, aspect, zNear;
+        float halfWidth, halfHeight;
+        bool valid;
+    };
+    static PerspectiveMemoF s_memoF[2] = {};
+    static int s_memoFNext = 0;
+    const float fovF = (float)fovY, aspectF = (float)aspect, zNearF = (float)zNear;
+    std::uint32_t keyFov, keyAspect, keyNear;
+    std::memcpy(&keyFov, &fovF, sizeof(keyFov));
+    std::memcpy(&keyAspect, &aspectF, sizeof(keyAspect));
+    std::memcpy(&keyNear, &zNearF, sizeof(keyNear));
+    for (int i = 0; i < 2; ++i)
+    {
+        const PerspectiveMemoF &m = s_memoF[i];
+        if (m.valid && m.fov == keyFov && m.aspect == keyAspect && m.zNear == keyNear)
+        {
+            s_memoFNext = i ^ 1;
+            renderFrustum(-m.halfWidth, m.halfWidth, -m.halfHeight, m.halfHeight, zNear, zFar);
+            return;
+        }
+    }
+#endif
     const float halfHeight = tanf((float)fovY * ((float)M_PI / 360.0f)) * (float)zNear;
     const float halfWidth = halfHeight * (float)aspect;
+#if defined(DSI_PLATFORM)
+    s_memoF[s_memoFNext] = PerspectiveMemoF{keyFov, keyAspect, keyNear, halfWidth, halfHeight, true};
+    s_memoFNext ^= 1;
+#endif
     renderFrustum(-halfWidth, halfWidth, -halfHeight, halfHeight, zNear, zFar);
 #else
+#if defined(DSI_PLATFORM)
+    // Twice a frame (the world, then the hand at twice the far plane), with
+    // the same field of view on nearly every frame: libm's double tan() was
+    // ~1400 samples in the 60 FPS profile (camera and hand phases) on the
+    // FPU-less ARM9. The result depends on these four inputs alone, so the
+    // last two calls' are kept and handed back bit for bit.
+    struct PerspectiveMemo
+    {
+        double fovY, aspect, zNear, zFar, fH, fW;
+        bool valid;
+    };
+    static PerspectiveMemo s_memo[2] = {};
+    static int s_memoNext = 0;
+    for (const PerspectiveMemo &m : s_memo)
+    {
+        if (m.valid && m.fovY == fovY && m.aspect == aspect && m.zNear == zNear && m.zFar == zFar)
+        {
+            renderFrustum(-m.fW, m.fW, -m.fH, m.fH, zNear, zFar);
+            return;
+        }
+    }
+#endif
     double fH = tan(fovY * M_PI / 360.0) * zNear;  // half-height at near plane
     double fW = fH * aspect;                          // half-width = height * aspect
+#if defined(DSI_PLATFORM)
+    s_memo[s_memoNext] = PerspectiveMemo{fovY, aspect, zNear, zFar, fH, fW, true};
+    s_memoNext ^= 1;
+#endif
     renderFrustum(-fW, fW, -fH, fH, zNear, zFar);
 #endif
 }
@@ -767,9 +835,10 @@ void EntityRenderer::enableLightmap(double)
 
 void EntityRenderer::updateRenderer()
 {
+    DSI_EMU_SCOPE("EntityRenderer::updateRenderer");
     updateTorchFlicker();
     float targetFovMultiplier = 1.0f;
-    EntityPlayerSP *player = dynamic_cast<EntityPlayerSP *>(mc->renderViewEntity != nullptr ? mc->renderViewEntity : mc->thePlayer);
+    EntityPlayerSP *player = CAST_MEMO(EntityPlayerSP, mc->renderViewEntity != nullptr ? mc->renderViewEntity : mc->thePlayer);
     if (player != nullptr)
         targetFovMultiplier = player->getFOVMultiplier();
     fovModifierHandPrev = fovModifierHand;
@@ -825,6 +894,7 @@ void EntityRenderer::updateRenderer()
 
 void EntityRenderer::getMouseOver(float partialTicks)
 {
+    DSI_EMU_SCOPE("EntityRenderer::getMouseOver");
     if (mc->renderViewEntity == nullptr || mc->theWorld == nullptr)
         return;
 
@@ -832,11 +902,12 @@ void EntityRenderer::getMouseOver(float partialTicks)
     // Refresh this non-owning link before any ray trace follows the camera entity.
     mc->renderViewEntity->setWorld(mc->theWorld);
 
-    const bool testController = dynamic_cast<PlayerControllerTest *>(mc->playerController) != nullptr;
+    const bool testController = CAST_MEMO(PlayerControllerTest, mc->playerController) != nullptr;
     double blockReach = testController ? 32.0 : mc->playerController->getBlockReachDistance();
     delete mc->objectMouseOver;
 #if PLATFORM_DSI
     {
+        DSI_EMU_SCOPE("mouseOver:blocks");
         // The block the view ray hits: the same while the eye, the look
         // direction, the reach, the world's blocks (g_dsiChunkWriteSerial) and
         // its loaded chunks are -- the player standing, mining, in a menu.
@@ -915,6 +986,7 @@ void EntityRenderer::getMouseOver(float partialTicks)
                                        lookVec->yCoord * entityReach,
                                        lookVec->zCoord * entityReach);
 
+    DSI_EMU_SCOPE("mouseOver:entities");
     pointedEntity = nullptr;
     const float expandSize = 1.0f;
     const auto &entities = mc->theWorld->getEntitiesWithinAABBExcludingEntity(
@@ -1412,13 +1484,22 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
     if (mc->gameSettings->thirdPersonView == 0 && !mc->renderViewEntity->isPlayerSleeping())
     {
         itemRenderer->renderOverlays(partialTicks);
+#if !defined(DSI_PLATFORM)
         hurtCameraEffect(partialTicks);
+#endif
     }
 
+#if !defined(DSI_PLATFORM)
     if (mc->gameSettings->viewBobbing)
     {
         setupViewBobbing(partialTicks);
     }
+#endif
+    // DS: the two calls above only turn the model-view matrix, which nothing
+    // reads again -- renderWorld() returns after the hand, the HUD's
+    // setupOverlayRendering() loads its own matrices first thing, and the
+    // next frame's camera loads identity. They were soft-float sin/cos and
+    // four GX rotations a frame for no pixel.
 }
 
 void EntityRenderer::updateCameraAndRender(float partialTicks)
@@ -1450,9 +1531,11 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
         if (!settingsWorld->multiplayerWorld && worldInfo != nullptr && worldInfo->getGameType() == 1)
         {
             const long_t time = worldInfo->getWorldTime();
-            const long_t timeOfDay = time % 24000LL;
             if (Config::isTimeDayOnly())
             {
+                // The remainder only where it is used: it is a 64-bit
+                // division call, and this ran every frame in creative.
+                const long_t timeOfDay = time % 24000LL;
                 if (timeOfDay <= 1000LL)
                     worldInfo->setWorldTime(time - timeOfDay + 1001LL);
                 else if (timeOfDay >= 11000LL)
@@ -1460,6 +1543,7 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
             }
             else if (Config::isTimeNightOnly())
             {
+                const long_t timeOfDay = time % 24000LL;
                 if (timeOfDay <= 14000LL)
                     worldInfo->setWorldTime(time - timeOfDay + 14001LL);
                 else if (timeOfDay >= 22000LL)
@@ -1975,12 +2059,12 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
     
     int chunkX = JavaArithmetic::intShr(MathHelper::floor_double(renderPosX), 4);
     int chunkZ = JavaArithmetic::intShr(MathHelper::floor_double(renderPosZ), 4);
-    if (ChunkProviderLoadOrGenerate* chunkLoadOrGen = dynamic_cast<ChunkProviderLoadOrGenerate*>(chunkProvider))
+    if (ChunkProviderLoadOrGenerate* chunkLoadOrGen = CAST_MEMO(ChunkProviderLoadOrGenerate, chunkProvider))
     {
         chunkLoadOrGen->setChunkLoadRadiusFromRenderDistance(mc->gameSettings->renderDistance);
         chunkLoadOrGen->setCurrentChunkOver(chunkX, chunkZ);
     }
-    else if (ChunkProvider* chunkProviderMap = dynamic_cast<ChunkProvider*>(chunkProvider))
+    else if (ChunkProvider* chunkProviderMap = CAST_MEMO(ChunkProvider, chunkProvider))
     {
         chunkProviderMap->setChunkLoadRadiusFromRenderDistance(mc->gameSettings->renderDistance);
 #if PLATFORM_DSI
@@ -2096,8 +2180,14 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
 #if PLATFORM_DSI
         // Capture this frame's fixed-point world-space planes before the
         // section test reads them (sortAndRender() refreshes them again from
-        // the same matrices and position).
-        renderTerrainSetViewerPosition(renderPosX, renderPosY, renderPosZ);
+        // the same matrices and position). The eye is sortAndRender()'s own
+        // double expression (RenderGlobal.cpp), not the float renderPos*: a
+        // second eye a few ulps away made both terrain passes' call miss the
+        // memo and redo the planes (~100 soft-float operations) every frame.
+        renderTerrainSetViewerPosition(
+            entityliving->lastTickPosX + (entityliving->posX - entityliving->lastTickPosX) * static_cast<double>(partialTicks),
+            entityliving->lastTickPosY + (entityliving->posY - entityliving->lastTickPosY) * static_cast<double>(partialTicks),
+            entityliving->lastTickPosZ + (entityliving->posZ - entityliving->lastTickPosZ) * static_cast<double>(partialTicks));
 #endif
         { DSI_PHASE(kDsiPhFrustum); mc->renderGlobal->clipRenderersByFrustrum(&frustrum, partialTicks); }
 #if PLATFORM_PROFILE_RENDER_PHASES
@@ -3237,7 +3327,7 @@ void EntityRenderer::setupFogImpl(int fogMode, float partialTicks)
         else
         {
         float effectiveFar = farPlaneDistance;
-        EntityPlayer *player = dynamic_cast<EntityPlayer *>(entityliving);
+        EntityPlayer *player = CAST_MEMO(EntityPlayer, entityliving);
         const bool creativeMode = player != nullptr && player->capabilities.isCreativeMode;
         if (Config::isDepthFog() && mc->theWorld->worldProvider->getWorldHasNoSky() && !creativeMode)
         {

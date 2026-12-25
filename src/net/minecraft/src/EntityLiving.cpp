@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #if defined(DSI_PLATFORM)
 #include "dsi/net/DsiLanHooks.h"
 #endif
@@ -520,14 +521,17 @@ bool EntityLiving::isEntityUndead() const
 
 bool EntityLiving::isPotionActive(Potion *potion) const
 {
-	if (potion == nullptr)
+	// No effect active is the usual case, and find() on an empty map still
+	// works out a bucket: a software division a call, several calls a frame
+	// (fog setup, the HUD, movement).
+	if (potion == nullptr || activePotionsMap.empty())
 		return false;
 	return activePotionsMap.find(potion->id) != activePotionsMap.end();
 }
 
 PotionEffect *EntityLiving::getActivePotionEffect(Potion *potion) const
 {
-	if (potion == nullptr)
+	if (potion == nullptr || activePotionsMap.empty())
 		return nullptr;
 	auto it = activePotionsMap.find(potion->id);
 	return it != activePotionsMap.end() ? it->second : nullptr;
@@ -619,6 +623,7 @@ void EntityLiving::playLivingSound()
 
 void EntityLiving::onEntityUpdate()
 {
+    DSI_EMU_SCOPE("EntityLiving::onEntityUpdate");
 	prevSwingProgress = swingProgress;
 	Entity::onEntityUpdate();
 #if PLATFORM_DSI
@@ -827,6 +832,7 @@ void EntityLiving::setPositionAndRotation2(double d, double d1, double d2, float
 
 void EntityLiving::onUpdate()
 {
+    DSI_EMU_SCOPE("EntityLiving::onUpdate");
 	// The Entity::onUpdate() before/after motion bracket that lived here is
 	// retired: it stayed clean across every real-hardware run once
 	// moveFlying()'s own finer-grained checks pinpointed the corruption to
@@ -1399,6 +1405,7 @@ void EntityLiving::fall(float f)
 
 void EntityLiving::moveEntityWithHeading(float f, float f1)
 {
+    DSI_EMU_SCOPE("EntityLiving::moveEntityWithHeading");
 	// This function's own entry/movementFactor/exit checks are retired: all
 	// three stayed clean across every real-hardware run once moveFlying()'s
 	// finer-grained checks pinpointed the corruption to its 3-line rescale
@@ -1610,6 +1617,7 @@ int_t EntityLiving::decreaseAirSupply(int_t airSupply)
 
 void EntityLiving::onLivingUpdate()
 {
+    DSI_EMU_SCOPE("EntityLiving::onLivingUpdate");
 	if (jumpTicks > 0)
 		--jumpTicks;
 
@@ -1776,6 +1784,7 @@ void EntityLiving::onLivingUpdate()
 
 void EntityLiving::updatePotionEffects()
 {
+    DSI_EMU_SCOPE("EntityLiving::updatePotionEffects");
 	// activePotionsMap/activePotionOrder are always added to and erased from as
 	// a pair (see the sites above and below), so an empty map means an empty
 	// order set -- valuesInIterationOrder() would just hand back an empty
@@ -2038,6 +2047,7 @@ void EntityLiving::despawnEntity()
 
 void EntityLiving::updateAITasks()
 {
+	DSI_EMU_SCOPE("EntityLiving::updateAITasks");
 	++entityAge;
 	despawnEntity();
 	if (entitySenses != nullptr)

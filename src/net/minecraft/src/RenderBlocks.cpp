@@ -1,3 +1,4 @@
+#include "platform/CastMemo.h"
 #include "RenderBlocks.h"
 #include <cstdint>
 #include <cstring>
@@ -137,7 +138,7 @@ RenderBlocks::RenderBlocks(IBlockAccess *iblockaccess) :
 	lightingQuality(1),
 	aoLightValueOpaque(1.0f - Config::getAmbientOcclusionLevel() * 0.8f),
 	blockAccess(iblockaccess),
-	blockAccessCache(dynamic_cast<ChunkCache *>(iblockaccess)),
+	blockAccessCache(CAST_MEMO(ChunkCache, iblockaccess)),
 #if PLATFORM_PC_LEGACY
 	pcLegacySectionCache(dynamic_cast<PcLegacySectionCache *>(iblockaccess)),
 	pcLegacyCompactTerrainMesh(nullptr),

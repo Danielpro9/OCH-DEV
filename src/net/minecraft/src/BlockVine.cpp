@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "BlockVine.h"
 
 #include <algorithm>
@@ -246,6 +247,7 @@ bool isVineTooDense(World *world, int_t blockID, int_t x, int_t y, int_t z)
 
 void BlockVine::updateTick(World *world, int_t x, int_t y, int_t z, Random &random)
 {
+    DSI_EMU_SCOPE("BlockVine::updateTick");
     if (world->multiplayerWorld || world->rand.nextInt(4) != 0)
         return;
 

@@ -55,7 +55,7 @@ void Path::changeDistance(PathPoint *pathpoint, float f)
 {
 	float f1 = pathpoint->distanceToTarget;
 	pathpoint->distanceToTarget = f;
-	if (f < f1)
+	if (PathPoint::distanceKey(f) < PathPoint::distanceKey(f1))
 	{
 		sortBack(pathpoint->index);
 	}
@@ -77,7 +77,7 @@ void Path::sortBack(int_t i)
 		}
 		int_t j = (i - 1) >> 1;
 		PathPoint *pathpoint1 = pathPoints[j];
-		if (f >= pathpoint1->distanceToTarget)
+		if (PathPoint::distanceKey(f) >= PathPoint::distanceKey(pathpoint1->distanceToTarget))
 		{
 			break;
 		}
@@ -115,9 +115,9 @@ void Path::sortForward(int_t i)
 			pathpoint2 = pathPoints[k];
 			f2 = pathpoint2->distanceToTarget;
 		}
-		if (f1 < f2)
+		if (PathPoint::distanceKey(f1) < PathPoint::distanceKey(f2))
 		{
-			if (f1 >= f)
+			if (PathPoint::distanceKey(f1) >= PathPoint::distanceKey(f))
 			{
 				break;
 			}
@@ -126,7 +126,7 @@ void Path::sortForward(int_t i)
 			i = j;
 			continue;
 		}
-		if (f2 >= f)
+		if (PathPoint::distanceKey(f2) >= PathPoint::distanceKey(f))
 		{
 			break;
 		}

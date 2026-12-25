@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "EffectRenderer.h"
 #include "ActiveRenderInfo.h"
 
@@ -39,6 +40,7 @@ void EffectRenderer::addEffect(EntityFX *entityfx)
 
 void EffectRenderer::updateEffects()
 {
+    DSI_EMU_SCOPE("EffectRenderer::updateEffects");
 #if PLATFORM_SKIP_WORLD_PARTICLES
     // Particles are never drawn on this profile, but every one still ran its
     // onUpdate with a block collision sweep until it died. A broken block adds

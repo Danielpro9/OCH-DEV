@@ -1,3 +1,5 @@
+#include "platform/CastMemo.h"
+#include "dsi/DsiEmuScope.h"
 #ifdef DSI_PLATFORM
 #include "net/minecraft/src/NetworkManager.h"
 #include "platform/PlatformConfig.h"
@@ -217,14 +219,14 @@ namespace
         if (provider == nullptr)
             return;
 
-        if (ChunkProviderLoadOrGenerate *cplg = dynamic_cast<ChunkProviderLoadOrGenerate *>(provider))
+        if (ChunkProviderLoadOrGenerate *cplg = CAST_MEMO(ChunkProviderLoadOrGenerate, provider))
         {
             cplg->setChunkLoadRadiusFromRenderDistance(renderDistance);
             cplg->setCurrentChunkOver(chunkX, chunkZ);
             return;
         }
 
-        if (ChunkProvider *cp = dynamic_cast<ChunkProvider *>(provider))
+        if (ChunkProvider *cp = CAST_MEMO(ChunkProvider, provider))
         {
             cp->setChunkLoadRadiusFromRenderDistance(renderDistance);
             cp->setCurrentChunkOver(chunkX, chunkZ);
@@ -1275,7 +1277,7 @@ void Minecraft::run()
                     }
 #if PLATFORM_DSI
                     {
-                        const long_t dsiTickUs = (System::nanoTime() - dsiTickStartNs) / 1000;
+                        const long_t dsiTickUs = dsiDiv1000(System::nanoTime() - dsiTickStartNs);
                         // Spikes only: the frames= line already carries the tick average
                         // and max, and during sustained chunk generation every tick is
                         // 30-50 ms, which wrote 1600 of these lines in one session.
@@ -1305,7 +1307,7 @@ void Minecraft::run()
                 long_t l2 = System::nanoTime() - l1;
                 ClientProfiler::ticks(l2, clientTicksThisFrame);
 #if PLATFORM_DSI
-                dsiNoteFrameTickUs((long)(l2 / 1000));
+                dsiNoteFrameTickUs((long)dsiDiv1000(l2));
 #endif
                 checkGLError("Pre render");
                 RenderBlocks::fancyGrass = gameSettings->fancyGraphics;
@@ -2206,6 +2208,7 @@ void Minecraft::dsiRunPendingWorldTick()
 
 void Minecraft::runTick()
 {
+    DSI_EMU_SCOPE("Minecraft::runTick");
 #ifdef DSI_PLATFORM
 	extern bool g_dsiButtonLook;
 	g_dsiButtonLook = gameSettings != nullptr && gameSettings->buttonLook;

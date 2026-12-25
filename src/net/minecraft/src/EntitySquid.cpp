@@ -11,6 +11,7 @@
 #include "NBTTagCompound.h"
 #include "World.h"
 #include "AxisAlignedBB.h"
+#include "dsi/DsiEmuScope.h"
 
 EntitySquid::EntitySquid(World *world)
 	: EntityWaterMob(world)
@@ -75,11 +76,13 @@ bool EntitySquid::interact(EntityPlayer *entityplayer)
 
 bool EntitySquid::isInWater()
 {
+	DSI_EMU_SCOPE("squid:isInWater");
 	return worldObj->handleMaterialAcceleration(boundingBox->expand(0.0, -0.60000002384185791, 0.0), Material::water, this);
 }
 
 void EntitySquid::onLivingUpdate()
 {
+	DSI_EMU_SCOPE("squid:onLivingUpdate");
 	EntityWaterMob::onLivingUpdate();
 	field_21088_b = field_21089_a;
 	field_21086_f = field_21087_c;
@@ -144,6 +147,7 @@ void EntitySquid::onLivingUpdate()
 
 void EntitySquid::moveEntityWithHeading(float f, float f1)
 {
+	DSI_EMU_SCOPE("squid:moveEntityWithHeading");
 	moveEntity(motionX, motionY, motionZ);
 }
 

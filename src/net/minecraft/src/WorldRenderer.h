@@ -32,8 +32,52 @@ extern unsigned g_dsiSectionLayoutEpoch;
 extern unsigned g_dsiSectionGraphEpoch;
 #endif
 
+#ifdef DSI_PLATFORM
+// Bumped by every write of a flag RenderGlobal::renderSortedRenderers() tests
+// (isInFrustum, _skipRenderPass, dsiCpuVisible, dsiDepthOccluded) and by any
+// change to the renderer grid or its sorted order: the transparent pass
+// reuses the opaque pass's list of its candidates only while this has not
+// moved in between (RenderGlobal.cpp).
+extern unsigned g_dsiRendererFlagSerial;
+#define DSI_RENDERER_FLAGS_CHANGED() (++g_dsiRendererFlagSerial)
+#else
+#define DSI_RENDERER_FLAGS_CHANGED() ((void)0)
+#endif
+
 class WorldRenderer
 {
+#ifdef DSI_PLATFORM
+	// The bytes every per-frame loop over all the renderers reads -- sortAndRender()'s
+	// pass test (twice a frame), the frustum pass, the visibility walk -- come
+	// first: allocations are 8-byte aligned, so the first 8 bytes are always in
+	// one 32-byte cache line. Spread over the object (offsets 0, 148, 257, 258)
+	// they were three to four line fills per renderer per loop, the most
+	// sampled instructions of sortAndRender() (U11 sampler: 0.47 ms a frame).
+	bool isInitialized;
+	bool _skipRenderPass[2];
+public:
+	// Whether RenderGlobal::updateDsiSectionVisibility()'s last BFS from the
+	// camera's own section reached this one through open air. Starts true
+	// (fail open, same as PS2's ps2CpuVisible) so a renderer that has never
+	// been visited by that BFS -- not yet built, or DSI_CPU_SECTION_OCCLUSION
+	// off -- is never wrongly culled.
+	bool dsiCpuVisible = true;
+	// This frame's software depth test (DsiDepthOcclusion, run right after
+	// that BFS) found solid terrain in front of all of this section. Draw
+	// only: the rebuild scheduler keeps reading dsiCpuVisible.
+	bool dsiDepthOccluded = false;
+	bool isVisible;
+	bool isInFrustum;
+	bool needsUpdate;
+	// Then the box the frustum pass tests (offsets 8-31): a section with
+	// geometry costs it one or two lines, an empty one only the first.
+	int_t posX;
+	int_t posY;
+	int_t posZ;
+	int_t sizeWidth;
+	int_t sizeHeight;
+	int_t sizeDepth;
+#endif
 public:
 #if PLATFORM_DSI
 	// RAM held by this renderer's published meshes (RenderGlobal::dsiMeshRamBytes()).
@@ -118,16 +162,7 @@ public:
 	// own kAllFaces default uses, so an unbuilt/edge-case section can never
 	// wrongly occlude a neighbour.
 	std::uint8_t dsiVisibleFacesFrom(int_t face) const;
-	// Whether RenderGlobal::updateDsiSectionVisibility()'s last BFS from the
-	// camera's own section reached this one through open air. Starts true
-	// (fail open, same as PS2's ps2CpuVisible) so a renderer that has never
-	// been visited by that BFS -- not yet built, or DSI_CPU_SECTION_OCCLUSION
-	// off -- is never wrongly culled.
-	bool dsiCpuVisible = true;
-	// This frame's software depth test (DsiDepthOcclusion, run right after
-	// that BFS) found solid terrain in front of all of this section. Draw
-	// only: the rebuild scheduler keeps reading dsiCpuVisible.
-	bool dsiDepthOccluded = false;
+	// dsiCpuVisible, dsiDepthOccluded: at the top of the class.
 	bool dsiIsInitialized() const { return isInitialized; }
 	// Quads of the published opaque + translucent meshes (both paths).
 	int dsiLiveQuadCount() const;
@@ -190,6 +225,21 @@ public:
 	// camera has been out a while). RenderGlobal::dsiUpdateSubmergedView().
 	bool dsiSubmergedCulled = false;
 	bool dsiSubmergedUnculled = false;
+private:
+	// Read for every queued section by RenderGlobal::updateRenderers()'s scan
+	// and key loops (isTerrainBuildInProgress(), dsiWaitsForChunks()), next to
+	// urgentRebuild and dsiDirtyReasons, which those loops read too, in what
+	// was padding before dsiTickMarkUs (offsets 98 and 100 of the DS build).
+	// With the rest of the build state, 830 bytes further on, they were two
+	// more cache line fills per section per scan: the most sampled
+	// instructions of the scan (U24 sampler, 0.17% of all play time).
+	bool dsiBuildActive;
+	// Topology version at which the last step found a source chunk missing
+	// and asked for it: until a chunk is loaded or unloaded the answer cannot
+	// change, so the step returns at once instead of re-checking (a waiting
+	// section was re-polled every frame by the scheduler, uncharged).
+	std::uint32_t dsiWaitTopology = 0;
+public:
 	// When a world tick (grass, leaves, water...) first dirtied it: such
 	// rebuilds away from the player are batched (RenderGlobal::updateRenderers()).
 	std::uint64_t dsiTickMarkUs = 0;
@@ -321,14 +371,18 @@ public:
 
 	// Public fields matching Java
 	World *worldObj;
+#ifndef DSI_PLATFORM
 	bool needsUpdate;
+#endif
 	bool queuedForUpdate = false;
 	bool isChunkLit;
 #if PLATFORM_PC
 	bool isWaitingOnOcclusionQuery;
 #endif
+#ifndef DSI_PLATFORM
 	bool isVisible;
 	bool isInFrustum;
+#endif
 #if PLATFORM_PC || PLATFORM_PS2
 	// Stronger than isInFrustum: PS2 uses it for its clip fast path and desktop
 	// Fancy Occlusion uses it to avoid querying boxes that cross a frustum plane.
@@ -343,12 +397,14 @@ public:
 #endif
 	int_t chunkIndex;
 
+#ifndef DSI_PLATFORM
 	int_t posX;
 	int_t posY;
 	int_t posZ;
 	int_t sizeWidth;
 	int_t sizeHeight;
 	int_t sizeDepth;
+#endif
 
 	// Center positions (posX + size/2) for distance calc
 	int_t posXPlus;
@@ -424,8 +480,10 @@ private:
 	void wiiBeginBuildState();
 	bool wiiBuildRendererStep(int_t blockBudget);
 #endif
+#ifndef DSI_PLATFORM
 	bool isInitialized;
 	bool _skipRenderPass[2];
+#endif
 #ifdef PS2_PLATFORM
 	std::vector<int_t> ps2RawBuffer[2];
 	int_t ps2VertexCount[2];
@@ -553,7 +611,7 @@ private:
 	// mid-build scratch state.
 	bool dsiPassNeedsAlphaTest[2];
 	bool dsiBuildDrew[2];
-	bool dsiBuildActive;
+	// dsiBuildActive: with urgentRebuild, above.
 	// Unique per started build (a global counter): the key under which the one
 	// shared ChunkCache stays valid across this build's steps.
 	std::uint32_t dsiBuildSerial = 0;
@@ -577,11 +635,7 @@ private:
 	// same, no chunk was loaded or unloaded, so the check's nine lookups give
 	// the same answer and dsiBuildRendererStep() skips them.
 	std::uint32_t dsiSetupTopology = 0;
-	// Topology version at which the last step found a source chunk missing
-	// and asked for it: until a chunk is loaded or unloaded the answer cannot
-	// change, so the step returns at once instead of re-checking (a waiting
-	// section was re-polled every frame by the scheduler, uncharged).
-	std::uint32_t dsiWaitTopology = 0;
+	// dsiWaitTopology: with urgentRebuild, above.
 	// Crops in this section's mesh were built as their far form (two crossed
 	// planes, RenderBlocks::renderBlockCrops()); drawCapturedTerrain() asks
 	// for a rebuild once the viewer comes near.

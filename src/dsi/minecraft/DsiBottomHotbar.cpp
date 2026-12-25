@@ -24,6 +24,7 @@
 #include "net/minecraft/src/Block.h"
 #include "net/minecraft/src/BlockGrass.h"
 #include "net/minecraft/src/Chunk.h"
+#include "net/minecraft/src/ExtendedBlockStorage.h"
 #include "net/minecraft/src/IChunkProvider.h"
 #include "net/minecraft/src/World.h"
 #include "net/minecraft/src/WorldProvider.h"
@@ -74,11 +75,22 @@ enum : std::uint8_t
 constexpr int kLayoutPaletteBase = 256 - kDsiTouchLayoutColours;
 constexpr int kLayoutFirstTile = 1 + (DSI_BOTTOM_HOTBAR_HEIGHT / 8) * (256 / 8);
 
-// The minimap fills the layout's "Touch Zone" panel: its plain inner tiles,
-// columns 1-22 and screen tile rows 5-18 (176x112 pixels), become tiles of
-// their own after the layout's. One block is 2x2 pixels: 88x56 blocks around
-// the player, north up. 16 surface classes x 3 slope shades sit in fixed
-// palette entries just below the layout's, so hotbar redraws never move them.
+// The minimap fills the layout's "Touch Zone" panel: columns 1-22 and screen
+// tile rows 5-18 (176x112 pixels). The map is the top 96 rows: one block is
+// 2x2 pixels, 88x48 blocks around the player, north up; the bottom two tile
+// rows show the player's X / Y / Z. 16 surface classes x 3 slope shades sit in
+// fixed palette entries just below the layout's, so hotbar redraws never move
+// them.
+//
+// The map is a background of its own: BG3, affine, magnified twice, so one
+// texel is one block, in a 128x128-texel ring fixed to the world (block
+// (x, z) is texel (x & 127, z & 127)), seen through a hole in BG0 (the panel's
+// tile entries point at the blank tile 0) and window 0. Following the player
+// only moves BG3's reference point: a block's texel is written once, when its
+// chunk is read, and nothing is moved, composed or uploaded again as the
+// player walks (the whole 176x112 panel was recomposed and uploaded every 6
+// frames while walking: ~4 ms a time, 1.2-1.5 ms a frame on a DS). The marker
+// and the coordinate bar are BG0 tiles over and under it.
 constexpr int kMapTileCols = 22;
 constexpr int kMapTileRows = 14;
 constexpr int kMapScreenTileX = 1;
@@ -86,16 +98,25 @@ constexpr int kMapScreenTileY = 5;
 constexpr int kMapW = kMapTileCols * 8;
 constexpr int kMapH = kMapTileRows * 8;
 constexpr int kMapBlocksW = kMapW / 2;
-constexpr int kMapBlocksH = kMapH / 2;
-// The bottom two tile rows of the panel show the player's X / Y / Z; the map
-// above them is 96 pixels tall, centred on the player.
 constexpr int kCoordTileRows = 2;
 constexpr int kMapVisibleH = kMapH - kCoordTileRows * 8;
+constexpr int kMapVisibleBlocksH = kMapVisibleH / 2;
 constexpr int kMapClasses = 16;
 constexpr int kMapPaletteBase = kLayoutPaletteBase - kMapClasses * 3;
-constexpr int kMapFirstTile = kLayoutFirstTile + kDsiTouchLayoutTiles;
-static_assert(kMapFirstTile + kMapTileCols * kMapTileRows <= (23 * 2048) / 64,
-	"minimap tiles must end below the map block at 46KB");
+// BG0's tiles after the layout's: the coordinate bar's, then the marker's
+// 2x2 around the map centre (transparent but for the marker).
+constexpr int kCoordFirstTile = kLayoutFirstTile + kDsiTouchLayoutTiles;
+constexpr int kMarkerFirstTile = kCoordFirstTile + kMapTileCols * kCoordTileRows;
+constexpr int kMarkerTileX = (kMapScreenTileX * 8 + kMapW / 2 - 5) / 8;
+constexpr int kMarkerTileY = (kMapScreenTileY * 8 + kMapVisibleH / 2 - 5) / 8;
+// The sub engine's 48 KB (banks H + I): BG0's tiles from 0, BG0's map at
+// 28 KB, BG3's 16x16-byte map at 30 KB, BG3's 256 tiles (the ring) at 32 KB.
+constexpr int kBg0MapBase = 14, kBg3MapBase = 15, kBg3TileBase = 2;
+static_assert((kMarkerFirstTile + 4) * 64 <= kBg0MapBase * 2048, "BG0's tiles must end below its map");
+static_assert(kMarkerTileX * 8 <= kMapScreenTileX * 8 + kMapW / 2 - 5 &&
+		(kMarkerTileX + 2) * 8 > kMapScreenTileX * 8 + kMapW / 2 + 4 &&
+		(kMarkerTileY + 2) * 8 > kMapScreenTileY * 8 + kMapVisibleH / 2 + 4,
+	"the marker's 2x2 tiles must cover it");
 
 // 3x5 digits, one row per byte, bit 2 = leftmost column.
 const std::uint8_t kDigits[10][5] = {
@@ -107,6 +128,8 @@ bool g_ready = false;
 bool g_visible = false;
 int g_bg = -1;
 int g_framesSinceHud = 0;
+bool g_mapShown = false; // the minimap's tile entries are the ones on screen
+std::int32_t g_mapRefX = 0, g_mapRefY = 0; // BG3's reference point (the minimap's window)
 
 // The strip's pixels, the colour map and the icons below: shared WRAM on a DS
 // (system/DsiSpareRam.h), the heap elsewhere; made by ensureReady().
@@ -358,10 +381,12 @@ void uploadColumns(int tx0, int tx1)
 		BG_PALETTE_SUB[i] = g_palette[i];
 }
 
-bool ensureReady()
+// The one-time setup of ensureReady() below, out of line: the hotbar's draw
+// asks every frame it is shown, and the whole 912-byte function -- cold code
+// on the plain DS -- kept its module in the code cache for a two-load check
+// (an emulator flight: called in half the frames).
+__attribute__((noinline)) bool setUpOnce()
 {
-	if (g_ready)
-		return g_bg >= 0;
 	g_ready = true;
 	g_pixels = dsiSpareRamRows<std::uint8_t, kWidth>(kHeight);
 	g_icons = dsiSpareRamRows<std::uint16_t, kIconSize * kIconSize>(kSlots);
@@ -369,22 +394,32 @@ bool ensureReady()
 
 	// Bank H (32KB) is the only sub-engine background bank not taken: A-D
 	// are the 3D engine's texture image banks and E its palette bank
-	// (DsiEarlyVideo.cpp). Bank I right after it: 48KB in all. Tiles from
-	// offset 0 (strip, touch layout, minimap: 717 tiles), the map in the last
-	// 2KB block (46KB) -- with the map at 0 and the tiles at 16KB, the
-	// minimap's tiles did not fit.
+	// (DsiEarlyVideo.cpp). Bank I right after it: 48KB in all (layout above).
 	vramSetBankH(VRAM_H_SUB_BG);
 	vramSetBankI(VRAM_I_SUB_BG_0x06208000);
-	g_bg = bgInitSub(0, BgType_Text8bpp, BgSize_T_256x256, 23, 0);
+	g_bg = bgInitSub(0, BgType_Text8bpp, BgSize_T_256x256, kBg0MapBase, 0);
 	if (g_bg < 0)
 	{
 		MC_LOG_WARN("dsi", "bottom hotbar: bgInitSub failed\n");
 		return false;
 	}
 	bgSetPriority(g_bg, 0);
-	// bgInitSub() may already have switched the layer on; keep it off until
-	// the first strip is uploaded, so g_visible matches the hardware.
-	REG_DISPCNT_SUB &= ~DISPLAY_BG0_ACTIVE;
+	// Mode 1: BG0 text (the strip, the layout), BG3 affine (the minimap), all
+	// off until shown so g_visible / g_mapShown match the hardware.
+	REG_DISPCNT_SUB = (REG_DISPCNT_SUB & ~(7u | DISPLAY_BG0_ACTIVE | DISPLAY_BG1_ACTIVE | DISPLAY_BG2_ACTIVE |
+		DISPLAY_BG3_ACTIVE | DISPLAY_WIN0_ON | DISPLAY_WIN1_ON | DISPLAY_SPR_WIN_ON)) | MODE_1_2D;
+	REG_BG3CNT_SUB = BG_RS_16x16 | BG_MAP_BASE(kBg3MapBase) | BG_TILE_BASE(kBg3TileBase) | BG_PRIORITY(1) | BG_WRAP_ON;
+	REG_BG3PA_SUB = 128; // 0.5 texel a pixel: a block is 2x2 pixels
+	REG_BG3PB_SUB = 0;
+	REG_BG3PC_SUB = 0;
+	REG_BG3PD_SUB = 128;
+	REG_BG3X_SUB = g_mapRefX;
+	REG_BG3Y_SUB = g_mapRefY;
+	// Window 0 is the map: BG3 nowhere else, whatever BG0 has there.
+	REG_WIN0H_SUB = static_cast<std::uint16_t>((kMapScreenTileX * 8) << 8 | (kMapScreenTileX * 8 + kMapW));
+	REG_WIN0V_SUB = static_cast<std::uint16_t>((kMapScreenTileY * 8) << 8 | (kMapScreenTileY * 8 + kMapVisibleH));
+	REG_WININ_SUB = 0x19;  // inside: BG0, BG3, sprites
+	REG_WINOUT_SUB = 0x11; // outside: BG0, sprites
 
 	volatile std::uint16_t *map = bgGetMapPtr(g_bg);
 	for (int i = 0; i < 32 * 32; ++i)
@@ -447,24 +482,29 @@ bool ensureReady()
 		for (int i = 0; i < kDsiTouchLayoutColours; ++i)
 			BG_PALETTE_SUB[kLayoutPaletteBase + i] = kDsiTouchLayoutPalette[i];
 	}
-	// The minimap's tiles over the Touch Zone's inner panel, blank (class 0)
-	// until its first rows are drawn.
-	{
-		volatile std::uint32_t *mapTiles = blank + kMapFirstTile * 16;
-		const std::uint32_t fill = 0x01010101u * static_cast<std::uint32_t>(kMapPaletteBase);
-		for (int i = 0; i < kMapTileCols * kMapTileRows * 16; ++i)
-			mapTiles[i] = fill;
-		// The map's tile entries stay the layout's own until the minimap is
-		// shown (setMapTilesShown()).
-		fillMapPalette();
-		for (int i = 0; i < kMapClasses * 3; ++i)
-			BG_PALETTE_SUB[kMapPaletteBase + i] = g_palette[kMapPaletteBase + i];
-		BG_PALETTE_SUB[kMapMarker] = RGB15(31, 4, 4);
-		BG_PALETTE_SUB[kMapMarkerEdge] = RGB15(31, 31, 31);
-	}
+	// The minimap's colours (its tiles are written when it is shown).
+	fillMapPalette();
+	for (int i = 0; i < kMapClasses * 3; ++i)
+		BG_PALETTE_SUB[kMapPaletteBase + i] = g_palette[kMapPaletteBase + i];
+	BG_PALETTE_SUB[kMapMarker] = RGB15(31, 4, 4);
+	BG_PALETTE_SUB[kMapMarkerEdge] = RGB15(31, 31, 31);
 	BG_PALETTE_SUB[0] = RGB15(0, 0, 0);
 	MC_LOG_DEBUG("dsi", "bottom hotbar: sub BG0 on VRAM bank H ready\n");
 	return true;
+}
+
+// BG0 while the bottom screen is the hotbar's, BG3 (and its window) while
+// the minimap is on it too.
+void applyLayers()
+{
+	std::uint32_t d = REG_DISPCNT_SUB & ~(DISPLAY_BG0_ACTIVE | DISPLAY_BG3_ACTIVE | DISPLAY_WIN0_ON);
+	if (g_visible)
+	{
+		d |= DISPLAY_BG0_ACTIVE;
+		if (g_mapShown)
+			d |= DISPLAY_BG3_ACTIVE | DISPLAY_WIN0_ON;
+	}
+	REG_DISPCNT_SUB = d;
 }
 
 void setVisible(bool visible)
@@ -472,13 +512,16 @@ void setVisible(bool visible)
 	if (visible == g_visible)
 		return;
 	g_visible = visible;
-	if (visible)
-		REG_DISPCNT_SUB |= DISPLAY_BG0_ACTIVE;
-	else
-	{
-		REG_DISPCNT_SUB &= ~DISPLAY_BG0_ACTIVE;
+	applyLayers();
+	if (!visible)
 		g_drawnValid = false;
-	}
+}
+
+inline bool ensureReady()
+{
+	if (g_ready)
+		return g_bg >= 0;
+	return setUpOnce();
 }
 } // namespace
 
@@ -487,68 +530,81 @@ void setVisible(bool visible)
 // What the map shows is kept per chunk, apart from the world: a chunk is read
 // once when it loads (4 block rows a frame), again when its decoration lands
 // and every ~8 s near the player, and what was seen stays on the map after the
-// chunk unloads. The whole 88x56-block window is then composed from that
-// memory in one go and uploaded in the same frame, so it changes at once
-// rather than row by row. Never-seen ground is a dim checker, not black.
+// chunk unloads, until a chunk 128 blocks away takes its place in the ring.
+// A chunk's 256 texels are written when its read ends, so it changes at once
+// rather than row by row; a texel depends only on its block and the one north
+// of it, and is written again whenever either changes.
 namespace
 {
-constexpr int kMapChunkSlotsX = 8, kMapChunkSlotsZ = 6; // a window spans <= 7 x 5 chunks
-constexpr int kMapSlots = kMapChunkSlotsX * kMapChunkSlotsZ;
-struct MapChunk
+constexpr int kRing = 128;              // texels each way: BG3's 16x16 tiles
+constexpr int kRingChunks = kRing / 16; // 8x8 chunk slots
+constexpr int kRingSlots = kRingChunks * kRingChunks;
+struct MapSlot
 {
-	int x = 0, z = 0;
-	bool used = false;
-	bool populated = false;
-	int scanRow = 16;       // next row to read; 16 = complete
-	int scanY = 0;          // player height the Nether scan started from
-	unsigned scannedAt = 0; // frame counter when the last scan finished
-	std::uint8_t cls[256];  // surface class, index lz << 4 | lx
-	std::uint8_t hgt[256];  // surface height, 0 = unknown
+	int x = 0, z = 0;          // the chunk the slot's 16x16 texels are
+	bool used = false;         // they are that chunk's: read, or the unseen checker
+	bool seen = false;         // read at least once: the edges below are its own
+	bool populated = false;    // decorated when it was read
+	int scanY = 0;             // player height the Nether read started from
+	unsigned scannedAt = 0;    // g_mapFrame when the last read finished
+	std::uint8_t topCls[16];   // row lz = 0's classes and heights (0 = unknown):
+	std::uint8_t topH[16];     // its shading is redone from them when the chunk
+	std::uint8_t bottomH[16];  // north of it changes; row lz = 15's heights
+};
+struct MapScan
+{
+	std::uint8_t cls[256], hgt[256]; // the chunk being read, index lz << 4 | lx
 };
 #if defined(DSI_NTR_BUILD)
-// Plain DS: the map's memory (~45 KB) exists only while the minimap is on.
+// Plain DS: the map's memory (~23 KB) exists only while the minimap is on.
 struct MapStore
 {
-	MapChunk chunks[kMapSlots];
-	alignas(4) std::uint8_t pixels[kMapH][kMapW];
+	MapSlot slots[kRingSlots];
+	// BG3's 256 tiles as VRAM has them: a GUI's bottom canvas takes that
+	// memory, and the map is put back from here when it gives it back.
+	alignas(4) std::uint8_t ring[kRing * kRing];
+	alignas(4) std::uint8_t coord[kCoordTileRows * 8][kMapW];
+	MapScan scan;
 };
 MapStore *g_mapStore = nullptr;
-#define g_mapChunks (g_mapStore->chunks)
-#define g_mapPixels (g_mapStore->pixels)
+#define g_mapSlots (g_mapStore->slots)
+#define g_mapRing (g_mapStore->ring)
+#define g_mapCoord (g_mapStore->coord)
+#define g_mapScan (g_mapStore->scan)
 #else
-MapChunk g_mapChunks[kMapSlots];
-alignas(4) std::uint8_t g_mapPixels[kMapH][kMapW];
+MapSlot g_mapSlots[kRingSlots];
+alignas(4) std::uint8_t g_mapRing[kRing * kRing];
+alignas(4) std::uint8_t g_mapCoord[kCoordTileRows * 8][kMapW];
+MapScan g_mapScan;
 #endif
-std::uint8_t g_mapRowCls[kMapBlocksW + 2], g_mapRowH[kMapBlocksW + 2];
-std::uint8_t g_mapPrevH[kMapBlocksW];
 std::uint8_t g_blockClass[256];
 bool g_blockClassReady = false;
 bool g_mapHell = false;
 World *g_mapWorld = nullptr;
 unsigned g_mapFrame = 0;
 int g_mapCentreX = 0x7fffffff, g_mapCentreZ = 0;
-bool g_mapDirty = true;
-// What a pending compose must redo: everything (g_mapFullDirty: a move, a new
-// world, the tiles overwritten), or only the world rows [z0, z1] of chunks
-// whose scan finished (the map rows they cover and the one below them, whose
-// shading compares against them). Every other row is already what a full
-// compose at the same centre would draw.
-bool g_mapFullDirty = true;
-int g_mapDirtyZ0 = 0x7fffffff, g_mapDirtyZ1 = -0x7fffffff;
-int g_mapSinceCompose = 99;
-int g_mapScanSlot = -1;   // chunk being read
+int g_mapClaimX0 = 0x7fffffff, g_mapClaimZ0 = 0; // window corner the slots were claimed for
+// BG3's reference point for the window, written after the next swap
+// (dsiBottomHotbarAfterSwap(), in the vblank); and whether VRAM's tiles are
+// not g_mapRing (a canvas had the memory, or the store is new).
+bool g_mapRefDirty = false;
+bool g_mapVramStale = true;
+int g_mapScanSlot = -1;   // slot being read
+int g_mapScanRow = 16;    // its next row
+int g_mapScanY = 0;
+bool g_mapScanPopulated = false;
 int g_mapPickDelay = 0;
-bool g_mapPickAgain = true; // a scan just finished: look for the next one now
+bool g_mapPickAgain = true; // a read just finished: look for the next one now
 int g_mapDrawnYaw = -1;
-bool g_mapShown = false;  // the map's tiles are the ones on screen
 int g_markerYaw = 0;
+int g_mapComposes = 0;
+int g_coordX = 0x7fffffff, g_coordY = 0, g_coordZ = 0;
 constexpr unsigned kMapRescanFrames = 480;
 constexpr int kMapScanRowsPerFrame = 4;
-constexpr int kMapComposeGap = 6;
 
-MapChunk &mapSlot(int cx, int cz)
+MapSlot &mapSlot(int cx, int cz)
 {
-	return g_mapChunks[(cx & (kMapChunkSlotsX - 1)) + kMapChunkSlotsX * (((cz % kMapChunkSlotsZ) + kMapChunkSlotsZ) % kMapChunkSlotsZ)];
+	return g_mapSlots[(cx & (kRingChunks - 1)) + kRingChunks * (cz & (kRingChunks - 1))];
 }
 
 void buildBlockClasses()
@@ -567,6 +623,16 @@ void buildBlockClasses()
 	g_blockClassReady = true;
 }
 
+// A block id straight from its chunk section: Chunk::getBlockID() without the
+// virtual call and the out-of-line bounds check.
+inline int mapBlockAt(Chunk *chunk, int lx, int y, int lz)
+{
+	if (static_cast<unsigned>(y) >= static_cast<unsigned>(Chunk::WORLD_HEIGHT))
+		return 0;
+	const ExtendedBlockStorage *section = chunk->sectionAt(y >> 4);
+	return section != nullptr ? section->getExtBlockID(lx, y & 15, lz) : 0;
+}
+
 // The block that shows from above in one column and its height (y + 1 of it);
 // 0 when nothing does. Overworld/End: the heightmap's top plus a snow layer on
 // it. Nether: the first block at or below the player's head (the heightmap
@@ -581,8 +647,8 @@ int columnSurface(Chunk *chunk, int lx, int lz, bool hell, int fromY, std::uint8
 			cls = 0;
 			return 0;
 		}
-		int id = chunk->getBlockID(lx, h - 1, lz);
-		if (h < 128 && chunk->getBlockID(lx, h, lz) == 78)
+		int id = mapBlockAt(chunk, lx, h - 1, lz);
+		if (h < 128 && mapBlockAt(chunk, lx, h, lz) == 78)
 			id = 78;
 		cls = g_blockClass[id & 255];
 		return h;
@@ -592,7 +658,7 @@ int columnSurface(Chunk *chunk, int lx, int lz, bool hell, int fromY, std::uint8
 		y = 126;
 	for (int n = 0; n < 32 && y > 0; ++n, --y)
 	{
-		const int id = chunk->getBlockID(lx, y, lz);
+		const int id = mapBlockAt(chunk, lx, y, lz);
 		if (id != 0)
 		{
 			cls = g_blockClass[id & 255];
@@ -603,63 +669,194 @@ int columnSurface(Chunk *chunk, int lx, int lz, bool hell, int fromY, std::uint8
 	return 0;
 }
 
-// The player: a red dot with a white rim at the map centre and a white tick
-// toward where they face (8 directions). Laid over the tile rows under it as
-// they are uploaded, so a turn re-uploads two rows and nothing is recomposed.
-std::uint8_t markerPixel(int x, int y)
+// Row lz of ring slot (sx, sz), 16 texels: two 8-byte rows of BG3 tiles (16
+// tiles a row, 64 bytes a tile), into g_mapRing and, unless a canvas has the
+// memory, VRAM.
+void putSlotRow(int sx, int sz, int lz, const std::uint32_t row[4])
 {
-	const int dx = x - kMapW / 2, dy = y - kMapVisibleH / 2;
-	if (dx >= -2 && dx <= 1 && dy >= -2 && dy <= 1)
-		return (dx == -2 || dx == 1 || dy == -2 || dy == 1) ? kMapMarkerEdge : kMapMarker;
+	const int v = sz * 16 + lz;
+	const int word = ((sx * 2 + 16 * (v >> 3)) * 64 + (v & 7) * 8) / 4;
+	std::uint32_t *copy = reinterpret_cast<std::uint32_t *>(g_mapRing) + word;
+	copy[0] = row[0];
+	copy[1] = row[1];
+	copy[16] = row[2]; // the tile to the right
+	copy[17] = row[3];
+	if (g_mapVramStale)
+		return;
+	volatile std::uint32_t *vram = reinterpret_cast<volatile std::uint32_t *>(BG_TILE_RAM_SUB(kBg3TileBase)) + word;
+	vram[0] = row[0];
+	vram[1] = row[1];
+	vram[16] = row[2];
+	vram[17] = row[3];
+}
+
+// A chunk row's 16 texels: the class colours shaded against the row north of
+// it (lighter where higher, darker where lower, flat where that is unknown);
+// ground never seen is a dim checker fixed to the world.
+void shadeRow(const std::uint8_t *cls, const std::uint8_t *h, const std::uint8_t *northH, int lz, std::uint32_t row[4])
+{
+	std::uint8_t px[16];
+	for (int lx = 0; lx < 16; ++lx)
+	{
+		const int hh = h[lx];
+		int shade;
+		if (hh == 0)
+			shade = 1 + ((lx + lz) & 1);
+		else
+		{
+			const int north = northH != nullptr ? northH[lx] : 0;
+			shade = (north == 0 || hh == north) ? 0 : (hh > north ? 1 : 2);
+		}
+		px[lx] = static_cast<std::uint8_t>(kMapPaletteBase + cls[lx] * 3 + shade);
+	}
+	std::memcpy(row, px, sizeof(px));
+}
+
+// Row lz = 15's heights of the chunk north of slot (sx, sz)'s, when the slot
+// above holds that chunk and it was read; null (unknown) otherwise.
+const std::uint8_t *northEdge(int sx, int sz)
+{
+	const MapSlot &m = g_mapSlots[sx + kRingChunks * sz];
+	const MapSlot &n = g_mapSlots[sx + kRingChunks * ((sz + kRingChunks - 1) & (kRingChunks - 1))];
+	return n.used && n.seen && n.x == m.x && n.z == m.z - 1 ? n.bottomH : nullptr;
+}
+
+// Slot (sx, sz)'s top row again (the chunk north of it changed).
+void refreshTopRow(int sx, int sz)
+{
+	const MapSlot &m = g_mapSlots[sx + kRingChunks * sz];
+	if (!m.used || !m.seen)
+		return;
+	std::uint32_t row[4];
+	shadeRow(m.topCls, m.topH, northEdge(sx, sz), 0, row);
+	putSlotRow(sx, sz, 0, row);
+}
+
+// A read ended: the chunk's 256 texels from g_mapScan, its edges kept, and the
+// top row of the chunk south of it, which is shaded against this one.
+void composeSlot(int si)
+{
+	MapSlot &m = g_mapSlots[si];
+	const int sx = si & (kRingChunks - 1), sz = si / kRingChunks;
+	const std::uint8_t *north = northEdge(sx, sz);
+	std::uint32_t row[4];
+	for (int lz = 0; lz < 16; ++lz)
+	{
+		shadeRow(&g_mapScan.cls[lz << 4], &g_mapScan.hgt[lz << 4], lz == 0 ? north : &g_mapScan.hgt[(lz - 1) << 4], lz, row);
+		putSlotRow(sx, sz, lz, row);
+	}
+	std::memcpy(m.topCls, &g_mapScan.cls[0], 16);
+	std::memcpy(m.topH, &g_mapScan.hgt[0], 16);
+	std::memcpy(m.bottomH, &g_mapScan.hgt[240], 16);
+	refreshTopRow(sx, (sz + 1) & (kRingChunks - 1));
+	++g_mapComposes;
+}
+
+// The window reached chunk (cx, cz): its slot becomes that chunk's, unseen (the
+// checker) unless it already was; the chunk south of the slot loses its north.
+void claimSlot(int cx, int cz)
+{
+	MapSlot &m = mapSlot(cx, cz);
+	if (m.used && m.x == cx && m.z == cz)
+		return;
+	const int si = static_cast<int>(&m - g_mapSlots);
+	if (g_mapScanSlot == si)
+		g_mapScanSlot = -1;
+	m.used = true;
+	m.seen = false;
+	m.populated = false;
+	m.x = cx;
+	m.z = cz;
+	m.scanY = 0;
+	m.scannedAt = 0;
+	std::memset(m.topCls, 0, sizeof(m.topCls));
+	std::memset(m.topH, 0, sizeof(m.topH));
+	std::memset(m.bottomH, 0, sizeof(m.bottomH));
+	const std::uint32_t a = kMapPaletteBase + 1, b = kMapPaletteBase + 2;
+	const std::uint32_t even = a | b << 8 | a << 16 | b << 24, odd = b | a << 8 | b << 16 | a << 24;
+	const int sx = si & (kRingChunks - 1), sz = si / kRingChunks;
+	for (int lz = 0; lz < 16; ++lz)
+	{
+		const std::uint32_t w = (lz & 1) ? odd : even;
+		const std::uint32_t row[4] = {w, w, w, w};
+		putSlotRow(sx, sz, lz, row);
+	}
+	refreshTopRow(sx, (sz + 1) & (kRingChunks - 1));
+	++g_mapComposes;
+}
+
+// The window around the player's block: the chunks it covers are claimed, and
+// BG3's reference point is set so that block (x0, z0) is at the panel's
+// top-left corner (screen pixel (8, 40): texel 4, 20 in).
+void placeWindow(int px, int pz)
+{
+	g_mapCentreX = px;
+	g_mapCentreZ = pz;
+	const int x0 = px - kMapBlocksW / 2, z0 = pz - kMapVisibleBlocksH / 2;
+	if (x0 == g_mapClaimX0 && z0 == g_mapClaimZ0)
+		return;
+	g_mapClaimX0 = x0;
+	g_mapClaimZ0 = z0;
+	for (int cz = z0 >> 4; cz <= (z0 + kMapVisibleBlocksH - 1) >> 4; ++cz)
+		for (int cx = x0 >> 4; cx <= (x0 + kMapBlocksW - 1) >> 4; ++cx)
+			claimSlot(cx, cz);
+	g_mapRefX = ((x0 - kMapScreenTileX * 4) & (kRing - 1)) << 8;
+	g_mapRefY = ((z0 - kMapScreenTileY * 4) & (kRing - 1)) << 8;
+	g_mapRefDirty = true;
+}
+
+// VRAM back from g_mapRing: BG3's map (the identity: entry k is tile k) and
+// its 256 tiles; the marker and the coordinate bar are drawn again.
+void restoreMapVram()
+{
+	volatile std::uint16_t *map = BG_MAP_RAM_SUB(kBg3MapBase);
+	for (int i = 0; i < 128; ++i)
+		map[i] = static_cast<std::uint16_t>((i * 2) | ((i * 2 + 1) << 8));
+	volatile std::uint32_t *dst = reinterpret_cast<volatile std::uint32_t *>(BG_TILE_RAM_SUB(kBg3TileBase));
+	const std::uint32_t *src = reinterpret_cast<const std::uint32_t *>(g_mapRing);
+	for (int i = 0; i < kRing * kRing / 4; ++i)
+		dst[i] = src[i];
+	g_mapVramStale = false;
+	g_mapDrawnYaw = -1;
+	g_coordX = 0x7fffffff;
+	g_mapRefDirty = true;
+}
+
+// The player: a red dot with a white rim at the map centre and a white tick
+// toward where they face (8 directions), on BG0's 2x2 marker tiles (the rest
+// of them transparent, over the map).
+const signed char kMarkerDir[8][2] = {{0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {1, 0}, {1, 1}};
+void uploadMarker()
+{
+	alignas(4) std::uint8_t px[16][16];
+	std::memset(px, 0, sizeof(px));
+	// Map pixel (x, y) is px[y - y0][x - x0].
+	const int x0 = (kMarkerTileX - kMapScreenTileX) * 8, y0 = (kMarkerTileY - kMapScreenTileY) * 8;
+	const int cx = kMapW / 2 - x0, cy = kMapVisibleH / 2 - y0;
+	for (int dy = -2; dy <= 1; ++dy)
+		for (int dx = -2; dx <= 1; ++dx)
+			px[cy + dy][cx + dx] = (dx == -2 || dx == 1 || dy == -2 || dy == 1) ? kMapMarkerEdge : kMapMarker;
 	// Yaw 0 faces south (+z, down on the map), 90 west, 180 north, 270 east.
-	static const signed char kDir[8][2] = {{0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {1, 0}, {1, 1}};
-	const int ux = kDir[g_markerYaw][0], uy = kDir[g_markerYaw][1];
+	const int ux = kMarkerDir[g_markerYaw][0], uy = kMarkerDir[g_markerYaw][1];
 	for (int step = 3; step <= 5; ++step)
 	{
 		const int tx = ux > 0 ? step - 1 : ux * step;
 		const int ty = uy > 0 ? step - 1 : uy * step;
-		if (dx == tx && dy == ty)
-			return kMapMarkerEdge;
+		px[cy + ty][cx + tx] = kMapMarkerEdge;
 	}
-	return 0;
+	volatile std::uint32_t *tiles = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + kMarkerFirstTile * 16;
+	for (int t = 0; t < 4; ++t)
+		for (int y = 0; y < 8; ++y)
+		{
+			const std::uint32_t *w = reinterpret_cast<const std::uint32_t *>(&px[(t >> 1) * 8 + y][(t & 1) * 8]);
+			tiles[t * 16 + y * 2] = w[0];
+			tiles[t * 16 + y * 2 + 1] = w[1];
+		}
 }
 
-// Tile rows [first, first + count) of g_mapPixels to VRAM, 32-bit writes; the
-// marker's rows (pixel rows 48-63, tile rows 6-7) get it laid over.
-void uploadMapTileRows(int first, int count)
-{
-	volatile std::uint32_t *tiles = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + kMapFirstTile * 16;
-	static_assert(kMapW % 8 == 0, "map rows are read a word at a time");
-	alignas(4) static std::uint8_t marked[8][kMapW];
-	for (int ty = first; ty < first + count && ty < kMapTileRows; ++ty)
-	{
-		// The rows as they are, or (the marker's rows) a copy with it laid over.
-		const std::uint8_t *src = g_mapPixels[ty * 8];
-		if (ty * 8 + 8 > kMapVisibleH / 2 - 6 && ty * 8 < kMapVisibleH / 2 + 6)
-		{
-			std::memcpy(marked, g_mapPixels[ty * 8], sizeof(marked));
-			for (int y = 0; y < 8; ++y)
-				for (int x = kMapW / 2 - 6; x < kMapW / 2 + 6; ++x)
-					if (const std::uint8_t m = markerPixel(x, ty * 8 + y))
-						marked[y][x] = m;
-			src = marked[0];
-		}
-		const std::uint32_t *words = reinterpret_cast<const std::uint32_t *>(src);
-		for (int tx = 0; tx < kMapTileCols; ++tx)
-		{
-			volatile std::uint32_t *dst = tiles + (ty * kMapTileCols + tx) * 16;
-			const std::uint32_t *w = words + tx * 2;
-			for (int y = 0; y < 8; ++y, w += kMapW / 4)
-			{
-				dst[y * 2] = w[0];
-				dst[y * 2 + 1] = w[1];
-			}
-		}
-	}
-}
-
-// The Touch Zone panel as the layout draws it (its "Touch Zone" label), for
-// when the minimap is off.
+// BG0's panel entries: the map's (the hole BG3 shows through, the marker's
+// tiles, the coordinate bar's) or, minimap off, the layout's own ("Touch
+// Zone").
 void setMapTilesShown(bool map)
 {
 	if (map == g_mapShown || g_bg < 0)
@@ -670,225 +867,29 @@ void setMapTilesShown(bool map)
 		for (int tx = 0; tx < kMapTileCols; ++tx)
 		{
 			const int row = kMapScreenTileY + ty, col = kMapScreenTileX + tx;
-			tileMap[row * 32 + col] = static_cast<std::uint16_t>(
-				map ? kMapFirstTile + ty * kMapTileCols + tx
-				    : kLayoutFirstTile + kDsiTouchLayoutMap[row - kDsiTouchLayoutFirstRow][col]);
-		}
-}
-
-// One row of 88 block columns at world z `wz` from the chunk memory.
-void sampleMapRow(int wz, int x0)
-{
-	const int cz = wz >> 4, lz = wz & 15;
-	int c = 0;
-	while (c < kMapBlocksW)
-	{
-		const int wx = x0 + c;
-		const int cx = wx >> 4, lx = wx & 15;
-		const int n = 16 - lx < kMapBlocksW - c ? 16 - lx : kMapBlocksW - c;
-		const MapChunk &m = mapSlot(cx, cz);
-		if (m.used && m.x == cx && m.z == cz)
-		{
-			std::memcpy(&g_mapRowCls[c], &m.cls[lz << 4 | lx], n);
-			std::memcpy(&g_mapRowH[c], &m.hgt[lz << 4 | lx], n);
-		}
-		else
-		{
-			std::memset(&g_mapRowCls[c], 0, n);
-			std::memset(&g_mapRowH[c], 0, n);
-		}
-		c += n;
-	}
-}
-
-// Map rows (two pixels each) above the coordinate bar; the rows under it are
-// drawCoordBar()'s, which every compose calls right after.
-constexpr int kMapVisibleBlocksH = kMapVisibleH / 2;
-
-// Composes map rows [first, last] of the window around (centreX, centreZ)
-// into g_mapPixels; composeMap() is all of them.
-void composeMapRows(int first, int last, int c0 = 0, int c1 = kMapBlocksW)
-{
-	const int x0 = g_mapCentreX - kMapBlocksW / 2;
-	const int z0 = g_mapCentreZ - kMapVisibleH / 4;
-	sampleMapRow(z0 + first - 1, x0);
-	std::memcpy(g_mapPrevH, g_mapRowH, kMapBlocksW);
-	for (int r = first; r <= last; ++r)
-	{
-		sampleMapRow(z0 + r, x0);
-		std::uint16_t *line0 = reinterpret_cast<std::uint16_t *>(g_mapPixels[r * 2]);
-		std::uint16_t *line1 = reinterpret_cast<std::uint16_t *>(g_mapPixels[r * 2 + 1]);
-		for (int c = c0; c < c1; ++c)
-		{
-			const int h = g_mapRowH[c];
-			int shade;
-			if (h == 0)
-				shade = 1 + ((x0 + c + z0 + r) & 1); // never seen: a dim checker, fixed to the world
+			int entry;
+			if (!map)
+				entry = kLayoutFirstTile + kDsiTouchLayoutMap[row - kDsiTouchLayoutFirstRow][col];
+			else if (ty >= kMapTileRows - kCoordTileRows)
+				entry = kCoordFirstTile + (ty - (kMapTileRows - kCoordTileRows)) * kMapTileCols + tx;
+			else if (static_cast<unsigned>(col - kMarkerTileX) < 2u && static_cast<unsigned>(row - kMarkerTileY) < 2u)
+				entry = kMarkerFirstTile + (row - kMarkerTileY) * 2 + (col - kMarkerTileX);
 			else
-			{
-				const int north = g_mapPrevH[c];
-				shade = (north == 0 || h == north) ? 0 : (h > north ? 1 : 2);
-			}
-			const std::uint16_t px = static_cast<std::uint16_t>(kMapPaletteBase + g_mapRowCls[c] * 3 + shade);
-			const std::uint16_t pair = static_cast<std::uint16_t>(px | (px << 8));
-			line0[c] = pair;
-			line1[c] = pair;
+				entry = 0;
+			tileMap[row * 32 + col] = static_cast<std::uint16_t>(entry);
 		}
-		std::memcpy(g_mapPrevH, g_mapRowH, kMapBlocksW);
-	}
-}
-
-void composeMap()
-{
-	composeMapRows(0, kMapVisibleBlocksH - 1);
-}
-
-// The window moved by (dx, dz) blocks: what stays in it is moved by as many
-// pixels and only the blocks that came in are composed (a full compose was
-// ~7 ms at 67 MHz, on every block the player crossed). Every block's pixels
-// depend only on its world column and the one north of it, so the result is
-// the full compose's. Returns false when nothing of the old window stays.
-bool scrollMap(int dx, int dz)
-{
-	const int adx = dx < 0 ? -dx : dx, adz = dz < 0 ? -dz : dz;
-	if (adx >= kMapBlocksW || adz >= kMapVisibleBlocksH)
-		return false;
-	const int sx = dx * 2, sz = dz * 2; // pixels
-	const int rowBytes = kMapW - (sx < 0 ? -sx : sx);
-	if (sz >= 0)
+	if (map)
 	{
-		for (int y = 0; y + sz < kMapVisibleH; ++y)
-			std::memmove(&g_mapPixels[y][sx < 0 ? -sx : 0], &g_mapPixels[y + sz][sx > 0 ? sx : 0], rowBytes);
+		// Shown in the middle of a frame: at the window already.
+		REG_BG3X_SUB = g_mapRefX;
+		REG_BG3Y_SUB = g_mapRefY;
+		g_mapRefDirty = false;
 	}
-	else
-	{
-		for (int y = kMapVisibleH - 1; y + sz >= 0; --y)
-			std::memmove(&g_mapPixels[y][sx < 0 ? -sx : 0], &g_mapPixels[y + sz][sx > 0 ? sx : 0], rowBytes);
-	}
-	g_mapCentreX += dx;
-	g_mapCentreZ += dz;
-	// The rows that came in (all columns), then the columns that came in.
-	if (dz > 0)
-		composeMapRows(kMapVisibleBlocksH - dz, kMapVisibleBlocksH - 1);
-	else if (dz < 0)
-		composeMapRows(0, -dz - 1);
-	const int rf = dz > 0 ? 0 : -dz, rl = dz > 0 ? kMapVisibleBlocksH - 1 - dz : kMapVisibleBlocksH - 1;
-	if (dx > 0 && rf <= rl)
-		composeMapRows(rf, rl, kMapBlocksW - dx, kMapBlocksW);
-	else if (dx < 0 && rf <= rl)
-		composeMapRows(rf, rl, 0, -dx);
-	return true;
-}
-
-// Reads up to kMapScanRowsPerFrame rows of the chunk being scanned.
-void scanStep(Minecraft *mc, int playerY)
-{
-	MapChunk &m = g_mapChunks[g_mapScanSlot];
-	IChunkProvider *provider = g_mapWorld->getIChunkProvider();
-	Chunk *chunk = provider != nullptr ? provider->getChunkIfExists(m.x, m.z) : nullptr;
-	if (chunk == nullptr || chunk->isEmpty())
-	{
-		g_mapScanSlot = -1;
-		return;
-	}
-	if (m.scanRow == 0)
-	{
-		m.scanY = playerY;
-		m.populated = chunk->isTerrainPopulated;
-	}
-	const int end = m.scanRow + kMapScanRowsPerFrame < 16 ? m.scanRow + kMapScanRowsPerFrame : 16;
-	for (int lz = m.scanRow; lz < end; ++lz)
-		for (int lx = 0; lx < 16; ++lx)
-		{
-			std::uint8_t cls = 0;
-			m.hgt[lz << 4 | lx] = static_cast<std::uint8_t>(columnSurface(chunk, lx, lz, g_mapHell, m.scanY, cls));
-			m.cls[lz << 4 | lx] = cls;
-		}
-	m.scanRow = end;
-	if (end >= 16)
-	{
-		m.scannedAt = g_mapFrame;
-		g_mapScanSlot = -1;
-		g_mapDirty = true;
-		g_mapPickAgain = true; // the next chunk is looked for at once
-		if (m.z * 16 < g_mapDirtyZ0)
-			g_mapDirtyZ0 = m.z * 16;
-		if (m.z * 16 + 15 > g_mapDirtyZ1)
-			g_mapDirtyZ1 = m.z * 16 + 15;
-	}
-	(void)mc;
-}
-
-// The next chunk to read: never-read first, then those whose decoration has
-// landed since, then (near the player only) the stalest; nearest first.
-void pickScan(int playerChunkX, int playerChunkZ, int playerY)
-{
-	IChunkProvider *provider = g_mapWorld->getIChunkProvider();
-	if (provider == nullptr)
-		return;
-	const int cx0 = (g_mapCentreX - kMapBlocksW / 2) >> 4, cx1 = (g_mapCentreX + kMapBlocksW / 2 - 1) >> 4;
-	const int cz0 = (g_mapCentreZ - kMapVisibleH / 4) >> 4, cz1 = (g_mapCentreZ + kMapVisibleH / 4 - 1) >> 4;
-	int bestScore = 0x7fffffff;
-	int bestCx = 0, bestCz = 0;
-	for (int cz = cz0; cz <= cz1; ++cz)
-		for (int cx = cx0; cx <= cx1; ++cx)
-		{
-			MapChunk &m = mapSlot(cx, cz);
-			const bool mine = m.used && m.x == cx && m.z == cz;
-			const int dx = cx - playerChunkX < 0 ? playerChunkX - cx : cx - playerChunkX;
-			const int dz = cz - playerChunkZ < 0 ? playerChunkZ - cz : cz - playerChunkZ;
-			const int dist = dx > dz ? dx : dz;
-			int tier;
-			Chunk *chunk = nullptr;
-			if (!mine || m.scanRow < 16)
-				tier = 0;
-			else
-			{
-				chunk = provider->getChunkIfExists(cx, cz);
-				if (chunk == nullptr || chunk->isEmpty())
-					continue;
-				if (chunk->isTerrainPopulated && !m.populated)
-					tier = 1;
-				else if (g_mapHell && (playerY - m.scanY > 6 || m.scanY - playerY > 6) && dist <= 1)
-					tier = 2;
-				else if (dist <= 1 && g_mapFrame - m.scannedAt > kMapRescanFrames)
-					tier = 3;
-				else
-					continue;
-			}
-			if (tier == 0)
-			{
-				chunk = provider->getChunkIfExists(cx, cz);
-				if (chunk == nullptr || chunk->isEmpty())
-					continue;
-			}
-			const int score = tier * 16 + dist;
-			if (score < bestScore)
-			{
-				bestScore = score;
-				bestCx = cx;
-				bestCz = cz;
-			}
-		}
-	if (bestScore == 0x7fffffff)
-		return;
-	MapChunk &m = mapSlot(bestCx, bestCz);
-	if (!(m.used && m.x == bestCx && m.z == bestCz))
-	{
-		m.used = true;
-		m.x = bestCx;
-		m.z = bestCz;
-		std::memset(m.cls, 0, sizeof(m.cls));
-		std::memset(m.hgt, 0, sizeof(m.hgt));
-		m.scannedAt = 0;
-	}
-	m.scanRow = 0;
-	g_mapScanSlot = static_cast<int>(&m - g_mapChunks);
+	applyLayers();
 }
 
 // The coordinate bar: "X -123 Y 64 Z 4567" in the 3x5 font at twice its
 // size, light on the panel colour, over the panel's bottom two tile rows.
-int g_coordX = 0x7fffffff, g_coordY = 0, g_coordZ = 0;
 
 const std::uint8_t *coordGlyph(char c)
 {
@@ -915,7 +916,7 @@ void drawCoordBar(int x, int y, int z)
 	g_coordX = x;
 	g_coordY = y;
 	g_coordZ = z;
-	std::memset(&g_mapPixels[kMapVisibleH][0], kPanel, sizeof(g_mapPixels[0]) * (kMapH - kMapVisibleH));
+	std::memset(g_mapCoord, kPanel, sizeof(g_mapCoord));
 	char text[48];
 	// "X: 12 Y: 64 Z: -3": the colon keeps the letter apart from the number.
 	// "X:%d Y:%d Z:%d" without snprintf (newlib's formatter, on every block
@@ -957,7 +958,7 @@ void drawCoordBar(int x, int y, int z)
 	int penX = (kMapW - width) / 2;
 	if (penX < 1)
 		penX = 1;
-	const int penY = kMapVisibleH + 3;
+	const int penY = 3;
 	for (const char *c = text; *c && penX < kMapW - 6; ++c)
 	{
 		if (*c == ' ')
@@ -975,11 +976,115 @@ void drawCoordBar(int x, int y, int z)
 					if (glyph[row] & (4 >> col))
 						for (int sy = 0; sy < 2; ++sy)
 						{
-							g_mapPixels[penY + row * 2 + sy][glyphX + col * 2] = kText;
-							g_mapPixels[penY + row * 2 + sy][glyphX + col * 2 + 1] = kText;
+							g_mapCoord[penY + row * 2 + sy][glyphX + col * 2] = kText;
+							g_mapCoord[penY + row * 2 + sy][glyphX + col * 2 + 1] = kText;
 						}
 		penX += advance(*c);
 	}
+}
+
+// The coordinate bar's 44 BG0 tiles from g_mapCoord.
+void uploadCoordBar()
+{
+	volatile std::uint32_t *tiles = reinterpret_cast<volatile std::uint32_t *>(bgGetGfxPtr(g_bg)) + kCoordFirstTile * 16;
+	for (int ty = 0; ty < kCoordTileRows; ++ty)
+		for (int tx = 0; tx < kMapTileCols; ++tx)
+		{
+			volatile std::uint32_t *dst = tiles + (ty * kMapTileCols + tx) * 16;
+			for (int y = 0; y < 8; ++y)
+			{
+				const std::uint32_t *w = reinterpret_cast<const std::uint32_t *>(&g_mapCoord[ty * 8 + y][tx * 8]);
+				dst[y * 2] = w[0];
+				dst[y * 2 + 1] = w[1];
+			}
+		}
+}
+
+// Reads up to kMapScanRowsPerFrame rows of the chunk being read; at the end,
+// its texels.
+void scanStep(int playerY)
+{
+	MapSlot &m = g_mapSlots[g_mapScanSlot];
+	IChunkProvider *provider = g_mapWorld->getIChunkProvider();
+	Chunk *chunk = provider != nullptr ? provider->getChunkIfExists(m.x, m.z) : nullptr;
+	if (chunk == nullptr || chunk->isEmpty())
+	{
+		g_mapScanSlot = -1;
+		return;
+	}
+	if (g_mapScanRow == 0)
+	{
+		g_mapScanY = playerY;
+		g_mapScanPopulated = chunk->isTerrainPopulated;
+	}
+	const int end = g_mapScanRow + kMapScanRowsPerFrame < 16 ? g_mapScanRow + kMapScanRowsPerFrame : 16;
+	for (int lz = g_mapScanRow; lz < end; ++lz)
+		for (int lx = 0; lx < 16; ++lx)
+		{
+			std::uint8_t cls = 0;
+			g_mapScan.hgt[lz << 4 | lx] = static_cast<std::uint8_t>(columnSurface(chunk, lx, lz, g_mapHell, g_mapScanY, cls));
+			g_mapScan.cls[lz << 4 | lx] = cls;
+		}
+	g_mapScanRow = end;
+	if (end >= 16)
+	{
+		const int si = g_mapScanSlot;
+		m.seen = true;
+		m.populated = g_mapScanPopulated;
+		m.scanY = g_mapScanY;
+		m.scannedAt = g_mapFrame;
+		g_mapScanSlot = -1;
+		g_mapPickAgain = true; // the next chunk is looked for at once
+		composeSlot(si);
+	}
+}
+
+// The next chunk to read: never-read first, then those whose decoration has
+// landed since, then (near the player only) the stalest; nearest first.
+void pickScan(int playerChunkX, int playerChunkZ, int playerY)
+{
+	IChunkProvider *provider = g_mapWorld->getIChunkProvider();
+	if (provider == nullptr)
+		return;
+	const int x0 = g_mapCentreX - kMapBlocksW / 2, z0 = g_mapCentreZ - kMapVisibleBlocksH / 2;
+	const int cx0 = x0 >> 4, cx1 = (x0 + kMapBlocksW - 1) >> 4;
+	const int cz0 = z0 >> 4, cz1 = (z0 + kMapVisibleBlocksH - 1) >> 4;
+	int bestScore = 0x7fffffff;
+	int bestSlot = -1;
+	for (int cz = cz0; cz <= cz1; ++cz)
+		for (int cx = cx0; cx <= cx1; ++cx)
+		{
+			MapSlot &m = mapSlot(cx, cz);
+			if (!(m.used && m.x == cx && m.z == cz))
+				continue; // not claimed yet (placeWindow() claims every chunk of the window)
+			const int dx = cx - playerChunkX < 0 ? playerChunkX - cx : cx - playerChunkX;
+			const int dz = cz - playerChunkZ < 0 ? playerChunkZ - cz : cz - playerChunkZ;
+			const int dist = dx > dz ? dx : dz;
+			Chunk *chunk = provider->getChunkIfExists(cx, cz);
+			if (chunk == nullptr || chunk->isEmpty())
+				continue;
+			int tier;
+			if (!m.seen)
+				tier = 0;
+			else if (chunk->isTerrainPopulated && !m.populated)
+				tier = 1;
+			else if (g_mapHell && (playerY - m.scanY > 6 || m.scanY - playerY > 6) && dist <= 1)
+				tier = 2;
+			else if (dist <= 1 && g_mapFrame - m.scannedAt > kMapRescanFrames)
+				tier = 3;
+			else
+				continue;
+			const int score = tier * 16 + dist;
+			if (score < bestScore)
+			{
+				bestScore = score;
+				bestSlot = static_cast<int>(&m - g_mapSlots);
+			}
+		}
+	if (bestSlot < 0)
+		return;
+	g_mapScanSlot = bestSlot;
+	g_mapScanRow = 0;
 }
 
 int yawOctantOf(float yaw)
@@ -1031,10 +1136,11 @@ void minimapFrameImpl(Minecraft *mc)
 		{
 			setMapTilesShown(false);
 #if !defined(DSI_NTR_BUILD)
-			std::memset(static_cast<void *>(g_mapChunks), 0, sizeof(g_mapChunks));
+			std::memset(static_cast<void *>(g_mapSlots), 0, sizeof(g_mapSlots));
 #endif
 			g_mapWorld = nullptr;
 			g_mapScanSlot = -1;
+			g_mapClaimX0 = 0x7fffffff;
 		}
 #if defined(DSI_NTR_BUILD)
 		delete g_mapStore;
@@ -1051,6 +1157,7 @@ void minimapFrameImpl(Minecraft *mc)
 		g_mapStore = nullptr;
 		g_mapWorld = nullptr;
 		g_mapScanSlot = -1;
+		g_mapClaimX0 = 0x7fffffff;
 	}
 #endif
 	if (mc->theWorld == nullptr || mc->thePlayer == nullptr || g_bg < 0)
@@ -1063,15 +1170,18 @@ void minimapFrameImpl(Minecraft *mc)
 			return; // no room right now: the panel stays as the layout draws it
 		g_mapWorld = nullptr; // start over: nothing seen yet
 		g_mapScanSlot = -1;
-		g_mapDirty = true;
-		g_mapFullDirty = true;
+		g_mapClaimX0 = 0x7fffffff;
+		g_mapVramStale = true;
 	}
 #endif
 	if (!g_blockClassReady)
 		buildBlockClasses();
-	setMapTilesShown(true);
+	if (g_mapVramStale)
+	{
+		MapTimer t(g_mapProf.uploadUs);
+		restoreMapVram();
+	}
 	++g_mapFrame;
-	++g_mapSinceCompose;
 	EntityPlayer *player = mc->thePlayer;
 	const int px = static_cast<int>(player->posX) - (player->posX < 0 ? 1 : 0);
 	const int pz = static_cast<int>(player->posZ) - (player->posZ < 0 ? 1 : 0);
@@ -1083,28 +1193,29 @@ void minimapFrameImpl(Minecraft *mc)
 		// Another world (or dimension): nothing seen yet.
 		g_mapWorld = mc->theWorld;
 		g_mapHell = mc->theWorld->worldProvider != nullptr && mc->theWorld->worldProvider->isHellWorld;
-		std::memset(static_cast<void *>(g_mapChunks), 0, sizeof(g_mapChunks));
+		std::memset(static_cast<void *>(g_mapSlots), 0, sizeof(g_mapSlots));
 		g_mapScanSlot = -1;
-		g_mapCentreX = 0x7fffffff;
-		g_mapDirty = true;
-		g_mapFullDirty = true;
+		g_mapClaimX0 = 0x7fffffff;
 	}
 
-	// The window follows the player (it may be one block behind between
-	// composes); a chunk read in progress goes on, a new one is picked.
-	const int playerChunkX = px >> 4, playerChunkZ = pz >> 4;
-	if (g_mapCentreX == 0x7fffffff)
+	// The window follows the player every frame (its new blocks were written
+	// when their chunks were read); a chunk read in progress goes on, a new
+	// one is picked.
 	{
-		g_mapCentreX = px;
-		g_mapCentreZ = pz;
+		const int composes = g_mapComposes;
+		MapTimer t(g_mapProf.composeUs);
+		placeWindow(px, pz);
+		g_mapProf.composes += static_cast<unsigned>(g_mapComposes - composes);
 	}
+	const int playerChunkX = px >> 4, playerChunkZ = pz >> 4;
 	{
+		const int composes = g_mapComposes;
 		MapTimer t(g_mapProf.scanUs);
 		if (g_mapScanSlot >= 0)
-			scanStep(mc, py);
+			scanStep(py);
 		else if (++g_mapPickDelay >= 3)
 		{
-			// Looking for a chunk to read walks up to 35 slots with a chunk
+			// Looking for a chunk to read walks up to 28 slots with a chunk
 			// lookup each; it can only find something new when a chunk was
 			// loaded or unloaded, the player entered another chunk, or (a
 			// decoration landed, a near chunk went stale) after a while: a
@@ -1125,93 +1236,23 @@ void minimapFrameImpl(Minecraft *mc)
 				pickScan(playerChunkX, playerChunkZ, py);
 			}
 		}
+		g_mapProf.composes += static_cast<unsigned>(g_mapComposes - composes);
 	}
 
-	const int movedX = px - g_mapCentreX, movedZ = pz - g_mapCentreZ;
-	if ((movedX != 0 || movedZ != 0) && g_mapSinceCompose >= kMapComposeGap)
-		g_mapDirty = true;
-	if (g_mapDirty && g_mapSinceCompose >= kMapComposeGap && !g_mapFullDirty &&
-		px == g_mapCentreX && pz == g_mapCentreZ)
+	if (g_markerYaw != g_mapDrawnYaw)
 	{
-		// Same centre: only the rows of the chunks just read, and the row
-		// under them, are composed and uploaded again.
-		const int z0 = g_mapCentreZ - kMapVisibleH / 4;
-		int first = g_mapDirtyZ0 - z0, last = g_mapDirtyZ1 - z0 + 1;
-		if (first < 0)
-			first = 0;
-		if (last > kMapVisibleBlocksH - 1)
-			last = kMapVisibleBlocksH - 1;
-		++g_mapProf.composes;
-		if (first <= last)
-		{
-			{
-				MapTimer t(g_mapProf.composeUs);
-				composeMapRows(first, last);
-			}
-			MapTimer t(g_mapProf.uploadUs);
-			const int tileFirst = (first * 2) / 8, tileLast = (last * 2 + 1) / 8;
-			uploadMapTileRows(tileFirst, tileLast - tileFirst + 1);
-		}
-		g_mapDirty = false;
-		g_mapDirtyZ0 = 0x7fffffff;
-		g_mapDirtyZ1 = -0x7fffffff;
-		g_mapSinceCompose = 0;
-		if (g_markerYaw != g_mapDrawnYaw)
-		{
-			g_mapDrawnYaw = g_markerYaw;
-			uploadMapTileRows((kMapVisibleH / 2 - 8) / 8, 2);
-		}
-	}
-	else if (g_mapDirty && g_mapSinceCompose >= kMapComposeGap)
-	{
-		++g_mapProf.composes;
-		{
-			MapTimer t(g_mapProf.composeUs);
-			if (g_mapFullDirty || !scrollMap(px - g_mapCentreX, pz - g_mapCentreZ))
-			{
-				g_mapCentreX = px;
-				g_mapCentreZ = pz;
-				composeMap();
-			}
-			else if (g_mapDirtyZ0 <= g_mapDirtyZ1)
-			{
-				// Chunks read since the last compose: their rows, and the one
-				// under them, at the new centre.
-				const int z0 = g_mapCentreZ - kMapVisibleH / 4;
-				int first = g_mapDirtyZ0 - z0, last = g_mapDirtyZ1 - z0 + 1;
-				if (first < 0)
-					first = 0;
-				if (last > kMapVisibleBlocksH - 1)
-					last = kMapVisibleBlocksH - 1;
-				if (first <= last)
-					composeMapRows(first, last);
-			}
-			drawCoordBar(px, py, pz);
-		}
-		{
-			MapTimer t(g_mapProf.uploadUs);
-			uploadMapTileRows(0, kMapTileRows);
-		}
-		g_mapDirty = false;
-		g_mapFullDirty = false;
-		g_mapDirtyZ0 = 0x7fffffff;
-		g_mapDirtyZ1 = -0x7fffffff;
-		g_mapSinceCompose = 0;
+		MapTimer t(g_mapProf.uploadUs);
 		g_mapDrawnYaw = g_markerYaw;
+		uploadMarker();
 	}
-	else if (g_markerYaw != g_mapDrawnYaw)
-	{
-		g_mapDrawnYaw = g_markerYaw;
-		uploadMapTileRows((kMapVisibleH / 2 - 8) / 8, 2);
-	}
-
-	if (px != g_coordX || py != g_coordY || pz != g_coordZ || g_mapSinceCompose == 0)
+	if (px != g_coordX || py != g_coordY || pz != g_coordZ)
 	{
 		++g_mapProf.coords;
 		MapTimer t(g_mapProf.coordUs);
 		drawCoordBar(px, py, pz);
-		uploadMapTileRows(kMapTileRows - kCoordTileRows, kCoordTileRows);
+		uploadCoordBar();
 	}
+	setMapTilesShown(true);
 }
 } // namespace
 
@@ -1223,12 +1264,10 @@ void dsiBottomHotbarReset()
 	g_drawnValid = false;
 	for (int i = 0; i < kSlots; ++i)
 		g_iconSig[i].itemID = -2;
-	// The tiles were overwritten: the minimap is composed again.
-	g_mapDirty = true;
-	g_mapFullDirty = true;
+	// The tiles were overwritten: the minimap's are put back from its copy.
+	g_mapVramStale = true;
 	g_mapDrawnYaw = -1;
 	g_mapShown = false;
-	g_mapSinceCompose = 99;
 	g_coordX = 0x7fffffff;
 }
 
@@ -1384,6 +1423,13 @@ void dsiBottomHotbarAfterSwap()
 {
 	if (!g_visible)
 		return;
+	if (g_mapRefDirty && g_mapShown)
+	{
+		// In the vblank: the window moves between two frames, never in one.
+		REG_BG3X_SUB = g_mapRefX;
+		REG_BG3Y_SUB = g_mapRefY;
+		g_mapRefDirty = false;
+	}
 	if (++g_framesSinceHud > 10)
 		setVisible(false);
 }

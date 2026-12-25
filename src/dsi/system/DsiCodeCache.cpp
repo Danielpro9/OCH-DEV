@@ -531,8 +531,28 @@ std::uint16_t g_ccLoads[8][512]; // loads of each module in each stage, read by 
 // which are what play needs of the cold code.
 extern "C" std::uint16_t g_ccStubMisses[4096];
 std::uint16_t g_ccStubMisses[4096];
+// The same while a screen is open in play (inventory, pause menu).
+extern "C" volatile int g_emuGuiOpen; // DsiEmuAutopilot.cpp
+extern "C" std::uint16_t g_ccStubMissesGui[4096];
+std::uint16_t g_ccStubMissesGui[4096];
+// Per-frame trace (DsiCodeCache::emuFrame()): every stub of the modules in RAM
+// is unhooked at each frame's start, so the first call into each module in a
+// frame comes through here -- the modules a frame enters, in order: a module
+// index (| 0x8000 when it had to be read), 0xfffe at the start of a frame with
+// no screen open, 0xffff with one. Read by the debugger only: volatile, or
+// link-time optimisation drops the stores to an array nothing reads.
+extern "C" volatile std::uint16_t g_ccTrace[32768];
+volatile std::uint16_t g_ccTrace[32768];
+extern "C" std::uint32_t g_ccTraceLen;
+std::uint32_t g_ccTraceLen = 0;
 namespace
 {
+bool g_tracing = false;
+void traceNote(std::uint32_t v)
+{
+	if (g_tracing && g_ccTraceLen < 32768u)
+		g_ccTrace[g_ccTraceLen++] = static_cast<std::uint16_t>(v);
+}
 #endif
 
 void load(std::uint32_t m)
@@ -614,8 +634,12 @@ extern "C" std::uint32_t dsiCodeCacheResolve(std::uint32_t *stub)
 	const std::uint32_t index = static_cast<std::uint32_t>(stub - g_ccStubs) / 2;
 	const std::uint32_t word = g_stubMap[index];
 #if defined(DSI_EMU_TEST)
-	if (g_emuStage == 2 && index < 4096 && g_ccStubMisses[index] != 0xffffu)
-		++g_ccStubMisses[index];
+	if (g_emuStage == 2 && index < 4096)
+	{
+		std::uint16_t &misses = (g_emuGuiOpen ? g_ccStubMissesGui : g_ccStubMisses)[index];
+		if (misses != 0xffffu)
+			++misses;
+	}
 #endif
 	std::uint32_t target;
 	if (word & kStubResident)
@@ -623,6 +647,9 @@ extern "C" std::uint32_t dsiCodeCacheResolve(std::uint32_t *stub)
 	else
 	{
 		const std::uint32_t m = word >> g_head.offsetBits;
+#if defined(DSI_EMU_TEST)
+		traceNote(m | (g_state[m].addr == 0 ? 0x8000u : 0u));
+#endif
 		if (g_state[m].addr == 0)
 			load(m);
 		else
@@ -677,6 +704,26 @@ void setPhase(unsigned phase)
 		if (!(g_stubMap[s] & kStubResident))
 			unhookStub(s);
 	MC_LOG_INFO("dsi", "code cache: profile phase %u (interval %u)\n", phase, (unsigned)g_ccInterval);
+}
+#endif
+
+#if defined(DSI_EMU_TEST)
+void emuFrame(bool trace, bool screenOpen)
+{
+	g_tracing = trace && g_ready;
+	if (!g_tracing)
+		return;
+	traceNote(screenOpen ? 0xffffu : 0xfffeu);
+	for (std::uint32_t i = 0; i < g_orderCount; ++i)
+		unhookModule(g_order[i]);
+}
+#endif
+
+#if defined(DSI_EMU_TEST)
+void emuLoadTotals(std::uint32_t &loads, std::uint32_t &micros)
+{
+	loads = g_loads;
+	micros = g_loadMicros;
 }
 #endif
 

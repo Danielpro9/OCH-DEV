@@ -38,6 +38,11 @@ u32 dsiGetStackDeepest();
 // because something above it is still live: the "RAM stays at 9 MB after
 // leaving a world" reading every back-to-menu checkpoint showed.
 u32 dsiGetHeapInUse();
+#if defined(DSI_NTR_BUILD)
+// dsiGetHeapInUse()'s value without walking the heap: kept by the allocator
+// wrappers (DsiEarlyMemory.cpp), for readers that ask often (the RAM counter).
+u32 dsiGetHeapInUseFast();
+#endif
 u32 dsiGetHeapFreeInside();
 u32 dsiGetHeapFreeBlocks();
 // Largest single block malloc() can still return (4 KB steps; ~10 probes).
@@ -386,6 +391,8 @@ void dsiPrewarmTerrainTiles(int atlasName, const int* tiles, int count);
 void dsiSetTerrainViewerPosition(double x, double y, double z);
 bool dsiGetTerrainViewerPosition(double &x, double &y, double &z);
 int dsiSectionBoxInFrustum(int minX, int minY, int minZ, int maxX, int maxY, int maxZ);
+// The same for a 16-block section at this corner and margin, in 32 bits.
+int dsiSection16InFrustum(int posX, int posY, int posZ, int margin);
 
 // Vblank-slack mesh building (dsi/minecraft/DsiVBlankSlack.cpp): spends the
 // time between glFlush() and the vblank the swap waits for on RenderGlobal's

@@ -6,6 +6,9 @@
 #include <vector>
 
 #include "java/Type.h"
+#ifdef DSI_PLATFORM
+#include "dsi/system/DsiCopyBytes.h"
+#endif
 
 // net.minecraft.src.NibbleArray
 class NibbleArray
@@ -91,28 +94,81 @@ public:
 			return false;
 		const unsigned v0 = (unsigned char)data[0] & 15u;
 		unsigned v1 = 16;
-		for (byte_t b : data)
+		const std::uint32_t *words = reinterpret_cast<const std::uint32_t *>(data.data());
+		const bool wordWise = (byteCount & 3u) == 0u && (reinterpret_cast<std::uintptr_t>(words) & 3u) == 0u;
+		if (wordWise)
 		{
-			const unsigned lo = (unsigned char)b & 15u, hi = (unsigned char)b >> 4;
-			if (lo != v0)
+			// Eight nibbles a word (little-endian: nibble k of a word is the
+			// low then the high nibble of its bytes, the order of the byte
+			// loop below): a word of v0 is one compare, and in any other the
+			// nibbles that are not v0 must all be the first such nibble's
+			// value. A section's metadata is mostly v0 (stone, dirt, air).
+			const std::uint32_t splat0 = v0 * 0x11111111u;
+			std::uint32_t splat1 = 0;
+			for (std::uint32_t i = 0, n = byteCount >> 2; i < n; ++i)
 			{
-				if (v1 == 16) v1 = lo;
-				else if (lo != v1) return false;
+				const std::uint32_t w = words[i];
+				const std::uint32_t d = w ^ splat0;
+				if (d == 0u)
+					continue;
+				if (v1 == 16)
+				{
+					v1 = (w >> (__builtin_ctz(d) & ~3u)) & 15u;
+					splat1 = v1 * 0x11111111u;
+				}
+				std::uint32_t m = d | (d >> 1);
+				m |= m >> 2;
+				m = (m & 0x11111111u) * 15u; // the nibbles that are not v0
+				if (((w ^ splat1) & m) != 0u)
+					return false;
 			}
-			if (hi != v0)
+		}
+		else
+		{
+			for (byte_t b : data)
 			{
-				if (v1 == 16) v1 = hi;
-				else if (hi != v1) return false;
+				const unsigned lo = (unsigned char)b & 15u, hi = (unsigned char)b >> 4;
+				if (lo != v0)
+				{
+					if (v1 == 16) v1 = lo;
+					else if (lo != v1) return false;
+				}
+				if (hi != v0)
+				{
+					if (v1 == 16) v1 = hi;
+					else if (hi != v1) return false;
+				}
 			}
 		}
 		if (v1 == 16)
 			return false; // uniform: compact() is the one for that
 		std::vector<std::uint8_t> bits((size_t)byteCount >> 2, 0);
-		for (std::uint32_t i = 0; i < byteCount; ++i)
+		if (wordWise)
 		{
-			const unsigned b = (unsigned char)data[i];
-			const unsigned pair = ((b & 15u) == v1 ? 1u : 0u) | ((b >> 4) == v1 ? 2u : 0u);
-			bits[i >> 2] = (std::uint8_t)(bits[i >> 2] | (pair << ((i & 3u) << 1)));
+			// Byte i of the bits is word i's eight nibbles, bit k set where
+			// nibble k is v1: all four bits of ~(w ^ v1) set, gathered from
+			// bit 4k to bit k.
+			const std::uint32_t splat1 = v1 * 0x11111111u;
+			for (std::uint32_t i = 0, n = byteCount >> 2; i < n; ++i)
+			{
+				std::uint32_t e = ~(words[i] ^ splat1);
+				e &= e >> 1;
+				e &= e >> 2;
+				e &= 0x11111111u;
+				e = (e | (e >> 3)) & 0x03030303u;
+				e = (e | (e >> 6)) & 0x000F000Fu;
+				e = (e | (e >> 12)) & 0xFFu;
+				bits[i] = (std::uint8_t)e;
+			}
+		}
+		else
+		{
+			for (std::uint32_t i = 0; i < byteCount; ++i)
+			{
+				const unsigned b = (unsigned char)data[i];
+				const unsigned pair = ((b & 15u) == v1 ? 1u : 0u) | ((b >> 4) == v1 ? 2u : 0u);
+				bits[i >> 2] = (std::uint8_t)(bits[i >> 2] | (pair << ((i & 3u) << 1)));
+			}
 		}
 		twoBits.swap(bits);
 		uniformByte = (byte_t)(v0 * 0x11);
@@ -149,6 +205,32 @@ public:
 		std::vector<byte_t>().swap(data);
 		return true;
 	}
+#ifdef DSI_PLATFORM
+	// The size bytes() has.
+	std::size_t storedByteCount() const { return !data.empty() ? data.size() : (std::size_t)byteCount; }
+	// bytes(), appended to `out` in place: a fill for a uniform array, the
+	// expansion for a two-value one, a word-wise copy for the rest -- no
+	// scratch array, and no copy of one at the odd offset the array has
+	// behind its NBT tag header (a byte at a time in memcpy).
+	void appendBytes(std::vector<byte_t> &out) const
+	{
+		const std::size_t pos = out.size();
+		if (!data.empty())
+		{
+			out.resize(pos + data.size());
+			dsiCopyBytes(out.data() + pos, data.data(), data.size());
+		}
+		else if (byteCount == 0)
+			return;
+		else if (!twoBits.empty())
+		{
+			out.resize(pos + (std::size_t)byteCount);
+			expandTwoValuesInto(out.data() + pos);
+		}
+		else
+			out.resize(pos + (std::size_t)byteCount, uniformByte);
+	}
+#endif
 	// The bytes as stored (all of them, also when uniform), for writing out.
 	const std::vector<byte_t> &bytes(std::vector<byte_t> &scratch) const
 	{
@@ -235,6 +317,32 @@ public:
 			: (data[(size_t)byteIndex] >> 4) & 0xf;
 	}
 
+	// out[i] |= get(x, y0 + i, z) << shift for i < n: a short column along y
+	// with the form tests and the index arithmetic done once (each step is
+	// the same nibble of a byte 1 << (depthBitsPlusFour - 1) further on).
+	void orColumnY(int_t x, int_t y0, int_t z, int_t n, std::uint16_t *out, int shift) const
+	{
+		if (data.empty())
+		{
+			if (twoBits.empty())
+			{
+				const std::uint16_t v = (std::uint16_t)((uniformByte & 15) << shift);
+				for (int_t i = 0; i < n; ++i)
+					out[i] = (std::uint16_t)(out[i] | v);
+				return;
+			}
+			for (int_t i = 0; i < n; ++i)
+				out[i] = (std::uint16_t)(out[i] | twoValueAt((y0 + i) << depthBitsPlusFour | z << depthBits | x) << shift);
+			return;
+		}
+		const int_t index0 = y0 << depthBitsPlusFour | z << depthBits | x;
+		const byte_t *p = data.data() + (size_t)(index0 >> 1);
+		const unsigned nibbleShift = (unsigned)(index0 & 1) << 2;
+		const int_t stride = (int_t)1 << (depthBitsPlusFour - 1);
+		for (int_t i = 0; i < n; ++i)
+			out[i] = (std::uint16_t)(out[i] | ((((unsigned)(std::uint8_t)p[i * stride]) >> nibbleShift) & 15u) << shift);
+	}
+
 	void set(int_t x, int_t y, int_t z, int_t value)
 	{
 		if (data.empty())
@@ -281,6 +389,10 @@ private:
 	void expandTwoValues(std::vector<byte_t> &out) const
 	{
 		out.resize((size_t)byteCount);
+		expandTwoValuesInto(out.data());
+	}
+	void expandTwoValuesInto(byte_t *out) const
+	{
 		const unsigned v0 = (unsigned char)uniformByte & 15u, v1 = (unsigned char)secondValue;
 		for (std::uint32_t i = 0; i < byteCount; ++i)
 		{

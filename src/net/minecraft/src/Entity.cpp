@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "dsi/system/DsiMobTickProfile.h"
 #include "Entity.h"
 #include "java/Arithmetic.h"
@@ -501,6 +502,7 @@ void Entity::onUpdate()
 
 void Entity::onEntityUpdate()
 {
+    DSI_EMU_SCOPE("Entity::onEntityUpdate");
 	// The noClip sanity check that lived here is retired -- it stayed clean
 	// across every real-hardware run once moveFlying()'s own finer-grained
 	// checks pinpointed the corruption to its 3-line rescale block
@@ -652,6 +654,7 @@ bool Entity::isOffsetPositionInLiquid(double d, double d1, double d2)
 
 void Entity::moveEntity(double d, double d1, double d2)
 {
+    DSI_EMU_SCOPE("Entity::moveEntity");
 	// The boundingBox finite-state transition check that lived here is
 	// retired -- it stayed clean (or added nothing beyond the d/d2 check
 	// below) across every real-hardware run once moveFlying()'s own
@@ -1261,6 +1264,7 @@ PLATFORM_DSI_ARM_CODE bool fluidBlockBounds(const AxisAlignedBB *bb, std::int64_
 
 bool Entity::handleWaterMovement()
 {
+    DSI_EMU_SCOPE("Entity::handleWaterMovement");
 #if PLATFORM_DSI
 	{
 		// expand(0, -0.4f, 0).contract(0.001, 0.001, 0.001)
@@ -1278,6 +1282,7 @@ bool Entity::handleWaterMovement()
 
 bool Entity::isInsideOfMaterial(Material *material)
 {
+    DSI_EMU_SCOPE("Entity::isInsideOfMaterial");
 	double d = posY + (double)getEyeHeight();
 	int_t i = MathHelper::floor_double(posX);
 	int_t j = MathHelper::floor_float((float)MathHelper::floor_double(d));
@@ -1807,6 +1812,7 @@ bool Entity::isEntityAlive()
 
 bool Entity::isEntityInsideOpaqueBlock()
 {
+    DSI_EMU_SCOPE("Entity::isEntityInsideOpaqueBlock");
 	// The eight corners of the eye box differ per axis in one bit only, so
 	// there are two block coordinates per axis, not eight: they are worked out
 	// once (6 floors and sums instead of 24 -- this was ~15% of an entity's

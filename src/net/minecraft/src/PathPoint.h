@@ -29,10 +29,32 @@ public:
 
 	float squareDistanceTo(PathPoint *pathpoint) const
 	{
-		float f  = (float)JavaArithmetic::intSub(pathpoint->xCoord, xCoord);
-		float f1 = (float)JavaArithmetic::intSub(pathpoint->yCoord, yCoord);
-		float f2 = (float)JavaArithmetic::intSub(pathpoint->zCoord, zCoord);
+		const int_t dx = JavaArithmetic::intSub(pathpoint->xCoord, xCoord);
+		const int_t dy = JavaArithmetic::intSub(pathpoint->yCoord, yCoord);
+		const int_t dz = JavaArithmetic::intSub(pathpoint->zCoord, zCoord);
+		// Within 2047 on each axis every square is under 2^22 and the sum
+		// under 2^24: each step of the float form below is exact, so the
+		// integer sum, converted once, is the same float. Without an FPU that
+		// is three conversions, three multiplies and two adds less, four or
+		// more times for every node A* expands.
+		if (static_cast<uint32_t>(dx + 2047) < 4095u && static_cast<uint32_t>(dy + 2047) < 4095u &&
+		    static_cast<uint32_t>(dz + 2047) < 4095u)
+			return static_cast<float>(dx * dx + dy * dy + dz * dz);
+		float f  = (float)dx;
+		float f1 = (float)dy;
+		float f2 = (float)dz;
 		return f * f + f1 * f1 + f2 * f2;
+	}
+
+	// Order of two path distances (totals, estimates, the heap's keys): all
+	// are sums of square roots, so never negative, never -0 and never NaN,
+	// and for such floats the order of their bit patterns as integers is
+	// their order. An integer compare instead of a soft-float one.
+	static int32_t distanceKey(float f)
+	{
+		int32_t bits;
+		__builtin_memcpy(&bits, &f, sizeof(bits));
+		return bits;
 	}
 
 	float distanceTo(PathPoint *pathpoint) const

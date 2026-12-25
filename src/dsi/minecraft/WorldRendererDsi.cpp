@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 // WorldRenderer::updateRenderer() for DSi.
 //
 // The shared implementation in net/minecraft/src/WorldRenderer.cpp excludes
@@ -269,6 +270,21 @@ namespace
 	// on top of the box margin so rounding can only ever accept more.
 	constexpr std::int64_t kDsiSectionFrustumSlack = 65536 / 16;
 
+	// dsiSection16InFrustum(): per plane, all of the section test that does
+	// not depend on where the section is -- the plane's offset, the slack and
+	// the box's extent on the side the plane's normal picks -- for a 16-block
+	// section at the renderer margin, in 32 bits; valid only when all of it
+	// fits (see that function).
+	constexpr int kDsiRendererBoxMargin = static_cast<int>(PLATFORM_RENDERER_AABB_MARGIN + 0.999f);
+	// One plane's four words together, so the test loads each plane with one
+	// LDM instead of four arrays' pointers (which spilled to the stack).
+	struct DsiSection16Plane
+	{
+		std::int32_t a, b, c, e;
+	};
+	DsiSection16Plane g_dsiSection16[6];
+	bool g_dsiSection16Valid = false;
+
 #endif
 }
 
@@ -288,16 +304,46 @@ bool dsiGetTerrainViewerPosition(double &x, double &y, double &z)
 void dsiSetTerrainViewerPosition(double x, double y, double z)
 {
 #if DSI_TERRAIN_FACE_CULL
-	g_dsiTerrainViewerX = x;
-	g_dsiTerrainViewerY = y;
-	g_dsiTerrainViewerZ = z;
-	g_dsiTerrainViewerValid = true;
 	// Third person (F5, either side) moves the real camera up to 4 blocks
 	// away from this position inside orientCamera()'s modelview; see
 	// DSI_FACE_CULL_EYE_MARGIN_THIRD_PERSON. Re-read every pass so toggling
 	// the view takes effect the very next frame.
 	Minecraft *mc = Minecraft::getMinecraft();
 	const bool firstPerson = mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->thirdPersonView == 0;
+	const ClippingHelper *clip = ClippingHelperImpl::current();
+
+	// Everything below is a function of the eye, the six planes, the view
+	// mode and constants alone, and this runs three times a frame (the
+	// frustum pass, then each terrain pass) with the same three: ~100
+	// soft-float double operations each time on the FPU-less ARM9. Same
+	// input bits as the last call leave every output as that call set it.
+	// The planes are keyed by ClippingHelperImpl's serial (moved whenever
+	// init() works them out again): comparing the 24 floats themselves read
+	// six rows of frustum[16][16], 64 bytes apart -- six cache line fills,
+	// under the terrain DMA's bus traffic, on every call.
+	if (clip != nullptr)
+	{
+		static bool s_memoValid = false;
+		static std::uint32_t s_memo[8];
+		std::uint32_t key[8];
+		std::memcpy(key + 0, &x, sizeof(double));
+		std::memcpy(key + 2, &y, sizeof(double));
+		std::memcpy(key + 4, &z, sizeof(double));
+		key[6] = ClippingHelperImpl::planeSerial();
+		key[7] = firstPerson ? 1u : 0u;
+		std::uint32_t diff = s_memoValid ? 0u : 1u;
+		for (int i = 0; i < 8; ++i)
+			diff |= key[i] ^ s_memo[i];
+		if (diff == 0u)
+			return;
+		std::memcpy(s_memo, key, sizeof(key));
+		s_memoValid = true;
+	}
+
+	g_dsiTerrainViewerX = x;
+	g_dsiTerrainViewerY = y;
+	g_dsiTerrainViewerZ = z;
+	g_dsiTerrainViewerValid = true;
 	const float marginBlocks = firstPerson ? DSI_FACE_CULL_EYE_MARGIN_FIRST_PERSON : DSI_FACE_CULL_EYE_MARGIN_THIRD_PERSON;
 	g_dsiTerrainFaceCullMarginV16 = static_cast<std::int32_t>(marginBlocks * 16.0f);
 
@@ -326,25 +372,62 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 		}
 	}
 	g_dsiClusterFrustumMargin = static_cast<std::int32_t>(DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS * 65536.0f);
-	const ClippingHelper *clip = ClippingHelperImpl::current();
+	// Per plane, the length test and the three coefficients come from the
+	// floats themselves: the double form was ~30 soft-float operations a
+	// plane, ~180 a call, run once a frame whenever the camera moves or turns
+	// (~150 us a frame, emulator U21e). Exact: a float times 65536 is exact in
+	// float as in double, so its truncation is the same integer; the float
+	// length is within 2e-7 of the double one, so outside a 0.001 band around
+	// the two limits it gives the same answer, and inside the band (no real
+	// plane is there) the double test decides. Only the offset, which sums
+	// products with the eye's fraction, stays in double, as before.
+	const double relX = static_cast<double>(baseX) - x;
+	const double relY = static_cast<double>(baseY) - y;
+	const double relZ = static_cast<double>(baseZ) - z;
 	for (int i = 0; i < 6 && g_dsiTerrainFrustumValid; ++i)
 	{
-		const double a = clip->frustum[i][0], b = clip->frustum[i][1], c = clip->frustum[i][2], d = clip->frustum[i][3];
-		const double lengthSq = a * a + b * b + c * c;
-		if (!(lengthSq > 0.98 && lengthSq < 1.02))
+		const float fa = clip->frustum[i][0], fb = clip->frustum[i][1], fc = clip->frustum[i][2];
+		const float lengthSqF = fa * fa + fb * fb + fc * fc;
+		bool unitLength = lengthSqF > 0.981f && lengthSqF < 1.019f;
+		if (!unitLength && lengthSqF > 0.979f && lengthSqF < 1.021f)
+		{
+			const double a = fa, b = fb, c = fc;
+			const double lengthSq = a * a + b * b + c * c;
+			unitLength = lengthSq > 0.98 && lengthSq < 1.02;
+		}
+		if (!unitLength)
 		{
 			g_dsiTerrainFrustumValid = false;
 			break;
 		}
-		g_dsiFrustumA[i] = static_cast<std::int64_t>(a * 65536.0);
-		g_dsiFrustumB[i] = static_cast<std::int64_t>(b * 65536.0);
-		g_dsiFrustumC[i] = static_cast<std::int64_t>(c * 65536.0);
-		g_dsiFrustumD[i] = static_cast<std::int64_t>(
-			(d + a * (static_cast<double>(baseX) - x) + b * (static_cast<double>(baseY) - y) +
-			 c * (static_cast<double>(baseZ) - z)) * 65536.0);
-		g_dsiPlaneA16[i] = static_cast<std::int32_t>(g_dsiFrustumA[i] / 16);
-		g_dsiPlaneB16[i] = static_cast<std::int32_t>(g_dsiFrustumB[i] / 16);
-		g_dsiPlaneC16[i] = static_cast<std::int32_t>(g_dsiFrustumC[i] / 16);
+		const std::int32_t coefA = static_cast<std::int32_t>(fa * 65536.0f);
+		const std::int32_t coefB = static_cast<std::int32_t>(fb * 65536.0f);
+		const std::int32_t coefC = static_cast<std::int32_t>(fc * 65536.0f);
+		g_dsiFrustumA[i] = coefA;
+		g_dsiFrustumB[i] = coefB;
+		g_dsiFrustumC[i] = coefC;
+		const double a = fa, b = fb, c = fc, d = clip->frustum[i][3];
+		g_dsiFrustumD[i] = static_cast<std::int64_t>((d + a * relX + b * relY + c * relZ) * 65536.0);
+		g_dsiPlaneA16[i] = coefA / 16;
+		g_dsiPlaneB16[i] = coefB / 16;
+		g_dsiPlaneC16[i] = coefC / 16;
+	}
+	g_dsiSection16Valid = g_dsiTerrainFrustumValid;
+	for (int i = 0; i < 6 && g_dsiSection16Valid; ++i)
+	{
+		// The same coefficients dsiSectionBoxInFrustum() takes (unit planes:
+		// each under 1.01 * 65536 < 2^17 in size).
+		const std::int64_t a = static_cast<std::int32_t>(g_dsiFrustumA[i]);
+		const std::int64_t b = static_cast<std::int32_t>(g_dsiFrustumB[i]);
+		const std::int64_t c = static_cast<std::int32_t>(g_dsiFrustumC[i]);
+		constexpr std::int64_t lo = -kDsiRendererBoxMargin, hi = 16 + kDsiRendererBoxMargin;
+		const std::int64_t e = g_dsiFrustumD[i] + kDsiSectionFrustumSlack + a * (a > 0 ? hi : lo) +
+			b * (b > 0 ? hi : lo) + c * (c > 0 ? hi : lo);
+		const std::int64_t limit = std::int64_t(1) << 17;
+		g_dsiSection16Valid = a > -limit && a < limit && b > -limit && b < limit && c > -limit && c < limit &&
+			e > -(std::int64_t(1) << 28) && e < (std::int64_t(1) << 28);
+		g_dsiSection16[i] = DsiSection16Plane{static_cast<std::int32_t>(a), static_cast<std::int32_t>(b),
+			static_cast<std::int32_t>(c), static_cast<std::int32_t>(e)};
 	}
 #else
 	(void)x;
@@ -381,6 +464,58 @@ int dsiSectionBoxInFrustum(int minX, int minY, int minZ, int maxX, int maxY, int
 #else
 	(void)minX; (void)minY; (void)minZ; (void)maxX; (void)maxY; (void)maxZ;
 	return -1;
+#endif
+}
+
+// dsiSectionBoxInFrustum() for a 16-block section at margin `margin` (every
+// renderer of the grid, from WorldRenderer::updateInFrustrum()), from its
+// corner: the same plane values, as 32-bit integers. Per plane the box's
+// positive vertex is a*(a > 0 ? x + 16 + m : x - m) + ... = a*x + b*y + c*z
+// plus a part that is the same for every such section, worked out with the
+// planes (g_dsiSection16[].e). The int64 form's products of a 32-bit
+// coefficient and a spilled 32-bit coordinate, and their 64-bit sums, were
+// ~200 instructions a section, 2% of a play frame (emulator, U21e). Exact:
+// with coefficients under 2^17, coordinates within 2048 blocks of the eye and
+// the fixed part under 2^28, no sum here reaches 2^30, so each value is the
+// int64 one; anything else is passed to the int64 form. A function of its
+// own, in ARM: inlined into EntityRenderer::renderWorld() its loop kept the
+// three coordinates and the plane pointers on the stack, ~17 instructions a
+// plane (emulator, U22e); here a plane is an LDM, three multiply-adds and a
+// compare.
+PLATFORM_DSI_ARM_CODE int dsiSection16InFrustum(int posX, int posY, int posZ, int margin)
+{
+#if DSI_TERRAIN_FACE_CULL
+	const std::int32_t rx = posX - g_dsiFrustumBaseX;
+	const std::int32_t ry = posY - g_dsiFrustumBaseY;
+	const std::int32_t rz = posZ - g_dsiFrustumBaseZ;
+	if (!g_dsiSection16Valid || margin != kDsiRendererBoxMargin ||
+		static_cast<std::uint32_t>(rx + 2048) >= 4096u || static_cast<std::uint32_t>(ry + 2048) >= 4096u ||
+		static_cast<std::uint32_t>(rz + 2048) >= 4096u)
+		return dsiSectionBoxInFrustum(posX - margin, posY - margin, posZ - margin,
+			posX + 16 + margin, posY + 16 + margin, posZ + 16 + margin);
+	int r = 1;
+	for (const DsiSection16Plane &p : g_dsiSection16)
+	{
+		if (p.a * rx + p.b * ry + p.c * rz + p.e <= 0)
+		{
+			r = 0;
+			break;
+		}
+	}
+#if defined(DSI_EMU_TEST)
+	static unsigned s_checks = 0;
+	if ((++s_checks & 15u) == 0u)
+	{
+		const int slow = dsiSectionBoxInFrustum(posX - margin, posY - margin, posZ - margin,
+			posX + 16 + margin, posY + 16 + margin, posZ + 16 + margin);
+		if (slow != r)
+			MC_LOG_ERROR("dsi", "section16 frustum mismatch at %d,%d,%d: %d vs %d\n", posX, posY, posZ, r, slow);
+	}
+#endif
+	return r;
+#else
+	return dsiSectionBoxInFrustum(posX - margin, posY - margin, posZ - margin,
+		posX + 16 + margin, posY + 16 + margin, posZ + 16 + margin);
 #endif
 }
 
@@ -2106,6 +2241,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// list stands, as nothing but air and water changed.)
 	if (!dsiBuildFluidOnly)
 	{
+	DSI_EMU_SCOPE("publish:te");
 	for (TileEntity *te : dsiBuildTileEntityRenderers)
 	{
 		if (std::find(tileEntityRenderers.begin(), tileEntityRenderers.end(), te) == tileEntityRenderers.end())
@@ -2154,6 +2290,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	}
 	for (int_t p = 0; p < 2; ++p)
 	{
+		DSI_EMU_SCOPE("publish:swap");
 		if (dsiBuildFluidOnly && p == 0)
 			continue; // the opaque pass stays published as it is
 		std::swap(dsiLiveMesh[p], dsiStagingMesh[p]);
@@ -2189,6 +2326,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		// the ordinary mesh.
 		_skipRenderPass[p] = !(dsiBuildDrew[p] &&
 			(dsiBuildVertexCount[p] > 0 || dsiBuildVertexCountFast[p] > 0 || !extraTextureMeshes[p].empty()));
+			DSI_RENDERER_FLAGS_CHANGED();
 	}
 	if (!dsiBuildFluidOnly)
 		tileEntityRenderers = dsiBuildTileEntityRenderers;
@@ -2199,6 +2337,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// and occluders it would rebuild identically.
 	if (!dsiBuildFluidOnly)
 	{
+	DSI_EMU_SCOPE("publish:graph");
 	// Ported from PS2's identically-placed publish-time call
 	// (WorldRendererPs2.cpp, right before its own isInitialized = true) --
 	// see dsiBuildOpaqueBits's own comment (WorldRenderer.h) for how the
@@ -2271,6 +2410,7 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// (a translucent-only build kept the opaque pass, and with it these).
 	if (!dsiBuildFluidOnly)
 	{
+		DSI_EMU_SCOPE("publish:greedyView");
 		DsiGreedySectionView dsiView = {};
 		if (dsi_greedy_section_view((int)posX, (int)posY, (int)posZ, dsiView))
 		{
@@ -2436,9 +2576,18 @@ bool WorldRenderer::dsiHasStaleTileParts() const
 	const RenderCapturedMesh *meshes[2] = { &dsiLiveMesh[0].captured, &dsiLiveMeshFast[0].captured };
 	for (const RenderCapturedMesh *mesh : meshes)
 	{
-		if (mesh->dsiGroups.empty())
+		if (const std::uint32_t *table = dsiDrawnTable(*mesh))
+		{
+			const std::uint32_t flags = DsiDrawTable::flags(table);
+			if ((flags & DsiDrawTable::kDroppedTiles) != 0u ||
+				((flags & DsiDrawTable::kHasTilePart) != 0u && DsiDrawTable::tileEpoch(table) != epoch))
+				return true;
 			continue;
-		const DsiCompiledGroups &table = mesh->dsiGroups[0];
+		}
+		// A table still in its compile-time form: an aborted compile.
+		if (!dsiHasCompileTable(*mesh))
+			continue;
+		const DsiCompiledGroups &table = dsiCompileTable(*mesh);
 		if (table.droppedTiles || (table.hasTilePart && table.tileEpoch != epoch))
 			return true;
 	}
@@ -2514,7 +2663,7 @@ std::size_t WorldRenderer::dsiMeshRamBytes() const
 	{
 		return m.raw.capacity() * sizeof(std::int32_t) + m.compiledCommands.capacity() * sizeof(std::uint32_t) +
 			m.compileRecords.capacity() * sizeof(std::uint32_t) + m.compileQuadMeta.capacity() * sizeof(std::uint16_t) +
-			m.dsiGroups.capacity() * sizeof(DsiCompiledGroups);
+			m.dsiTable.capacity() * sizeof(std::uint32_t);
 	};
 	std::size_t total = 0;
 	for (int p = 0; p < 2; ++p)

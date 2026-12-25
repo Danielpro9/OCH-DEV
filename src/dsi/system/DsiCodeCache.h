@@ -16,5 +16,12 @@ std::uint32_t linkAddress(std::uint32_t addr);
 // Profiling builds: from now on calls are recorded under this phase.
 void setPhase(unsigned phase);
 #endif
+#if defined(DSI_EMU_TEST)
+// Emulator test builds, once a frame: with trace, the modules the frame enters
+// are recorded (g_ccTrace, DsiCodeCache.cpp).
+void emuFrame(bool trace, bool screenOpen);
+// Emulator test builds: modules read so far, and the microseconds that took.
+void emuLoadTotals(std::uint32_t &loads, std::uint32_t &micros);
+#endif
 }
 #endif

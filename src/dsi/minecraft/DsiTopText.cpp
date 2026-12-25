@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #ifdef DSI_PLATFORM
 
 #include "dsi/minecraft/DsiTopText.h"
@@ -5,6 +6,7 @@
 #include <nds.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <new>
@@ -14,6 +16,7 @@
 #include "dsi/system/DsiSpareRam.h"
 #include "java/BufferedImage.h"
 #include "net/minecraft/src/RenderEngine.h"
+#include "platform/PlatformCompat.h"
 
 namespace
 {
@@ -36,6 +39,14 @@ int g_tileCount = 0;
 std::uint16_t (*g_cellTile)[kCols] = nullptr;
 std::uint16_t g_colours[16]; // RGB15 of palette entries 1-15
 int g_colourCount = 0;
+// Rows of cells written since they were last cleared: g_cellTile's (the page
+// being written) and each page's map, so a new text clears those and not the
+// whole screen (all of g_cellTile, until its first clear).
+int g_cellRowsLo = 0, g_cellRowsHi = kRows - 1;
+int g_mapRowsLo[2] = {kRows, kRows}, g_mapRowsHi[2] = {-1, -1};
+// Tiles the last text took: g_stage starts at that size (it grew by doubling
+// from 64, a copy each time, for every text).
+int g_lastTileCount = 0;
 
 // 8x8 masks of the font's glyphs (one byte a row, bit 7 = left), worked out
 // from the font texture the first time each glyph is drawn.
@@ -95,26 +106,158 @@ int colourIndex(unsigned int argb)
 	return best;
 }
 
+volatile std::uint32_t *backTiles()
+{
+	return reinterpret_cast<volatile std::uint32_t *>(pageTiles(g_front ^ 1));
+}
+
+// While a page is written its tiles are made here, in main RAM (cached),
+// tile t's eight row words at g_stage[(t - 1) * 8], and copied to the back
+// page once, by dsiTopTextEnd(): every pixel row was a read-modify-write of
+// uncached VRAM, ~31 us a glyph with the emulator's timing (the RAM
+// counter's line 2.2 ms, the debug screen's ~1000 glyphs ~30 ms ten times a
+// second). Grown as tiles are taken and freed at the end; with no memory for
+// it the tiles are written in VRAM as before (g_stage null).
+std::uint32_t *g_stage = nullptr;
+int g_stageCap = 0;       // tiles g_stage holds
+bool g_stageOff = false;  // this page: could not grow, VRAM directly
+
+void stageToVram()
+{
+	// Whole tiles from word-aligned memory: memcpy's eight-register copies
+	// (the loop was a load and a store a word), words only, as VRAM needs.
+	if (g_tileCount > 0)
+		std::memcpy(const_cast<std::uint32_t *>(backTiles() + 8), g_stage, static_cast<std::size_t>(g_tileCount) * 32u); // tile 1 on
+}
+
+void stageRelease()
+{
+	std::free(g_stage);
+	g_stage = nullptr;
+	g_stageCap = 0;
+}
+
+// Room in g_stage for tile `tile`; false (and the tiles so far moved to VRAM)
+// when it cannot grow.
+bool stageReserve(int tile)
+{
+	if (g_stageOff)
+		return false;
+	if (tile <= g_stageCap)
+		return true;
+	int cap = g_stageCap * 2;
+	if (g_stageCap == 0)
+	{
+		cap = (g_lastTileCount + 31) & ~31;
+		if (cap < 64)
+			cap = 64;
+	}
+	while (cap < tile)
+		cap *= 2;
+	if (cap > kPageTiles)
+		cap = kPageTiles;
+	void *grown = std::realloc(g_stage, static_cast<std::size_t>(cap) * 32u);
+	if (grown == nullptr)
+	{
+		if (g_stage != nullptr)
+		{
+			// Tiles 1 .. tile - 1 are made: to VRAM, and on from there.
+			const int made = g_tileCount;
+			g_tileCount = tile - 1;
+			stageToVram();
+			g_tileCount = made;
+			stageRelease();
+		}
+		g_stageOff = true;
+		return false;
+	}
+	g_stage = static_cast<std::uint32_t *>(grown);
+	g_stageCap = cap;
+	return true;
+}
+
+// The back page's tile for cell (cy, cx): taken and cleared the first time
+// a pixel lands in it, 0 once the page is full (the rest of the text is left
+// out). cellTile() below looks it up inline; this takes a new one.
+__attribute__((noinline)) unsigned cellTileTake(int cy, int cx)
+{
+	std::uint16_t &tile = g_cellTile[cy][cx];
+	if (tile == 0)
+	{
+		if (g_tileCount + 1 >= kPageTiles)
+			return 0;
+		tile = static_cast<std::uint16_t>(++g_tileCount);
+		const int back = g_front ^ 1;
+		if (cy < g_cellRowsLo)
+			g_cellRowsLo = cy;
+		if (cy > g_cellRowsHi)
+			g_cellRowsHi = cy;
+		if (cy < g_mapRowsLo[back])
+			g_mapRowsLo[back] = cy;
+		if (cy > g_mapRowsHi[back])
+			g_mapRowsHi[back] = cy;
+		if (stageReserve(tile))
+		{
+			std::uint32_t *t = g_stage + (tile - 1) * 8;
+			for (int i = 0; i < 8; ++i)
+				t[i] = 0;
+		}
+		else
+		{
+			volatile std::uint32_t *t = reinterpret_cast<volatile std::uint32_t *>(pageTiles(back) + tile * 16);
+			for (int i = 0; i < 8; ++i)
+				t[i] = 0;
+		}
+		pageMap(back)[cy * 32 + cx] = static_cast<std::uint16_t>(tile | kPalette << 12);
+	}
+	return tile;
+}
+
+inline __attribute__((always_inline)) unsigned cellTile(int cy, int cx)
+{
+	const unsigned tile = g_cellTile[cy][cx];
+	return tile != 0 ? tile : cellTileTake(cy, cx);
+}
+
+// Row r of tile `tile` (one 4bpp tile row is one word, pixel 0 in the low
+// nibble): the pixels of nibble mask m set to the colour (its index in every
+// nibble).
+inline __attribute__((always_inline)) void rowSet(unsigned tile, int r, std::uint32_t m, std::uint32_t colour)
+{
+	if (g_stage != nullptr)
+	{
+		std::uint32_t &w = g_stage[(tile - 1) * 8 + r];
+		w = (w & ~m) | (colour & m);
+	}
+	else
+	{
+		volatile std::uint32_t &w = backTiles()[tile * 8 + r];
+		w = (w & ~m) | (colour & m);
+	}
+}
+
+// Row py of cell cx. Pixels past the right edge are left out, as plot()
+// leaves them.
+inline void putRow(int py, int cx, std::uint32_t m, std::uint32_t colour)
+{
+	if (m == 0 || cx >= kCols)
+		return;
+	const unsigned tile = cellTile(py >> 3, cx);
+	if (tile == 0)
+		return;
+	rowSet(tile, py & 7, m, colour);
+}
+
 void plot(int x, int y, int index)
 {
 	if (static_cast<unsigned>(x) >= static_cast<unsigned>(kW) || static_cast<unsigned>(y) >= static_cast<unsigned>(kH))
 		return;
-	const int back = g_front ^ 1;
-	std::uint16_t &tile = g_cellTile[y >> 3][x >> 3];
-	if (tile == 0)
-	{
-		if (g_tileCount + 1 >= kPageTiles)
-			return; // page full: the rest of the text is left out
-		tile = static_cast<std::uint16_t>(++g_tileCount);
-		volatile std::uint16_t *t = pageTiles(back) + tile * 16;
-		for (int i = 0; i < 16; ++i)
-			t[i] = 0;
-		pageMap(back)[(y >> 3) * 32 + (x >> 3)] = static_cast<std::uint16_t>(tile | kPalette << 12);
-	}
-	volatile std::uint16_t *h = pageTiles(back) + tile * 16 + (y & 7) * 2 + ((x & 7) >> 2);
-	const int shift = (x & 3) * 4;
-	*h = static_cast<std::uint16_t>((*h & ~(0xF << shift)) | (index << shift));
+	putRow(y, x >> 3, 0xFu << ((x & 7) * 4), static_cast<std::uint32_t>(index) * 0x11111111u);
 }
+
+// Nibble masks of four glyph-mask bits, the leftmost (bit 3) in the low nibble.
+constexpr std::uint16_t kRowNibbles[16] = {0x0000, 0xF000, 0x0F00, 0xFF00, 0x00F0, 0xF0F0, 0x0FF0, 0xFFF0,
+	0x000F, 0xF00F, 0x0F0F, 0xFF0F, 0x00FF, 0xF0FF, 0x0FFF, 0xFFFF};
 
 struct MaskRowsState
 {
@@ -160,6 +303,7 @@ bool maskRow(void *user, int y, const unsigned char *rgba, int width, int height
 
 bool decodeAllMasksByRows(int textureId)
 {
+	DSI_EMU_SCOPE("toptext:decodeRows");
 	Minecraft *mc = Minecraft::getMinecraft();
 	if (mc == nullptr || mc->renderEngine == nullptr)
 		return false;
@@ -184,20 +328,33 @@ bool decodeAllMasksByRows(int textureId)
 	return true;
 }
 
-const std::uint8_t *glyphMask(int textureId, int glyph)
+// The masks are of texture `textureId` as it is now: they are dropped when
+// another texture's masks were made or this one was deleted since.
+void masksCheck(int textureId)
 {
-	const unsigned epoch = RenderEngine::textureEpoch();
+	// Only this texture's own deletion drops the masks: any texture deleted
+	// anywhere (the global epoch) re-decoded the whole font sheet, ~66 ms,
+	// every ten seconds or so with the RAM counter on (emulator flight U14r).
+	const unsigned epoch = RenderEngine::textureDeletionStamp(textureId);
 	if (textureId != g_maskTex || epoch != g_maskEpoch)
 	{
+		DSI_EMU_SCOPE("toptext:masksDropped");
 		g_maskTex = textureId;
 		g_maskEpoch = epoch;
 		std::memset(g_maskReady, 0, sizeof(g_maskReady));
 		g_decoded.reset();
 	}
-	glyph &= 255;
+}
+
+inline bool maskReady(int glyph)
+{
+	return (g_maskReady[glyph >> 3] & (1u << (glyph & 7))) != 0;
+}
+
+// Makes glyph's mask (0-255; masksCheck() first).
+__attribute__((noinline)) const std::uint8_t *maskLoad(int textureId, int glyph)
+{
 	std::uint8_t *mask = g_mask[glyph];
-	if (g_maskReady[glyph >> 3] & (1u << (glyph & 7)))
-		return mask;
 	std::memset(mask, 0, 8);
 	DsiTexturePixels px;
 	const bool cpu = dsiGetTexturePixels(textureId, &px) && px.width >= 16;
@@ -243,33 +400,164 @@ const std::uint8_t *glyphMask(int textureId, int glyph)
 	return mask;
 }
 
+const std::uint8_t *glyphMask(int textureId, int glyph)
+{
+	masksCheck(textureId);
+	glyph &= 255;
+	return maskReady(glyph) ? g_mask[glyph] : maskLoad(textureId, glyph);
+}
+
+// A glyph at scale s, pixel by pixel (any scale, any position).
+void plotMask(const std::uint8_t *mask, int x, int y, int index, int s)
+{
+	for (int row = 0; row < 8; ++row)
+	{
+		const std::uint8_t bits = mask[row];
+		if (bits == 0)
+			continue;
+		for (int col = 0; col < 8; ++col)
+			if (bits & (0x80u >> col))
+				for (int dy = 0; dy < s; ++dy)
+					for (int dx = 0; dx < s; ++dx)
+						plot((x + col) * s + dx, (y + row) * s + dy, index);
+	}
+}
+
+// A glyph at scale 1 with x >= 0: each mask row is one or two tile-row
+// words, a read-modify-write of each instead of one of a VRAM halfword per
+// pixel, which made the RAM counter's line cost ~4.5 ms each time it changed
+// (emulator flight U15r). Same pixels, same tiles in the same order (host
+// check against plot(): 608706 random glyphs and fills, edges and a full
+// page included).
+inline __attribute__((always_inline)) void glyphRows(const std::uint8_t *mask, int x, int y, std::uint32_t colour)
+{
+	const int cx = x >> 3, sh = (x & 7) * 4;
+	if (cx >= kCols)
+		return; // past the right edge, as plot() leaves it
+	const bool hasRight = sh != 0 && cx + 1 < kCols;
+	// The mask's eight bytes as two words (it is in uncached shared WRAM on
+	// a DS), and each cell's tile looked up once per row of cells -- the
+	// first time a pixel lands in it, as putRow() takes it, so the tiles are
+	// taken in the same order.
+	const std::uint32_t *const maskWords = reinterpret_cast<const std::uint32_t *>(mask);
+	std::uint32_t rows = maskWords[0];
+	const std::uint32_t rowsHi = maskWords[1];
+	int tilesCy = -1;
+	int tileL = -1, tileR = -1; // -1: not looked up in this row of cells; 0: none
+	for (int row = 0; row < 8; ++row)
+	{
+		if (row == 4)
+			rows = rowsHi;
+		const unsigned bits = rows & 0xFFu;
+		rows >>= 8;
+		const int py = y + row;
+		if (bits == 0 || static_cast<unsigned>(py) >= static_cast<unsigned>(kH))
+			continue;
+		if ((py >> 3) != tilesCy)
+		{
+			tilesCy = py >> 3;
+			tileL = tileR = -1;
+		}
+		const std::uint32_t n = kRowNibbles[bits >> 4] | (static_cast<std::uint32_t>(kRowNibbles[bits & 15]) << 16);
+		const std::uint32_t left = n << sh;
+		if (left != 0)
+		{
+			if (tileL < 0)
+				tileL = static_cast<int>(cellTile(tilesCy, cx));
+			if (tileL > 0)
+				rowSet(static_cast<unsigned>(tileL), py & 7, left, colour);
+		}
+		if (hasRight)
+		{
+			const std::uint32_t right = n >> (32 - sh);
+			if (right != 0)
+			{
+				if (tileR < 0)
+					tileR = static_cast<int>(cellTile(tilesCy, cx + 1));
+				if (tileR > 0)
+					rowSet(static_cast<unsigned>(tileR), py & 7, right, colour);
+			}
+		}
+	}
+}
+
 struct TopSink final : DsiGlyphSink
 {
 	void glyph(int textureId, int glyph, int x, int y, unsigned int argb) override
 	{
 		const std::uint8_t *mask = glyphMask(textureId, glyph);
 		const int index = colourIndex(argb);
-		const int s = g_scale;
-		for (int row = 0; row < 8; ++row)
-		{
-			const std::uint8_t bits = mask[row];
-			if (bits == 0)
-				continue;
-			for (int col = 0; col < 8; ++col)
-				if (bits & (0x80u >> col))
-					for (int dy = 0; dy < s; ++dy)
-						for (int dx = 0; dx < s; ++dx)
-							plot((x + col) * s + dx, (y + row) * s + dy, index);
-		}
+		if (g_scale == 1 && x >= 0)
+			glyphRows(mask, x, y, static_cast<std::uint32_t>(index) * 0x11111111u);
+		else
+			plotMask(mask, x, y, index, g_scale);
 	}
+	void glyphRun(int textureId, int y, unsigned int argb, const DsiGlyphRunItem *items, int count) override;
 	void fill(int x0, int y0, int x1, int y1, unsigned int argb) override
 	{
 		const int index = colourIndex(argb);
-		for (int y = y0 * g_scale; y < y1 * g_scale; ++y)
-			for (int x = x0 * g_scale; x < x1 * g_scale; ++x)
-				plot(x, y, index);
+		int ya = y0 * g_scale, yb = y1 * g_scale, xa = x0 * g_scale, xb = x1 * g_scale;
+		if (ya < 0)
+			ya = 0;
+		if (yb > kH)
+			yb = kH;
+		if (xa < 0)
+			xa = 0;
+		if (xb > kW)
+			xb = kW;
+		if (xa >= xb)
+			return;
+		const std::uint32_t colour = static_cast<std::uint32_t>(index) * 0x11111111u;
+		for (int y = ya; y < yb; ++y)
+			for (int cx = xa >> 3; cx <= (xb - 1) >> 3; ++cx)
+			{
+				const int lo = xa > cx * 8 ? xa - cx * 8 : 0, hi = xb < cx * 8 + 8 ? xb - cx * 8 : 8;
+				const std::uint32_t m = (hi == 8 ? 0xFFFFFFFFu : (1u << (4 * hi)) - 1u) & ~((1u << (4 * lo)) - 1u);
+				putRow(y, cx, m, colour);
+			}
 	}
 };
+// glyph() for each item: the texture's masks checked for the first glyph and
+// again only after a mask had to be made (that runs other code), and the
+// colour's palette entry looked up once (later lookups of the same colour
+// give the same entry and change nothing) -- instead of a virtual call, a
+// texture check and a palette search a glyph, and the row writes calls
+// through the code cache's stubs on a DS.
+PLATFORM_DSI_ARM_CODE void TopSink::glyphRun(int textureId, int y, unsigned int argb, const DsiGlyphRunItem *items, int count)
+{
+	DSI_EMU_SCOPE("toptext:run");
+	bool checked = false;
+	int index = -1;
+	std::uint32_t colour = 0;
+	for (int i = 0; i < count; ++i)
+	{
+		if (!checked)
+		{
+			masksCheck(textureId);
+			checked = true;
+		}
+		const int g = items[i].glyph & 255;
+		const std::uint8_t *mask;
+		if (maskReady(g))
+			mask = g_mask[g];
+		else
+		{
+			mask = maskLoad(textureId, g);
+			checked = false;
+		}
+		if (index < 0)
+		{
+			index = colourIndex(argb);
+			colour = static_cast<std::uint32_t>(index) * 0x11111111u;
+		}
+		const int x = items[i].x;
+		if (g_scale == 1 && x >= 0)
+			glyphRows(mask, x, y, colour);
+		else
+			plotMask(mask, x, y, index, g_scale);
+	}
+}
+
 TopSink g_sink;
 }
 
@@ -297,13 +585,24 @@ void dsiTopTextBegin(int scale)
 	g_scale = scale < 1 ? 1 : scale;
 	g_writing = true;
 	g_colourCount = 0;
-	// Clear the hidden page: its map (its tiles are cleared as they are taken).
+	// Clear the hidden page: the rows of its map its last text wrote, a word
+	// (two entries) at a time (its tiles are cleared as they are taken), and
+	// the rows of g_cellTile written since its last clear.
 	const int back = g_front ^ 1;
-	volatile std::uint16_t *m = pageMap(back);
-	for (int i = 0; i < 32 * kRows; ++i)
-		m[i] = 0;
-	std::memset(g_cellTile, 0, sizeof(*g_cellTile) * kRows);
+	if (g_mapRowsLo[back] <= g_mapRowsHi[back])
+	{
+		volatile std::uint32_t *m = reinterpret_cast<volatile std::uint32_t *>(pageMap(back)) + g_mapRowsLo[back] * 16;
+		for (int i = 0, n = (g_mapRowsHi[back] - g_mapRowsLo[back] + 1) * 16; i < n; ++i)
+			m[i] = 0;
+	}
+	g_mapRowsLo[back] = kRows;
+	g_mapRowsHi[back] = -1;
+	if (g_cellRowsLo <= g_cellRowsHi)
+		std::memset(g_cellTile[g_cellRowsLo], 0, sizeof(*g_cellTile) * static_cast<std::size_t>(g_cellRowsHi - g_cellRowsLo + 1));
+	g_cellRowsLo = kRows;
+	g_cellRowsHi = -1;
 	g_tileCount = 0;
+	g_stageOff = false;
 }
 
 void dsiTopTextEnd()
@@ -312,6 +611,12 @@ void dsiTopTextEnd()
 		return;
 	g_writing = false;
 	g_decoded.reset();
+	g_lastTileCount = g_tileCount;
+	if (g_stage != nullptr)
+	{
+		stageToVram();
+		stageRelease();
+	}
 	for (int i = 0; i < 15; ++i)
 		BG_PALETTE[kPalette * 16 + 1 + i] = i < g_colourCount ? g_colours[i] : 0;
 	g_front ^= 1;

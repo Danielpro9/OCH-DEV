@@ -199,7 +199,11 @@ private:
 	World *worldObj = nullptr;
 	RenderEngine *renderEngine = nullptr;
 	std::vector<WorldRenderer *> worldRenderersToUpdate;
-#if !defined(PS2_PLATFORM)
+#if !defined(PS2_PLATFORM) && !defined(DSI_PLATFORM)
+	// DS/DSi and PS2 keep the membership in WorldRenderer::queuedForUpdate:
+	// sortAndRender() asks for 20 renderers a frame, and a lookup here was a
+	// software division for the bucket plus one per chain node (U14s sampler:
+	// 13% of the opaque terrain pass on DS).
 	std::unordered_set<WorldRenderer *> worldRenderersQueuedForUpdate;
 #endif
 	std::vector<WorldRenderer *> rendererUpdateCandidates;

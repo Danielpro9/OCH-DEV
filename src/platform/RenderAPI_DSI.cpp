@@ -98,6 +98,9 @@ PLATFORM_FAST_RODATA std::uint64_t g_dsiMeshStepDeadlineUs; // DTCM: read on eve
 std::uint64_t g_dsiMeshStepStartUs = 0;
 
 extern long g_dsiDepthTested, g_dsiDepthHidden, g_dsiDepthOccluders, g_dsiDepthPixels, g_dsiDepthFrames;
+#if defined(DSI_EMU_TEST)
+extern long g_dsiDepthPasses, g_dsiDepthPassUs, g_dsiDepthParts, g_dsiDepthEdgeLines;
+#endif
 extern std::uint32_t g_dsiCompiledWriteSerial; // bumped on compiled-word writes, see DsiGxBurstWriter
 // One 32-bit word of a captured vertex: an aligned load when the address is
 // word aligned (the vertex buffers are std::int32_t-backed), memcpy
@@ -258,10 +261,21 @@ void dsiReportCapturedMeshReplayIfDue()
 	::g_dsiTerrainSectionsShed = 0;
 	::g_dsiTerrainGroupsShed = 0;
 	{
+#if defined(DSI_EMU_TEST)
+		// Test builds: what a pass that rasterised (not a memo hit) cost.
+		const long passes = g_dsiDepthPasses > 0 ? g_dsiDepthPasses : 1;
+		MC_LOG_INFO("dsi.perf", "depthocc frames=%ld passes=%ld us/pass=%ld tested=%ld hidden=%ld parts=%ld occluders=%ld px=%ld edges=%ld (per pass)\n",
+			::g_dsiDepthFrames, g_dsiDepthPasses, g_dsiDepthPassUs / passes, ::g_dsiDepthTested / passes,
+			g_dsiDepthHidden / passes, g_dsiDepthParts / passes, g_dsiDepthOccluders / passes, g_dsiDepthPixels / passes,
+			g_dsiDepthEdgeLines / passes);
+		g_dsiDepthPasses = g_dsiDepthPassUs = g_dsiDepthParts = g_dsiDepthEdgeLines = 0;
+#else
 		const long frames = g_dsiDepthFrames > 0 ? g_dsiDepthFrames : 1;
+		(void)frames;
 		MC_LOG_DEBUG("dsi.perf", "depthocc frames=%ld tested=%ld hidden=%ld occluders=%ld px=%ld (per frame)\n",
 			::g_dsiDepthFrames, ::g_dsiDepthTested / frames, g_dsiDepthHidden / frames, g_dsiDepthOccluders / frames,
 			g_dsiDepthPixels / frames);
+#endif
 		g_dsiDepthTested = g_dsiDepthHidden = g_dsiDepthOccluders = g_dsiDepthPixels = g_dsiDepthFrames = 0;
 	}
 	g_dsiFastMeshReplays = 0;
@@ -4241,102 +4255,226 @@ struct DsiDynWalk
 	const std::uint32_t* table;
 };
 
+// The two records nearly every quad in the light's reach is compiled to,
+// recognised by their header words and walked whole: no command-by-command
+// decode (the walk was ~70% decode, ~30% colouring, in an emulated profile).
+// Both open with corner 0's COLOR, TEX_COORD and VTX_16; VTX_a/b/c are each
+// one of VTX_XY/XZ/YZ (0x25-0x27).
+//   corner colours (16 words: dynamic light compiles, smooth lighting's four
+//   different corners; dsiEmitCompactQuad(), dsiEmitAlignedQuad(),
+//   dsiFastCompileDirectGeneral()):
+//     COLOR TEX VTX_16 COLOR | TEX VTX_a COLOR TEX | VTX_b COLOR TEX VTX_c
+//   one colour (13 words: dsiEmitFlatQuad() and the direct emitter's flat
+//   quad):
+//     COLOR TEX VTX_16 TEX | VTX_a TEX VTX_b TEX | VTX_c
+// (libnds's FIFO_* ids come from register addresses, not constants:
+// COLOR 0x20, TEX_COORD 0x22, VTX_16 0x23, the walk's switch below.)
+constexpr std::uint32_t kGxColor = 0x20u, kGxTexCoord = 0x22u, kGxVtx16 = 0x23u;
+constexpr std::uint32_t kDsiDynRecordH1 = FIFO_COMMAND_PACK(kGxColor, kGxTexCoord, kGxVtx16, kGxColor);
+constexpr std::uint32_t kDsiDynRecordH2 = FIFO_COMMAND_PACK(kGxTexCoord, 0u, kGxColor, kGxTexCoord); // under 0xFFFF00FF
+constexpr std::uint32_t kDsiDynRecordH3 = FIFO_COMMAND_PACK(0u, kGxColor, kGxTexCoord, 0u);           // under 0x00FFFF00
+constexpr std::uint32_t kDsiFlatRecordH1 = FIFO_COMMAND_PACK(kGxColor, kGxTexCoord, kGxVtx16, kGxTexCoord);
+constexpr std::uint32_t kDsiFlatRecordH2 = FIFO_COMMAND_PACK(0u, kGxTexCoord, 0u, kGxTexCoord);      // under 0xFF00FF00
+static_assert(kDsiDynRecordH1 == 0x20232220u && kDsiFlatRecordH1 == 0x22232220u, "record headers");
+
+inline bool dsiDynIsPartialVertex(unsigned id)
+{
+	return id - 0x25u < 3u;
+}
+
+// VTX_XY / XZ / YZ: the two coordinates the command carries.
+__attribute__((always_inline)) inline void dsiDynPartialVertex(unsigned id, std::uint32_t v, std::int32_t& px,
+	std::int32_t& py, std::int32_t& pz)
+{
+	const std::int32_t lo = static_cast<std::int16_t>(v & 0xFFFFu);
+	const std::int32_t hi = static_cast<std::int32_t>(v) >> 16;
+	if (id == 0x25u)
+	{
+		px = lo;
+		py = hi;
+	}
+	else if (id == 0x26u)
+	{
+		px = lo;
+		pz = hi;
+	}
+	else
+	{
+		py = lo;
+		pz = hi;
+	}
+}
+
+// What one walk keeps in registers: the light, the palette's size (a global
+// the stores to the words could alias, so read once) and the last tag+cell's
+// colour (reused for the next word with the same key: the same value).
+struct DsiDynColorer
+{
+	std::int32_t lx, ly, lz, L;
+	const std::uint32_t* table;
+	unsigned paletteCount;
+	bool rewriteAll;
+	std::uint32_t lastKey, lastColor;
+};
+
+// The COLOR word at `at`, coloured at the vertex (px, py, pz): its own light
+// cell, raised to the light's level there where that is higher. Out of the
+// light's reach in a cluster it had not lit (rewriteAll false), the word
+// already holds its own light and is left alone.
+__attribute__((always_inline)) inline void dsiDynColorAt(std::uint32_t* words, std::uint32_t at, std::int32_t px,
+	std::int32_t py, std::int32_t pz, DsiDynColorer& c)
+{
+	const std::uint32_t word = words[at];
+	const unsigned tag = word >> 23;
+	if (tag == 0u || tag > c.paletteCount)
+		return;
+	unsigned cell = (word >> 15) & 0xFFu;
+	const std::int32_t dx = px - c.lx, dy = py - c.ly, dz = pz - c.lz;
+	const std::int32_t dyn = c.L - (((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy) + (dz < 0 ? -dz : dz) + 8) >> 4);
+	if (dyn > static_cast<std::int32_t>(cell & 15u))
+		cell = (cell & 0xF0u) | static_cast<unsigned>(dyn);
+	else if (!c.rewriteAll)
+		return;
+	const std::uint32_t key = tag << 8 | cell;
+	if (key != c.lastKey)
+	{
+		const std::uint32_t rgb = g_dsiBasePalette[tag - 1u];
+		c.lastColor = dsiLitColor15(c.table[cell], (rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu);
+		c.lastKey = key;
+	}
+	words[at] = c.lastColor | (word & 0xFFFF8000u);
+}
+
 // Walks [begin, end) -- a group's words: whole records, each opening with a
-// full VTX_16 position before any partial vertex command.
+// full VTX_16 position before any partial vertex command. The two common
+// records go whole (above); anything else command by command, the commands
+// tested in the order of how often they come.
 std::uint32_t dsiDynWalkRange(std::uint32_t* words, std::uint32_t begin, std::uint32_t end, const DsiDynWalk& w,
 	bool rewriteAll)
 {
+	DsiDynColorer c;
+	c.lx = w.lx;
+	c.ly = w.ly;
+	c.lz = w.lz;
+	c.L = w.L;
+	c.table = w.table;
+	c.paletteCount = g_dsiBasePaletteCount;
+	c.rewriteAll = rewriteAll;
+	c.lastKey = 0xFFFFFFFFu;
+	c.lastColor = 0;
 	std::int32_t px = 0, py = 0, pz = 0;
 	std::uint32_t colorAt = 0xFFFFFFFFu;
-	std::uint32_t lastKey = 0xFFFFFFFFu, lastColor = 0; // see dsiRelightCompiledMesh()
 	std::uint32_t i = begin;
 	while (i < end)
 	{
-		const std::uint32_t header = words[i++];
-		for (unsigned k = 0; k < 4u; ++k)
+		std::uint32_t header = words[i];
+		// A whole record: the colours, positions and words the command walk
+		// below gives it (a COLOR still waiting from before is replaced by
+		// corner 0's, as there).
+		if (header == kDsiDynRecordH1 && end - i >= 16u)
 		{
-			const unsigned id = (header >> (8u * k)) & 0xFFu;
-			bool vertex = false;
-			switch (id)
+			const std::uint32_t h2 = words[i + 6], h3 = words[i + 11];
+			const unsigned a = (h2 >> 8) & 0xFFu, b = h3 & 0xFFu, d = h3 >> 24;
+			if ((h2 & 0xFFFF00FFu) == kDsiDynRecordH2 && (h3 & 0x00FFFF00u) == kDsiDynRecordH3 &&
+				dsiDynIsPartialVertex(a) && dsiDynIsPartialVertex(b) && dsiDynIsPartialVertex(d))
 			{
-				case 0x00: case 0x41:
-					break;
-				case 0x20: // COLOR: coloured once its vertex is known
-					colorAt = i++;
-					break;
-				case 0x23: // VTX_16
-					px = static_cast<std::int16_t>(words[i] & 0xFFFFu);
-					py = static_cast<std::int16_t>(words[i] >> 16);
-					pz = static_cast<std::int16_t>(words[i + 1] & 0xFFFFu);
-					i += 2;
-					vertex = true;
-					break;
-				case 0x24: // VTX_10
-					px = dsiSext10(words[i]) << 6;
-					py = dsiSext10(words[i] >> 10) << 6;
-					pz = dsiSext10(words[i] >> 20) << 6;
-					++i;
-					vertex = true;
-					break;
-				case 0x25: // VTX_XY
-					px = static_cast<std::int16_t>(words[i] & 0xFFFFu);
-					py = static_cast<std::int16_t>(words[i] >> 16);
-					++i;
-					vertex = true;
-					break;
-				case 0x26: // VTX_XZ
-					px = static_cast<std::int16_t>(words[i] & 0xFFFFu);
-					pz = static_cast<std::int16_t>(words[i] >> 16);
-					++i;
-					vertex = true;
-					break;
-				case 0x27: // VTX_YZ
-					py = static_cast<std::int16_t>(words[i] & 0xFFFFu);
-					pz = static_cast<std::int16_t>(words[i] >> 16);
-					++i;
-					vertex = true;
-					break;
-				case 0x28: // VTX_DIFF (1/8 of a v16 unit)
-					px += dsiSext10(words[i]) >> 3;
-					py += dsiSext10(words[i] >> 10) >> 3;
-					pz += dsiSext10(words[i] >> 20) >> 3;
-					++i;
-					vertex = true;
-					break;
-				case 0x21: case 0x22: case 0x29: case 0x2A: case 0x2B: case 0x30: case 0x31: case 0x40:
-					++i;
-					break;
-				default:
-					return i - begin;
-			}
-			if (vertex && colorAt != 0xFFFFFFFFu)
-			{
-				const std::uint32_t word = words[colorAt];
-				const unsigned tag = word >> 23;
-				if (tag != 0u && tag <= g_dsiBasePaletteCount)
+				px = static_cast<std::int16_t>(words[i + 3] & 0xFFFFu);
+				py = static_cast<std::int32_t>(words[i + 3]) >> 16;
+				pz = static_cast<std::int16_t>(words[i + 4] & 0xFFFFu);
+				// Corner k's COLOR at i + 1 + 4k, coloured at its vertex: VTX_16
+				// at i + 3, then the partial ones at i + 8, 12, 15.
+				std::uint32_t kinds = a | b << 8 | d << 16;
+				std::uint32_t at = i + 1;
+				for (int k = 0;; ++k)
 				{
-					unsigned cell = (word >> 15) & 0xFFu;
-					const std::int32_t dx = px - w.lx, dy = py - w.ly, dz = pz - w.lz;
-					const std::int32_t dyn = w.L -
-						(((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy) + (dz < 0 ? -dz : dz) + 8) >> 4);
-					if (dyn > static_cast<std::int32_t>(cell & 15u))
-						cell = (cell & 0xF0u) | static_cast<unsigned>(dyn);
-					else if (!rewriteAll)
-					{
-						// Out of the light's reach in a cluster it had not lit:
-						// the word already holds its own light.
-						colorAt = 0xFFFFFFFFu;
-						continue;
-					}
-					const std::uint32_t key = tag << 8 | cell;
-					if (key != lastKey)
-					{
-						const std::uint32_t rgb = g_dsiBasePalette[tag - 1u];
-						lastColor = dsiLitColor15(w.table[cell], (rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu);
-						lastKey = key;
-					}
-					words[colorAt] = lastColor | (word & 0xFFFF8000u);
+					dsiDynColorAt(words, at, px, py, pz, c);
+					if (k == 3)
+						break;
+					at += 4;
+					dsiDynPartialVertex(kinds & 0xFFu, words[at + 3 - (k == 2 ? 1u : 0u)], px, py, pz);
+					kinds >>= 8;
 				}
+				colorAt = 0xFFFFFFFFu;
+				i += 16;
+				continue;
+			}
+		}
+		else if (header == kDsiFlatRecordH1 && end - i >= 13u)
+		{
+			const std::uint32_t h2 = words[i + 6], h3 = words[i + 11];
+			const unsigned a = h2 & 0xFFu, b = (h2 >> 16) & 0xFFu;
+			if ((h2 & 0xFF00FF00u) == kDsiFlatRecordH2 && dsiDynIsPartialVertex(a) && dsiDynIsPartialVertex(b) &&
+				dsiDynIsPartialVertex(h3))
+			{
+				px = static_cast<std::int16_t>(words[i + 3] & 0xFFFFu);
+				py = static_cast<std::int32_t>(words[i + 3]) >> 16;
+				pz = static_cast<std::int16_t>(words[i + 4] & 0xFFFFu);
+				dsiDynColorAt(words, i + 1, px, py, pz, c);
+				dsiDynPartialVertex(a, words[i + 7], px, py, pz);
+				dsiDynPartialVertex(b, words[i + 9], px, py, pz);
+				dsiDynPartialVertex(h3, words[i + 12], px, py, pz);
+				colorAt = 0xFFFFFFFFu;
+				i += 13;
+				continue;
+			}
+		}
+		++i;
+		// Trailing NOPs (a record's last header) carry nothing: the header
+		// is done once only they are left.
+		while (header != 0u)
+		{
+			const unsigned id = header & 0xFFu;
+			header >>= 8;
+			if (id == 0x22u) // TEX_COORD
+			{
+				++i;
+				continue;
+			}
+			if (id == 0x20u) // COLOR: coloured once its vertex is known
+			{
+				colorAt = i++;
+				continue;
+			}
+			if (dsiDynIsPartialVertex(id))
+			{
+				dsiDynPartialVertex(id, words[i], px, py, pz);
+				++i;
+			}
+			else
+			{
+				switch (id)
+				{
+					case 0x00: case 0x41: // NOP, END
+						continue;
+					case 0x23: // VTX_16
+						px = static_cast<std::int16_t>(words[i] & 0xFFFFu);
+						py = static_cast<std::int16_t>(words[i] >> 16);
+						pz = static_cast<std::int16_t>(words[i + 1] & 0xFFFFu);
+						i += 2;
+						break;
+					case 0x24: // VTX_10
+						px = dsiSext10(words[i]) << 6;
+						py = dsiSext10(words[i] >> 10) << 6;
+						pz = dsiSext10(words[i] >> 20) << 6;
+						++i;
+						break;
+					case 0x28: // VTX_DIFF (1/8 of a v16 unit)
+						px += dsiSext10(words[i]) >> 3;
+						py += dsiSext10(words[i] >> 10) >> 3;
+						pz += dsiSext10(words[i] >> 20) >> 3;
+						++i;
+						break;
+					case 0x21: case 0x29: case 0x2A: case 0x2B: case 0x30: case 0x31: case 0x40:
+						++i;
+						continue;
+					default:
+						return i - begin;
+				}
+			}
+			// A vertex: the COLOR before it gets its light.
+			if (colorAt != 0xFFFFFFFFu)
+			{
+				dsiDynColorAt(words, colorAt, px, py, pz, c);
 				colorAt = 0xFFFFFFFFu;
 			}
 		}
@@ -4459,7 +4597,7 @@ void dsiDynWalkSites(std::uint32_t* words, const std::uint32_t* sites, std::uint
 }
 
 // Clusters (bit c) whose quads lie within the light's reach.
-std::uint8_t dsiDynClustersInReach(const DsiCompiledGroups& t, const DsiDynWalk& w)
+std::uint8_t dsiDynClustersInReach(const std::uint32_t* t, const DsiDynWalk& w)
 {
 	const std::int32_t reach = (w.L - 1) * 16 + 8;
 	auto gap = [](std::int32_t p, std::int32_t lo, std::int32_t hi) -> std::int32_t
@@ -4469,10 +4607,11 @@ std::uint8_t dsiDynClustersInReach(const DsiCompiledGroups& t, const DsiDynWalk&
 	std::uint8_t mask = 0;
 	for (int c = 0; c < DsiCompiledGroups::kClusterCount; ++c)
 	{
-		if (t.clusterMin[c][0] > t.clusterMax[c][0])
+		const std::int16_t* lo = DsiDrawTable::clusterMin(t, c);
+		const std::int16_t* hi = DsiDrawTable::clusterMax(t, c);
+		if (lo[0] > hi[0])
 			continue;
-		const std::int32_t d = gap(w.lx, t.clusterMin[c][0], t.clusterMax[c][0]) +
-			gap(w.ly, t.clusterMin[c][1], t.clusterMax[c][1]) + gap(w.lz, t.clusterMin[c][2], t.clusterMax[c][2]);
+		const std::int32_t d = gap(w.lx, lo[0], hi[0]) + gap(w.ly, lo[1], hi[1]) + gap(w.lz, lo[2], hi[2]);
 		if (d < reach)
 			mask |= static_cast<std::uint8_t>(1u << c);
 	}
@@ -4483,7 +4622,10 @@ std::uint8_t dsiDynClustersInReach(const DsiCompiledGroups& t, const DsiDynWalk&
 std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t dynKey)
 {
 	const bool daylightMoved = mesh.dsiLightGen != g_lightmapGeneration;
-	if (dynKey == 0 && (daylightMoved || mesh.dsiGroups.empty() || mesh.dsiDynLitClusters == 0xFFu))
+	// The drawn group table; none for an undivided mesh (or an aborted one,
+	// which holds no words).
+	const std::uint32_t* const t = dsiDrawnTable(mesh);
+	if (dynKey == 0 && (daylightMoved || t == nullptr || mesh.dsiDynLitClusters == 0xFFu))
 	{
 		// No light here any more (or the daylight moved too): the plain
 		// recolour, which also takes back what the light had lit.
@@ -4505,13 +4647,12 @@ std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t 
 	w.table = g_lightmapColors.data();
 	std::uint32_t* const words = mesh.compiledCommands.data();
 	const std::uint32_t count = static_cast<std::uint32_t>(mesh.compiledCommands.size());
-	if (daylightMoved || mesh.dsiGroups.empty())
+	if (daylightMoved || t == nullptr)
 	{
 		mesh.dsiDynLitClusters = 0xFFu;
 		return dsiDynWalkRange(words, 0, count, w, true);
 	}
 	// Only the light moved: the clusters it reaches now, and those it had lit.
-	const DsiCompiledGroups& t = mesh.dsiGroups[0];
 	const std::uint8_t reach = dynKey != 0 ? dsiDynClustersInReach(t, w) : 0;
 	const std::uint8_t litBefore = mesh.dsiDynLitClusters;
 	const std::uint8_t todo = static_cast<std::uint8_t>(reach | litBefore);
@@ -4523,47 +4664,52 @@ std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t 
 #if defined(DSI_NTR_BUILD)
 	// Plain DS: the decoding walk (per-face colours, few words a quad).
 	{
+		const int n = DsiDrawTable::count(t);
+		const std::uint32_t* e = DsiDrawTable::entries(t);
 		std::uint32_t walked = 0;
 		std::uint32_t begin = 0;
-		for (int g = 0; g < DsiCompiledGroups::kGroupCount; ++g)
+		for (int k = 0; k < n; ++k)
 		{
-			const std::uint32_t end = t.endWord[g];
-			const int cluster = (g % DsiCompiledGroups::kCellCount) % DsiCompiledGroups::kClusterCount;
-			if (end > begin && end <= count && ((todo >> cluster) & 1u))
+			const std::uint32_t end = e[2 * k] & 0xFFFFFFu;
+			const unsigned cluster = (e[2 * k] >> 24) % DsiCompiledGroups::kClusterCount;
+			if (end <= count && ((todo >> cluster) & 1u))
 				walked += dsiDynWalkRange(words, begin, end, w, ((litBefore >> cluster) & 1u) != 0u);
 			begin = end;
 		}
 		return walked;
 	}
 #else
-	constexpr std::uint32_t kHead = DsiCompiledGroups::kGroupCount + 1;
+	// The sites' index: per kept group its first site, then the total.
+	const int n = DsiDrawTable::count(t);
+	const std::uint32_t* e = DsiDrawTable::entries(t);
+	const std::uint32_t kHead = static_cast<std::uint32_t>(n) + 1u;
 	if (mesh.dsiDynSites.empty())
 	{
 		std::vector<std::uint32_t>& sites = mesh.dsiDynSites;
 		sites.reserve(kHead + static_cast<std::size_t>(count) * 3u / 2u + 3u);
 		sites.resize(kHead);
 		std::uint32_t groupBegin = 0;
-		for (int g = 0; g < DsiCompiledGroups::kGroupCount; ++g)
+		for (int k = 0; k < n; ++k)
 		{
-			sites[g] = static_cast<std::uint32_t>((sites.size() - kHead) / 3u);
-			const std::uint32_t end = t.endWord[g];
-			if (end > groupBegin && end <= count)
+			sites[k] = static_cast<std::uint32_t>((sites.size() - kHead) / 3u);
+			const std::uint32_t end = e[2 * k] & 0xFFFFFFu;
+			if (end <= count)
 				dsiDynCollectSites(words, groupBegin, end, sites);
 			groupBegin = end;
 		}
-		sites[DsiCompiledGroups::kGroupCount] = static_cast<std::uint32_t>((sites.size() - kHead) / 3u);
+		sites[n] = static_cast<std::uint32_t>((sites.size() - kHead) / 3u);
 	}
 	const std::uint32_t* head = mesh.dsiDynSites.data();
 	const std::uint32_t* sites = head + kHead;
 	std::uint32_t walked = 0;
 	std::uint32_t begin = 0;
-	for (int g = 0; g < DsiCompiledGroups::kGroupCount; ++g)
+	for (int k = 0; k < n; ++k)
 	{
-		const std::uint32_t end = t.endWord[g];
-		const int cluster = (g % DsiCompiledGroups::kCellCount) % DsiCompiledGroups::kClusterCount;
-		if (end > begin && end <= count && ((todo >> cluster) & 1u))
+		const std::uint32_t end = e[2 * k] & 0xFFFFFFu;
+		const unsigned cluster = (e[2 * k] >> 24) % DsiCompiledGroups::kClusterCount;
+		if (end <= count && ((todo >> cluster) & 1u))
 		{
-			dsiDynWalkSites(words, sites, head[g], head[g + 1], w, ((litBefore >> cluster) & 1u) != 0u);
+			dsiDynWalkSites(words, sites, head[k], head[k + 1], w, ((litBefore >> cluster) & 1u) != 0u);
 			walked += end - begin; // what the decoding walk counted: the same pacing per frame
 		}
 		begin = end;
@@ -5139,9 +5285,9 @@ inline void dsiCompileSizeGroups(RenderCapturedMesh& mesh, DsiGroups& table)
 // snapshots.
 inline void dsiCompileInitTable(RenderCapturedMesh& mesh, bool cullable)
 {
-	mesh.dsiGroups.assign(1, DsiGroups{});
-	DsiGroups& init = mesh.dsiGroups[0];
-	std::memset(&init, 0, sizeof(init));
+	mesh.dsiTable.assign(kDsiCompileTableWords, 0u);
+	mesh.dsiTableDrawn = false;
+	DsiGroups& init = *new (mesh.dsiTable.data()) DsiGroups();
 	for (int cell = 0; cell < DsiGroups::kCellCount; ++cell)
 	{
 		init.planeMin[cell] = INT16_MAX;
@@ -5159,6 +5305,87 @@ inline void dsiCompileInitTable(RenderCapturedMesh& mesh, bool cullable)
 	init.tileEpoch = dsiTerrainTileEpoch();
 }
 
+// The finished compile-time table in its drawn form (DsiDrawTable, see
+// RenderAPI.h), which then replaces it: ~100 bytes plus 8 a kept group
+// instead of ~1 KB, and read front to back by the draw. Without the room for
+// it the mesh is left as an aborted compile (nothing drawn, droppedTiles: the
+// section is built again), the way dsiCompileSizeGroups() leaves a mesh whose
+// final list could not be allocated.
+void dsiSealDrawTable(RenderCapturedMesh& mesh)
+{
+	DsiGroups& t = dsiCompileTable(mesh);
+	int n = 0;
+	std::uint32_t begin = 0;
+	for (int g = 0; g < DsiGroups::kGroupCount; ++g)
+	{
+		n += t.endWord[g] > begin ? 1 : 0;
+		begin = t.endWord[g];
+	}
+	const std::size_t drawWords = static_cast<std::size_t>(DsiDrawTable::kHeaderWords + 2 * n);
+	bool packed = begin < (1u << 24); // the end words share their word with the group index
+#if defined(DSI_NTR_BUILD)
+	packed = packed && dsiHeapCanTake(drawWords * sizeof(std::uint32_t) + 256u);
+#endif
+	std::vector<std::uint32_t> draw;
+	if (packed)
+	{
+		try
+		{
+			draw.assign(drawWords, 0u);
+		}
+		catch (const std::bad_alloc&)
+		{
+			packed = false;
+		}
+	}
+	if (!packed)
+	{
+		RenderWordVector().swap(mesh.compiledCommands);
+		std::memset(t.endWord, 0, sizeof(t.endWord));
+		t.aborted = true;
+		t.droppedTiles = true;
+		return;
+	}
+	std::uint32_t* const out = draw.data();
+	std::int16_t* const bounds = reinterpret_cast<std::int16_t*>(out);
+	for (int c = 0; c < DsiGroups::kClusterCount; ++c)
+	{
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			bounds[3 * c + axis] = t.clusterMin[c][axis];
+			bounds[24 + 3 * c + axis] = t.clusterMax[c][axis];
+		}
+	}
+	std::uint32_t* e = out + DsiDrawTable::kHeaderWords;
+	unsigned used = 0;
+	int k = 0, part1First = -1;
+	begin = 0;
+	for (int g = 0; g < DsiGroups::kGroupCount; ++g)
+	{
+		const std::uint32_t end = t.endWord[g];
+		if (end > begin)
+		{
+			const int cell = g % DsiGroups::kCellCount;
+			if (g >= DsiGroups::kCellCount && part1First < 0)
+				part1First = k;
+			e[2 * k] = end | static_cast<std::uint32_t>(g) << 24;
+			e[2 * k + 1] = static_cast<std::uint32_t>(static_cast<std::uint16_t>(t.planeMin[cell])) |
+				static_cast<std::uint32_t>(static_cast<std::uint16_t>(t.planeMax[cell])) << 16;
+			used |= 1u << (cell % DsiGroups::kClusterCount);
+			++k;
+		}
+		begin = end;
+	}
+	if (part1First < 0)
+		part1First = n;
+	const std::uint32_t flags = (t.hasTilePart ? DsiDrawTable::kHasTilePart : 0u) |
+		(t.droppedTiles ? DsiDrawTable::kDroppedTiles : 0u) | (t.cullable ? DsiDrawTable::kCullable : 0u);
+	out[24] = static_cast<std::uint32_t>(t.tileEpoch) | static_cast<std::uint32_t>(n) << 16 | flags << 24;
+	out[25] = used | static_cast<std::uint32_t>(part1First) << 8;
+	mesh.dsiTable.swap(draw); // the compile-time table goes with draw
+	mesh.dsiTableDrawn = true;
+}
+
 bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stage, int& cursor, bool cullable)
 {
 	++g_dsiCompiledWriteSerial;
@@ -5174,7 +5401,7 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 	// (dsiTilePartDrawable()) until the section is rebuilt
 	// (WorldRenderer::dsiHasStaleTileParts()).
 	if (cursor != 0 && !mesh.dsiPrecompiled &&
-		(mesh.dsiGroups.empty() || mesh.dsiGroups[0].tileEpoch != dsiTerrainTileEpoch()))
+		(!dsiHasCompileTable(mesh) || dsiCompileTable(mesh).tileEpoch != dsiTerrainTileEpoch()))
 		cursor = 0;
 
 	if (cursor == 0)
@@ -5201,7 +5428,7 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 		mesh.compileQuadMeta.reserve((std::size_t)(vertexCount >> 2));
 		dsiCompileInitTable(mesh, cullable);
 	}
-	DsiGroups& table = mesh.dsiGroups[0];
+	DsiGroups& table = dsiCompileTable(mesh);
 	const std::uint64_t stepStartUs = dsiMeshStepStartOr(PlatformCompat::getMonotonicMicros());
 	auto outOfTime = [&](int quadIndex)
 	{
@@ -5289,7 +5516,9 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 	mesh.compiledAlpha31 = dsiCompiledMeshAlpha31(mesh);
 	table.hasTilePart = table.endWord[DsiGroups::kGroupCount - 1] > table.endWord[DsiGroups::kCellCount - 1];
 	if (!table.cullable && !table.hasTilePart && !table.droppedTiles)
-		mesh.dsiGroups.clear();
+		std::vector<std::uint32_t>().swap(mesh.dsiTable); // clear() would keep its 1 KB
+	else
+		dsiSealDrawTable(mesh);
 	stage = 2;
 	cursor = 0;
 	return true;
@@ -5393,7 +5622,7 @@ PLATFORM_NTR_ARM_CODE void dsiFastCompileQuad(RenderCapturedMesh& acc, const std
 	if (acc.vertexCount == 0)
 		acc.dsiPreAlphaFirst = quad[acc.colorOffset + 3];
 	acc.dsiPreAlphaLast = quad[3 * 32 + acc.colorOffset + 3];
-	dsiCompileOneQuad<true>(acc, acc.dsiGroups[0], quad);
+	dsiCompileOneQuad<true>(acc, dsiCompileTable(acc), quad);
 	acc.vertexCount += 4;
 }
 
@@ -5522,7 +5751,7 @@ PLATFORM_NTR_ARM_CODE void dsiFastCompileDirectGeneral(RenderCapturedMesh& acc, 
 		{
 			// One meta entry per quad, always (see dsiCompileOneQuad()).
 			acc.compileQuadMeta.push_back(kDsiQuadDropped);
-			acc.dsiGroups[0].droppedTiles = true;
+			dsiCompileTable(acc).droppedTiles = true;
 			return;
 		}
 		dsiGrowWords(acc.compileRecords, acc.compileRecordEnd, grown);
@@ -5656,7 +5885,7 @@ PLATFORM_NTR_ARM_CODE void dsiFastCompileDirectGeneral(RenderCapturedMesh& acc, 
 	acc.compileRecordEnd += words;
 
 	// dsiInspectQuad()'s face, cluster and cell for these corners.
-	DsiGroups& table = acc.dsiGroups[0];
+	DsiGroups& table = dsiCompileTable(acc);
 	int face = kDsiFaceOther;
 	int cluster = 0;
 	if (table.cullable)
@@ -5738,7 +5967,7 @@ static_assert(offsetof(RenderCapturedMesh, dsiPreAlphaLast) == offsetof(RenderCa
 static_assert(offsetof(RenderCapturedMesh, dsiPreAlphaLast) < 4096 && offsetof(RenderCapturedMesh, compileQuadMeta) + 8 < 4096,
 	"RenderCapturedMesh within an ldr offset");
 static_assert(sizeof(RenderWordVector) == 3 * sizeof(void*) && sizeof(std::vector<std::uint16_t>) == 3 * sizeof(void*) &&
-	sizeof(std::vector<DsiCompiledGroups>) == 3 * sizeof(void*), "vectors as begin/end/capacity");
+	sizeof(std::vector<std::uint32_t>) == 3 * sizeof(void*), "vectors as begin/end/capacity");
 static_assert(offsetof(DsiCompiledGroups, endWord) == 0 && sizeof(DsiCompiledGroups::endWord[0]) == 4, "endWord");
 static_assert(offsetof(DsiCompiledGroups, planeMin) == 512 && offsetof(DsiCompiledGroups, planeMax) == 640 &&
 	offsetof(DsiCompiledGroups, clusterMin) == 768 && offsetof(DsiCompiledGroups, clusterMax) == 816 &&
@@ -6062,7 +6291,7 @@ asm(
 	  [qu0] "i"(offsetof(DsiDirectQuad, u0)), [qcolor] "i"(offsetof(DsiDirectQuad, color)),
 	  [qcolors] "i"(offsetof(DsiDirectQuad, colors)), [qtiletag] "i"(offsetof(DsiDirectQuad, tileTag)),
 	  [accvcount] "i"(offsetof(RenderCapturedMesh, vertexCount)),
-	  [accgroups] "i"(offsetof(RenderCapturedMesh, dsiGroups)),
+	  [accgroups] "i"(offsetof(RenderCapturedMesh, dsiTable)),
 	  [accrec] "i"(offsetof(RenderCapturedMesh, compileRecords)),
 	  [accmeta] "i"(offsetof(RenderCapturedMesh, compileQuadMeta)),
 	  [accrecend] "i"(offsetof(RenderCapturedMesh, compileRecordEnd)),
@@ -6081,9 +6310,9 @@ asm(
 bool dsiFastCompileDirectTiledReady(RenderCapturedMesh& acc, int side, std::int32_t x0, std::int32_t x1,
 	std::int32_t y0, std::int32_t y1, std::int32_t z0, std::int32_t z1, std::uint32_t tag)
 {
-	if (tag == 0 || tag == kDsiTwoSidedQuadTag || acc.dsiGroups.empty())
+	if (tag == 0 || tag == kDsiTwoSidedQuadTag || !dsiHasCompileTable(acc))
 		return false;
-	const DsiGroups& table = acc.dsiGroups[0];
+	const DsiGroups& table = dsiCompileTable(acc);
 	if ((tag >> 16) != table.tileEpoch)
 		return false; // dropped by the batch path, with its bookkeeping
 	int face = kDsiFaceOther;
@@ -6112,13 +6341,13 @@ void dsiFastCompileSeal(RenderCapturedMesh& acc, int& stage, int& cursor)
 		int v = acc.vertexCount > 6000 ? 6000 : acc.vertexCount;
 		s_dsiTypicalFastVertices = s_dsiTypicalFastVertices == 0 ? v : (s_dsiTypicalFastVertices * 3 + v) >> 2;
 	}
-	if (acc.dsiGroups.empty())
+	if (!dsiHasCompileTable(acc))
 	{
 		stage = 2;
 		cursor = 0;
 		return;
 	}
-	dsiCompileSizeGroups(acc, acc.dsiGroups[0]);
+	dsiCompileSizeGroups(acc, dsiCompileTable(acc));
 	acc.compileRecordPos = 0;
 	stage = 1;
 	cursor = acc.vertexCount; // the write sweep
@@ -6365,7 +6594,8 @@ PLATFORM_NTR_ARM_CODE bool dsiRepackCapturedMeshStep(RenderCapturedMesh& mesh, i
 	{
 		mesh.compiledCommands.assign((std::size_t)mesh.vertexCount * wordsPerVertex, 0u);
 		dsiDropDynSites(mesh);
-		mesh.dsiGroups.clear();
+		std::vector<std::uint32_t>().swap(mesh.dsiTable);
+		mesh.dsiTableDrawn = false;
 	}
 	std::uint32_t* out = mesh.compiledCommands.data() + (std::size_t)cursor * wordsPerVertex;
 
@@ -6553,9 +6783,9 @@ struct DsiGxBurstWriter
 
 // Whether part 1 of a grouped mesh (per-tile texture switches) can be
 // replayed: its TEX_FORMAT words point at tile textures that must still exist.
-bool dsiTilePartDrawable(const DsiGroups& table)
+bool dsiTilePartDrawable(const std::uint32_t* table)
 {
-	return table.tileEpoch == g_tileCache.epoch;
+	return DsiDrawTable::tileEpoch(table) == g_tileCache.epoch;
 }
 
 // Cluster c of a grouped mesh against the armed section frustum: the AABB
@@ -6565,11 +6795,11 @@ bool dsiTilePartDrawable(const DsiGroups& table)
 // INT16_MAX) and |planeD| <= 2^30 (clamped by the caller), so the sum stays
 // below 1.48e9 < 2^31. Was 64-bit: two-register multiplies and compares on
 // the ARM9 for 48 plane tests a section.
-bool dsiClusterInFrustum(const DsiGroups& table, int c)
+bool dsiClusterInFrustum(const std::uint32_t* table, int c)
 {
 	const DsiSectionCull& cull = g_sectionCull;
-	const std::int16_t* lo = table.clusterMin[c];
-	const std::int16_t* hi = table.clusterMax[c];
+	const std::int16_t* lo = DsiDrawTable::clusterMin(table, c);
+	const std::int16_t* hi = DsiDrawTable::clusterMax(table, c);
 	const std::int32_t limit = -cull.frustumMargin;
 	for (int i = 0; i < 6; ++i)
 	{
@@ -6611,60 +6841,137 @@ void dsiReissueBoundTexture()
 // Returns the number of quads sent.
 int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burst)
 {
-	const DsiGroups& table = mesh.dsiGroups[0];
-	const std::uint32_t* words = mesh.compiledCommands.data();
-	const bool cull = table.cullable && g_sectionCullActive;
+	// An aborted compile keeps only its compile-time table (and no words).
+	const std::uint32_t* const table = dsiDrawnTable(mesh);
+	if (table == nullptr)
+		return 0;
+	const std::uint32_t* const words = mesh.compiledCommands.data();
+	const std::uint32_t tableFlags = DsiDrawTable::flags(table);
+	const bool cull = (tableFlags & DsiDrawTable::kCullable) != 0u && g_sectionCullActive;
+	const int groupCount = DsiDrawTable::count(table);
+	const int part1First = DsiDrawTable::part1First(table);
+	const std::uint32_t* const entry = DsiDrawTable::entries(table);
 
-	// The groups holding words, per part, worked out once per mesh: the loop
-	// below used to step through all 2 x 64 groups of both meshes of every
-	// section every frame, most of them empty.
-	if (table.dsiNonEmptyTotal != table.endWord[DsiGroups::kGroupCount - 1])
+	// Frustum tests only for the clusters a kept group is in: bit c set =
+	// cluster c may be drawn.
+	unsigned clusterVisible = 0xFFu;
+	if (cull && g_sectionCull.frustum)
 	{
-		std::uint64_t mask[2] = {0u, 0u};
-		std::uint32_t begin = 0;
-		for (int g = 0; g < DsiGroups::kGroupCount; ++g)
+		const unsigned used = DsiDrawTable::usedClusters(table);
+		clusterVisible = ~used & 0xFFu;
+		// First the box around all the used clusters, in the same 32-bit
+		// arithmetic as dsiClusterInFrustum(): a plane value is linear, so
+		// over a cluster (inside that box) it lies between the box's
+		// minimising and maximising corners. Every plane above the limit at
+		// the minimising corner: each cluster passes each plane at its own
+		// maximising corner too -- all visible. One plane below it at the
+		// maximising corner: no cluster can pass that plane -- none visible.
+		// The exact per-cluster answers either way, for 12 plane values
+		// instead of up to 48 (U11 sampler: the per-cluster loop was 16% of
+		// drawCapturedMeshFast()); only a box across a plane tests them one
+		// by one.
+		std::int32_t boxLo[3] = {INT16_MAX, INT16_MAX, INT16_MAX};
+		std::int32_t boxHi[3] = {INT16_MIN, INT16_MIN, INT16_MIN};
+		for (unsigned pending = used; pending != 0u; pending &= pending - 1u)
 		{
-			if (table.endWord[g] > begin)
-				mask[g / DsiGroups::kCellCount] |= std::uint64_t{1} << (g % DsiGroups::kCellCount);
-			begin = table.endWord[g];
+			const int c = __builtin_ctz(pending);
+			const std::int16_t* lo = DsiDrawTable::clusterMin(table, c);
+			const std::int16_t* hi = DsiDrawTable::clusterMax(table, c);
+			// Both ends on each axis, so that every corner the plane test
+			// can pick for a used cluster lies in the box (also for one
+			// stored empty, min above max).
+			for (int a = 0; a < 3; ++a)
+			{
+				const std::int32_t l = lo[a], h = hi[a];
+				boxLo[a] = std::min(boxLo[a], std::min(l, h));
+				boxHi[a] = std::max(boxHi[a], std::max(l, h));
+			}
 		}
-		table.dsiNonEmpty[0] = mask[0];
-		table.dsiNonEmpty[1] = mask[1];
-		table.dsiNonEmptyTotal = table.endWord[DsiGroups::kGroupCount - 1];
+		const DsiSectionCull& sc = g_sectionCull;
+		const std::int32_t limit = -sc.frustumMargin;
+		bool allIn = used != 0u, allOut = false;
+		for (int i = 0; i < 6 && !allOut; ++i)
+		{
+			const std::int32_t pa = sc.planeA[i], pb = sc.planeB[i], pc = sc.planeC[i];
+			const std::int32_t atMax = pa * (pa > 0 ? boxHi[0] : boxLo[0]) + pb * (pb > 0 ? boxHi[1] : boxLo[1]) +
+				pc * (pc > 0 ? boxHi[2] : boxLo[2]) + sc.planeD[i];
+			if (atMax < limit)
+				allOut = true;
+			else if (allIn)
+			{
+				const std::int32_t atMin = pa * (pa > 0 ? boxLo[0] : boxHi[0]) + pb * (pb > 0 ? boxLo[1] : boxHi[1]) +
+					pc * (pc > 0 ? boxLo[2] : boxHi[2]) + sc.planeD[i];
+				allIn = atMin >= limit;
+			}
+		}
+		if (allOut)
+		{
+		}
+		else if (allIn)
+			clusterVisible = 0xFFu;
+		else
+			for (unsigned pending = used; pending != 0u; pending &= pending - 1u)
+			{
+				const int c = __builtin_ctz(pending);
+				if (dsiClusterInFrustum(table, c))
+					clusterVisible |= 1u << c;
+			}
+#if defined(DSI_EMU_TEST)
+		static unsigned s_turn = 0;
+		if ((++s_turn & 7u) == 0u)
+		{
+			// Emulator test builds: the per-cluster answers, compared (one draw
+			// in 8, so the flights still time the shortcut).
+			unsigned reference = ~used & 0xFFu;
+			for (unsigned pending = used; pending != 0u; pending &= pending - 1u)
+			{
+				const int c = __builtin_ctz(pending);
+				if (dsiClusterInFrustum(table, c))
+					reference |= 1u << c;
+			}
+			static unsigned s_checked = 0, s_mismatches = 0, s_allIn = 0, s_allOut = 0;
+			++s_checked;
+			s_allIn += allIn && !allOut ? 1u : 0u;
+			s_allOut += allOut ? 1u : 0u;
+			if (reference != clusterVisible && ++s_mismatches <= 8u)
+				MC_LOG_INFO("dsi.perf", "cluster box MISMATCH ref=%02x got=%02x used=%02x", reference, clusterVisible, used);
+			if ((s_checked & 1023u) == 0u)
+				MC_LOG_INFO("dsi.perf", "cluster box checked=%u allIn=%u allOut=%u mismatches=%u", s_checked, s_allIn, s_allOut, s_mismatches);
+			clusterVisible = reference;
+		}
+#endif
 	}
-	// Frustum tests only for the clusters a kept group can be in.
-	unsigned usedClusters = 0;
-	{
-		const std::uint64_t any = table.dsiNonEmpty[0] | table.dsiNonEmpty[1];
-		for (int f = 0; f < DsiGroups::kFaceCount; ++f)
-			usedClusters |= static_cast<unsigned>(any >> (f * DsiGroups::kClusterCount)) & 0xFFu;
-	}
-	bool clusterVisible[DsiGroups::kClusterCount];
-	for (int c = 0; c < DsiGroups::kClusterCount; ++c)
-		clusterVisible[c] = !cull || !g_sectionCull.frustum || ((usedClusters >> c) & 1u) == 0u ||
-			dsiClusterInFrustum(table, c);
 
 	int sentQuads = 0;
 	bool twoSidedOn = false;
+	std::uint32_t groupBegin = 0;
+	// The per-group bookkeeping in registers, written back once below (was
+	// three 64-bit read-modify-writes of globals and an out-of-line call per
+	// group): the perf counters, and dsiTerrainGuardAdmit()'s fast path --
+	// its slow path (the geometry engine's own counts) is still called, with
+	// the running total stored first and read back after.
+	std::uint32_t drawnQuads = 0, faceSkippedQuads = 0, frustumSkippedQuads = 0;
+	const bool guardActive = g_dsiTerrainGuardActive;
+	const int guardPolyLimit = g_dsiTerrainGuardPolyLimit, guardVertLimit = g_dsiTerrainGuardVertLimit;
+	int guardSent = g_dsiTerrainSentQuads;
 	for (int part = 0; part < 2; ++part)
 	{
-		if (part == 1 && !(table.hasTilePart && dsiTilePartDrawable(table)))
+		if (part == 1 && !((tableFlags & DsiDrawTable::kHasTilePart) != 0u && dsiTilePartDrawable(table)))
 			break;
 		const int burstsBefore = burst.bursts;
 		std::uint32_t runBegin = 0, runEnd = 0;
 		bool runOpen = false;
-		// Two 32-bit halves: a 64-bit count-trailing-zeros is a libgcc call.
-		for (int half = 0; half < 2; ++half)
-		for (std::uint32_t pending = static_cast<std::uint32_t>(table.dsiNonEmpty[part] >> (half * 32));
-		     pending != 0u; pending &= pending - 1u)
+		const int kEnd = part == 0 ? part1First : groupCount;
+		for (int k = part == 0 ? 0 : part1First; k < kEnd; ++k)
 		{
-			const int cell = half * 32 + __builtin_ctz(pending);
-			const int g = part * DsiGroups::kCellCount + cell;
-			const std::uint32_t groupBegin = g == 0 ? 0u : table.endWord[g - 1];
-			const std::uint32_t groupEnd = table.endWord[g];
+			const std::uint32_t head = entry[2 * k];
+			const std::uint32_t groupEnd = head & 0xFFFFFFu;
+			const unsigned cell = (head >> 24) % DsiGroups::kCellCount;
+			const std::uint32_t thisBegin = groupBegin;
+			groupBegin = groupEnd;
 			{
-				const int face = cell / DsiGroups::kClusterCount;
-				const bool inFrustum = clusterVisible[cell % DsiGroups::kClusterCount];
+				const int face = static_cast<int>(cell / DsiGroups::kClusterCount);
+				const bool inFrustum = ((clusterVisible >> (cell % DsiGroups::kClusterCount)) & 1u) != 0u;
 				bool facing = true;
 				if (cull && inFrustum && g_sectionCull.faceCull && face < kDsiFaceOther)
 				{
@@ -6674,13 +6981,26 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 					// eye (widened by the margin) is not past its lowest plane;
 					// mirrored for -direction faces.
 					const int axis = face >> 1;
+					const std::uint32_t planes = entry[2 * k + 1];
 					facing = (face & 1) == 0
-						? g_sectionCull.eye[axis] + g_sectionCull.eyeMargin > table.planeMin[cell]
-						: g_sectionCull.eye[axis] - g_sectionCull.eyeMargin < table.planeMax[cell];
+						? g_sectionCull.eye[axis] + g_sectionCull.eyeMargin > static_cast<std::int16_t>(planes & 0xFFFFu)
+						: g_sectionCull.eye[axis] - g_sectionCull.eyeMargin < static_cast<std::int16_t>(planes >> 16);
 				}
 
-				const int groupQuadsEst = static_cast<int>((groupEnd - groupBegin) / 13u);
-				const bool admitted = !(inFrustum && facing) || dsiTerrainGuardAdmit(groupQuadsEst);
+				const int groupQuadsEst = static_cast<int>((groupEnd - thisBegin) / 13u);
+				bool admitted = true;
+				if (inFrustum && facing && guardActive)
+				{
+					const int sent = guardSent + groupQuadsEst;
+					if (sent <= guardPolyLimit && sent * 4 <= guardVertLimit)
+						guardSent = sent;
+					else
+					{
+						g_dsiTerrainSentQuads = guardSent;
+						admitted = dsiTerrainGuardAdmit(groupQuadsEst);
+						guardSent = g_dsiTerrainSentQuads;
+					}
+				}
 				if (inFrustum && facing && admitted && face == kDsiFaceTwoSided && !twoSidedOn)
 				{
 					// The two-sided groups come last in part 0: what is queued
@@ -6695,7 +7015,7 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 				}
 				if (inFrustum && facing && admitted)
 				{
-					if (runOpen && runEnd == groupBegin)
+					if (runOpen && runEnd == thisBegin)
 					{
 						runEnd = groupEnd;
 					}
@@ -6703,7 +7023,7 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 					{
 						if (runOpen)
 							burst.send(words + runBegin, runEnd - runBegin);
-						runBegin = groupBegin;
+						runBegin = thisBegin;
 						runEnd = groupEnd;
 						runOpen = true;
 					}
@@ -6713,15 +7033,15 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 					const int groupQuads = groupQuadsEst;
 					sentQuads += groupQuads;
 					if (cull)
-						g_dsiCullQuadsDrawn += groupQuads;
+						drawnQuads += static_cast<std::uint32_t>(groupQuads);
 				}
 				else if (!inFrustum)
 				{
-					g_dsiCullQuadsSkippedFrustum += static_cast<int>((groupEnd - groupBegin) / 13u);
+					frustumSkippedQuads += static_cast<std::uint32_t>(groupQuadsEst);
 				}
 				else
 				{
-					g_dsiCullQuadsSkippedFace += static_cast<int>((groupEnd - groupBegin) / 13u);
+					faceSkippedQuads += static_cast<std::uint32_t>(groupQuadsEst);
 				}
 			}
 		}
@@ -6740,6 +7060,10 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 			dsiReissueBoundTexture();
 		}
 	}
+	g_dsiTerrainSentQuads = guardSent;
+	g_dsiCullQuadsDrawn += drawnQuads;
+	g_dsiCullQuadsSkippedFrustum += frustumSkippedQuads;
+	g_dsiCullQuadsSkippedFace += faceSkippedQuads;
 	return sentQuads;
 }
 
@@ -6865,7 +7189,7 @@ __attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& me
 		// the camera cannot see; anything else is one burst.
 		DsiGxBurstWriter burst(glPrimitive);
 		int sentVertices = mesh.vertexCount;
-		if (mesh.dsiGroups.empty())
+		if (mesh.dsiTable.empty())
 		{
 			if (!dsiTerrainGuardAdmit(mesh.vertexCount / 4))
 			{
@@ -7065,7 +7389,7 @@ bool renderDrawCaptured(const RenderCapturedMesh& mesh)
 {
 	// A compiled, ungrouped quad mesh (an entity-model part) takes the short
 	// path; everything else the full function.
-	if (mesh.primitive == RenderPrimitive::Quads && !mesh.compiledCommands.empty() && mesh.dsiGroups.empty())
+	if (mesh.primitive == RenderPrimitive::Quads && !mesh.compiledCommands.empty() && mesh.dsiTable.empty())
 		return dsiDrawCompiledQuadsSimple(mesh);
 	return drawCapturedMeshFast(mesh);
 }

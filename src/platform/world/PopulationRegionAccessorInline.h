@@ -42,7 +42,11 @@ inline int_t PopulationRegionAccessor::plainBlockIdAt(int_t x, int_t y, int_t z)
     if (section == nullptr)
         return -1;
     const byte_t *const ids = section->plainBlockIds();
-    if (ids == nullptr)
-        return -1;
-    return ids[(y & 15) << 8 | static_cast<int_t>(relativeZ & 15u) << 4 | static_cast<int_t>(relativeX & 15u)] & 0xff;
+    if (ids != nullptr)
+        return ids[(y & 15) << 8 | static_cast<int_t>(relativeZ & 15u) << 4 | static_cast<int_t>(relativeX & 15u)] & 0xff;
+    // A packed (DS) or wide section: what tryGetBlockId() returns for this
+    // same cached section, without World::getBlockIdGeneral() and a second
+    // lookup on the way there (every population read of a packed section
+    // went that way: structure pieces, trees, springs).
+    return section->getExtBlockID(static_cast<int_t>(relativeX & 15u), y & 15, static_cast<int_t>(relativeZ & 15u));
 }

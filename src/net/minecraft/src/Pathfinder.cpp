@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "PathFinder.h"
 
 #include "platform/PlatformTuning.h"
@@ -74,6 +75,7 @@ PathEntity *Pathfinder::createEntityPathTo(Entity *entity, int_t i, int_t j, int
 
 PathEntity *Pathfinder::createEntityPathTo(Entity *entity, double d, double d1, double d2, float f)
 {
+	DSI_EMU_SCOPE("Pathfinder::createEntityPathTo");
 #if PLATFORM_BOUNDED_PATHFIND
 	beginPointTableSearch();
 #else
@@ -128,7 +130,7 @@ PathEntity *Pathfinder::addToPath(Entity *entity, PathPoint *pathpoint, PathPoin
 		{
 			return createEntityPath(pathpoint, pathpoint1);
 		}
-		if (pathpoint4->distanceToNext < pathpoint3->distanceToNext)
+		if (PathPoint::distanceKey(pathpoint4->distanceToNext) < PathPoint::distanceKey(pathpoint3->distanceToNext))
 		{
 			pathpoint3 = pathpoint4;
 		}
@@ -140,7 +142,7 @@ PathEntity *Pathfinder::addToPath(Entity *entity, PathPoint *pathpoint, PathPoin
 			PathPoint *pathpoint5 = pathOptions[j];
 			const bool isAssigned = pathpoint5->isAssigned();
 			float f1 = pathpoint4->totalPathDistance + pathpoint4->distanceTo(pathpoint5);
-			if (!isAssigned || f1 < pathpoint5->totalPathDistance)
+			if (!isAssigned || PathPoint::distanceKey(f1) < PathPoint::distanceKey(pathpoint5->totalPathDistance))
 			{
 				pathpoint5->previous = pathpoint4;
 				pathpoint5->totalPathDistance = f1;

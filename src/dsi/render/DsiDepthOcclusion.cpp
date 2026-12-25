@@ -49,100 +49,142 @@ namespace
 	std::int32_t g_t[3];
 	int g_baseX = 0, g_baseY = 0, g_baseZ = 0;
 	std::int32_t g_kx = 0, g_ky = 0; // Q4 pixels per unit of x/z, y/z
+	// The centre of projection relative to base, Q12 blocks: -R^T * T.
+	std::int32_t g_camQ12[3] = {0, 0, 0};
 	bool g_valid = false;
 
 	Stats g_stats;
 
-	struct Corners
+	// A box in view space (Q12): corner 0 (its min x, y, z) and the three edge
+	// vectors -- e[a] is the edge along world axis a, as view x, y, z. Corner k
+	// (bit 1 = x max, bit 2 = y max, bit 4 = z max) is o plus the edges its bits
+	// pick; its depth is minus its view z. Nothing per corner is stored: the
+	// view test works on the edges, and only the corners of the outline are
+	// ever projected.
+	struct BoxXf
 	{
-		std::int32_t vx[8], vy[8], z[8];
-		std::int32_t sx[8], sy[8];
-		std::int32_t zMin, zMax;
+		std::int32_t o[3];
+		std::int32_t e[3][3];
+		std::int32_t zMin, zMax; // depth range over the 8 corners
 	};
 
-	// The 8 corners of [min, max] in view space; corner bit 1 = x max,
-	// bit 2 = y max, bit 4 = z max. Built by adding the three edge vectors,
-	// so 9 multiplies a box, not 72.
-	inline void transformBox(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, Corners &c)
+	// [min, max] in view space: 18 multiplies, no corner loop.
+	__attribute__((always_inline)) inline void transformBox(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, BoxXf &b)
 	{
 		const std::int32_t ix = minX - g_baseX, iy = minY - g_baseY, iz = minZ - g_baseZ;
 		const std::int32_t sx = maxX - minX, sy = maxY - minY, sz = maxZ - minZ;
-		const std::int32_t ox = g_r[0][0] * ix + g_r[0][1] * iy + g_r[0][2] * iz + g_t[0];
-		const std::int32_t oy = g_r[1][0] * ix + g_r[1][1] * iy + g_r[1][2] * iz + g_t[1];
-		const std::int32_t oz = g_r[2][0] * ix + g_r[2][1] * iy + g_r[2][2] * iz + g_t[2];
-		const std::int32_t exx = g_r[0][0] * sx, exy = g_r[1][0] * sx, exz = g_r[2][0] * sx;
-		const std::int32_t eyx = g_r[0][1] * sy, eyy = g_r[1][1] * sy, eyz = g_r[2][1] * sy;
-		const std::int32_t ezx = g_r[0][2] * sz, ezy = g_r[1][2] * sz, ezz = g_r[2][2] * sz;
-		c.vx[0] = ox;              c.vy[0] = oy;              c.z[0] = -oz;
-		c.vx[1] = ox + exx;        c.vy[1] = oy + exy;        c.z[1] = -(oz + exz);
-		c.vx[2] = ox + eyx;        c.vy[2] = oy + eyy;        c.z[2] = -(oz + eyz);
-		c.vx[3] = c.vx[1] + eyx;   c.vy[3] = c.vy[1] + eyy;   c.z[3] = c.z[1] - eyz;
-		for (int k = 0; k < 4; ++k)
+		for (int c = 0; c < 3; ++c)
 		{
-			c.vx[k + 4] = c.vx[k] + ezx;
-			c.vy[k + 4] = c.vy[k] + ezy;
-			c.z[k + 4] = c.z[k] - ezz;
+			b.o[c] = g_r[c][0] * ix + g_r[c][1] * iy + g_r[c][2] * iz + g_t[c];
+			b.e[0][c] = g_r[c][0] * sx;
+			b.e[1][c] = g_r[c][1] * sy;
+			b.e[2][c] = g_r[c][2] * sz;
 		}
-		std::int32_t zMin = c.z[0], zMax = c.z[0];
-		for (int k = 1; k < 8; ++k)
+		// The view z of the corners spans o plus the negative edge parts to o
+		// plus the positive ones; depth is its negative.
+		std::int32_t lo = b.o[2], hi = b.o[2];
+		for (int a = 0; a < 3; ++a)
 		{
-			if (c.z[k] < zMin) zMin = c.z[k];
-			if (c.z[k] > zMax) zMax = c.z[k];
+			if (b.e[a][2] < 0)
+				lo += b.e[a][2];
+			else
+				hi += b.e[a][2];
 		}
-		c.zMin = zMin;
-		c.zMax = zMax;
+		b.zMin = -hi;
+		b.zMax = -lo;
 	}
 
-	// Screen position of corner k (z >= kNear). False when it is too far off
-	// to the side for the fixed-point math; clamped there.
-	inline bool project(Corners &c, int k)
+	// View component c of corner k.
+	__attribute__((always_inline)) inline std::int32_t cornerView(const BoxXf &b, int k, int c)
 	{
-		const std::int32_t zq10 = c.z[k] >> 2;
-		const std::int32_t invz = DSI_DO_DIV32(static_cast<std::int32_t>(1 << 30), zq10);
-		std::int64_t rx = (static_cast<std::int64_t>(c.vx[k]) * invz) >> 16;
-		std::int64_t ry = (static_cast<std::int64_t>(c.vy[k]) * invz) >> 16;
-		bool inRange = true;
-		if (rx > kMaxRatioQ16) { rx = kMaxRatioQ16; inRange = false; }
-		if (rx < -kMaxRatioQ16) { rx = -kMaxRatioQ16; inRange = false; }
-		if (ry > kMaxRatioQ16) { ry = kMaxRatioQ16; inRange = false; }
-		if (ry < -kMaxRatioQ16) { ry = -kMaxRatioQ16; inRange = false; }
-		c.sx[k] = (W * 8) + ((static_cast<std::int32_t>(rx) * g_kx) >> 16);
-		c.sy[k] = (H * 8) - ((static_cast<std::int32_t>(ry) * g_ky) >> 16);
-		return inRange;
+		return b.o[c] + ((k & 1) ? b.e[0][c] : 0) + ((k & 2) ? b.e[1][c] : 0) + ((k & 4) ? b.e[2][c] : 0);
 	}
 
-	// All 8 corners (every z >= kNear), as project() each. On the console the
+	// Screen position (Q4) of the corners in `mask` (every one with depth >=
+	// kNear), into sx[k], sy[k]; the divisions, multiplies and clamps of the
+	// one-corner projection, so the same positions. On the console the
 	// hardware divider runs the next corner's division while this one's
-	// multiplies and clamps run, instead of the CPU waiting out each
-	// division in turn: the same quotients, so the same screen positions.
-	// Returns whether every corner was in range.
-	inline bool projectAll(Corners &c)
+	// multiplies and clamps run. Returns whether every one was in range
+	// (otherwise clamped there).
+	__attribute__((always_inline)) inline bool projectCorners(const BoxXf &b, unsigned mask, std::int32_t *sx, std::int32_t *sy)
 	{
-#if defined(DSI_PLATFORM) && !defined(DSI_DEPTH_OCCLUSION_HOST_TEST)
 		bool all = true;
-		div32_asynch(static_cast<std::int32_t>(1 << 30), c.z[0] >> 2);
+		std::int32_t zq10[8];
+		int list[8], n = 0;
 		for (int k = 0; k < 8; ++k)
+			if ((mask >> k) & 1u)
+			{
+				list[n++] = k;
+				zq10[k] = (-cornerView(b, k, 2)) >> 2;
+			}
+#if defined(DSI_PLATFORM) && !defined(DSI_DEPTH_OCCLUSION_HOST_TEST)
+		if (n > 0)
+			div32_asynch(static_cast<std::int32_t>(1 << 30), zq10[list[0]]);
+#endif
+		for (int i = 0; i < n; ++i)
 		{
+			const int k = list[i];
+#if defined(DSI_PLATFORM) && !defined(DSI_DEPTH_OCCLUSION_HOST_TEST)
 			const std::int32_t invz = div32_result();
-			if (k < 7)
-				div32_asynch(static_cast<std::int32_t>(1 << 30), c.z[k + 1] >> 2);
-			std::int64_t rx = (static_cast<std::int64_t>(c.vx[k]) * invz) >> 16;
-			std::int64_t ry = (static_cast<std::int64_t>(c.vy[k]) * invz) >> 16;
+			if (i + 1 < n)
+				div32_asynch(static_cast<std::int32_t>(1 << 30), zq10[list[i + 1]]);
+#else
+			const std::int32_t invz = DSI_DO_DIV32(static_cast<std::int32_t>(1 << 30), zq10[k]);
+#endif
+			std::int64_t rx = (static_cast<std::int64_t>(cornerView(b, k, 0)) * invz) >> 16;
+			std::int64_t ry = (static_cast<std::int64_t>(cornerView(b, k, 1)) * invz) >> 16;
 			if (rx > kMaxRatioQ16) { rx = kMaxRatioQ16; all = false; }
 			if (rx < -kMaxRatioQ16) { rx = -kMaxRatioQ16; all = false; }
 			if (ry > kMaxRatioQ16) { ry = kMaxRatioQ16; all = false; }
 			if (ry < -kMaxRatioQ16) { ry = -kMaxRatioQ16; all = false; }
-			c.sx[k] = (W * 8) + ((static_cast<std::int32_t>(rx) * g_kx) >> 16);
-			c.sy[k] = (H * 8) - ((static_cast<std::int32_t>(ry) * g_ky) >> 16);
+			sx[k] = (W * 8) + ((static_cast<std::int32_t>(rx) * g_kx) >> 16);
+			sy[k] = (H * 8) - ((static_cast<std::int32_t>(ry) * g_ky) >> 16);
 		}
 		return all;
-#else
-		bool all = true;
-		for (int k = 0; k < 8; ++k)
-			all = project(c, k) && all;
-		return all;
-#endif
 	}
+
+	// The outline of a projected box is made of projected box edges: the
+	// ones between a face turned towards the camera and one turned away (4 or
+	// 6 of the 12). Which ones depends only on where the camera is against
+	// the box's three slabs -- below, inside or above each (faces[a] bit 0:
+	// the min face is turned towards it, bit 1: the max face) -- so the edges
+	// (bit 4a + j: the edge along axis a from its j-th corner with that bit
+	// clear) and the corners they join come from a table of the 27 cases.
+	struct Silhouette
+	{
+		std::uint16_t edges;
+		std::uint8_t corners;
+	};
+	constexpr int edgeCorner(int axis, int j)
+	{
+		return ((j >> axis) << (axis + 1)) | (j & ((1 << axis) - 1));
+	}
+	struct SilhouetteTable
+	{
+		Silhouette s[27];
+		constexpr SilhouetteTable() : s()
+		{
+			for (int f = 0; f < 27; ++f)
+			{
+				const int faces[3] = {f % 3, (f / 3) % 3, f / 9};
+				unsigned edges = 0, corners = 0;
+				for (int axis = 0; axis < 3; ++axis)
+					for (int j = 0; j < 4; ++j)
+					{
+						const int k = edgeCorner(axis, j);
+						// The edge's two faces: of the other two axes, on the sides k picks.
+						const int ab = axis == 2 ? 0 : axis + 1, ac = axis == 0 ? 2 : axis - 1;
+						if (((faces[ab] >> ((k >> ab) & 1)) & 1) == ((faces[ac] >> ((k >> ac) & 1)) & 1))
+							continue;
+						edges |= 1u << (axis * 4 + j);
+						corners |= (1u << k) | (1u << (k | (1 << axis)));
+					}
+				s[f].edges = static_cast<std::uint16_t>(edges);
+				s[f].corners = static_cast<std::uint8_t>(corners);
+			}
+		}
+	};
+	constexpr SilhouetteTable kSilhouettes{};
 
 	// Depth error of the Q12 rotation over the distance, plus a fixed 1/8.
 	inline std::int32_t depthSlack(std::int32_t z)
@@ -365,6 +407,12 @@ bool beginFrame(const float *mv, const float *proj, double eyeX, double eyeY, do
 		g_r[a][2] = g_key.r[a * 3 + 2];
 		g_t[a] = g_key.t[a];
 	}
+	for (int a = 0; a < 3; ++a)
+	{
+		const std::int64_t back = static_cast<std::int64_t>(g_r[0][a]) * g_t[0] +
+			static_cast<std::int64_t>(g_r[1][a]) * g_t[1] + static_cast<std::int64_t>(g_r[2][a]) * g_t[2];
+		g_camQ12[a] = static_cast<std::int32_t>(-(back >> 12));
+	}
 	g_partBudget = kPartsPerFrame;
 	g_kx = g_key.kx;
 	g_ky = g_key.ky;
@@ -383,18 +431,19 @@ bool testBoxVisible(int minX, int minY, int minZ, int maxX, int maxY, int maxZ)
 		minZ - g_baseZ < -1024 || maxZ - g_baseZ > 1024)
 		return true;
 	++g_stats.tested;
-	Corners c;
-	transformBox(minX, minY, minZ, maxX, maxY, maxZ, c);
-	if (c.zMin < kNear)
+	BoxXf b;
+	transformBox(minX, minY, minZ, maxX, maxY, maxZ, b);
+	if (b.zMin < kNear)
 		return true;
-	std::int32_t x0 = 0x7FFFFFFF, x1 = -0x7FFFFFFF, y0 = 0x7FFFFFFF, y1 = -0x7FFFFFFF;
-	projectAll(c); // clamped corners only widen the rectangle's reach to the screen edge
-	for (int k = 0; k < 8; ++k)
+	std::int32_t sx[8], sy[8];
+	projectCorners(b, 0xFFu, sx, sy); // clamped corners only widen the rectangle's reach to the screen edge
+	std::int32_t x0 = sx[0], x1 = sx[0], y0 = sy[0], y1 = sy[0];
+	for (int k = 1; k < 8; ++k)
 	{
-		x0 = std::min(x0, c.sx[k]);
-		x1 = std::max(x1, c.sx[k]);
-		y0 = std::min(y0, c.sy[k]);
-		y1 = std::max(y1, c.sy[k]);
+		x0 = std::min(x0, sx[k]);
+		x1 = std::max(x1, sx[k]);
+		y0 = std::min(y0, sy[k]);
+		y1 = std::max(y1, sy[k]);
 	}
 	// Every pixel the box's screen rectangle touches, one more on each side.
 	int px0 = floorDiv16(x0) - 1, px1 = floorDiv16(x1) + 1;
@@ -406,7 +455,7 @@ bool testBoxVisible(int minX, int minY, int minZ, int maxX, int maxY, int maxZ)
 	px1 = std::min(px1, W - 1);
 	py1 = std::min(py1, H - 1);
 
-	std::int32_t nearZ = c.zMin - depthSlack(c.zMin);
+	std::int32_t nearZ = b.zMin - depthSlack(b.zMin);
 	if (nearZ < 0)
 		nearZ = 0;
 	int code = nearZ >> 12;
@@ -449,38 +498,46 @@ namespace
 {
 // All 8 corners beyond one side of the view (behind the eye, or past the
 // left/right/top/bottom edge of the buffer's cone): nothing of the box can
-// reach the buffer.
-inline bool outsideView(const Corners &c)
+// reach the buffer. A corner is beyond the right edge when
+// vx * kx > depth * (W * 8), i.e. vx * kx + vz * (W * 8) > 0 (vz = -depth),
+// and likewise for the other three. Each of those four functions is affine
+// in the corner's bits, so its least value over the 8 corners is corner 0's
+// plus the negative parts of the three edges' steps: every corner is beyond
+// a side exactly when that least value is above 0. The same 64-bit products
+// as testing the corners one by one, 8 multiplies instead of 32.
+__attribute__((always_inline)) inline bool outsideView(const BoxXf &b)
 {
-	if (c.zMax < kNear)
+	if (b.zMax < kNear)
 		return true;
-	unsigned all = 15u;
-	for (int k = 0; k < 8 && all != 0; ++k)
+	const std::int64_t kx = g_kx, ky = g_ky;
+	const std::int64_t ox = static_cast<std::int64_t>(b.o[0]) * kx, oy = static_cast<std::int64_t>(b.o[1]) * ky;
+	const std::int64_t ozw = static_cast<std::int64_t>(b.o[2]) * (W * 8), ozh = static_cast<std::int64_t>(b.o[2]) * (H * 8);
+	std::int64_t right = ozw + ox, left = ozw - ox, top = ozh + oy, bottom = ozh - oy;
+	for (int a = 0; a < 3; ++a)
 	{
-		// |x| * kx > z * (W * 8) <=> beyond the side edge (Q4 half widths).
-		const std::int64_t xs = static_cast<std::int64_t>(c.vx[k]) * g_kx;
-		const std::int64_t ys = static_cast<std::int64_t>(c.vy[k]) * g_ky;
-		const std::int64_t zx = static_cast<std::int64_t>(c.z[k]) * (W * 8);
-		const std::int64_t zy = static_cast<std::int64_t>(c.z[k]) * (H * 8);
-		unsigned out = 0;
-		if (xs > zx) out |= 1u;
-		if (-xs > zx) out |= 2u;
-		if (ys > zy) out |= 4u;
-		if (-ys > zy) out |= 8u;
-		all &= out;
+		const std::int64_t ex = static_cast<std::int64_t>(b.e[a][0]) * kx, ey = static_cast<std::int64_t>(b.e[a][1]) * ky;
+		const std::int64_t ezw = static_cast<std::int64_t>(b.e[a][2]) * (W * 8), ezh = static_cast<std::int64_t>(b.e[a][2]) * (H * 8);
+		right += std::min<std::int64_t>(0, ezw + ex);
+		left += std::min<std::int64_t>(0, ezw - ex);
+		top += std::min<std::int64_t>(0, ezh + ey);
+		bottom += std::min<std::int64_t>(0, ezh - ey);
 	}
-	return all != 0;
+	return right > 0 || left > 0 || top > 0 || bottom > 0;
 }
 
+// An outline line no edge reached: its span stays empty (left > right) and
+// a row next to it fills nothing, with room for the guard either way.
+constexpr std::int32_t kNoLeft = 0x3FFFFFFF;
+constexpr std::int32_t kNoRight = -0x3FFFFFFF;
 
 void drawOccluderPart(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int splits)
 {
 	if (--g_partBudget < 0)
 		return;
 	++g_stats.parts;
-	Corners c;
-	transformBox(minX, minY, minZ, maxX, maxY, maxZ, c);
-	if (outsideView(c))
+	BoxXf b;
+	transformBox(minX, minY, minZ, maxX, maxY, maxZ, b);
+	if (outsideView(b))
 		return;
 	// One depth for the whole box (its farthest) is weak for a box that is
 	// deep in view, and a box through the near plane cannot be drawn at all:
@@ -488,7 +545,7 @@ void drawOccluderPart(int minX, int minY, int minZ, int maxX, int maxY, int maxZ
 	const int ex = maxX - minX, ey = maxY - minY, ez = maxZ - minZ;
 	const int longest = std::max(ex, std::max(ey, ez));
 	if (splits > 0 && longest >= 2 &&
-		(c.zMin < kNear || (splits > 2 && c.zMin < (16 << 12) && (c.zMax - c.zMin) > c.zMin)))
+		(b.zMin < kNear || (splits > 2 && b.zMin < (16 << 12) && (b.zMax - b.zMin) > b.zMin)))
 	{
 		if (longest == ex)
 		{
@@ -510,19 +567,39 @@ void drawOccluderPart(int minX, int minY, int minZ, int maxX, int maxY, int maxZ
 		}
 		return;
 	}
-	if (c.zMin < kNear)
+	if (b.zMin < kNear)
 		return;
-	const std::int32_t farZ = c.zMax + depthSlack(c.zMax);
+	const std::int32_t farZ = b.zMax + depthSlack(b.zMax);
 	const int code = (farZ + 4095) >> 12;
 	if (code >= kEmpty)
 		return;
-	if (!projectAll(c))
+
+	// The outline: its edges and the corners they join (see Silhouette). Any
+	// subset of the box's edges gives spans inside the outline's (the box is
+	// convex), so a face misjudged at the Q12 rounding of the camera only
+	// loses coverage.
+	unsigned faces[3];
+	{
+		const int lo[3] = {minX - g_baseX, minY - g_baseY, minZ - g_baseZ};
+		const int hi[3] = {maxX - g_baseX, maxY - g_baseY, maxZ - g_baseZ};
+		for (int a = 0; a < 3; ++a)
+			faces[a] = (g_camQ12[a] < lo[a] * 4096 ? 1u : 0u) | (g_camQ12[a] > hi[a] * 4096 ? 2u : 0u);
+	}
+	const Silhouette outline = kSilhouettes.s[faces[0] + 3 * faces[1] + 9 * faces[2]];
+	if (outline.edges == 0)
+		return;
+	// Only the outline's corners are projected (4 or 6 of the 8): the others
+	// fall inside it.
+	std::int32_t sx[8], sy[8];
+	if (!projectCorners(b, outline.corners, sx, sy))
 		return; // clamped corners would bend the outline: skip it
 	std::int32_t yMin = 0x7FFFFFFF, yMax = -0x7FFFFFFF;
 	for (int k = 0; k < 8; ++k)
 	{
-		yMin = std::min(yMin, c.sy[k]);
-		yMax = std::max(yMax, c.sy[k]);
+		if (((outline.corners >> k) & 1u) == 0)
+			continue;
+		yMin = std::min(yMin, sy[k]);
+		yMax = std::max(yMax, sy[k]);
 	}
 	int line0 = ceilDiv16(yMin), line1 = floorDiv16(yMax);
 	line0 = std::max(line0, 0);
@@ -531,43 +608,39 @@ void drawOccluderPart(int minX, int minY, int minZ, int maxX, int maxY, int maxZ
 		return; // covers no whole pixel row
 	for (int l = line0; l <= line1; ++l)
 	{
-		g_left[l] = 0x7FFFFFFF;
-		g_right[l] = -0x7FFFFFFF;
+		g_left[l] = kNoLeft;
+		g_right[l] = kNoRight;
 	}
 
-	// The outline of a projected box is made of projected box edges, and
-	// every other projected edge lies inside it: on each scan line, the
-	// extremes over all 12 edges are exactly the outline's span.
-	for (int k = 0; k < 8; ++k)
+	// On each scan line, the extremes over the outline's edges are exactly
+	// the outline's span.
+	for (unsigned edges = outline.edges; edges != 0; edges &= edges - 1u)
 	{
-		for (int bit = 1; bit < 8; bit <<= 1)
+		const int i = __builtin_ctz(edges);
+		const int axis = i >> 2;
+		int a = edgeCorner(axis, i & 3), bc = a | (1 << axis);
+		if (sy[a] > sy[bc])
+			std::swap(a, bc);
+		const std::int32_t ya = sy[a], yb = sy[bc], xa = sx[a], xb = sx[bc];
+		int l0 = std::max(ceilDiv16(ya), line0);
+		int l1 = std::min(floorDiv16(yb), line1);
+		if (l0 > l1)
+			continue;
+		if (yb == ya)
 		{
-			if (k & bit)
-				continue;
-			int a = k, b = k | bit;
-			if (c.sy[a] > c.sy[b])
-				std::swap(a, b);
-			const std::int32_t ya = c.sy[a], yb = c.sy[b], xa = c.sx[a], xb = c.sx[b];
-			int l0 = std::max(ceilDiv16(ya), line0);
-			int l1 = std::min(floorDiv16(yb), line1);
-			if (l0 > l1)
-				continue;
-			if (yb == ya)
-			{
-				// Horizontal edge lying on a line.
-				g_left[l0] = std::min(g_left[l0], std::min(xa, xb));
-				g_right[l0] = std::max(g_right[l0], std::max(xa, xb));
-				continue;
-			}
-			const std::int32_t dyTotal = yb - ya;
-			const std::int32_t slope = DSI_DO_DIV32((xb - xa) * 4096, dyTotal); // Q12 per Q4 y
-			g_stats.edgeLines += l1 - l0 + 1;
-			for (int l = l0; l <= l1; ++l)
-			{
-				const std::int32_t x = xa + ((slope * (l * 16 - ya)) >> 12);
-				if (x < g_left[l]) g_left[l] = x;
-				if (x > g_right[l]) g_right[l] = x;
-			}
+			// Horizontal edge lying on a line.
+			g_left[l0] = std::min(g_left[l0], std::min(xa, xb));
+			g_right[l0] = std::max(g_right[l0], std::max(xa, xb));
+			continue;
+		}
+		const std::int32_t dyTotal = yb - ya;
+		const std::int32_t slope = DSI_DO_DIV32((xb - xa) * 4096, dyTotal); // Q12 per Q4 y
+		g_stats.edgeLines += l1 - l0 + 1;
+		for (int l = l0; l <= l1; ++l)
+		{
+			const std::int32_t x = xa + ((slope * (l * 16 - ya)) >> 12);
+			if (x < g_left[l]) g_left[l] = x;
+			if (x > g_right[l]) g_right[l] = x;
 		}
 	}
 
@@ -606,18 +679,15 @@ void drawOccluderPart(int minX, int minY, int minZ, int maxX, int maxY, int maxZ
 				row[x] = depthCode;
 		// Per-byte min against the box's code, four bytes at a time: the
 		// high bit of (b + 127 - code) marks the bytes above it.
+		// No branch a word (a taken branch is 3 cycles on the ARM9): every
+		// word is written back, the bytes above the code replaced.
 		std::uint32_t *words = reinterpret_cast<std::uint32_t *>(row);
 		for (int w = w0; w < w1; ++w)
 		{
 			const std::uint32_t v = words[w];
 			const std::uint32_t above = (v + fillAddend) & kHighs;
-			if (above == kHighs)
-				words[w] = fillWord;
-			else if (above != 0)
-			{
-				const std::uint32_t m = (above >> 7) * 0xFFu;
-				words[w] = (v & ~m) | (fillWord & m);
-			}
+			const std::uint32_t m = (above >> 7) * 0xFFu;
+			words[w] = v ^ ((v ^ fillWord) & m);
 		}
 		for (int x = w1 << 2; x <= p1; ++x)
 			if (row[x] > depthCode)
@@ -630,9 +700,9 @@ bool boxInView(int minX, int minY, int minZ, int maxX, int maxY, int maxZ)
 {
 	if (!g_valid)
 		return true;
-	Corners c;
-	transformBox(minX, minY, minZ, maxX, maxY, maxZ, c);
-	return !outsideView(c);
+	BoxXf b;
+	transformBox(minX, minY, minZ, maxX, maxY, maxZ, b);
+	return !outsideView(b);
 }
 
 void drawOccluder(int minX, int minY, int minZ, int maxX, int maxY, int maxZ)

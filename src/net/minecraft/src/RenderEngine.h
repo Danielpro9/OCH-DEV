@@ -65,6 +65,12 @@ public:
 	// this: that path re-uploads new pixel data into the SAME id for an
 	// already-known name, never freeing/reassigning the slot.
 	static unsigned int textureEpoch();
+	// Changes when the texture `id` is deleted (and, now and then, when an
+	// unrelated one is): a cache built from that one texture's pixels -- a
+	// font's glyphs -- keys on this instead of the epoch above, which every
+	// deletion anywhere moves (a mob skin dropped for VRAM, a GUI texture
+	// released).
+	static unsigned int textureDeletionStamp(int_t id);
 	void clearDecodedTextureCache();
 	int_t getTextureForDownloadableImage(const std::string &s, const std::string &s1);
 	ThreadDownloadImageData *obtainImageData(const std::string &s, ImageBuffer *imagebuffer);

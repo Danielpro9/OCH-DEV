@@ -96,6 +96,20 @@ namespace
 	// static storage, filled by initSinTable() below during this file's own
 	// dynamic initialisation, so there is no init-order question.
 	float s_sinTableReference[1 << PLATFORM_SIN_TABLE_BITS];
+
+	// Whether the table differs from its reference, a word at a time without
+	// an early exit (bit patterns, as memcmp compared them): memcmp walked
+	// the 1 KB a byte at a time on every client tick.
+	bool sinWordsDiffer(const float *table, const float *reference, int_t entries)
+	{
+		static_assert(sizeof(float) == sizeof(std::uint32_t), "one word an entry");
+		const std::uint32_t *x = reinterpret_cast<const std::uint32_t *>(table);
+		const std::uint32_t *y = reinterpret_cast<const std::uint32_t *>(reference);
+		std::uint32_t diff = 0;
+		for (int_t i = 0; i < entries; i += 4)
+			diff |= (x[i] ^ y[i]) | (x[i + 1] ^ y[i + 1]) | (x[i + 2] ^ y[i + 2]) | (x[i + 3] ^ y[i + 3]);
+		return diff != 0;
+	}
 }
 
 bool MathHelper::initSinTable()
@@ -112,10 +126,11 @@ int_t MathHelper::repairSinTable()
 	// JavaMath::sin() (fdlibm, soft-float double on DSi) once per entry, and
 	// the memtrend tick that runs this every 3 s went from never being logged
 	// (under 20 ms) to averaging 50-57 ms in every real-hardware log since --
-	// a periodic hitch of its own. memcmp first so the intact case is one pass
-	// over 256 bytes; bit patterns, so a NaN written over an entry still
-	// counts.
-	if (std::memcmp(SIN_TABLE, s_sinTableReference, sizeof(SIN_TABLE)) == 0)
+	// a periodic hitch of its own. A word compare first so the intact case
+	// (every client tick) is one pass over the table; bit patterns, so a NaN
+	// written over an entry still counts.
+	static_assert(SIN_TABLE_SIZE % 4 == 0, "sinWordsDiffer() reads four entries a step");
+	if (!sinWordsDiffer(SIN_TABLE, s_sinTableReference, SIN_TABLE_SIZE))
 		return 0;
 	int_t bad = 0;
 	for (int_t i = 0; i < SIN_TABLE_SIZE; i++)

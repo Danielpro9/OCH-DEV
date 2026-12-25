@@ -26,6 +26,9 @@
 #include "EntityPig.h"
 #include "RenderPig.h"
 #include "ModelPig.h"
+#if defined(DSI_EMU_TEST)
+#include "platform/PlatformCompat.h"
+#endif
 #include "EntitySheep.h"
 #include "RenderSheep.h"
 #include "ModelSheep2.h"
@@ -260,8 +263,15 @@ bool RenderManager::lookupRenderer(std::type_index type, Render *&out) {
     bool built = false;
     if (essential || headroom >= 96u * 1024u) {
         try {
+#if defined(DSI_EMU_TEST)
+            const std::uint64_t emuT0 = PlatformCompat::getMonotonicMicros();
+#endif
             r = f->second(this);
             built = true;
+#if defined(DSI_EMU_TEST)
+            MC_LOG_INFO("emu", "first-sight renderer %s %lluus\n", type.name(),
+                (unsigned long long)(PlatformCompat::getMonotonicMicros() - emuT0));
+#endif
         } catch (const std::bad_alloc &) {
             MC_LOG_WARN("ntr.mob", "renderer allocation failed, generic fallback\n");
         }
