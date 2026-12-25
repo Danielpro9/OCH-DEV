@@ -488,9 +488,10 @@ $(CC_SPECS): $(BLOCKSDS)/sys/crts/ds_arm9.specs ld/ds_arm9_cc.ld ld/ds_arm9_cc.m
 $(ELF): $(OBJS) $(CC_SPECS) ld/ds_codecache_resident.txt ld/ds_codecache_profile.txt ../../scripts/ds_codecache.pl
 	@echo "  LD      $@ (code cache: first link)"
 	$(V)echo "/* first link: nothing cold */" > $(BUILDDIR)/cc_cold.ld
+	$(V)echo "/* first link: no constructor code moved */" > $(BUILDDIR)/cc_boot.ld
 	$(V)echo "__cc_stub_bytes = 0;" > $(BUILDDIR)/cc_stubs.ld
 	$(V)$(LD) -o $(BUILDDIR)/cc_first.elf $(OBJS) $(subst -Wl$(COMMA)-Map$(COMMA)$(MAP),-Wl$(COMMA)-Map$(COMMA)$(BUILDDIR)/cc_first.map,$(LDFLAGS))
-	$(V)$(CC_TOOL) plan $(BUILDDIR)/cc_first.elf $(BUILDDIR)/cc_first.map ld/ds_codecache_resident.txt $(BUILDDIR)/cc_cold.ld
+	$(V)$(CC_TOOL) plan $(BUILDDIR)/cc_first.elf $(BUILDDIR)/cc_first.map ld/ds_codecache_resident.txt $(BUILDDIR)/cc_cold.ld $(BUILDDIR)/cc_boot.ld
 	@echo "  LD      $@ (code cache: cold code apart)"
 	$(V)$(LD) -o $(BUILDDIR)/cc_second.elf $(OBJS) $(LDFLAGS)
 	$(V)$(CC_TOOL) build $(BUILDDIR)/cc_second.elf $(MAP) $(BUILDDIR)/cc_patched.elf $(BUILDDIR)/cc_blob.bin $(BUILDDIR)/cc_report.txt

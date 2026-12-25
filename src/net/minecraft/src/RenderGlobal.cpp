@@ -360,8 +360,9 @@ inline float dsiNetherViewDistance()
 }
 
 // A section wholly beyond that distance (horizontally) from the viewer, when
-// it is short of the loaded radius: not meshed until the viewer comes nearer
-// -- it could only ever be drawn as fog.
+// it is short of the loaded radius or fog culls the full radius at its edge
+// (dsiViewCutPass()): not meshed until the viewer comes nearer -- it could
+// only ever be drawn as fog, or not at all.
 inline bool dsiNetherBeyondViewDouble(const WorldRenderer *renderer, double eyeX, double eyeZ, double limit)
 {
 	const double minX = renderer->posX, maxX = renderer->posX + 16.0;
@@ -404,7 +405,17 @@ inline DsiViewCutPass dsiViewCutPass(World *world, double eyeX, double eyeZ)
 	if (radius < 2)
 		return pass;
 	const int_t edge = dsiViewEdgeBlocks();
-	if (edge >= radius * 16)
+	// At the full radius the drawn edge is the loaded one, but with fog on
+	// sortAndRender() still culls every section wholly past radius * 16
+	// blocks from the eye (dsiSectionBeyondFog(), in three dimensions: never
+	// nearer than this test's horizontal distance). That is the window's
+	// corner columns -- 14% of its columns at radius 2 for an eye anywhere in
+	// its chunk, 16% at 3 -- whose meshes were built and held (emulated walk
+	// at radius 2 with smooth lighting: meshKB ~680, the heap at its
+	// ceiling) and never drawn. They wait here like the "1.5" stop's until
+	// they come within the edge. Fog off draws out to (radius + 1) * 16, the
+	// whole window: nothing to wait.
+	if (edge >= radius * 16 && Config::isFogOff())
 		return pass;
 	pass.active = true;
 	pass.eyeX = eyeX;

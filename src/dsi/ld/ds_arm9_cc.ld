@@ -115,6 +115,24 @@ SECTIONS
         KEEP (*(SORT_NONE(.init)))
     } >ewram :main
 
+    /* Start-up code (src/platform/BootCode.h): the DSI_BOOT_CODE functions,
+       then the code of the global constructors that nothing runs after them
+       (cc_boot.ld, written by the plan step from the first link's references),
+       handed to the heap once startGame() has returned. Ahead of .text so it
+       claims those sections before .text.* does; the menu code right after it,
+       so the boot pages' unused tail joins the menu arena (DsiMenuCode.cpp). */
+    dsiboot :
+    {
+        *(dsiboot)
+        INCLUDE cc_boot.ld
+        . = ALIGN(4);
+    } >ewram :main = 0xff
+
+    dsimenu :
+    {
+        *(dsimenu)
+    } >ewram :main = 0xff
+
     .text :   /* ALIGN (4): */
     {
         *(EXCLUDE_FILE(*.itcm* *.twl*) .text)

@@ -28,7 +28,7 @@ hi = lo + size
 syms = {}
 for line in subprocess.check_output([tc + "nm", "-nC", elf], text=True).splitlines():
     parts = line.split(" ", 2)
-    if len(parts) == 3:
+    if len(parts) == 3 and parts[0]:   # undefined weak symbols have no address
         a = int(parts[0], 16)
         if lo <= a < hi:
             syms[a] = parts[2]
