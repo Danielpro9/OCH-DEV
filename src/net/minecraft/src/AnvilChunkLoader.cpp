@@ -45,6 +45,7 @@
 
 #if defined(DSI_NTR_BUILD)
 #include "platform/Storage.h"
+#include "dsi/system/DsiDiskStats.h"
 #endif
 
 
@@ -335,11 +336,27 @@ constexpr int kNtrDeflateMemLevel = 4;
 // What a DS chunk save costs, by part (serialize, deflate, SD writes, the
 // close and rename), summed over the saves of the last report: one log line per
 // 16 saves, so a real-hardware log says where a save's time goes.
+// The card traffic of one part of a save (DsiDiskStats.cpp): FAT/directory
+// sectors read, those the read cache did not have, those of them written just
+// before, and sectors written.
+struct NtrDiskPart
+{
+    std::uint32_t reads = 0, misses = 0, rereads = 0, writes = 0;
+    void add(const DsiDiskStats &from)
+    {
+        reads += g_dsiDiskStats.metaReads - from.metaReads;
+        misses += g_dsiDiskStats.metaMisses - from.metaMisses;
+        rereads += g_dsiDiskStats.rereads - from.rereads;
+        writes += g_dsiDiskStats.writes - from.writes;
+    }
+};
+
 struct NtrSaveStats
 {
     unsigned saves = 0, calls = 0;
     std::uint64_t serializeUs = 0, deflateUs = 0, writeUs = 0, closeUs = 0, outBytes = 0, rawBytes = 0;
     std::uint32_t worstCallUs = 0;
+    NtrDiskPart ioSave, ioClose;
 };
 NtrSaveStats g_ntrSaveStats;
 
@@ -360,6 +377,12 @@ void ntrSaveStatsDone()
         t.saves, t.calls / t.saves, (unsigned)(t.serializeUs / t.saves), (unsigned)(t.deflateUs / t.saves),
         (unsigned)(t.writeUs / t.saves), (unsigned)(t.closeUs / t.saves), (unsigned)(t.outBytes / t.saves),
         (unsigned)(t.rawBytes / t.saves), (unsigned)t.worstCallUs);
+    // Sectors per save, x10: card reads (misses) are what the read cache did
+    // not hold, rereads the misses of a sector written just before.
+    MC_LOG_INFO("dsi.perf", "ntr save io x10: fat/dir reads=%u card reads=%u rereads=%u writes=%u; close+rename reads=%u card reads=%u rereads=%u writes=%u; kept=%u\n",
+        t.ioSave.reads * 10u / t.saves, t.ioSave.misses * 10u / t.saves, t.ioSave.rereads * 10u / t.saves,
+        t.ioSave.writes * 10u / t.saves, t.ioClose.reads * 10u / t.saves, t.ioClose.misses * 10u / t.saves,
+        t.ioClose.rereads * 10u / t.saves, t.ioClose.writes * 10u / t.saves, (unsigned)g_dsiDiskStats.kept);
     t = NtrSaveStats{};
 }
 
@@ -1413,12 +1436,14 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
 
 #if defined(DSI_NTR_BUILD)
         const std::uint64_t dirStartUs = PlatformCompat::getMonotonicMicros();
+        const DsiDiskStats ioOpen = g_dsiDiskStats;
         ntrEnsureAreaDir(worldDir, chunk->xPosition, chunk->zPosition);
         const std::uint64_t openStartUs = PlatformCompat::getMonotonicMicros();
         slicedSave.ntrWritten = 0;
         slicedSave.ntrPart = 0;
         slicedSave.ntrFile = std::fopen(
             ntrTmpPath(ntrChunkPath(worldDir, chunk->xPosition, chunk->zPosition)).c_str(), "wb");
+        g_ntrSaveStats.ioSave.add(ioOpen);
         {
             // Real-hardware log 4f1d9928: four single calls of 213-233 ms outside the
             // compression steps. Said here when the folder or the file creation is the
@@ -1595,8 +1620,13 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                         struct LastWrite
                         {
                             std::uint64_t at;
-                            ~LastWrite() { g_ntrSaveStats.writeUs += PlatformCompat::getMonotonicMicros() - at; }
-                        } lastWrite{lastWriteUs};
+                            DsiDiskStats io;
+                            ~LastWrite()
+                            {
+                                g_ntrSaveStats.writeUs += PlatformCompat::getMonotonicMicros() - at;
+                                g_ntrSaveStats.ioSave.add(io);
+                            }
+                        } lastWrite{lastWriteUs, g_dsiDiskStats};
                         const std::size_t raw = slicedSave.ntrRaw;
                         unsigned char trailer[4] = {static_cast<unsigned char>(raw & 0xff),
                             static_cast<unsigned char>((raw >> 8) & 0xff), static_cast<unsigned char>((raw >> 16) & 0xff),
@@ -1611,8 +1641,10 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                     if (slicedSave.ntrOutLen >= kOut)
                     {
                         const std::uint64_t writeStartUs = PlatformCompat::getMonotonicMicros();
+                        const DsiDiskStats ioWrite = g_dsiDiskStats;
                         const bool wrote = std::fwrite(out.data(), 1, kOut, slicedSave.ntrFile) == kOut;
                         g_ntrSaveStats.writeUs += PlatformCompat::getMonotonicMicros() - writeStartUs;
+                        g_ntrSaveStats.ioSave.add(ioWrite);
                         g_ntrSaveStats.outBytes += kOut;
                         if (!wrote)
                         {
@@ -1627,6 +1659,7 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                 }
                 endSlicedDeflateStream();
                 const std::uint64_t closeStartUs = PlatformCompat::getMonotonicMicros();
+                const DsiDiskStats ioClose = g_dsiDiskStats;
                 const bool closedOk = std::fclose(slicedSave.ntrFile) == 0;
                 slicedSave.ntrFile = nullptr;
                 if (!failed && closedOk)
@@ -1639,6 +1672,8 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                         slicedSave.chunk->zPosition)));
                 }
                 g_ntrSaveStats.closeUs += PlatformCompat::getMonotonicMicros() - closeStartUs;
+                g_ntrSaveStats.ioSave.add(ioClose);
+                g_ntrSaveStats.ioClose.add(ioClose);
                 ntrSaveStatsDone();
                 slicedSave.compressedOut.clear();
                 slicedSave.compressedOut.shrink_to_fit();

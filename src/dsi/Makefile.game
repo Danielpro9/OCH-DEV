@@ -386,6 +386,9 @@ ifeq ($(NTR_COMPAT),1)
 # instead of mallinfo()'s walk of the whole heap).
 LDFLAGS		+= -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=realloc -Wl,--wrap=calloc \
 		   -Wl,--wrap=memalign -Wl,--wrap=aligned_alloc
+# The FAT layer's sector reads and writes (system/DsiDiskStats.cpp): written
+# sectors stay in the read cache, and the save log counts the card traffic.
+LDFLAGS		+= -Wl,--wrap=libnds_disk_read -Wl,--wrap=libnds_disk_write
 endif
 ifneq ($(findstring DSI_EMU_TEST,$(EXTRA_DEFINES)),)
 # Emulator test builds: dynamic_cast call sites counted (DsiEmuAutopilot.cpp).

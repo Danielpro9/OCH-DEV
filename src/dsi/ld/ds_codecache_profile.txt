@@ -2201,6 +2201,8 @@
 7 .text.__wrap_aligned_alloc
 7 .text.__wrap_calloc
 7 .text.__wrap_free
+7 .text.__wrap_libnds_disk_read
+7 .text.__wrap_libnds_disk_write
 7 .text.__wrap_malloc
 7 .text.__wrap_memalign
 7 .text.__wrap_realloc
