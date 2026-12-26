@@ -7445,6 +7445,80 @@ PLATFORM_NTR_HOT_CODE bool dsiClusterInFrustum(const std::uint32_t* table, int c
 	return true;
 }
 
+// The clusters of a grouped mesh that may be drawn (bit c: cluster c) under
+// the armed section frustum: every unused one and each used one
+// dsiClusterInFrustum() passes. First the box around all the used clusters,
+// in the same 32-bit arithmetic: a plane value is linear, so over a cluster
+// (inside that box) it lies between the box's minimising and maximising
+// corners. One plane below the limit at the maximising corner: no cluster
+// can pass it -- none visible. Every other plane at or above it at the
+// minimising corner too: each cluster passes it at its own maximising
+// corner. So only the planes the box straddles can tell the clusters apart,
+// and each cluster is tested against those alone -- it was all six, for the
+// 72% of grouped draws whose box straddles some plane (TE flight; the
+// per-cluster test was 0.23 ms of the opaque pass a frame, P7 sampler).
+// Out of line, with the box in six registers: inlined into
+// drawCapturedMeshFast() its arrays lived on the stack.
+__attribute__((noinline)) unsigned dsiClusterVisibility(const std::uint32_t* table, unsigned used)
+{
+	const std::int16_t* const mins = DsiDrawTable::clusterMin(table, 0);
+	const std::int16_t* const maxs = DsiDrawTable::clusterMax(table, 0);
+	std::int32_t lo0 = INT16_MAX, lo1 = INT16_MAX, lo2 = INT16_MAX;
+	std::int32_t hi0 = INT16_MIN, hi1 = INT16_MIN, hi2 = INT16_MIN;
+	for (unsigned pending = used; pending != 0u; pending &= pending - 1u)
+	{
+		const int k = 3 * __builtin_ctz(pending);
+		// Both ends on each axis, so that every corner the plane test can
+		// pick for a used cluster lies in the box (also for one stored
+		// empty, min above max).
+		std::int32_t l = mins[k], h = maxs[k];
+		lo0 = std::min(lo0, std::min(l, h));
+		hi0 = std::max(hi0, std::max(l, h));
+		l = mins[k + 1];
+		h = maxs[k + 1];
+		lo1 = std::min(lo1, std::min(l, h));
+		hi1 = std::max(hi1, std::max(l, h));
+		l = mins[k + 2];
+		h = maxs[k + 2];
+		lo2 = std::min(lo2, std::min(l, h));
+		hi2 = std::max(hi2, std::max(l, h));
+	}
+	const DsiSectionCull& sc = g_sectionCull;
+	const std::int32_t limit = -sc.frustumMargin;
+	unsigned straddle = 0;
+	for (int i = 0; i < 6; ++i)
+	{
+		const std::int32_t pa = sc.planeA[i], pb = sc.planeB[i], pc = sc.planeC[i], pd = sc.planeD[i];
+		const std::int32_t atMax = pa * (pa > 0 ? hi0 : lo0) + pb * (pb > 0 ? hi1 : lo1) + pc * (pc > 0 ? hi2 : lo2) + pd;
+		if (atMax < limit)
+			return ~used & 0xFFu; // none visible
+		const std::int32_t atMin = pa * (pa > 0 ? lo0 : hi0) + pb * (pb > 0 ? lo1 : hi1) + pc * (pc > 0 ? lo2 : hi2) + pd;
+		if (atMin < limit)
+			straddle |= 1u << i;
+	}
+	if (straddle == 0u)
+		return 0xFFu; // all visible
+	unsigned visible = ~used & 0xFFu;
+	for (unsigned pending = used; pending != 0u; pending &= pending - 1u)
+	{
+		const int c = __builtin_ctz(pending);
+		const int k = 3 * c;
+		const std::int32_t l0 = mins[k], l1 = mins[k + 1], l2 = mins[k + 2];
+		const std::int32_t h0 = maxs[k], h1 = maxs[k + 1], h2 = maxs[k + 2];
+		unsigned planes = straddle;
+		for (; planes != 0u; planes &= planes - 1u)
+		{
+			const int i = __builtin_ctz(planes);
+			const std::int32_t a = sc.planeA[i], b = sc.planeB[i], cc = sc.planeC[i];
+			if (a * (a > 0 ? h0 : l0) + b * (b > 0 ? h1 : l1) + cc * (cc > 0 ? h2 : l2) + sc.planeD[i] < limit)
+				break;
+		}
+		if (planes == 0u)
+			visible |= 1u << c;
+	}
+	return visible;
+}
+
 // Puts the real binding back on the hardware after compiled records switched
 // TEXIMAGE_PARAM behind libnds's back (the per-tile part of a grouped mesh).
 // libnds glBindTexture() returns early when the name is already its "active"
@@ -7491,64 +7565,7 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 	if (cull && g_sectionCull.frustum)
 	{
 		const unsigned used = DsiDrawTable::usedClusters(table);
-		clusterVisible = ~used & 0xFFu;
-		// First the box around all the used clusters, in the same 32-bit
-		// arithmetic as dsiClusterInFrustum(): a plane value is linear, so
-		// over a cluster (inside that box) it lies between the box's
-		// minimising and maximising corners. Every plane above the limit at
-		// the minimising corner: each cluster passes each plane at its own
-		// maximising corner too -- all visible. One plane below it at the
-		// maximising corner: no cluster can pass that plane -- none visible.
-		// The exact per-cluster answers either way, for 12 plane values
-		// instead of up to 48 (U11 sampler: the per-cluster loop was 16% of
-		// drawCapturedMeshFast()); only a box across a plane tests them one
-		// by one.
-		std::int32_t boxLo[3] = {INT16_MAX, INT16_MAX, INT16_MAX};
-		std::int32_t boxHi[3] = {INT16_MIN, INT16_MIN, INT16_MIN};
-		for (unsigned pending = used; pending != 0u; pending &= pending - 1u)
-		{
-			const int c = __builtin_ctz(pending);
-			const std::int16_t* lo = DsiDrawTable::clusterMin(table, c);
-			const std::int16_t* hi = DsiDrawTable::clusterMax(table, c);
-			// Both ends on each axis, so that every corner the plane test
-			// can pick for a used cluster lies in the box (also for one
-			// stored empty, min above max).
-			for (int a = 0; a < 3; ++a)
-			{
-				const std::int32_t l = lo[a], h = hi[a];
-				boxLo[a] = std::min(boxLo[a], std::min(l, h));
-				boxHi[a] = std::max(boxHi[a], std::max(l, h));
-			}
-		}
-		const DsiSectionCull& sc = g_sectionCull;
-		const std::int32_t limit = -sc.frustumMargin;
-		bool allIn = used != 0u, allOut = false;
-		for (int i = 0; i < 6 && !allOut; ++i)
-		{
-			const std::int32_t pa = sc.planeA[i], pb = sc.planeB[i], pc = sc.planeC[i];
-			const std::int32_t atMax = pa * (pa > 0 ? boxHi[0] : boxLo[0]) + pb * (pb > 0 ? boxHi[1] : boxLo[1]) +
-				pc * (pc > 0 ? boxHi[2] : boxLo[2]) + sc.planeD[i];
-			if (atMax < limit)
-				allOut = true;
-			else if (allIn)
-			{
-				const std::int32_t atMin = pa * (pa > 0 ? boxLo[0] : boxHi[0]) + pb * (pb > 0 ? boxLo[1] : boxHi[1]) +
-					pc * (pc > 0 ? boxLo[2] : boxHi[2]) + sc.planeD[i];
-				allIn = atMin >= limit;
-			}
-		}
-		if (allOut)
-		{
-		}
-		else if (allIn)
-			clusterVisible = 0xFFu;
-		else
-			for (unsigned pending = used; pending != 0u; pending &= pending - 1u)
-			{
-				const int c = __builtin_ctz(pending);
-				if (dsiClusterInFrustum(table, c))
-					clusterVisible |= 1u << c;
-			}
+		clusterVisible = dsiClusterVisibility(table, used);
 #if defined(DSI_EMU_TEST)
 		static unsigned s_turn = 0;
 		if ((++s_turn & 7u) == 0u)
@@ -7564,8 +7581,8 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 			}
 			static unsigned s_checked = 0, s_mismatches = 0, s_allIn = 0, s_allOut = 0;
 			++s_checked;
-			s_allIn += allIn && !allOut ? 1u : 0u;
-			s_allOut += allOut ? 1u : 0u;
+			s_allIn += clusterVisible == 0xFFu ? 1u : 0u;
+			s_allOut += clusterVisible == (~used & 0xFFu) && used != 0u ? 1u : 0u;
 			if (reference != clusterVisible && ++s_mismatches <= 8u)
 				MC_LOG_INFO("dsi.perf", "cluster box MISMATCH ref=%02x got=%02x used=%02x", reference, clusterVisible, used);
 			if ((s_checked & 1023u) == 0u)
