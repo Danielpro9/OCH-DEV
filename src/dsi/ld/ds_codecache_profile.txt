@@ -2220,6 +2220,7 @@
 32 .text.deflate_slow
 7 .text.dsiAdler32Blocks
 24 .text.dsiCopyBytes
+24 .text.dsiDynWalkRangeAsm
 24 .text.dsiRleKernel
 6 .text.dsiViewEdgeBlocks
 4 .text.dsiViewRadius
