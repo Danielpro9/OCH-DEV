@@ -90,7 +90,14 @@ void RenderList::render()
     {
         if (entry.renderer == nullptr)
             continue;
-        if (entry.pass == 0 && entry.renderer->terrainPassNeedsAlphaTest(entry.pass))
+        // Pass 1 belongs to the second sweep alone. It used to fall through
+        // this test too (`entry.pass == 0 && ...` is false for it), so every
+        // water and ice section was drawn twice a frame: the second copy
+        // lands on the same depths with the same translucent polygon ID and
+        // the hardware rejects it pixel by pixel -- the picture was the
+        // one-copy picture -- but its CPU, DMA and geometry-engine time and
+        // its share of the frame's polygon and vertex RAM were paid twice.
+        if (entry.pass != 0 || entry.renderer->terrainPassNeedsAlphaTest(entry.pass))
             continue; // deferred to the second sweep, below
         entry.renderer->drawCapturedTerrain(entry.pass);
     }

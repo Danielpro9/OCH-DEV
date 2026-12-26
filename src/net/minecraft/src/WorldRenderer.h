@@ -77,6 +77,33 @@ public:
 	int_t sizeWidth;
 	int_t sizeHeight;
 	int_t sizeDepth;
+	// Then what drawing a section in view reads, each pass (offsets 32-83 of
+	// the DS build): RenderList's origin match (posXMinus/Y/Z), the translate
+	// of drawCapturedTerrain() and renderExtraTerrainMeshes() (posXClip/Y/Z),
+	// RenderList::render()'s alpha-test split, the crop and Y-band flags and
+	// the CTM meshes' vectors. At offsets 168, 196-259, 924 and 956 they were
+	// four to five more line fills per drawn section per pass (P6 sampler:
+	// the most sampled loads of sortAndRender() after the flags above).
+	int_t posXClip;
+	int_t posYClip;
+	int_t posZClip;
+	int_t posXMinus;
+	int_t posYMinus;
+	int_t posZMinus;
+	// Outside the vertical band around the player's feet (RenderGlobal.cpp,
+	// dsiOutsideYBand()): not drawn. Kept with hysteresis.
+	bool dsiYBandHidden = false;
+private:
+	// What terrainPassNeedsAlphaTest(pass) reads -- the published pass's own
+	// answer, stable while dsiLiveMesh[p] is what's being drawn, unlike
+	// dsiBuildNeedsAlphaTest (mid-build scratch state).
+	bool dsiPassNeedsAlphaTest[2];
+	// Crops in this section's mesh were built as their far form (two crossed
+	// planes, RenderBlocks::renderBlockCrops()); drawCapturedTerrain() asks
+	// for a rebuild once the viewer comes near.
+	bool dsiCropLod = false;
+	// OptiFine CTM atlases (see the other platforms' declaration below).
+	std::vector<TessellatorTextureMesh> extraTextureMeshes[2];
 #endif
 public:
 #if PLATFORM_DSI
@@ -274,9 +301,7 @@ public:
 	unsigned dsiDecorationCheckFrame = 0;
 	bool dsiDecorationSettled = false;
 	uint64_t dsiLastSoftMarkUs = 0;
-	// Outside the vertical band around the player's feet (RenderGlobal.cpp,
-	// dsiOutsideYBand()): not drawn. Kept with hysteresis.
-	bool dsiYBandHidden = false;
+	// dsiYBandHidden: with the draw fields at the top.
 #endif
 #if PLATFORM_PS2 && MC_LOG_LEVEL >= 2
 	// Times an active (partial) build was discarded; the urgent-lane log reads
@@ -411,6 +436,7 @@ public:
 	int_t posYPlus;
 	int_t posZPlus;
 
+#ifndef DSI_PLATFORM
 	// Clip positions (i & 0x3ff)
 	int_t posXClip;
 	int_t posYClip;
@@ -420,6 +446,7 @@ public:
 	int_t posXMinus;
 	int_t posYMinus;
 	int_t posZMinus;
+#endif
 
 	AxisAlignedBB *rendererBoundingBox;
 
@@ -435,10 +462,11 @@ private:
 	bool needsOcclusionBoxUpdate;
 	void updateOcclusionBox();
 #endif
-#if defined(WII_PLATFORM) || defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
+#if defined(WII_PLATFORM) || defined(PS2_PLATFORM)
 	// OptiFine CTM atlases are kept as backend-neutral captured meshes. The
 	// normal terrain mesh remains on /terrain.png; these groups are replayed
-	// after it with their own texture binding.
+	// after it with their own texture binding. (DSi: with the draw fields at
+	// the top.)
 	std::vector<TessellatorTextureMesh> extraTextureMeshes[2];
 #endif
 #ifdef WII_PLATFORM
@@ -605,11 +633,7 @@ private:
 	// wiiBuildNeedsAlphaTest accumulates the same way). Copied into
 	// dsiPassNeedsAlphaTest[p] at publish time; see that field's own comment.
 	bool dsiBuildNeedsAlphaTest[2];
-	// What terrainPassNeedsAlphaTest(pass) (public section, above) actually
-	// reads -- the published pass's own answer, stable while dsiLiveMesh[p]
-	// is what's being drawn, unlike dsiBuildNeedsAlphaTest above which is
-	// mid-build scratch state.
-	bool dsiPassNeedsAlphaTest[2];
+	// dsiPassNeedsAlphaTest: with the draw fields at the top.
 	bool dsiBuildDrew[2];
 	// dsiBuildActive: with urgentRebuild, above.
 	// Unique per started build (a global counter): the key under which the one
@@ -636,10 +660,7 @@ private:
 	// the same answer and dsiBuildRendererStep() skips them.
 	std::uint32_t dsiSetupTopology = 0;
 	// dsiWaitTopology: with urgentRebuild, above.
-	// Crops in this section's mesh were built as their far form (two crossed
-	// planes, RenderBlocks::renderBlockCrops()); drawCapturedTerrain() asks
-	// for a rebuild once the viewer comes near.
-	bool dsiCropLod = false;
+	// dsiCropLod: with the draw fields at the top.
 	int_t dsiBuildPass;
 	int_t dsiBuildCursor;
 	// Two-pass opaque block loop (dsiBuildRendererStep()): cells drawn by a
