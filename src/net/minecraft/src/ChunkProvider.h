@@ -388,4 +388,15 @@ private:
 #endif
 	int_t                                 chunkUnloadRadius;
 	std::uint32_t                         chunkTopologyVersion;
+#if PLATFORM_DSI
+	// unload100OldestChunks()'s last full pass over chunkMap found every key
+	// inside the unload radius and no null entry, at this topology version
+	// (every insert into chunkMap bumps it), player chunk and radius: until
+	// one of them changes another pass has nothing to unload, erase or count.
+	bool                                  dsiUnloadScanClean = false;
+	std::uint32_t                         dsiUnloadScanTopology = 0;
+	int_t                                 dsiUnloadScanX = 0;
+	int_t                                 dsiUnloadScanZ = 0;
+	int_t                                 dsiUnloadScanRadius = 0;
+#endif
 };

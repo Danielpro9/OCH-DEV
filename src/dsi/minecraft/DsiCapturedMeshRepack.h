@@ -88,6 +88,11 @@ struct DsiSectionCull
 	bool faceCull = false;
 	std::int32_t eye[3] = {};
 	std::int32_t eyeMargin = 0;
+	// The same test as one signed compare per group: faces 0, 2, 4 (+X, +Y,
+	// +Z) are front-facing while planeMin < faceThr[face], faces 1, 3, 5
+	// while faceThr[face] < planeMax; 6 and 7 hold thresholds no int16 plane
+	// fails (INT32_MAX, INT32_MIN). eye[axis] +/- eyeMargin, set with eye.
+	std::int32_t faceThr[8] = {};
 	// Cluster frustum test: a cluster is kept while, for every plane i, the
 	// AABB corner that maximises planeA*x + planeB*y + planeC*z + planeD is
 	// above -frustumMargin (result in 1/65536 blocks, planes normalised).
@@ -99,6 +104,13 @@ struct DsiSectionCull
 	std::int32_t frustumMargin = 0;
 };
 void dsiSetSectionCull(const DsiSectionCull* cull); // nullptr disarms
+// The armed cull itself, for its one writer (WorldRendererDsi.cpp): what is
+// the same for every section of a frame is written into it once a frame
+// (dsiSectionCullSlot()), a section's own eye and plane offsets per section
+// (dsiArmSectionCull(), which also arms it) -- instead of building the whole
+// 124-byte struct and copying it for each drawn section.
+DsiSectionCull& dsiSectionCullSlot();
+DsiSectionCull& dsiArmSectionCull();
 
 // The GL texture name RenderAPI_DSI.cpp's own renderBindTexture() most
 // recently bound (0 if none yet). Added for callers like GuiIngame.cpp's

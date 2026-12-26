@@ -140,6 +140,11 @@ namespace
 // records how long each one took, and reports a 20-frame-averaged line
 // (same shape as Profiler_DSI.cpp's own renderphase line) so the next real-
 // hardware debug.log gives a real number to decide with instead of a guess.
+// Its only output is the MC_LOG_DEBUG line below, compiled out on the DS and
+// the DSi (MC_LOG_LEVEL 1), where the two clock reads it took around every
+// mesh's DMA were all that was left of it: ~0.11 ms a frame of terrain
+// (emulator, 950 quads a frame). Measured again in a debug-level build.
+#define DSI_DMA_WAIT_DIAG (MC_LOG_LEVEL >= 2)
 long long g_dsiDmaWaitSumUs = 0;
 long long g_dsiDmaWaitMaxUs = 0;
 int g_dsiDmaWaitFrames = 0;
@@ -2933,6 +2938,17 @@ void dsiSetSectionCull(const DsiSectionCull* cull)
 		g_sectionCull = *cull;
 }
 
+DsiSectionCull& dsiSectionCullSlot()
+{
+	return g_sectionCull;
+}
+
+DsiSectionCull& dsiArmSectionCull()
+{
+	g_sectionCullActive = true;
+	return g_sectionCull;
+}
+
 // See dsi/DsiEarlyInit.h. Not waiting for GFX_BUSY first: if the geometry
 // engine is still chewing on the tail of the frame this reads a little low,
 // which is fine for a diagnostic -- waiting here would push the swap past a
@@ -3686,13 +3702,17 @@ bool drawInterleavedMeshFast(const RenderInterleavedMesh& mesh)
 	glPushMatrix();
 	glScalef32(kVertexScaleFixed, kVertexScaleFixed, kVertexScaleFixed);
 	glBegin(glPrimitive);
+#if DSI_DMA_WAIT_DIAG
 	const std::uint64_t dmaWaitStartUs = PlatformCompat::getMonotonicMicros();
+#endif
 	while (dmaBusy(0) || dmaBusy(1) || dmaBusy(2) || dmaBusy(3))
 		;
 	dmaSetParams(0, scratch.data(), (void*)&GFX_FIFO, DMA_FIFO | static_cast<std::uint32_t>(totalWords));
 	while (dmaBusy(0))
 		;
+#if DSI_DMA_WAIT_DIAG
 	dsiRecordDmaWait((long long)(PlatformCompat::getMonotonicMicros() - dmaWaitStartUs));
+#endif
 	glEnd();
 	glPopMatrix(1);
 
@@ -7340,7 +7360,9 @@ struct DsiGxBurstWriter
 		{
 			glBegin(primitive);
 			begun = true;
+#if DSI_DMA_WAIT_DIAG
 			startUs = PlatformCompat::getMonotonicMicros();
+#endif
 		}
 		// The ARM946E-S data cache is 4 KB: a range flush walks every 32-byte
 		// line of the range (a compiled terrain section is 30-90 KB, ~1000-
@@ -7380,7 +7402,9 @@ struct DsiGxBurstWriter
 			;
 		glEnd();
 		begun = false;
+#if DSI_DMA_WAIT_DIAG
 		dsiRecordDmaWait((long long)(PlatformCompat::getMonotonicMicros() - startUs));
+#endif
 	}
 
 	GL_GLBEGIN_ENUM primitive;
@@ -7563,99 +7587,194 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 	const bool guardActive = g_dsiTerrainGuardActive;
 	const int guardPolyLimit = g_dsiTerrainGuardPolyLimit, guardVertLimit = g_dsiTerrainGuardVertLimit;
 	int guardSent = g_dsiTerrainSentQuads;
+	// The back-face test as one signed compare per group (DsiSectionCull::
+	// faceThr): an even (+direction) face is kept while its cell's planeMin <
+	// faceThr[face], an odd one while faceThr[face] < planeMax. With the test
+	// off every face gets a threshold no int16 plane can fail.
+	static const std::int32_t kFaceThrOff[DsiGroups::kFaceCount] = {
+		INT32_MAX, INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX, INT32_MIN};
+	const std::int32_t* const faceThr = cull && g_sectionCull.faceCull ? g_sectionCull.faceThr : kFaceThrOff;
 	for (int part = 0; part < 2; ++part)
 	{
 		if (part == 1 && !((tableFlags & DsiDrawTable::kHasTilePart) != 0u && dsiTilePartDrawable(table)))
 			break;
 		const int burstsBefore = burst.bursts;
-		std::uint32_t runBegin = 0, runEnd = 0;
-		bool runOpen = false;
+		const int kStart = part == 0 ? 0 : part1First;
 		const int kEnd = part == 0 ? part1First : groupCount;
-		for (int k = part == 0 ? 0 : part1First; k < kEnd; ++k)
+		// One loop for every part, the geometry guard's software bound
+		// folded into a running room: sent <= guardPolyLimit && sent * 4 <=
+		// guardVertLimit is sent <= min(guardPolyLimit, guardVertLimit >> 2)
+		// for a sum that never goes negative, so a kept group fits while its
+		// estimate (its words / 13, rounded down) is at most the room left;
+		// only past that are the geometry engine's own counts read
+		// (dsiTerrainGuardAdmit(), as before). The room falls by exactly what
+		// is sent, so the sent sum is its drop. Was two loops: a short one
+		// for a part whose groups all together could not reach the bound,
+		// and one with the guard's test per group for the others -- that one
+		// was the hotter (U-sampler: 0.61 ms of the terrain pass a frame,
+		// against 0.49 ms for the short one), its bound counting every quad
+		// of the part, culled ones included. The same groups, the same
+		// bursts in the same order, the same counts and guard sums.
+		constexpr std::uint32_t kNoRun = 0xFFFFFFFFu; // runEnd of no open run: never a group start
+		const std::int32_t guardCap = std::min(guardPolyLimit, guardVertLimit >> 2);
+		const std::int32_t roomBefore = guardActive ? guardCap - guardSent : INT32_MAX;
+		std::int32_t room = roomBefore;
+		std::uint32_t begin = groupBegin;
+		std::uint32_t openBegin = 0, openEnd = kNoRun;
+		std::uint32_t frustumEst = 0, faceEst = 0;
+#if defined(DSI_EMU_TEST)
+		const int shedBefore = g_dsiTerrainGroupsShed;
+		unsigned slowAdmits = 0;
+#endif
+		const std::uint32_t* e = entry + 2 * kStart;
+		const std::uint32_t* const eEnd = entry + 2 * kEnd;
+		for (; e != eEnd; e += 2)
 		{
-			const std::uint32_t head = entry[2 * k];
-			const std::uint32_t groupEnd = head & 0xFFFFFFu;
-			const unsigned cell = (head >> 24) % DsiGroups::kCellCount;
-			const std::uint32_t thisBegin = groupBegin;
-			groupBegin = groupEnd;
+			const std::uint32_t head = e[0];
+			const std::uint32_t end = head & 0xFFFFFFu;
+			const std::uint32_t est = (end - begin) / 13u;
+			const unsigned cell = (head >> 24) & (DsiGroups::kCellCount - 1);
+			const unsigned face = cell / DsiGroups::kClusterCount;
+			if (((clusterVisible >> (cell % DsiGroups::kClusterCount)) & 1u) == 0u)
 			{
+				frustumEst += est;
+				begin = end;
+				continue;
+			}
+			const std::uint32_t planes = e[1];
+			const std::int32_t thr = faceThr[face];
+			const bool facing = (face & 1u) == 0u ? static_cast<std::int16_t>(planes & 0xFFFFu) < thr
+				: thr < static_cast<std::int16_t>(planes >> 16);
+			if (!facing)
+			{
+				faceEst += est;
+				begin = end;
+				continue;
+			}
+			if (static_cast<std::int32_t>(est) <= room)
+				room -= static_cast<std::int32_t>(est);
+			else
+			{
+				// Past the software bound: the hardware counts decide, as
+				// they did, and a group they refuse is counted with the
+				// face-culled ones, as it was.
+#if defined(DSI_EMU_TEST)
+				++slowAdmits;
+#endif
+				g_dsiTerrainSentQuads = guardCap - room;
+				const bool admitted = dsiTerrainGuardAdmit(static_cast<int>(est));
+				room = guardCap - g_dsiTerrainSentQuads;
+				if (!admitted)
+				{
+					faceEst += est;
+					begin = end;
+					continue;
+				}
+			}
+			if (face == static_cast<unsigned>(kDsiFaceTwoSided) && !twoSidedOn)
+			{
+				// The two-sided groups come last in part 0: what is queued
+				// goes first, then culling is turned off for the next BEGIN
+				// (POLYGON_ATTR latches there) and put back after.
+				if (openEnd != kNoRun)
+					burst.send(words + openBegin, openEnd - openBegin);
+				openEnd = kNoRun;
+				burst.end();
+				GFX_POLY_FORMAT = g_dsiPolyBits | POLY_CULL_NONE;
+				twoSidedOn = true;
+			}
+			if (openEnd == begin)
+				openEnd = end;
+			else
+			{
+				if (openEnd != kNoRun)
+					burst.send(words + openBegin, openEnd - openBegin);
+				openBegin = begin;
+				openEnd = end;
+			}
+			begin = end;
+		}
+		const std::uint32_t sentEst = static_cast<std::uint32_t>(roomBefore - room);
+#if defined(DSI_EMU_TEST)
+		static unsigned s_turn = 0;
+		if ((++s_turn & 15u) == 0u)
+		{
+			// Emulator test builds: the original per-group tests (eye and
+			// margin, not the thresholds; the guard's two limits, not the
+			// room), compared on the sums (one part in 16). The emulator's
+			// geometry counters read 0, so the hardware path admits; a call
+			// that shed a group anyway is not compared on the guard sum.
+			const int guardSentBefore = guardActive ? guardCap - roomBefore : guardSent;
+			std::uint32_t b = groupBegin, refSent = 0, refFrustum = 0, refFace = 0;
+			int refGuard = guardSentBefore;
+			unsigned refSlow = 0;
+			for (int k = kStart; k < kEnd; ++k)
+			{
+				const std::uint32_t head = entry[2 * k];
+				const std::uint32_t end = head & 0xFFFFFFu;
+				const std::uint32_t est = (end - b) / 13u;
+				b = end;
+				const unsigned cell = (head >> 24) % DsiGroups::kCellCount;
 				const int face = static_cast<int>(cell / DsiGroups::kClusterCount);
 				const bool inFrustum = ((clusterVisible >> (cell % DsiGroups::kClusterCount)) & 1u) != 0u;
 				bool facing = true;
 				if (cull && inFrustum && g_sectionCull.faceCull && face < kDsiFaceOther)
 				{
-					// The cell's faces lie in planes [planeMin, planeMax] along
-					// axis face>>1. A +direction face is front-facing only from
-					// the + side of its plane, so the cell is invisible once the
-					// eye (widened by the margin) is not past its lowest plane;
-					// mirrored for -direction faces.
 					const int axis = face >> 1;
 					const std::uint32_t planes = entry[2 * k + 1];
 					facing = (face & 1) == 0
 						? g_sectionCull.eye[axis] + g_sectionCull.eyeMargin > static_cast<std::int16_t>(planes & 0xFFFFu)
 						: g_sectionCull.eye[axis] - g_sectionCull.eyeMargin < static_cast<std::int16_t>(planes >> 16);
 				}
-
-				const int groupQuadsEst = static_cast<int>((groupEnd - thisBegin) / 13u);
-				bool admitted = true;
-				if (inFrustum && facing && guardActive)
+				if (inFrustum && facing)
 				{
-					const int sent = guardSent + groupQuadsEst;
-					if (sent <= guardPolyLimit && sent * 4 <= guardVertLimit)
-						guardSent = sent;
-					else
+					refSent += est;
+					if (guardActive)
 					{
-						g_dsiTerrainSentQuads = guardSent;
-						admitted = dsiTerrainGuardAdmit(groupQuadsEst);
-						guardSent = g_dsiTerrainSentQuads;
+						const int s = refGuard + static_cast<int>(est);
+						if (!(s <= guardPolyLimit && s * 4 <= guardVertLimit))
+							++refSlow;
+						refGuard = s;
 					}
-				}
-				if (inFrustum && facing && admitted && face == kDsiFaceTwoSided && !twoSidedOn)
-				{
-					// The two-sided groups come last in part 0: what is queued
-					// goes first, then culling is turned off for the next
-					// BEGIN (POLYGON_ATTR latches there) and put back after.
-					if (runOpen)
-						burst.send(words + runBegin, runEnd - runBegin);
-					runOpen = false;
-					burst.end();
-					GFX_POLY_FORMAT = g_dsiPolyBits | POLY_CULL_NONE;
-					twoSidedOn = true;
-				}
-				if (inFrustum && facing && admitted)
-				{
-					if (runOpen && runEnd == thisBegin)
-					{
-						runEnd = groupEnd;
-					}
-					else
-					{
-						if (runOpen)
-							burst.send(words + runBegin, runEnd - runBegin);
-						runBegin = thisBegin;
-						runEnd = groupEnd;
-						runOpen = true;
-					}
-					// Quads approximated from the group's words (a flat-lit
-					// record is 13): the per-group counts were only for this
-					// and the perf line, 256 bytes a section mesh.
-					const int groupQuads = groupQuadsEst;
-					sentQuads += groupQuads;
-					if (cull)
-						drawnQuads += static_cast<std::uint32_t>(groupQuads);
 				}
 				else if (!inFrustum)
-				{
-					frustumSkippedQuads += static_cast<std::uint32_t>(groupQuadsEst);
-				}
+					refFrustum += est;
 				else
-				{
-					faceSkippedQuads += static_cast<std::uint32_t>(groupQuadsEst);
-				}
+					refFace += est;
 			}
+			const bool shed = g_dsiTerrainGroupsShed != shedBefore;
+			const int guardAfter = guardActive ? guardCap - room : guardSent;
+			static unsigned s_checked = 0, s_mismatches = 0, s_slowParts = 0, s_slowAdmits = 0;
+			++s_checked;
+			s_slowAdmits += slowAdmits;
+			if (guardActive && kEnd > kStart)
+			{
+				// What the old split would have done with this part.
+				const int upper = static_cast<int>(((entry[2 * (kEnd - 1)] & 0xFFFFFFu) - groupBegin) / 13u);
+				const int s = guardSentBefore + upper;
+				if (!(s <= guardPolyLimit && s * 4 <= guardVertLimit))
+					++s_slowParts;
+			}
+			if ((refSent != sentEst || refFrustum != frustumEst || refFace != faceEst || b != begin ||
+					(!shed && (refGuard != guardAfter || refSlow != slowAdmits))) &&
+				++s_mismatches <= 8u)
+				MC_LOG_INFO("dsi.perf", "group loop MISMATCH sent=%u/%u frustum=%u/%u face=%u/%u guard=%d/%d slow=%u/%u",
+					refSent, sentEst, refFrustum, frustumEst, refFace, faceEst, refGuard, guardAfter, refSlow, slowAdmits);
+			if ((s_checked & 1023u) == 0u)
+				MC_LOG_INFO("dsi.perf", "group loop checked=%u mismatches=%u oldSlowParts=%u slowAdmits=%u", s_checked,
+					s_mismatches, s_slowParts, s_slowAdmits);
 		}
-		if (runOpen)
-			burst.send(words + runBegin, runEnd - runBegin);
+#endif
+		groupBegin = begin;
+		sentQuads += static_cast<int>(sentEst);
+		if (cull)
+			drawnQuads += sentEst;
+		if (guardActive)
+			guardSent = guardCap - room;
+		frustumSkippedQuads += frustumEst;
+		faceSkippedQuads += faceEst;
+		if (openEnd != kNoRun)
+			burst.send(words + openBegin, openEnd - openBegin);
 		if (twoSidedOn)
 		{
 			burst.end();

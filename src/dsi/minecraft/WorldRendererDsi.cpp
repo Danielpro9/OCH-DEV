@@ -225,7 +225,6 @@ namespace
 	// See dsiSetTerrainViewerPosition()'s own comment (DsiEarlyInit.h).
 	bool g_dsiTerrainViewerValid = false;
 	double g_dsiTerrainViewerX = 0.0, g_dsiTerrainViewerY = 0.0, g_dsiTerrainViewerZ = 0.0;
-	std::int32_t g_dsiTerrainFaceCullMarginV16 = 0;
 
 	// This frame's view-frustum planes for the per-cluster test, captured
 	// once per opaque pass by dsiSetTerrainViewerPosition() from the same
@@ -250,8 +249,10 @@ namespace
 	std::int32_t g_dsiEyeWhole16[3] = {0, 0, 0};
 	bool g_dsiEyeHasFrac[3] = {false, false, false};
 	std::int32_t g_dsiEyeQ8[3] = {0, 0, 0};
-	std::int32_t g_dsiPlaneA16[6], g_dsiPlaneB16[6], g_dsiPlaneC16[6];
-	std::int32_t g_dsiClusterFrustumMargin = 0;
+	// The per-frame fields of the section cull (face-cull margin, frustum
+	// flag and margin, the planes' coefficients in v16 units) are written
+	// straight into the armed slot (dsiSectionCullSlot()) here; per section
+	// drawCapturedTerrain() only adds the eye and the six plane offsets.
 
 	// World eye coordinate -> section-local v16 units (16 per block, the
 	// space the section's positions are compiled into), truncated toward zero
@@ -282,6 +283,15 @@ namespace
 	};
 	DsiSection16Plane g_dsiSection16[6];
 	bool g_dsiSection16Valid = false;
+
+	// The per-section cluster planes of drawCapturedTerrain(), in 32 bits:
+	// a, b, c as above and the eye-relative offset d. Valid only while every
+	// |a|, |b|, |c| < 66560 (unit planes are under 66224) and every
+	// |d| < 2^29: for a section within 4095 blocks of the base on each axis,
+	// d + a*dx + b*dy + c*dz then stays under 1.36e9 < 2^31 -- the same
+	// integer the 64-bit sum gives.
+	DsiSection16Plane g_dsiPlane32[6];
+	bool g_dsiPlane32Valid = false;
 
 #endif
 }
@@ -342,8 +352,12 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 	g_dsiTerrainViewerY = y;
 	g_dsiTerrainViewerZ = z;
 	g_dsiTerrainViewerValid = true;
+	DsiSectionCull& slot = dsiSectionCullSlot();
 	const float marginBlocks = firstPerson ? DSI_FACE_CULL_EYE_MARGIN_FIRST_PERSON : DSI_FACE_CULL_EYE_MARGIN_THIRD_PERSON;
-	g_dsiTerrainFaceCullMarginV16 = static_cast<std::int32_t>(marginBlocks * 16.0f);
+	slot.faceCull = true;
+	slot.eyeMargin = static_cast<std::int32_t>(marginBlocks * 16.0f);
+	slot.faceThr[6] = INT32_MAX;
+	slot.faceThr[7] = INT32_MIN;
 
 	// Planes relative to this same interpolated position (EntityRenderer's
 	// Frustrum::setPosition(renderPos...) subtracts exactly it), already
@@ -369,7 +383,7 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 			g_dsiEyeQ8[a] = static_cast<std::int32_t>(rel[a] * 256.0);
 		}
 	}
-	g_dsiClusterFrustumMargin = static_cast<std::int32_t>(DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS * 65536.0f);
+	slot.frustumMargin = static_cast<std::int32_t>(DSI_CLUSTER_FRUSTUM_MARGIN_BLOCKS * 65536.0f);
 	// Per plane, the length test and the three coefficients come from the
 	// floats themselves: the double form was ~30 soft-float operations a
 	// plane, ~180 a call, run once a frame whenever the camera moves or turns
@@ -406,10 +420,11 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 		g_dsiFrustumC[i] = coefC;
 		const double a = fa, b = fb, c = fc, d = clip->frustum[i][3];
 		g_dsiFrustumD[i] = static_cast<std::int64_t>((d + a * relX + b * relY + c * relZ) * 65536.0);
-		g_dsiPlaneA16[i] = coefA / 16;
-		g_dsiPlaneB16[i] = coefB / 16;
-		g_dsiPlaneC16[i] = coefC / 16;
+		slot.planeA[i] = coefA / 16;
+		slot.planeB[i] = coefB / 16;
+		slot.planeC[i] = coefC / 16;
 	}
+	slot.frustum = g_dsiTerrainFrustumValid;
 	g_dsiSection16Valid = g_dsiTerrainFrustumValid;
 	for (int i = 0; i < 6 && g_dsiSection16Valid; ++i)
 	{
@@ -426,6 +441,18 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 			e > -(std::int64_t(1) << 28) && e < (std::int64_t(1) << 28);
 		g_dsiSection16[i] = DsiSection16Plane{static_cast<std::int32_t>(a), static_cast<std::int32_t>(b),
 			static_cast<std::int32_t>(c), static_cast<std::int32_t>(e)};
+	}
+	g_dsiPlane32Valid = g_dsiTerrainFrustumValid;
+	for (int i = 0; i < 6 && g_dsiPlane32Valid; ++i)
+	{
+		const std::int64_t d = g_dsiFrustumD[i];
+		const std::int64_t a = g_dsiFrustumA[i], b = g_dsiFrustumB[i], c = g_dsiFrustumC[i];
+		constexpr std::int64_t kCoefLimit = 66560;
+		g_dsiPlane32Valid = d > -(std::int64_t(1) << 29) && d < (std::int64_t(1) << 29) &&
+			a > -kCoefLimit && a < kCoefLimit && b > -kCoefLimit && b < kCoefLimit && c > -kCoefLimit && c < kCoefLimit;
+		g_dsiPlane32[i] = DsiSection16Plane{static_cast<std::int32_t>(g_dsiFrustumA[i]),
+			static_cast<std::int32_t>(g_dsiFrustumB[i]), static_cast<std::int32_t>(g_dsiFrustumC[i]),
+			static_cast<std::int32_t>(d)};
 	}
 #else
 	(void)x;
@@ -2476,10 +2503,15 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	if (g_dsiTerrainViewerValid)
 	{
 		// Section centre to eye in 1/256 blocks (was soft-float doubles).
+		// A centre more than 24 blocks out on one axis is out of the ring
+		// anyway; within them both squares sum below 2^27, so the test is
+		// 32-bit (was two 64-bit products and a 64-bit compare).
 		const std::int32_t cx = ((posX + 8 - g_dsiFrustumBaseX) << 8) - g_dsiEyeQ8[0];
 		const std::int32_t cz = ((posZ + 8 - g_dsiFrustumBaseZ) << 8) - g_dsiEyeQ8[2];
-		nearViewer = static_cast<std::int64_t>(cx) * cx + static_cast<std::int64_t>(cz) * cz <=
-			static_cast<std::int64_t>(24 << 8) * (24 << 8);
+		constexpr std::int32_t kRing = 24 << 8;
+		nearViewer = static_cast<std::uint32_t>(cx + kRing) <= static_cast<std::uint32_t>(2 * kRing) &&
+			static_cast<std::uint32_t>(cz + kRing) <= static_cast<std::uint32_t>(2 * kRing) &&
+			cx * cx + cz * cz <= kRing * kRing;
 		if (!nearViewer && dsiTerrainGeometryFull())
 		{
 			++g_dsiTerrainSectionsShed;
@@ -2513,31 +2545,68 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	const bool sectionCull = pass == 0 && g_dsiTerrainViewerValid && !DSI_NO_EXTRA_CULLING;
 	if (sectionCull)
 	{
-		DsiSectionCull cull;
-		cull.faceCull = true;
+		// The rest of the slot was filled for the frame by
+		// dsiSetTerrainViewerPosition().
+		DsiSectionCull& cull = dsiArmSectionCull();
 		cull.eye[0] = dsiEyeToSectionV16Fast(0, g_dsiFrustumBaseX, posX);
 		cull.eye[1] = dsiEyeToSectionV16Fast(1, g_dsiFrustumBaseY, posY);
 		cull.eye[2] = dsiEyeToSectionV16Fast(2, g_dsiFrustumBaseZ, posZ);
-		cull.eyeMargin = g_dsiTerrainFaceCullMarginV16;
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			cull.faceThr[2 * axis] = cull.eye[axis] + cull.eyeMargin;
+			cull.faceThr[2 * axis + 1] = cull.eye[axis] - cull.eyeMargin;
+		}
 		if (g_dsiTerrainFrustumValid)
 		{
 			// Section-local v16 point p is world point origin + p/16, so in
 			// the fixed-point plane: (a/16)*p + (a*origin + d'), with d' the
 			// eye-relative offset captured above. Clamped: a section that far
 			// away is either fully in or fully out of every plane anyway.
-			cull.frustum = true;
-			for (int i = 0; i < 6; ++i)
+			const std::int32_t dx = posX - g_dsiFrustumBaseX;
+			const std::int32_t dy = posY - g_dsiFrustumBaseY;
+			const std::int32_t dz = posZ - g_dsiFrustumBaseZ;
+			constexpr std::int32_t kClamp = 1 << 30;
+			if (g_dsiPlane32Valid && static_cast<std::uint32_t>(dx + 4095) <= 8190u &&
+				static_cast<std::uint32_t>(dy + 4095) <= 8190u && static_cast<std::uint32_t>(dz + 4095) <= 8190u)
 			{
-				cull.planeA[i] = g_dsiPlaneA16[i];
-				cull.planeB[i] = g_dsiPlaneB16[i];
-				cull.planeC[i] = g_dsiPlaneC16[i];
-				const std::int64_t d = g_dsiFrustumD[i] + g_dsiFrustumA[i] * (posX - g_dsiFrustumBaseX) +
-					g_dsiFrustumB[i] * (posY - g_dsiFrustumBaseY) + g_dsiFrustumC[i] * (posZ - g_dsiFrustumBaseZ);
-				cull.planeD[i] = static_cast<std::int32_t>(std::max<std::int64_t>(-(1LL << 30), std::min<std::int64_t>(1LL << 30, d)));
+				// 32 bits (see g_dsiPlane32): the same integers as the
+				// 64-bit sum below. Was ~75 instructions a plane.
+				for (int i = 0; i < 6; ++i)
+				{
+					const DsiSection16Plane& p = g_dsiPlane32[i];
+					const std::int32_t d = p.e + p.a * dx + p.b * dy + p.c * dz;
+					cull.planeD[i] = d < -kClamp ? -kClamp : (d > kClamp ? kClamp : d);
+				}
+#if defined(DSI_EMU_TEST)
+				// Emulator test builds: the 64-bit sum, compared (one section
+				// in 64).
+				static unsigned s_turn = 0, s_checked = 0, s_mismatches = 0;
+				if ((++s_turn & 63u) == 0u)
+				{
+					++s_checked;
+					for (int i = 0; i < 6; ++i)
+					{
+						const std::int64_t d = g_dsiFrustumD[i] + g_dsiFrustumA[i] * dx + g_dsiFrustumB[i] * dy +
+							g_dsiFrustumC[i] * dz;
+						const std::int32_t ref = static_cast<std::int32_t>(std::max<std::int64_t>(-kClamp, std::min<std::int64_t>(kClamp, d)));
+						if (ref != cull.planeD[i] && ++s_mismatches <= 8u)
+							MC_LOG_INFO("dsi.perf", "plane32 MISMATCH i=%d ref=%ld got=%ld", i, (long)ref, (long)cull.planeD[i]);
+					}
+					if ((s_checked & 1023u) == 0u)
+						MC_LOG_INFO("dsi.perf", "plane32 checked=%u mismatches=%u", s_checked, s_mismatches);
+				}
+#endif
 			}
-			cull.frustumMargin = g_dsiClusterFrustumMargin;
+			else
+			{
+				for (int i = 0; i < 6; ++i)
+				{
+					const std::int64_t d = g_dsiFrustumD[i] + g_dsiFrustumA[i] * dx + g_dsiFrustumB[i] * dy +
+						g_dsiFrustumC[i] * dz;
+					cull.planeD[i] = static_cast<std::int32_t>(std::max<std::int64_t>(-kClamp, std::min<std::int64_t>(kClamp, d)));
+				}
+			}
 		}
-		dsiSetSectionCull(&cull);
 	}
 #endif
 	// Group by group, no section may push the geometry buffers past what the

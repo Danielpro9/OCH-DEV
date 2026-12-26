@@ -56,6 +56,13 @@ volatile int g_emuFly = 0;
 // > 0: the flight stops after this many frames of play and the player stays
 // there, looking the same way (a fixed view to compare two builds or options).
 volatile int g_emuHoverAt = 0;
+// With g_emuHoverAt: the spot of the hover, in whole blocks (all 0: wherever
+// the flight is at that frame; Y 0: just above the ground there), so two
+// builds are compared on the very same view -- where the flight stops
+// otherwise depends on the column it reaches (a tree top, the ground).
+volatile int g_emuHoverX = 0;
+volatile int g_emuHoverY = 0;
+volatile int g_emuHoverZ = 0;
 // 1: the faces under water and lava are drawn even from outside them (the
 // view as before that cull, for a measurement against it).
 volatile int g_emuNoSubmergedCull = 0;
@@ -298,14 +305,22 @@ void dsiEmuAutopilotFrame()
 		EntityPlayerSP *p = mc->thePlayer;
 		if (g_emuFly > 0)
 		{
-			const double step = g_emuHoverAt > 0 && g_playFrames >= g_emuHoverAt ? 0.0 : g_emuFly / 1000.0;
+			const bool hovering = g_emuHoverAt > 0 && g_playFrames >= g_emuHoverAt;
+			const double step = hovering ? 0.0 : g_emuFly / 1000.0;
 			// Just above the ground, looking ahead and a little down, the way
 			// a walking player sees the terrain (from y=100 the camera saw
 			// almost none of it, so next to no meshes were built).
-			const double nx = p->posX + step, nz = p->posZ + step * 0.25;
+			double nx = p->posX + step, nz = p->posZ + step * 0.25;
+			if (hovering && (g_emuHoverX != 0 || g_emuHoverZ != 0))
+			{
+				nx = g_emuHoverX + 0.5;
+				nz = g_emuHoverZ + 0.5;
+			}
 			double ny = p->posY;
 			World *w = mc->theWorld;
-			if (w != nullptr && w->blockExists((int)nx, 64, (int)nz))
+			if (hovering && g_emuHoverY != 0)
+				ny = g_emuHoverY;
+			else if (w != nullptr && w->blockExists((int)nx, 64, (int)nz))
 				ny = (double)w->getHeightValue((int)nx, (int)nz) + 1.0;
 			if (g_emuHoverWater && g_emuHoverAt == 0 && w != nullptr && w->blockExists((int)nx, 64, (int)nz))
 			{

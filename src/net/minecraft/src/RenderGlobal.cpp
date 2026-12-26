@@ -227,6 +227,73 @@ inline bool dsiSectionBeyondFog(WorldRenderer *renderer,
 	return dx * dx + dy * dy + dz * dz > distance * distance;
 }
 
+// dsiSectionBeyondFog() in integers, for every section of a pass: the same
+// answer, without its ~30 soft-float operations a section (U-sampler: ~0.27
+// ms a frame over both terrain passes at radius 2). The eye is taken in
+// 1/256 blocks, floored (q = floor(eye * 256), exact), so per axis the box
+// distance d is known to within 1/256 block and the sum of the squares to
+// within 3 block^2 (|d| up to 128 blocks); the float test's own rounding is
+// under 0.02 block^2 there. Outside a 4 block^2 band around distance^2 both
+// must agree, and the integer sum decides; inside it the float test does.
+struct DsiFogCullFixed
+{
+	std::int32_t eyeBlock[3];
+	std::int32_t eyeFrac[3]; // 0..255
+	std::uint32_t lo = 0, hi = 0; // (distance^2 -/+ 4) in 1/65536 block^2
+	bool valid = false;
+};
+
+inline void dsiFogCullFixedInit(DsiFogCullFixed &f, float eyeX, float eyeY, float eyeZ, float distance)
+{
+	f.valid = false;
+	const float eye[3] = {eyeX, eyeY, eyeZ};
+	for (int a = 0; a < 3; ++a)
+		if (!(eye[a] > -4194304.0f && eye[a] < 4194304.0f)) // also false for NaN
+			return;
+	if (!(distance > 0.0f && distance <= 120.0f))
+		return;
+	for (int a = 0; a < 3; ++a)
+	{
+		const std::int32_t q = MathHelper::floor_float(eye[a] * 256.0f); // exact: a power-of-two scale
+		f.eyeBlock[a] = q >> 8;
+		f.eyeFrac[a] = q & 255;
+	}
+	const float t = distance * distance * 65536.0f; // <= 9.5e8
+	const std::uint32_t target = static_cast<std::uint32_t>(t);
+	constexpr std::uint32_t kBand = 4u << 16;
+	f.lo = target > kBand ? target - kBand : 0u;
+	f.hi = target + kBand;
+	f.valid = true;
+}
+
+// 1: beyond, 0: not beyond, -1: within the band (ask the float test).
+inline int dsiFogCullFixedTest(const DsiFogCullFixed &f, const WorldRenderer *renderer)
+{
+	const int_t mins[3] = {renderer->posX, renderer->posY, renderer->posZ};
+	const int_t sizes[3] = {renderer->sizeWidth, renderer->sizeHeight, renderer->sizeDepth};
+	std::uint32_t sum = 0;
+	for (int a = 0; a < 3; ++a)
+	{
+		const int_t rel = mins[a] - f.eyeBlock[a];
+		if (rel > (1 << 14) || rel < -(1 << 14) || sizes[a] < 0 || sizes[a] > 256)
+			return rel > (1 << 14) || rel < -(1 << 14) ? 1 : -1; // thousands of blocks away: beyond
+		// min * 256 - q and max * 256 - q: the box edges from the eye in
+		// 1/256 blocks. Positive low: the eye is below the box (exactly
+		// eye < min); negative high: above it (eye > max).
+		const std::int32_t low = (rel << 8) - f.eyeFrac[a];
+		const std::int32_t high = low + (sizes[a] << 8);
+		const std::int32_t d = low > 0 ? low : (high < 0 ? -high : 0);
+		if (d > (1 << 15))
+			return 1; // over 127.99 blocks on one axis: past any distance <= 120
+		sum += static_cast<std::uint32_t>(d) * static_cast<std::uint32_t>(d);
+	}
+	if (sum > f.hi)
+		return 1;
+	if (sum < f.lo)
+		return 0;
+	return -1;
+}
+
 // Lowest Y at which every column of the chunk is covered by a solid block.
 // The heightmap stops at water and ice (both let light through but are
 // see-through), so their columns are followed down to the first block under
@@ -2273,6 +2340,8 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 	float dsiFogEyeY = 0.0f;
 	float dsiFogEyeZ = 0.0f;
 	int_t dsiFeetY = 0;
+	DsiFogCullFixed dsiFogFixed;
+	int_t dsiEyeChunkX = 0, dsiEyeChunkZ = 0;
 	if (k == 0)
 		++g_dsiUndergroundFrame;
 	if ((k == 0 || k == 1) && mc != nullptr && mc->renderViewEntity != nullptr &&
@@ -2315,6 +2384,11 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 			static_cast<double>(dsiFogViewEntity->getEyeHeight()));
 		dsiFogEyeZ = static_cast<float>(dsiFogViewEntity->lastTickPosZ +
 			(dsiFogViewEntity->posZ - dsiFogViewEntity->lastTickPosZ) * d);
+		dsiFogCullFixedInit(dsiFogFixed, dsiFogEyeX, dsiFogEyeY, dsiFogEyeZ, dsiTerrainCullDistance);
+		// The eye's chunk, for the underground test: the same for every
+		// section (was two soft-float floors a section).
+		dsiEyeChunkX = MathHelper::floor_float(dsiFogEyeX) >> 4;
+		dsiEyeChunkZ = MathHelper::floor_float(dsiFogEyeZ) >> 4;
 	}
 #endif
 
@@ -2407,12 +2481,31 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 			continue;
 
 #if PLATFORM_DSI
+		if (dsiCullTerrainByFog)
+		{
+			const int fixedAnswer = dsiFogFixed.valid ? dsiFogCullFixedTest(dsiFogFixed, sortedRenderer) : -1;
+#if defined(DSI_EMU_TEST)
+			// Emulator test builds: the float test, compared (one section in
+			// 16; every one the integer test sent to it is counted too).
+			static unsigned s_fogTurn = 0, s_fogChecked = 0, s_fogMismatches = 0, s_fogBand = 0;
+			if (fixedAnswer < 0)
+				++s_fogBand;
+			if (fixedAnswer >= 0 && (++s_fogTurn & 15u) == 0u)
+			{
+				++s_fogChecked;
+				const bool reference = dsiSectionBeyondFog(sortedRenderer, dsiFogEyeX, dsiFogEyeY, dsiFogEyeZ, dsiTerrainCullDistance);
+				if (reference != (fixedAnswer > 0) && ++s_fogMismatches <= 8u)
+					MC_LOG_INFO("dsi.perf", "fog cull MISMATCH float=%d fixed=%d", reference ? 1 : 0, fixedAnswer);
+				if ((s_fogChecked & 1023u) == 0u)
+					MC_LOG_INFO("dsi.perf", "fog cull checked=%u mismatches=%u band=%u", s_fogChecked, s_fogMismatches, s_fogBand);
+			}
+#endif
+			if (fixedAnswer > 0 || (fixedAnswer < 0 &&
+				dsiSectionBeyondFog(sortedRenderer, dsiFogEyeX, dsiFogEyeY, dsiFogEyeZ, dsiTerrainCullDistance)))
+				continue;
+		}
 		if (dsiCullTerrainByFog &&
-			dsiSectionBeyondFog(sortedRenderer, dsiFogEyeX, dsiFogEyeY, dsiFogEyeZ, dsiTerrainCullDistance))
-			continue;
-		if (dsiCullTerrainByFog &&
-			dsiUndergroundBeyondNear(mc->theWorld, sortedRenderer, MathHelper::floor_float(dsiFogEyeX) >> 4,
-				MathHelper::floor_float(dsiFogEyeZ) >> 4, dsiFogEyeY))
+			dsiUndergroundBeyondNear(mc->theWorld, sortedRenderer, dsiEyeChunkX, dsiEyeChunkZ, dsiFogEyeY))
 			continue;
 		if (dsiCullTerrainByFog && dsiOutsideYBand(sortedRenderer, dsiFeetY))
 			continue;

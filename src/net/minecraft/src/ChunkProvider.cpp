@@ -2921,7 +2921,46 @@ bool ChunkProvider::unload100OldestChunks()
 	// scan over every resident chunk to compute it is skipped in the common
 	// case instead of running unconditionally every tick.
 	size_t chunksOutsideRadius = 0;
+#if PLATFORM_DSI
+	// Neither pass below can find anything while every key is still inside
+	// the radius around the same player chunk (see dsiUnloadScanClean): the
+	// count would be 0, and the loop would step over every entry. They were
+	// ~0.12 ms of every world tick (U-sampler, 33 chunks: a hash node and
+	// ~60 Thumb instructions an entry).
+	const bool dsiScanCanSkip = dsiUnloadScanClean && dsiUnloadScanTopology == chunkTopologyVersion &&
+		dsiUnloadScanX == curChunkX && dsiUnloadScanZ == curChunkZ && dsiUnloadScanRadius == chunkUnloadRadius;
+	bool dsiScanSawOutside = false;
+#if defined(DSI_EMU_TEST)
+	if (dsiScanCanSkip)
+	{
+		// Emulator test builds: one skip in 32 walks the map and checks
+		// that it still holds no null entry and no key outside the radius.
+		static unsigned s_turn = 0, s_checked = 0, s_bad = 0;
+		if ((++s_turn & 31u) == 0u)
+		{
+			++s_checked;
+			for (const auto &entry : chunkMap)
+			{
+				const long_t dx = static_cast<long_t>(static_cast<std::int32_t>(entry.first >> 32)) - static_cast<long_t>(curChunkX);
+				const long_t dz = static_cast<long_t>(static_cast<std::int32_t>(entry.first & 0xffffffffu)) - static_cast<long_t>(curChunkZ);
+				const long_t radius = static_cast<long_t>(chunkUnloadRadius);
+				if (entry.second == nullptr || dx < -radius || dz < -radius || dx > radius || dz > radius)
+				{
+					if (++s_bad <= 8u)
+						MC_LOG_INFO("dsi.perf", "unload scan skip MISMATCH key %d,%d null=%d", (int)static_cast<std::int32_t>(entry.first >> 32),
+							(int)static_cast<std::int32_t>(entry.first & 0xffffffffu), entry.second == nullptr ? 1 : 0);
+					break;
+				}
+			}
+			if ((s_checked & 127u) == 0u)
+				MC_LOG_INFO("dsi.perf", "unload scan skip checked=%u mismatches=%u", s_checked, s_bad);
+		}
+	}
+#endif
+	if (!dsiScanCanSkip && chunkMap.size() > maxResidentChunks)
+#else
 	if (chunkMap.size() > maxResidentChunks)
+#endif
 	{
 		for (const auto &entry : chunkMap)
 		{
@@ -2937,11 +2976,19 @@ bool ChunkProvider::unload100OldestChunks()
 	const int_t unloadLimit = ChunkMemoryPolicy::unloadLimit(retentionPolicy, emergency);
 
 	const long_t now = currentWorldTime();
+#if PLATFORM_DSI
+	auto it = dsiScanCanSkip ? chunkMap.end() : chunkMap.begin();
+	for (; it != chunkMap.end() && unloaded < unloadLimit; )
+#else
 	for (auto it = chunkMap.begin(); it != chunkMap.end() && unloaded < unloadLimit; )
+#endif
 	{
 		Chunk *chunk = it->second;
 		if (chunk == nullptr)
 		{
+#if PLATFORM_DSI
+			dsiScanSawOutside = true;
+#endif
 			it = chunkMap.erase(it);
 			markChunkTopologyChanged();
 			chunkList.erase(std::remove(chunkList.begin(), chunkList.end(), chunk), chunkList.end());
@@ -2974,6 +3021,15 @@ bool ChunkProvider::unload100OldestChunks()
 			// it every tick while it is still near the player.
 			const int_t entryX = static_cast<int_t>(static_cast<std::int32_t>(it->first >> 32));
 			const int_t entryZ = static_cast<int_t>(static_cast<std::int32_t>(it->first & 0xffffffffu));
+#if PLATFORM_DSI
+			{
+				const long_t dx = static_cast<long_t>(entryX) - static_cast<long_t>(curChunkX);
+				const long_t dz = static_cast<long_t>(entryZ) - static_cast<long_t>(curChunkZ);
+				const long_t radius = static_cast<long_t>(chunkUnloadRadius);
+				if (dx < -radius || dz < -radius || dx > radius || dz > radius)
+					dsiScanSawOutside = true;
+			}
+#endif
 			if (!isOutsideUnloadRadius(entryX, entryZ))
 			{
 				++it;
@@ -3017,6 +3073,7 @@ bool ChunkProvider::unload100OldestChunks()
 				continue;
 			}
 		}
+		dsiScanSawOutside = true;
 #endif
 		const long_t lastAccess = chunk->lastAccessTick;
 
@@ -3038,6 +3095,18 @@ bool ChunkProvider::unload100OldestChunks()
 			++it;
 		}
 	}
+#if PLATFORM_DSI
+	if (!dsiScanCanSkip)
+	{
+		// Clean only after a pass that reached the end and met no null entry
+		// and no key outside the radius: it stepped over every entry.
+		dsiUnloadScanClean = it == chunkMap.end() && !dsiScanSawOutside;
+		dsiUnloadScanTopology = chunkTopologyVersion;
+		dsiUnloadScanX = curChunkX;
+		dsiUnloadScanZ = curChunkZ;
+		dsiUnloadScanRadius = chunkUnloadRadius;
+	}
+#endif
 
 #if PLATFORM_PROFILE_STREAMING
 	platformProfileChunkEvict(System::nanoTime() - chunkEvictStartNs);
