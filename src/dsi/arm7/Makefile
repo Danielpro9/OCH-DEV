@@ -82,7 +82,25 @@ $(shell mkdir -p build/zconf && sed \
 	$(ZLIBDIR)/zconf.h.cmakein > build/zconf/zconf.h)
 
 NAME	:= dsi_arm7
-BUILDDIR	:= build
+# One directory per core (build/ntr, build/ntrnet, build/dsi), named from the
+# same flags that pick its sources, defines and libraries above. They used to
+# share build/ behind a stamp file naming the variant last built there: once
+# the objects and the stamp disagreed (build/ rebuilt as the DSi core while
+# the stamp still said ntr), make saw the plain-DS core as up to date and
+# packed the DSi one -- DSWiFi, the TWL-WRAM compressor -- into a plain-DS
+# ROM, which then stopped at its first sound effect, soundPlaySample()
+# waiting for an ARM7 answer that never came. A core now cannot be linked
+# from another one's objects, whatever ran in between.
+ifeq ($(NDS_ORIGINAL),1)
+ifeq ($(NDS_WIFI),1)
+VARIANT		:= ntrnet
+else
+VARIANT		:= ntr
+endif
+else
+VARIANT		:= dsi
+endif
+BUILDDIR	:= build/$(VARIANT)
 ELF		:= $(BUILDDIR)/$(NAME).elf
 MAP		:= $(BUILDDIR)/$(NAME).map
 
@@ -134,7 +152,7 @@ $(ELF): $(OBJS)
 	$(LD) -o $@ $(OBJS) $(BLOCKSDS)/sys/crts/ds_arm7_crt0.o $(LDFLAGS)
 
 clean:
-	rm -rf $(BUILDDIR)
+	rm -rf build
 
 $(BUILDDIR)/%.o : %.c
 	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<

@@ -92,7 +92,11 @@ DEFINES		:= -DDSI_PLATFORM=1
 # (arm7/Makefile), the same two-separate-builds-joined-by-ndstool shape
 # BlocksDS's own project templates use for ARM7+ARM9, since the two target
 # different CPUs with different specs/crt0/linker scripts.
-ARM7ELF		:= arm7/build/dsi_arm7.elf
+# Each core links in its own directory (arm7/Makefile): the plain DS one
+# (NTR_COMPAT=1), the plain DS "net" one (NTR_NET=1 too) and the DSi one.
+# Deferred: NTR_COMPAT and NTR_NET get their defaults further down.
+ARM7VARIANT	= $(if $(filter 1,$(NTR_COMPAT)),ntr$(if $(filter 1,$(NTR_NET)),net,),dsi)
+ARM7ELF		= arm7/build/$(ARM7VARIANT)/dsi_arm7.elf
 
 # NOT -latomic: tried that first (the ARM946E-S/ARMv5TE has no LDREXD/STREXD,
 # so GCC emits __atomic_load_8/__atomic_exchange_4 calls for some std::atomic
@@ -460,15 +464,11 @@ sources:
 
 .PHONY: $(ARM7ELF)
 $(ARM7ELF):
-	@echo "  MAKE    arm7"
-	@# The NTR and DSi ARM7 cores share arm7/build but are built with different defines and
-	@# libraries (NDS_ORIGINAL=1 drops DSWiFi and the compressor). make cannot see that, so a
-	@# DSi build that followed an NTR one linked the NTR main_arm7.o: no Wi-Fi core, and
-	@# Wifi_InitDefault never returned. A stamp names the variant the objects were built for;
-	@# when it differs the ARM7 is cleaned first.
-	$(V)variant=$(if $(filter 1,$(NTR_COMPAT)),ntr$(if $(filter 1,$(NTR_NET)),net,),dsi); \
-	  if [ "$$(cat arm7/build/.variant 2>/dev/null)" != "$$variant" ]; then $(MAKE) -C arm7 clean; fi; \
-	  $(MAKE) -C arm7 $(if $(filter 1,$(NTR_COMPAT)),NDS_ORIGINAL=1 $(if $(filter 1,$(NTR_NET)),NDS_WIFI=1,),) && mkdir -p arm7/build && echo $$variant > arm7/build/.variant
+	@echo "  MAKE    arm7 ($(ARM7VARIANT))"
+	@# The NTR and DSi ARM7 cores are built with different defines and libraries
+	@# (NDS_ORIGINAL=1 drops DSWiFi and the compressor), each in its own directory
+	@# (arm7/Makefile), so neither can be linked from the other's objects.
+	$(V)$(MAKE) -C arm7 $(if $(filter 1,$(NTR_COMPAT)),NDS_ORIGINAL=1 $(if $(filter 1,$(NTR_NET)),NDS_WIFI=1,),)
 
 ifeq ($(CODE_CACHE),1)
 CC_TOOL		:= perl ../../scripts/ds_codecache.pl
