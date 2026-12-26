@@ -1,6 +1,7 @@
 // See DsiSoundFiles.h: playback of the hand-converted sound files only.
 #include "dsi/audio/DsiSoundFiles.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <sys/stat.h>
 
@@ -128,31 +129,22 @@ int dsiDecodeAdpcmBlock(DsiAdpcmDecoder &state, const std::uint8_t *block, int b
 	return written;
 }
 
-bool dsiLoadSoundFile(const std::string &path, DsiSoundData &out)
+namespace
 {
-	long base = 0, size = 0;
-	std::FILE *f = dsiOpenAudioFile(path, &base, &size);
-	if (f == nullptr)
-		return false;
-	std::vector<std::uint8_t> file;
-	if (size > 12 && size < 8 * 1024 * 1024)
-	{
-		file.resize(static_cast<std::size_t>(size));
-		if (std::fread(file.data(), 1, file.size(), f) != file.size())
-			file.clear();
-	}
-	std::fclose(f);
-	if (file.size() < 12 || std::memcmp(file.data(), "RIFF", 4) != 0 || std::memcmp(file.data() + 8, "WAVE", 4) != 0)
+// A .wav already in memory (see dsiLoadSoundFile()).
+bool parseWav(const std::uint8_t *file, std::size_t fileSize, DsiSoundData &out)
+{
+	if (fileSize < 12 || std::memcmp(file, "RIFF", 4) != 0 || std::memcmp(file + 8, "WAVE", 4) != 0)
 		return false;
 
 	unsigned format = 0, channels = 0, rate = 0, blockAlign = 0, bits = 0;
 	const std::uint8_t *data = nullptr;
 	std::size_t dataBytes = 0;
-	for (std::size_t pos = 12; pos + 8 <= file.size();)
+	for (std::size_t pos = 12; pos + 8 <= fileSize;)
 	{
-		const std::uint8_t *chunk = file.data() + pos;
+		const std::uint8_t *chunk = file + pos;
 		const std::size_t len = get32(chunk + 4);
-		if (pos + 8 + len > file.size())
+		if (pos + 8 + len > fileSize)
 			break;
 		if (std::memcmp(chunk, "fmt ", 4) == 0 && len >= 16)
 		{
@@ -203,4 +195,39 @@ bool dsiLoadSoundFile(const std::string &path, DsiSoundData &out)
 	while (out.data.size() & 3) // the hardware counts length in words
 		out.data.push_back(0);
 	return out.data.size() > 4;
+}
+} // namespace
+
+bool dsiLoadSoundFile(const std::string &path, DsiSoundData &out)
+{
+	if (AssetPak::isPakPath(path))
+	{
+		// Through the pak's own handle, open for the whole session with its
+		// cluster map (PakFile::open()): one seek and one read. A handle of its
+		// own for each effect cost a directory lookup to open it, a walk of the
+		// pak's FAT chain from its first cluster to the entry and the close:
+		// 4.1 of the 5.7 ms an effect took to load on the plain DS, which drops
+		// its cached effects before each new one, so a step sound every few
+		// steps loads again (emulator flight D2; 1.7 ms a load this way, D3).
+		unsigned int size = 0;
+		unsigned char *bytes = AssetPak::load(AssetPak::keyOf(path), &size);
+		if (bytes == nullptr)
+			return false;
+		const bool ok = size > 12 && size < 8u * 1024u * 1024u && parseWav(bytes, size, out);
+		std::free(bytes);
+		return ok;
+	}
+	long base = 0, size = 0;
+	std::FILE *f = dsiOpenAudioFile(path, &base, &size);
+	if (f == nullptr)
+		return false;
+	std::vector<std::uint8_t> file;
+	if (size > 12 && size < 8 * 1024 * 1024)
+	{
+		file.resize(static_cast<std::size_t>(size));
+		if (std::fread(file.data(), 1, file.size(), f) != file.size())
+			file.clear();
+	}
+	std::fclose(f);
+	return parseWav(file.data(), file.size(), out);
 }

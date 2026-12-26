@@ -1,5 +1,9 @@
 #include "platform/storage/PakFile.h"
 
+#if defined(DSI_PLATFORM)
+#include <fat.h>
+#endif
+
 #if PLATFORM_PS2
 #include <fcntl.h>
 #include <unistd.h>
@@ -74,6 +78,20 @@ bool PakFile::open(const std::string &path)
 {
     close();
     file_ = std::fopen(path.c_str(), "rb");
+#if defined(DSI_PLATFORM)
+    // Entries are read at any offset (a texture, a sound effect): with the
+    // file's cluster map a seek is a table lookup instead of a walk of its FAT
+    // chain from the first cluster, which took 3.2 ms to reach a sound effect
+    // on the plain DS (emulator flight D2). An unfragmented pak needs a few
+    // words of the 4 KB; a pak in more pieces than that holds would be left
+    // with a partial map that seeks must not use, so it is opened again
+    // without one. Not a FAT file (NitroFS): nothing to do.
+    if (file_ != nullptr && fatInitLookupCache(fileno(file_), 4096) > 0)
+    {
+        std::fclose(file_);
+        file_ = std::fopen(path.c_str(), "rb");
+    }
+#endif
     return file_ != nullptr;
 }
 

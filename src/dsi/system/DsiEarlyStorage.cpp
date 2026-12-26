@@ -160,30 +160,6 @@ bool scanForOwnRom(const std::string &dir, int depth, int &budget, std::string &
 	return false;
 }
 
-// NitroFS from the ROM file at `path` on the card, with the file's cluster
-// map: without one every NitroFS seek walks the file's FAT chain -- from its
-// first cluster whenever it goes back, as each file open does to read the name
-// table -- reading FAT sectors off the card on the way (each sound effect
-// load: get_fat()/f_lseek() in the entity tick, emulator U60 flight). The map
-// holds the file's extents, a few words for an unfragmented ROM (the 4 KB is
-// what it may grow to, cut back to the extents). A ROM in more pieces than
-// that leaves a partial map that seeks must not use: NitroFS is mounted again
-// without one.
-bool mountNitroWithMap(const char *path)
-{
-	if (!nitroFSInit(path))
-		return false;
-	const int r = nitroFSInitLookupCache(4096);
-	if (r > 0)
-	{
-		nitroFSExit();
-		if (!nitroFSInit(path))
-			return false;
-	}
-	MC_LOG_INFO("dsi", "nitro cluster map: %d\n", r);
-	return true;
-}
-
 // Mounts the ROM's NitroFS from the card (needs FAT up). Never issues raw
 // cartridge commands: on a flashcart those can wait forever for a card that is
 // not there, which is a black screen.
@@ -204,14 +180,14 @@ bool mountRomData()
 	if (__system_argv->argvMagic == ARGV_MAGIC && __system_argv->argc >= 1 && __system_argv->argv[0])
 	{
 		const std::string path = __system_argv->argv[0];
-		if (looksLikeOurRom(path) && mountNitroWithMap(path.c_str()))
+		if (looksLikeOurRom(path) && nitroFSInit(path.c_str()))
 			return true;
 	}
 #if defined(DSI_NTR_BUILD)
 	std::string found;
 	int budget = 400;
 	if (scanForOwnRom("fat:/", 3, budget, found) || scanForOwnRom("sd:/", 3, budget, found))
-		return mountNitroWithMap(found.c_str());
+		return nitroFSInit(found.c_str());
 #endif
 	// DSi: launchers there pass argv[0]; without data in this ROM the game
 	// reads sd:/OptiCraft/assets.pak instead of searching the card.
