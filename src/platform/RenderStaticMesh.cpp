@@ -16,7 +16,17 @@ void renderStaticMeshDestroy(RenderStaticMesh& mesh)
 #endif
     mesh.persistentHandle = 0;
     mesh.persistentReady = false;
+#ifdef DSI_PLATFORM
+    // A fresh mesh rather than clear(), which keeps every vector's storage: a
+    // section renderer moved to another position or gone dormant
+    // (WorldRenderer::setDontDraw()) kept its whole compiled GX list until
+    // its next build published, out of sight of the heap's free space -- 14
+    // of 50 renderers holding 160 KB with nothing in them at the end of a
+    // 5-minute emulator flight.
+    mesh.captured = RenderCapturedMesh();
+#else
     mesh.captured.clear();
+#endif
 }
 
 bool renderStaticMeshCompile(RenderStaticMesh& mesh, const RenderInterleavedMesh& source)

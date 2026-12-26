@@ -837,7 +837,8 @@ void WorldRenderer::setDontDraw()
 	// such case here: isInFrustum is cleared right below regardless, so the
 	// captured mesh's RAM (real memory, not a VRAM cache slot, but DSi's 12 MB
 	// total budget is tighter than either) is freed immediately rather than
-	// held until the next build's publish swap gets around to it.
+	// held until the next build's publish swap gets around to it
+	// (renderStaticMeshDestroy() gives the vectors' storage back).
 	renderStaticMeshDestroy(dsiLiveMesh[0]);
 	renderStaticMeshDestroy(dsiLiveMesh[1]);
 	renderStaticMeshDestroy(dsiLiveMeshFast[0]);

@@ -199,15 +199,13 @@ namespace
 	unsigned long g_dsiStackLowWater = 0ul;
 	const char *g_dsiStackLowSite = nullptr;
 
-	// renderStaticMeshDestroy() only clear()s, which keeps every vector's
-	// capacity: after a publish the staging slot is left holding the
-	// previous live mesh's buffers (raw + compiled list) until the next
-	// build happens to reuse them -- for every section, doubling terrain
-	// mesh RAM in steady state. Hand the memory back instead.
+	// After a publish the staging slot holds the previous live mesh's buffers
+	// (raw + compiled list): handed back here rather than kept until the next
+	// build, which for every section doubled terrain mesh RAM in steady
+	// state. renderStaticMeshDestroy() frees the storage.
 	void dsiReleaseStaticMesh(RenderStaticMesh &mesh)
 	{
 		renderStaticMeshDestroy(mesh);
-		mesh.captured = RenderCapturedMesh();
 	}
 
 	// A published, compiled terrain mesh never reads raw again: every replay
