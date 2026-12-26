@@ -357,7 +357,7 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 	slot.faceCull = true;
 	slot.eyeMargin = static_cast<std::int32_t>(marginBlocks * 16.0f);
 	slot.faceThr[6] = INT32_MAX;
-	slot.faceThr[7] = INT32_MIN;
+	slot.faceThr[7] = INT32_MAX;
 
 	// Planes relative to this same interpolated position (EntityRenderer's
 	// Frustrum::setPosition(renderPos...) subtracts exactly it), already
@@ -423,6 +423,12 @@ void dsiSetTerrainViewerPosition(double x, double y, double z)
 		slot.planeA[i] = coefA / 16;
 		slot.planeB[i] = coefB / 16;
 		slot.planeC[i] = coefC / 16;
+		// The section box's corners (see DsiSectionCull): each coefficient
+		// times the box's end its sign picks, as the cluster test picks it.
+		const std::int32_t pa = slot.planeA[i], pb = slot.planeB[i], pc = slot.planeC[i];
+		constexpr std::int32_t lo = DsiDrawTable::kBoxLo, hi = DsiDrawTable::kBoxHi;
+		slot.sectionHi[i] = pa * (pa > 0 ? hi : lo) + pb * (pb > 0 ? hi : lo) + pc * (pc > 0 ? hi : lo);
+		slot.sectionLo[i] = pa * (pa > 0 ? lo : hi) + pb * (pb > 0 ? lo : hi) + pc * (pc > 0 ? lo : hi);
 	}
 	slot.frustum = g_dsiTerrainFrustumValid;
 	g_dsiSection16Valid = g_dsiTerrainFrustumValid;
@@ -2554,8 +2560,9 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 		for (int axis = 0; axis < 3; ++axis)
 		{
 			cull.faceThr[2 * axis] = cull.eye[axis] + cull.eyeMargin;
-			cull.faceThr[2 * axis + 1] = cull.eye[axis] - cull.eyeMargin;
+			cull.faceThr[2 * axis + 1] = ~(cull.eye[axis] - cull.eyeMargin);
 		}
+		cull.sectionKnown = false;
 		if (g_dsiTerrainFrustumValid)
 		{
 			// Section-local v16 point p is world point origin + p/16, so in
@@ -2606,6 +2613,24 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 					cull.planeD[i] = static_cast<std::int32_t>(std::max<std::int64_t>(-kClamp, std::min<std::int64_t>(kClamp, d)));
 				}
 			}
+			// The section box against the planes, once for both meshes: the
+			// cluster test of a mesh inside it starts from here. 32 bits
+			// hold it: |planeD| <= 2^30, each corner part under 272 * 3 *
+			// 4140 < 2^22.
+			const std::int32_t limit = -cull.frustumMargin;
+			unsigned straddle = 0;
+			bool out = false;
+			for (int i = 0; i < 6; ++i)
+			{
+				const std::int32_t d = cull.planeD[i];
+				if (d + cull.sectionHi[i] < limit)
+					out = true;
+				else if (d + cull.sectionLo[i] < limit)
+					straddle |= 1u << i;
+			}
+			cull.sectionStraddle = static_cast<std::uint8_t>(straddle);
+			cull.sectionOut = out;
+			cull.sectionKnown = true;
 		}
 	}
 #endif

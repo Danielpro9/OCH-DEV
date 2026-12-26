@@ -21,6 +21,13 @@ extern unsigned g_dsiDepthMemoHits;           // RenderGlobalDsi.cpp
 extern unsigned g_dsiBuildsSkipped;          // WorldRendererDsi.cpp
 #if defined(DSI_EMU_TEST)
 void dsiEmuRttiReport(int frames);    // DsiEmuAutopilot.cpp
+// Emulator A/B: the variant the code under test runs in this window (its
+// users read the bits), stepped at each 600-frame window's end and logged
+// with it, so that one flight times every variant in the same world state
+// and the same code placement. Flights of two builds differ in both: the
+// meshes their timing leads to, and up to ~150 us of the terrain pass from
+// where the code lands in the instruction cache.
+extern "C" { volatile int g_emuAb = 0; }
 #endif
 
 // -----------------------------------------------------------------------------
@@ -286,6 +293,10 @@ void dsiPhaseFrameEnd()
 			MC_LOG_INFO("dsi.perf", "phases us/frame (camera turning, %d frames):%s | total=%u\n", frames, line,
 				toUs(total, frames));
 	}
+#if defined(DSI_EMU_TEST)
+	MC_LOG_INFO("dsi.perf", "emu ab=%d (the window above)\n", g_emuAb);
+	g_emuAb = (g_emuAb + 1) & 3;
+#endif
 
 #if defined(DSI_EMU_TEST)
 	for (int pass = 0; pass < 2; ++pass)

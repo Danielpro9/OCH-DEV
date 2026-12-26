@@ -88,10 +88,13 @@ struct DsiSectionCull
 	bool faceCull = false;
 	std::int32_t eye[3] = {};
 	std::int32_t eyeMargin = 0;
-	// The same test as one signed compare per group: faces 0, 2, 4 (+X, +Y,
-	// +Z) are front-facing while planeMin < faceThr[face], faces 1, 3, 5
-	// while faceThr[face] < planeMax; 6 and 7 hold thresholds no int16 plane
-	// fails (INT32_MAX, INT32_MIN). eye[axis] +/- eyeMargin, set with eye.
+	// The same test as one signed compare per group, against the group's
+	// key (DsiDrawTable, platform/RenderAPI.h: a +direction face's planeMin,
+	// a -direction face's ~planeMax): a group faces the eye while key <
+	// faceThr[face]. Faces 0, 2, 4 (+X, +Y, +Z): eye[axis] + eyeMargin
+	// (planeMin < eye + margin); faces 1, 3, 5: ~(eye[axis] - eyeMargin)
+	// (eye - margin < planeMax, ~ reversing the order); 6 and 7: INT32_MAX,
+	// which no int16 key fails. Set with eye.
 	std::int32_t faceThr[8] = {};
 	// Cluster frustum test: a cluster is kept while, for every plane i, the
 	// AABB corner that maximises planeA*x + planeB*y + planeC*z + planeD is
@@ -102,6 +105,21 @@ struct DsiSectionCull
 	std::int32_t planeC[6] = {};
 	std::int32_t planeD[6] = {};
 	std::int32_t frustumMargin = 0;
+	// The section's box grown by a block, [DsiDrawTable::kBoxLo, kBoxHi]^3,
+	// against the same planes, in the same arithmetic: per frame, the parts
+	// of its maximising (sectionHi) and minimising (sectionLo) corners'
+	// values that do not depend on where the section is (each coefficient
+	// times the box's end its sign picks);
+	// per section (sectionKnown), the planes the box straddles (bit i: the
+	// minimising corner below -frustumMargin, the maximising one not) and
+	// whether some plane has all of it below. A mesh whose clusters all lie
+	// inside the box (DsiDrawTable::kInSection) starts from these instead of
+	// its clusters' union -- same answers, see dsiClusterVisibility().
+	std::int32_t sectionHi[6] = {};
+	std::int32_t sectionLo[6] = {};
+	bool sectionKnown = false;
+	bool sectionOut = false;
+	std::uint8_t sectionStraddle = 0;
 };
 void dsiSetSectionCull(const DsiSectionCull* cull); // nullptr disarms
 // The armed cull itself, for its one writer (WorldRendererDsi.cpp): what is

@@ -292,12 +292,20 @@ struct DsiCompiledGroups
 //   24        tileEpoch | count << 16 | flags << 24
 //   25        clusters holding quads (bit c) | index of the first part-1 group << 8
 //   26 + 2k   end word of group k | its group index (part * 64 + cell) << 24
-//   27 + 2k   planeMin of its cell (low 16 bits) | planeMax << 16
+//   27 + 2k   its face-test key (low 16 bits, int16: its cell's planeMin for
+//             a +direction face, ~planeMax for a -direction one, 0 for faces
+//             6 and 7; kept while key < DsiSectionCull::faceThr[face]) | its
+//             quad estimate << 16 (its words / 13, rounded down, at most
+//             0xFFFF: what the draw's geometry guard and cull counters add)
+// Flag kInSection: every used cluster lies inside the section's box grown by
+// a block, [kBoxLo, kBoxHi]^3 (quads reach a little past [0, 256]: by up to
+// 3/16 block in the flights' meshes).
 namespace DsiDrawTable
 {
     constexpr int kHeaderWords = 26;
+    constexpr std::int32_t kBoxLo = -16, kBoxHi = 256 + 16;
     constexpr int kMaxWords = kHeaderWords + 2 * DsiCompiledGroups::kGroupCount;
-    constexpr std::uint32_t kHasTilePart = 1u, kDroppedTiles = 2u, kCullable = 4u;
+    constexpr std::uint32_t kHasTilePart = 1u, kDroppedTiles = 2u, kCullable = 4u, kInSection = 8u;
     inline const std::int16_t *clusterMin(const std::uint32_t *t, int c)
     {
         return reinterpret_cast<const std::int16_t *>(t) + 3 * c;

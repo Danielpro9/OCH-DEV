@@ -5997,8 +5997,14 @@ void dsiSealDrawTable(RenderCapturedMesh& mesh)
 			if (g >= DsiGroups::kCellCount && part1First < 0)
 				part1First = k;
 			e[2 * k] = end | static_cast<std::uint32_t>(g) << 24;
-			e[2 * k + 1] = static_cast<std::uint32_t>(static_cast<std::uint16_t>(t.planeMin[cell])) |
-				static_cast<std::uint32_t>(static_cast<std::uint16_t>(t.planeMax[cell])) << 16;
+			// The face test's key and the quad estimate the draw worked out
+			// per group every frame (a signed compare chosen by the face's
+			// direction, a division by 13): see DsiDrawTable.
+			const int face = cell / DsiGroups::kClusterCount;
+			const std::int16_t key = face >= kDsiFaceOther ? std::int16_t(0)
+				: (face & 1) == 0 ? t.planeMin[cell] : static_cast<std::int16_t>(~t.planeMax[cell]);
+			const std::uint32_t est = std::min<std::uint32_t>((end - begin) / 13u, 0xFFFFu);
+			e[2 * k + 1] = static_cast<std::uint32_t>(static_cast<std::uint16_t>(key)) | est << 16;
 			used |= 1u << (cell % DsiGroups::kClusterCount);
 			++k;
 		}
@@ -6006,8 +6012,23 @@ void dsiSealDrawTable(RenderCapturedMesh& mesh)
 	}
 	if (part1First < 0)
 		part1First = n;
+	// Every used cluster inside the section's grown box: the draw may start
+	// its frustum test from the box's per-section answer
+	// (dsiClusterVisibility()).
+	bool inSection = true;
+	for (int c = 0; c < DsiGroups::kClusterCount; ++c)
+	{
+		if (((used >> c) & 1u) == 0u)
+			continue;
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const std::int32_t lo = t.clusterMin[c][axis], hi = t.clusterMax[c][axis];
+			inSection = inSection && DsiDrawTable::kBoxLo <= lo && lo <= hi && hi <= DsiDrawTable::kBoxHi;
+		}
+	}
 	const std::uint32_t flags = (t.hasTilePart ? DsiDrawTable::kHasTilePart : 0u) |
-		(t.droppedTiles ? DsiDrawTable::kDroppedTiles : 0u) | (t.cullable ? DsiDrawTable::kCullable : 0u);
+		(t.droppedTiles ? DsiDrawTable::kDroppedTiles : 0u) | (t.cullable ? DsiDrawTable::kCullable : 0u) |
+		(inSection ? DsiDrawTable::kInSection : 0u);
 	out[24] = static_cast<std::uint32_t>(t.tileEpoch) | static_cast<std::uint32_t>(n) << 16 | flags << 24;
 	out[25] = used | static_cast<std::uint32_t>(part1First) << 8;
 	mesh.dsiTable.swap(draw); // the compile-time table goes with draw
@@ -7457,66 +7478,93 @@ PLATFORM_NTR_HOT_CODE bool dsiClusterInFrustum(const std::uint32_t* table, int c
 // and each cluster is tested against those alone -- it was all six, for the
 // 72% of grouped draws whose box straddles some plane (TE flight; the
 // per-cluster test was 0.23 ms of the opaque pass a frame, P7 sampler).
+// A mesh whose clusters all lie inside its section's box grown by a block
+// (nearly all) skips the union: the box's straddled planes, found once per
+// section, give the same answers (see the function).
 // Out of line, with the box in six registers: inlined into
 // drawCapturedMeshFast() its arrays lived on the stack.
 __attribute__((noinline)) unsigned dsiClusterVisibility(const std::uint32_t* table, unsigned used)
 {
 	const std::int16_t* const mins = DsiDrawTable::clusterMin(table, 0);
 	const std::int16_t* const maxs = DsiDrawTable::clusterMax(table, 0);
-	std::int32_t lo0 = INT16_MAX, lo1 = INT16_MAX, lo2 = INT16_MAX;
-	std::int32_t hi0 = INT16_MIN, hi1 = INT16_MIN, hi2 = INT16_MIN;
-	for (unsigned pending = used; pending != 0u; pending &= pending - 1u)
-	{
-		const int k = 3 * __builtin_ctz(pending);
-		// Both ends on each axis, so that every corner the plane test can
-		// pick for a used cluster lies in the box (also for one stored
-		// empty, min above max).
-		std::int32_t l = mins[k], h = maxs[k];
-		lo0 = std::min(lo0, std::min(l, h));
-		hi0 = std::max(hi0, std::max(l, h));
-		l = mins[k + 1];
-		h = maxs[k + 1];
-		lo1 = std::min(lo1, std::min(l, h));
-		hi1 = std::max(hi1, std::max(l, h));
-		l = mins[k + 2];
-		h = maxs[k + 2];
-		lo2 = std::min(lo2, std::min(l, h));
-		hi2 = std::max(hi2, std::max(l, h));
-	}
 	const DsiSectionCull& sc = g_sectionCull;
 	const std::int32_t limit = -sc.frustumMargin;
 	unsigned straddle = 0;
-	for (int i = 0; i < 6; ++i)
+	if (sc.sectionKnown && (DsiDrawTable::flags(table) & DsiDrawTable::kInSection) != 0u)
 	{
-		const std::int32_t pa = sc.planeA[i], pb = sc.planeB[i], pc = sc.planeC[i], pd = sc.planeD[i];
-		const std::int32_t atMax = pa * (pa > 0 ? hi0 : lo0) + pb * (pb > 0 ? hi1 : lo1) + pc * (pc > 0 ? hi2 : lo2) + pd;
-		if (atMax < limit)
+		// Every used cluster inside the section's grown box, whose place
+		// against the six planes drawCapturedTerrain() worked out once for
+		// the section (the same arithmetic, exact in 32 bits). A plane with
+		// all of the box below has every cluster below: none visible, the
+		// union's answer. A plane the box lies above, every cluster passes.
+		// So the clusters are tested on the planes the box straddles alone:
+		// where the union lay above one of those, every cluster passes it
+		// anyway; where it lay below, every cluster fails it -- none
+		// visible again. The same answers. Was the union's box, worked out
+		// from up to eight clusters every draw (29% of this function, P8
+		// sampler), and its two corners on all six planes (32%).
+		if (sc.sectionOut)
 			return ~used & 0xFFu; // none visible
-		const std::int32_t atMin = pa * (pa > 0 ? lo0 : hi0) + pb * (pb > 0 ? lo1 : hi1) + pc * (pc > 0 ? lo2 : hi2) + pd;
-		if (atMin < limit)
-			straddle |= 1u << i;
+		straddle = sc.sectionStraddle;
+	}
+	else
+	{
+		std::int32_t lo0 = INT16_MAX, lo1 = INT16_MAX, lo2 = INT16_MAX;
+		std::int32_t hi0 = INT16_MIN, hi1 = INT16_MIN, hi2 = INT16_MIN;
+		for (unsigned pending = used; pending != 0u; pending &= pending - 1u)
+		{
+			const int k = 3 * __builtin_ctz(pending);
+			// Both ends on each axis, so that every corner the plane test can
+			// pick for a used cluster lies in the box (also for one stored
+			// empty, min above max).
+			std::int32_t l = mins[k], h = maxs[k];
+			lo0 = std::min(lo0, std::min(l, h));
+			hi0 = std::max(hi0, std::max(l, h));
+			l = mins[k + 1];
+			h = maxs[k + 1];
+			lo1 = std::min(lo1, std::min(l, h));
+			hi1 = std::max(hi1, std::max(l, h));
+			l = mins[k + 2];
+			h = maxs[k + 2];
+			lo2 = std::min(lo2, std::min(l, h));
+			hi2 = std::max(hi2, std::max(l, h));
+		}
+		for (int i = 0; i < 6; ++i)
+		{
+			const std::int32_t pa = sc.planeA[i], pb = sc.planeB[i], pc = sc.planeC[i], pd = sc.planeD[i];
+			const std::int32_t atMax = pa * (pa > 0 ? hi0 : lo0) + pb * (pb > 0 ? hi1 : lo1) + pc * (pc > 0 ? hi2 : lo2) + pd;
+			if (atMax < limit)
+				return ~used & 0xFFu; // none visible
+			const std::int32_t atMin = pa * (pa > 0 ? lo0 : hi0) + pb * (pb > 0 ? lo1 : hi1) + pc * (pc > 0 ? lo2 : hi2) + pd;
+			if (atMin < limit)
+				straddle |= 1u << i;
+		}
 	}
 	if (straddle == 0u)
 		return 0xFFu; // all visible
-	unsigned visible = ~used & 0xFFu;
-	for (unsigned pending = used; pending != 0u; pending &= pending - 1u)
+	// Plane by plane (each one's corner picks and coefficients set up once),
+	// over the clusters still in: a cluster ends up kept while it passes
+	// every straddled plane -- the same set as cluster by cluster, the same
+	// sums (no product or sum reaches 2^31: see DsiSectionCull).
+	unsigned visible = used;
+	for (; straddle != 0u; straddle &= straddle - 1u)
 	{
-		const int c = __builtin_ctz(pending);
-		const int k = 3 * c;
-		const std::int32_t l0 = mins[k], l1 = mins[k + 1], l2 = mins[k + 2];
-		const std::int32_t h0 = maxs[k], h1 = maxs[k + 1], h2 = maxs[k + 2];
-		unsigned planes = straddle;
-		for (; planes != 0u; planes &= planes - 1u)
+		const int i = __builtin_ctz(straddle);
+		const std::int32_t a = sc.planeA[i], b = sc.planeB[i], c = sc.planeC[i], d = sc.planeD[i];
+		const std::int16_t* const px = a > 0 ? maxs : mins;
+		const std::int16_t* const py = (b > 0 ? maxs : mins) + 1;
+		const std::int16_t* const pz = (c > 0 ? maxs : mins) + 2;
+		for (unsigned pending = visible; pending != 0u; pending &= pending - 1u)
 		{
-			const int i = __builtin_ctz(planes);
-			const std::int32_t a = sc.planeA[i], b = sc.planeB[i], cc = sc.planeC[i];
-			if (a * (a > 0 ? h0 : l0) + b * (b > 0 ? h1 : l1) + cc * (cc > 0 ? h2 : l2) + sc.planeD[i] < limit)
-				break;
+			const int cl = __builtin_ctz(pending);
+			const int k = 3 * cl;
+			if (a * px[k] + b * py[k] + c * pz[k] + d < limit)
+				visible &= ~(1u << cl);
 		}
-		if (planes == 0u)
-			visible |= 1u << c;
+		if (visible == 0u)
+			break;
 	}
-	return visible;
+	return visible | (~used & 0xFFu);
 }
 
 // Puts the real binding back on the hardware after compiled records switched
@@ -7537,6 +7585,151 @@ void dsiReissueBoundTexture()
 	glBindTexture(0, 0);
 	glBindTexture(0, g_boundTexture);
 }
+
+// dsiDrawCompiledGroups()'s group loop for faces 0..6, in ARM with all of
+// its state in registers (dsiGroupScanAsm below). GCC kept the cluster mask,
+// the face thresholds' address, the guard's room, the run and both cull sums
+// on the stack: ~45 instructions a kept group, ten of them loads and stores
+// of those, for about 800 groups a frame. It stops at a run to send (the
+// burst writer is C++) and goes on where it stopped, so the sends, the
+// geometry counter reads and every sum come in the same order as in the
+// loop it replaces; the two-sided groups (face 7, last in a part) stay with
+// that loop.
+struct DsiGroupScan
+{
+	const std::uint32_t* e;     // next entry (in/out)
+	const std::uint32_t* eEnd;  // first entry not scanned
+	std::uint32_t cv4;          // cluster-visible mask, in each of the four bytes
+	const std::int32_t* thr16;  // per face: the face threshold, as key << 16 compares (see the caller)
+	std::int32_t room;          // in/out, as in the loop
+	std::uint32_t begin;
+	std::uint32_t openBegin;
+	std::uint32_t openEnd;
+	std::uint32_t frustumEst;
+	std::uint32_t faceEst;
+	std::uint32_t sendBegin;    // out, return 1: the run to send now
+	std::uint32_t sendEnd;
+	std::int32_t polyLimit;     // the guard's limits
+	std::int32_t vertLimit;
+	std::uint32_t slowAdmits;   // in/out: groups past the software bound
+	int* shed;                  // &g_dsiTerrainGroupsShed
+};
+static_assert(offsetof(DsiGroupScan, e) == 0 && offsetof(DsiGroupScan, faceEst) == 36 &&
+	offsetof(DsiGroupScan, sendBegin) == 40 && offsetof(DsiGroupScan, sendEnd) == 44 &&
+	offsetof(DsiGroupScan, polyLimit) == 48 && offsetof(DsiGroupScan, vertLimit) == 52 &&
+	offsetof(DsiGroupScan, slowAdmits) == 56 && offsetof(DsiGroupScan, shed) == 60, "DsiGroupScan as the ARM scan reads it");
+static_assert(DsiGroups::kCellCount == 64 && DsiGroups::kClusterCount == 8 && kDsiGuardLagQuads == 48,
+	"group index part * 64 + face * 8 + cluster; the guard's lag");
+// Returns 1 with a run to send (sendBegin/sendEnd; the group after it already
+// taken in), 0 at eEnd.
+extern "C" int dsiGroupScanAsm(DsiGroupScan* st);
+#if defined(DSI_NTR_BUILD)
+#define DSI_GS_SECTION ".itcm.text.ntrhot.dsiGroupScanAsm"
+#else
+#define DSI_GS_SECTION ".text.dsiGroupScanAsm"
+#endif
+asm(
+	".pushsection " DSI_GS_SECTION ",\"ax\",%progbits\n"
+	".syntax unified\n"
+	".arm\n"
+	".align 2\n"
+	"	.global dsiGroupScanAsm\n"
+	"	.type dsiGroupScanAsm, %function\n"
+	// r4 e, r5 eEnd, r6 cv4, r7 thr16, r8 room, r9 begin, r10 openBegin,
+	// r11 openEnd, r12 frustumEst, lr faceEst; r0 head, r1 key | est << 16,
+	// r2, r3 scratch; the state's address at [sp].
+	"dsiGroupScanAsm:\n"
+	"	push {r0, r4-r11, lr}\n"
+	"	ldmia r0, {r4-r12, lr}\n"
+	".Lgs_loop:\n"
+	"	cmp r4, r5\n"
+	"	beq .Lgs_done\n"
+	"	ldmia r4!, {r0, r1}\n"
+	"	mov r2, r0, lsr #24\n"            // part * 64 + face * 8 + cluster
+	"	mov r3, r6, ror r2\n"             // bit 0: cv bit (index mod 32) of cv4 = its cluster's
+	"	tst r3, #1\n"
+	"	beq .Lgs_frustum\n"
+	"	and r3, r2, #0x38\n"              // face * 8
+	"	ldr r3, [r7, r3, lsr #1]\n"
+	"	cmp r3, r1, lsl #16\n"            // faces the eye while key << 16 < thr16
+	"	ble .Lgs_face\n"
+	"	subs r8, r8, r1, lsr #16\n"       // room -= est; below 0: past the bound
+	"	bmi .Lgs_slow\n"
+	".Lgs_kept:\n"
+	"	bic r0, r0, #0xFF000000\n"        // end
+	"	cmp r11, r9\n"
+	"	moveq r11, r0\n"                  // extends the open run
+	"	moveq r9, r0\n"
+	"	beq .Lgs_loop\n"
+	"	cmn r11, #1\n"
+	"	bne .Lgs_send\n"
+	"	mov r10, r9\n"                    // opens the first run
+	"	mov r11, r0\n"
+	"	mov r9, r0\n"
+	"	b .Lgs_loop\n"
+	".Lgs_frustum:\n"
+	"	add r12, r12, r1, lsr #16\n"
+	"	bic r9, r0, #0xFF000000\n"
+	"	b .Lgs_loop\n"
+	".Lgs_face:\n"
+	"	add lr, lr, r1, lsr #16\n"
+	"	bic r9, r0, #0xFF000000\n"
+	"	b .Lgs_loop\n"
+	// The hardware counts decide (dsiTerrainGuardAdmit()'s second half),
+	// polygon count read first.
+	".Lgs_slow:\n"
+	"	add r8, r8, r1, lsr #16\n"
+	"	ldr r3, [sp]\n"
+	"	ldr r2, [r3, #56]\n"
+	"	add r2, r2, #1\n"
+	"	str r2, [r3, #56]\n"
+	"	mov r2, #0x04000000\n"
+	"	add r2, r2, #0x600\n"
+	"	ldrh r0, [r2, #4]\n"              // GFX_POLYGON_RAM_USAGE
+	"	ldrh r2, [r2, #6]\n"              // GFX_VERTEX_RAM_USAGE
+	"	mov r0, r0, lsl #20\n"
+	"	mov r0, r0, lsr #20\n"
+	"	add r0, r0, #48\n"
+	"	add r0, r0, r1, lsr #16\n"        // polys + lag + est
+	"	mov r2, r2, lsl #19\n"
+	"	mov r2, r2, lsr #19\n"
+	"	add r2, r2, #192\n"
+	"	mov r1, r1, lsr #16\n"
+	"	add r2, r2, r1, lsl #2\n"         // verts + 4 * (lag + est)
+	"	ldr r1, [r3, #48]\n"
+	"	cmp r0, r1\n"
+	"	ldrle r1, [r3, #52]\n"
+	"	cmple r2, r1\n"
+	"	ldr r1, [r4, #-4]\n"
+	"	ldr r0, [r4, #-8]\n"
+	"	bgt .Lgs_shed\n"
+	"	sub r8, r8, r1, lsr #16\n"
+	"	b .Lgs_kept\n"
+	".Lgs_shed:\n"
+	"	ldr r2, [r3, #60]\n"
+	"	ldr r3, [r2]\n"
+	"	add r3, r3, #1\n"
+	"	str r3, [r2]\n"
+	"	b .Lgs_face\n"
+	".Lgs_send:\n"
+	"	ldr r3, [sp]\n"
+	"	str r10, [r3, #40]\n"
+	"	str r11, [r3, #44]\n"
+	"	mov r10, r9\n"
+	"	mov r11, r0\n"
+	"	mov r9, r0\n"
+	"	mov r0, #1\n"
+	"	b .Lgs_exit\n"
+	".Lgs_done:\n"
+	"	mov r0, #0\n"
+	".Lgs_exit:\n"
+	"	ldr r3, [sp]\n"
+	"	stmia r3, {r4-r12, lr}\n"
+	"	add sp, sp, #4\n"
+	"	pop {r4-r11, pc}\n"
+	"	.size dsiGroupScanAsm, . - dsiGroupScanAsm\n"
+	".popsection\n");
+#undef DSI_GS_SECTION
 
 // Replays a grouped mesh (DsiCompiledGroups): every group whose cluster is
 // outside the armed frustum, or whose faces all point away from the armed
@@ -7579,14 +7772,16 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 				if (dsiClusterInFrustum(table, c))
 					reference |= 1u << c;
 			}
-			static unsigned s_checked = 0, s_mismatches = 0, s_allIn = 0, s_allOut = 0;
+			static unsigned s_checked = 0, s_mismatches = 0, s_allIn = 0, s_allOut = 0, s_inSection = 0;
 			++s_checked;
 			s_allIn += clusterVisible == 0xFFu ? 1u : 0u;
 			s_allOut += clusterVisible == (~used & 0xFFu) && used != 0u ? 1u : 0u;
+			s_inSection += g_sectionCull.sectionKnown && (tableFlags & DsiDrawTable::kInSection) != 0u ? 1u : 0u;
 			if (reference != clusterVisible && ++s_mismatches <= 8u)
 				MC_LOG_INFO("dsi.perf", "cluster box MISMATCH ref=%02x got=%02x used=%02x", reference, clusterVisible, used);
 			if ((s_checked & 1023u) == 0u)
-				MC_LOG_INFO("dsi.perf", "cluster box checked=%u allIn=%u allOut=%u mismatches=%u", s_checked, s_allIn, s_allOut, s_mismatches);
+				MC_LOG_INFO("dsi.perf", "cluster box checked=%u allIn=%u allOut=%u inSection=%u mismatches=%u", s_checked,
+					s_allIn, s_allOut, s_inSection, s_mismatches);
 			clusterVisible = reference;
 		}
 #endif
@@ -7605,12 +7800,22 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 	const int guardPolyLimit = g_dsiTerrainGuardPolyLimit, guardVertLimit = g_dsiTerrainGuardVertLimit;
 	int guardSent = g_dsiTerrainSentQuads;
 	// The back-face test as one signed compare per group (DsiSectionCull::
-	// faceThr): an even (+direction) face is kept while its cell's planeMin <
-	// faceThr[face], an odd one while faceThr[face] < planeMax. With the test
-	// off every face gets a threshold no int16 plane can fail.
+	// faceThr): a group is kept while its key (DsiDrawTable) < faceThr[face].
+	// With the test off every face gets a threshold no int16 key can fail.
 	static const std::int32_t kFaceThrOff[DsiGroups::kFaceCount] = {
-		INT32_MAX, INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX, INT32_MIN};
+		INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX};
 	const std::int32_t* const faceThr = cull && g_sectionCull.faceCull ? g_sectionCull.faceThr : kFaceThrOff;
+	// The same thresholds for the ARM scan, which compares key << 16 (the
+	// key's word shifted, the estimate falling out): thr << 16, or past the
+	// int16 range a value every key << 16 is below (INT32_MAX) or not below
+	// (INT32_MIN) -- for every int16 key the answer key < thr gives.
+	std::int32_t thr16[DsiGroups::kFaceCount];
+	for (int f = 0; f < DsiGroups::kFaceCount; ++f)
+	{
+		const std::int32_t t = faceThr[f];
+		thr16[f] = t > INT16_MAX ? INT32_MAX
+			: t < INT16_MIN ? INT32_MIN : static_cast<std::int32_t>(static_cast<std::uint32_t>(t) << 16);
+	}
 	for (int part = 0; part < 2; ++part)
 	{
 		if (part == 1 && !((tableFlags & DsiDrawTable::kHasTilePart) != 0u && dsiTilePartDrawable(table)))
@@ -7645,11 +7850,52 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 #endif
 		const std::uint32_t* e = entry + 2 * kStart;
 		const std::uint32_t* const eEnd = entry + 2 * kEnd;
+		{
+			// Faces 0..6 in ARM (dsiGroupScanAsm()); the two-sided groups,
+			// last in the part, go on in the loop below with the same state.
+			const std::uint32_t* eSplit = eEnd;
+			while (eSplit != e && ((eSplit[-2] >> 27) & 7u) == static_cast<unsigned>(kDsiFaceTwoSided))
+				eSplit -= 2;
+			if (eSplit != e)
+			{
+				DsiGroupScan st;
+				st.e = e;
+				st.eEnd = eSplit;
+				st.cv4 = clusterVisible * 0x01010101u;
+				st.thr16 = thr16;
+				st.room = room;
+				st.begin = begin;
+				st.openBegin = openBegin;
+				st.openEnd = openEnd;
+				st.frustumEst = frustumEst;
+				st.faceEst = faceEst;
+				st.polyLimit = guardPolyLimit;
+				st.vertLimit = guardVertLimit;
+				st.slowAdmits = 0;
+				st.shed = &g_dsiTerrainGroupsShed;
+				while (dsiGroupScanAsm(&st) != 0)
+					burst.send(words + st.sendBegin, st.sendEnd - st.sendBegin);
+				e = st.e;
+				room = st.room;
+				begin = st.begin;
+				openBegin = st.openBegin;
+				openEnd = st.openEnd;
+				frustumEst = st.frustumEst;
+				faceEst = st.faceEst;
+#if defined(DSI_EMU_TEST)
+				slowAdmits += st.slowAdmits;
+#endif
+			}
+		}
+		// The face key and the quad estimate come with the group (worked out
+		// when the table was sealed: the estimate was a division by 13 here,
+		// the key a compare picked by the face's direction).
 		for (; e != eEnd; e += 2)
 		{
 			const std::uint32_t head = e[0];
+			const std::uint32_t keyEst = e[1];
 			const std::uint32_t end = head & 0xFFFFFFu;
-			const std::uint32_t est = (end - begin) / 13u;
+			const std::uint32_t est = keyEst >> 16;
 			const unsigned cell = (head >> 24) & (DsiGroups::kCellCount - 1);
 			const unsigned face = cell / DsiGroups::kClusterCount;
 			if (((clusterVisible >> (cell % DsiGroups::kClusterCount)) & 1u) == 0u)
@@ -7658,11 +7904,7 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 				begin = end;
 				continue;
 			}
-			const std::uint32_t planes = e[1];
-			const std::int32_t thr = faceThr[face];
-			const bool facing = (face & 1u) == 0u ? static_cast<std::int16_t>(planes & 0xFFFFu) < thr
-				: thr < static_cast<std::int16_t>(planes >> 16);
-			if (!facing)
+			if (!(static_cast<std::int16_t>(keyEst & 0xFFFFu) < faceThr[face]))
 			{
 				faceEst += est;
 				begin = end;
@@ -7674,19 +7916,25 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 			{
 				// Past the software bound: the hardware counts decide, as
 				// they did, and a group they refuse is counted with the
-				// face-culled ones, as it was.
+				// face-culled ones, as it was. dsiTerrainGuardAdmit()'s
+				// second half, inline (its first half is the bound this group
+				// just failed: est > room is its sent sum past the limits);
+				// it was an out-of-line call with the sent sum stored before
+				// and read back after, for about half the groups of a frame
+				// once the bound is reached (P8 sampler: 3% of the pass).
 #if defined(DSI_EMU_TEST)
 				++slowAdmits;
 #endif
-				g_dsiTerrainSentQuads = guardCap - room;
-				const bool admitted = dsiTerrainGuardAdmit(static_cast<int>(est));
-				room = guardCap - g_dsiTerrainSentQuads;
-				if (!admitted)
+				const int polys = (GFX_POLYGON_RAM_USAGE & 0x0FFF) + kDsiGuardLagQuads + static_cast<int>(est);
+				const int verts = (GFX_VERTEX_RAM_USAGE & 0x1FFF) + 4 * (kDsiGuardLagQuads + static_cast<int>(est));
+				if (polys > guardPolyLimit || verts > guardVertLimit)
 				{
+					++g_dsiTerrainGroupsShed;
 					faceEst += est;
 					begin = end;
 					continue;
 				}
+				room -= static_cast<std::int32_t>(est);
 			}
 			if (face == static_cast<unsigned>(kDsiFaceTwoSided) && !twoSidedOn)
 			{
@@ -7737,11 +7985,13 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 				bool facing = true;
 				if (cull && inFrustum && g_sectionCull.faceCull && face < kDsiFaceOther)
 				{
+					// The key decoded back to the cell's plane (planeMin for an
+					// even face, ~key = planeMax for an odd one).
 					const int axis = face >> 1;
-					const std::uint32_t planes = entry[2 * k + 1];
+					const std::int16_t key = static_cast<std::int16_t>(entry[2 * k + 1] & 0xFFFFu);
 					facing = (face & 1) == 0
-						? g_sectionCull.eye[axis] + g_sectionCull.eyeMargin > static_cast<std::int16_t>(planes & 0xFFFFu)
-						: g_sectionCull.eye[axis] - g_sectionCull.eyeMargin < static_cast<std::int16_t>(planes >> 16);
+						? g_sectionCull.eye[axis] + g_sectionCull.eyeMargin > key
+						: g_sectionCull.eye[axis] - g_sectionCull.eyeMargin < static_cast<std::int16_t>(~key);
 				}
 				if (inFrustum && facing)
 				{
