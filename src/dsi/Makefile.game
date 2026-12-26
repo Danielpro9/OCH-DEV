@@ -398,6 +398,9 @@ ifneq ($(findstring DSI_EMU_TEST,$(EXTRA_DEFINES)),)
 # Emulator test builds: dynamic_cast call sites counted (DsiEmuAutopilot.cpp).
 LDFLAGS		+= -Wl,--wrap=__dynamic_cast
 endif
+# The terrain pass's per-section draw functions next to each other, so the
+# whole loop fits the ARM9's 8 KB instruction cache (ld/draw_loop_order.ld).
+LDFLAGS		+= -Wl,--section-ordering-file,$(abspath ld/draw_loop_order.ld)
 LDFLAGS		+= $(ARCH) $(LIBDIRSFLAGS) -Wl,-Map,$(MAP) $(DEFINES) $(LTOFLAGS) \
 		   -Wl,--gc-sections \
 		   -Wl,--start-group $(LIBS) -Wl,--end-group -specs=$(if $(CC_SPECS),$(CC_SPECS),$(SPECS))

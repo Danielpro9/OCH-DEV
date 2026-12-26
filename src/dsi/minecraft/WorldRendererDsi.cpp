@@ -2341,8 +2341,10 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 			dsiLiveRetryPtr[p].stage = 2;
 			dsiLiveRetryPtr[p].staging.captured.clear();
 		}
+		g_dsiExtraTextureMeshPasses -= extraTextureMeshes[p].empty() ? 0u : 1u;
 		extraTextureMeshes[p].swap(dsiBuildExtraTextureMeshes[p]);
 		dsiBuildExtraTextureMeshes[p].clear();
+		g_dsiExtraTextureMeshPasses += extraTextureMeshes[p].empty() ? 0u : 1u;
 		// What terrainPassNeedsAlphaTest(p) answers from here on, until this
 		// pass's next build publishes again -- see dsiBuildNeedsAlphaTest's
 		// own comment (WorldRenderer.h) and the accumulation site above
@@ -2640,12 +2642,15 @@ bool WorldRenderer::drawCapturedTerrain(int_t pass)
 	// section-level check above and take the HUD with it.
 	dsiTerrainGuardBegin(nearViewer);
 	dsiSetDrawOrigin(posX, posY, posZ);
+	// Both meshes under one vertex scale, inside the push above.
+	dsiBeginSectionMeshes();
 	bool drew = renderStaticMeshDraw(dsiLiveMesh[pass]);
 	// Second mesh, same section-local transform: terrain-fast-path quads
 	// that were already v16/t16-converted at build time -- see
 	// dsiLiveMeshFast's own comment (WorldRenderer.h). A section built
 	// entirely from the fast path (common underground) draws only this one.
 	drew = renderStaticMeshDraw(dsiLiveMeshFast[pass]) || drew;
+	dsiEndSectionMeshes();
 	dsiClearDrawOrigin();
 	dsiTerrainGuardEnd();
 #if DSI_TERRAIN_FACE_CULL

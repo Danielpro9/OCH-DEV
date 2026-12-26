@@ -662,15 +662,18 @@ inline bool dsiRebuildAwaitsDecoration(World *world, WorldRenderer *renderer, st
 	return nowUs - renderer->dsiDecorationHoldSinceUs < maxWaitUs;
 }
 
-// The settings side of dsiUndergroundBeyondNear(): the same for every section
-// of a pass.
+// The settings side of the underground test: the same for every section of a
+// pass (asked once a pass, before the loops over sections).
 inline bool dsiUndergroundTestApplies(World *world)
 {
 	return world != nullptr && PLATFORM_VISIBLE_CHUNK_RADIUS >= 2 && world->worldProvider != nullptr &&
 		!world->worldProvider->hasNoSky;
 }
 
-// dsiUndergroundBeyondNear() past dsiUndergroundTestApplies(world).
+// The underground test for one section, once dsiUndergroundTestApplies(world)
+// holds: true when the section lies wholly under the covering surface of its
+// column and of the four next to it, away from the player (or near, while the
+// eye stands 4+ blocks above that surface).
 inline bool dsiUndergroundBeyondNearIn(World *world, WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ,
 	float eyeY)
 {
@@ -729,13 +732,6 @@ inline bool dsiUndergroundBeyondNearIn(World *world, WorldRenderer *renderer, in
 	return !nearRing || eyeY > static_cast<float>(renderer->dsiMinSurfaceY + 4);
 }
 
-inline bool dsiUndergroundBeyondNear(World *world, WorldRenderer *renderer, int_t playerChunkX, int_t playerChunkZ,
-	float eyeY)
-{
-	if (renderer == nullptr || !dsiUndergroundTestApplies(world))
-		return false;
-	return dsiUndergroundBeyondNearIn(world, renderer, playerChunkX, playerChunkZ, eyeY);
-}
 #endif
 }
 
@@ -2342,6 +2338,7 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 	int_t dsiFeetY = 0;
 	DsiFogCullFixed dsiFogFixed;
 	int_t dsiEyeChunkX = 0, dsiEyeChunkZ = 0;
+	bool dsiUndergroundApplies = false;
 	if (k == 0)
 		++g_dsiUndergroundFrame;
 	if ((k == 0 || k == 1) && mc != nullptr && mc->renderViewEntity != nullptr &&
@@ -2389,6 +2386,9 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 		// section (was two soft-float floors a section).
 		dsiEyeChunkX = MathHelper::floor_float(dsiFogEyeX) >> 4;
 		dsiEyeChunkZ = MathHelper::floor_float(dsiFogEyeZ) >> 4;
+		// The settings side of the underground test, once a pass (it was asked
+		// for every section, through a code-cache stub: ~20 us a frame).
+		dsiUndergroundApplies = dsiUndergroundTestApplies(mc->theWorld);
 	}
 #endif
 
@@ -2504,8 +2504,8 @@ int_t RenderGlobal::renderSortedRenderers(int_t i, int_t j, int_t k, double d)
 				dsiSectionBeyondFog(sortedRenderer, dsiFogEyeX, dsiFogEyeY, dsiFogEyeZ, dsiTerrainCullDistance)))
 				continue;
 		}
-		if (dsiCullTerrainByFog &&
-			dsiUndergroundBeyondNear(mc->theWorld, sortedRenderer, dsiEyeChunkX, dsiEyeChunkZ, dsiFogEyeY))
+		if (dsiUndergroundApplies &&
+			dsiUndergroundBeyondNearIn(mc->theWorld, sortedRenderer, dsiEyeChunkX, dsiEyeChunkZ, dsiFogEyeY))
 			continue;
 		if (dsiCullTerrainByFog && dsiOutsideYBand(sortedRenderer, dsiFeetY))
 			continue;
@@ -3680,7 +3680,7 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			continue;
 		}
 		// Underground beyond the near ring: not built until the player comes
-		// near (it stays queued; see dsiUndergroundBeyondNear()). A build
+		// near (it stays queued; see dsiUndergroundBeyondNearIn()). A build
 		// already under way is let finish.
 		if (!candidate->isTerrainBuildInProgress() && !candidate->urgentRebuild &&
 			// The ring around the player is still built (only not drawn while

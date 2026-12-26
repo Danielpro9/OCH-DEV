@@ -45,10 +45,20 @@ void RenderList::addTerrainRenderer(WorldRenderer *renderer, int_t pass)
 {
     if (renderer == nullptr || pass < 0 || pass > 1)
         return;
-    terrainEntries.push_back({renderer, pass});
+    // render()'s sweep, decided here: the caller has just read this section
+    // (its origin), and nothing between this and render() publishes a build
+    // (the only thing that changes terrainPassNeedsAlphaTest()). Each sweep
+    // used to ask it of every entry, the other sweep's included -- a cache
+    // line of each section fetched again to be skipped (U-sampler, M17).
+    const bool secondSweep = pass != 0 || renderer->terrainPassNeedsAlphaTest(pass);
+    terrainEntries.push_back({renderer, static_cast<unsigned char>(pass), secondSweep});
 }
 
-void RenderList::render()
+// Out of line (the link-time optimizer folded it into
+// RenderGlobal::sortAndRender()): its sweeps run between the per-section draw
+// functions, and as its own section the linker can put it next to them
+// (ld/draw_loop_order.ld) instead of inside a 5 KB function elsewhere.
+__attribute__((noinline)) void RenderList::render()
 {
     if (!initialized || terrainEntries.empty())
         return;
@@ -97,7 +107,7 @@ void RenderList::render()
         // the hardware rejects it pixel by pixel -- the picture was the
         // one-copy picture -- but its CPU, DMA and geometry-engine time and
         // its share of the frame's polygon and vertex RAM were paid twice.
-        if (entry.pass != 0 || entry.renderer->terrainPassNeedsAlphaTest(entry.pass))
+        if (entry.secondSweep)
             continue; // deferred to the second sweep, below
         entry.renderer->drawCapturedTerrain(entry.pass);
     }
@@ -105,7 +115,7 @@ void RenderList::render()
     {
         if (entry.renderer == nullptr)
             continue;
-        if (entry.pass == 0 && !entry.renderer->terrainPassNeedsAlphaTest(entry.pass))
+        if (!entry.secondSweep)
             continue; // already drawn in the first sweep, above
         entry.renderer->drawCapturedTerrain(entry.pass);
     }
@@ -113,11 +123,16 @@ void RenderList::render()
     // CTM (OptiFine connected-texture) atlases are captured separately from
     // the main terrain mesh and must replay after it so their texture binds
     // don't land in the middle of /terrain.png geometry -- same ordering PC
-    // and Wii use for the identical reason.
-    for (const TerrainRenderEntry &entry : terrainEntries)
+    // and Wii use for the identical reason. Only while some section has one
+    // (g_dsiExtraTextureMeshPasses): otherwise every entry would be read once
+    // more to find its list empty.
+    if (g_dsiExtraTextureMeshPasses != 0u)
     {
-        if (entry.renderer != nullptr)
-            entry.renderer->renderExtraTerrainMeshes(entry.pass);
+        for (const TerrainRenderEntry &entry : terrainEntries)
+        {
+            if (entry.renderer != nullptr)
+                entry.renderer->renderExtraTerrainMeshes(entry.pass);
+        }
     }
 
     renderPopMatrix();

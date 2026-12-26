@@ -272,6 +272,12 @@ unsigned long dsiGetStackLowWater();
 // the matching glPushMatrix()/glTranslatef()/glPopMatrix() wrappers already
 // live.
 void dsiRenderTranslateInt(int x, int y, int z);
+// A terrain section's meshes, drawn between these two (inside the section's
+// own matrix push): the vertex scale every captured mesh draw puts on the
+// matrix goes on once for the section instead of once per mesh, each inside
+// its own push and pop (RenderAPI_DSI.cpp).
+void dsiBeginSectionMeshes();
+void dsiEndSectionMeshes();
 
 // Reads the 3D engine's polygon/vertex RAM counters (hardware ceilings: 2048
 // polygons, 6144 vertices per frame -- geometry past them is silently

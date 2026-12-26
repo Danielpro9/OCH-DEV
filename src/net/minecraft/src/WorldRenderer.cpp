@@ -43,6 +43,7 @@
 // See WorldRenderer.h.
 unsigned g_dsiSectionLayoutEpoch = 1;
 unsigned g_dsiSectionGraphEpoch = 1;
+unsigned g_dsiExtraTextureMeshPasses = 0;
 #endif
 #endif
 
@@ -248,6 +249,8 @@ WorldRenderer::~WorldRenderer()
 	renderTerrainCacheDestroy(ps2TerrainCache);
 #endif
 #ifdef DSI_PLATFORM
+	for (int_t p = 0; p < 2; ++p)
+		g_dsiExtraTextureMeshPasses -= extraTextureMeshes[p].empty() ? 0u : 1u;
 	renderStaticMeshDestroy(dsiLiveMesh[0]);
 	renderStaticMeshDestroy(dsiLiveMesh[1]);
 	renderStaticMeshDestroy(dsiLiveMeshFast[0]);

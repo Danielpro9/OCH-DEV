@@ -3147,6 +3147,37 @@ constexpr float kInvVertexScale = 1.0f / kVertexScale;
 // point value, computed once at compile time instead of on every draw call.
 constexpr std::int32_t kVertexScaleFixed = 256 << 12;
 
+// Every captured mesh is drawn under that scale, each inside its own matrix
+// push and pop. A terrain section's meshes (two a pass: the main mesh and the
+// full-cube one) share it: between dsiBeginSectionMeshes() and
+// dsiEndSectionMeshes() -- inside the push WorldRenderer::drawCapturedTerrain()
+// makes for the section's translate anyway -- the first mesh drawn applies the
+// scale and the next ones draw under the same matrix: the geometry engine
+// multiplies the same translate by the same scale, so the same matrix, but
+// a push (17 of its cycles), a pop (36) and, for the second mesh, the scale
+// (22) less a mesh, plus their FIFO words. 0: no section open; 1: open, the
+// scale not applied yet; 2: applied.
+std::uint8_t g_dsiSectionScale = 0;
+
+// What a mesh draw does before its vertices: its own push and the scale, or,
+// inside a section, the section's scale if no mesh applied it yet. True when
+// it pushed (and must pop after).
+inline bool dsiBeginMeshMatrix()
+{
+	if (g_dsiSectionScale == 0u)
+	{
+		glPushMatrix();
+		glScalef32(kVertexScaleFixed, kVertexScaleFixed, kVertexScaleFixed);
+		return true;
+	}
+	if (g_dsiSectionScale == 1u)
+	{
+		glScalef32(kVertexScaleFixed, kVertexScaleFixed, kVertexScaleFixed);
+		g_dsiSectionScale = 2u;
+	}
+	return false;
+}
+
 // A Minecraft interleaved vertex is always float3 position, float2 texcoord,
 // RGBA8 colour, signed-byte3 normal, in whatever subset the mesh's hasTexture/
 // hasColor/hasNormals/hasBrightness flags declare -- see RenderInterleavedMesh
@@ -8086,13 +8117,13 @@ __attribute__((noinline)) bool dsiDrawCompiledQuadsSimple(const RenderCapturedMe
 
 	dsiApplyDrawState();
 
-	glPushMatrix();
-	glScalef32(kVertexScaleFixed, kVertexScaleFixed, kVertexScaleFixed);
+	const bool ownMatrix = dsiBeginMeshMatrix();
 
 	DsiGxBurstWriter burst(GL_QUADS);
 	burst.send(mesh.compiledCommands.data(), static_cast<std::uint32_t>(mesh.compiledCommands.size()));
 	burst.end();
-	glPopMatrix(1);
+	if (ownMatrix)
+		glPopMatrix(1);
 	dsiRecordCapturedMeshReplay(true, mesh.vertexCount);
 	return true;
 }
@@ -8101,105 +8132,16 @@ __attribute__((noinline)) bool dsiDrawCompiledQuadsSimple(const RenderCapturedMe
 constexpr std::uint32_t kDsiRelightWordsPerFrame = 8192; // ~1 ms a frame at most (was 16384)
 std::uint32_t g_dsiRelightWordsThisFrame = 0;
 
-__attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
+// A mesh that is not compiled into GX command records (yet), vertex by vertex
+// -- the tail of drawCapturedMeshFast(), run with its state set and its matrix
+// set up (ownMatrix: pushed by it, to pop). Out of line: the compiled replay is what every terrain section
+// takes every frame, and with this loop inside it the per-section draw code
+// was larger than the ARM9's 8 KB instruction cache holds (emulator profile
+// T2: none of the frame's samples in it, ~1.5 KB of the function).
+__attribute__((noinline)) bool drawCapturedMeshUncompiled(const RenderCapturedMesh& mesh, GL_GLBEGIN_ENUM glPrimitive,
+	bool ownMatrix)
 {
-	if (mesh.empty())
-		return false;
-
 	const std::uint8_t* base = reinterpret_cast<const std::uint8_t*>(mesh.raw.data());
-
-	// Two one-shot diagnostics that used to live here -- the original "terrain
-	// has no texture pattern at all" check, and the grass/leaves grey-tint
-	// brightness-decoding investigation -- were removed once both bugs they
-	// were chasing were confirmed fixed by the user on real hardware. See git
-	// history if either investigation is needed again.
-
-	// Same translucency approximation as drawInterleavedMesh() -- see its
-	// own comment on why first+last vertex alpha is sampled, not scanned. A
-	// compiled mesh carries it precomputed (compiledAlpha31): it may already
-	// have released raw.
-	if (mesh.hasColor)
-	{
-		if (!mesh.compiledCommands.empty())
-		{
-			g_poly.alpha31 = mesh.compiledAlpha31;
-		}
-		else
-		{
-			std::uint8_t alphaFirst;
-			std::memcpy(&alphaFirst, base + mesh.colorOffset + 3, sizeof(alphaFirst));
-			std::uint8_t alphaLast = alphaFirst;
-			if (mesh.vertexCount > 1)
-				std::memcpy(&alphaLast, base + (std::size_t)(mesh.vertexCount - 1) * mesh.stride + mesh.colorOffset + 3, sizeof(alphaLast));
-			const unsigned int alphaSum = static_cast<unsigned int>(alphaFirst) + static_cast<unsigned int>(alphaLast);
-			const float averageAlpha = static_cast<float>(alphaSum) / (255.0f * 2.0f);
-			g_poly.alpha31 = static_cast<std::uint8_t>(averageAlpha * 31.0f + 0.5f);
-		}
-		markPolyDirty();
-	}
-
-	dsiApplyDrawState();
-
-	GL_GLBEGIN_ENUM glPrimitive = GL_TRIANGLES;
-	switch (mesh.primitive)
-	{
-		case RenderPrimitive::Triangles:
-		case RenderPrimitive::TriangleStrip:
-		case RenderPrimitive::TriangleFan:
-			glPrimitive = GL_TRIANGLES;
-			break;
-		case RenderPrimitive::Quads:
-			glPrimitive = GL_QUADS;
-			break;
-		default:
-			return false;
-	}
-
-	glPushMatrix();
-	glScalef32(kVertexScaleFixed, kVertexScaleFixed, kVertexScaleFixed);
-
-	if (!mesh.compiledCommands.empty())
-	{
-		// The daylight moved since this mesh was compiled, or the dynamic
-		// light it should carry changed: recolour it (a bounded number of
-		// words a frame; the rest catch up over the next frames).
-		const std::uint32_t dynKey = dsiDynKeyForDraw();
-		if ((mesh.dsiLightGen != g_lightmapGeneration || mesh.dsiDynKey != dynKey) &&
-			g_dsiRelightWordsThisFrame < kDsiRelightWordsPerFrame)
-		{
-			const std::uint64_t relightStartUs = PlatformCompat::getMonotonicMicros();
-			g_dsiRelightWordsThisFrame += dsiRelightCompiledMeshDyn(const_cast<RenderCapturedMesh&>(mesh), dynKey);
-			g_dsiRelightUsWindow += static_cast<std::uint32_t>(PlatformCompat::getMonotonicMicros() - relightStartUs);
-		}
-	}
-	if (!mesh.compiledCommands.empty())
-	{
-		// Fast path: dsiRepackCapturedMeshStep() (see its own banner comment
-		// above) already compiled this mesh into packed GX command records
-		// once, back when it was repacked -- replay them by DMA straight into
-		// the geometry engine's FIFO port (DsiGxBurstWriter) instead of the
-		// per-vertex libnds call loop below, which still handles every mesh
-		// that is not compiled (yet). A grouped mesh (opaque terrain) is
-		// replayed group by group so the armed section cull can drop what
-		// the camera cannot see; anything else is one burst.
-		DsiGxBurstWriter burst(glPrimitive);
-		int sentVertices = mesh.vertexCount;
-		if (mesh.dsiTable.empty())
-		{
-			if (!dsiTerrainGuardAdmit(mesh.vertexCount / 4))
-			{
-				glPopMatrix(1);
-				return false;
-			}
-			burst.send(mesh.compiledCommands.data(), static_cast<std::uint32_t>(mesh.compiledCommands.size()));
-		}
-		else
-			sentVertices = 4 * dsiDrawCompiledGroups(mesh, burst);
-		burst.end();
-		glPopMatrix(1);
-		dsiRecordCapturedMeshReplay(true, sentVertices);
-		return true;
-	}
 
 	bool haveLastColor = false;
 	std::uint8_t lastColorR = 0, lastColorG = 0, lastColorB = 0;
@@ -8372,10 +8314,115 @@ __attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& me
 		}
 	}
 	glEnd();
-	glPopMatrix(1);
+	if (ownMatrix)
+		glPopMatrix(1);
 
 	dsiRecordCapturedMeshReplay(false, mesh.vertexCount);
 	return true;
+}
+
+__attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& mesh)
+{
+	if (mesh.empty())
+		return false;
+
+	const std::uint8_t* base = reinterpret_cast<const std::uint8_t*>(mesh.raw.data());
+
+	// Two one-shot diagnostics that used to live here -- the original "terrain
+	// has no texture pattern at all" check, and the grass/leaves grey-tint
+	// brightness-decoding investigation -- were removed once both bugs they
+	// were chasing were confirmed fixed by the user on real hardware. See git
+	// history if either investigation is needed again.
+
+	// Same translucency approximation as drawInterleavedMesh() -- see its
+	// own comment on why first+last vertex alpha is sampled, not scanned. A
+	// compiled mesh carries it precomputed (compiledAlpha31): it may already
+	// have released raw.
+	if (mesh.hasColor)
+	{
+		if (!mesh.compiledCommands.empty())
+		{
+			g_poly.alpha31 = mesh.compiledAlpha31;
+		}
+		else
+		{
+			std::uint8_t alphaFirst;
+			std::memcpy(&alphaFirst, base + mesh.colorOffset + 3, sizeof(alphaFirst));
+			std::uint8_t alphaLast = alphaFirst;
+			if (mesh.vertexCount > 1)
+				std::memcpy(&alphaLast, base + (std::size_t)(mesh.vertexCount - 1) * mesh.stride + mesh.colorOffset + 3, sizeof(alphaLast));
+			const unsigned int alphaSum = static_cast<unsigned int>(alphaFirst) + static_cast<unsigned int>(alphaLast);
+			const float averageAlpha = static_cast<float>(alphaSum) / (255.0f * 2.0f);
+			g_poly.alpha31 = static_cast<std::uint8_t>(averageAlpha * 31.0f + 0.5f);
+		}
+		markPolyDirty();
+	}
+
+	dsiApplyDrawState();
+
+	GL_GLBEGIN_ENUM glPrimitive = GL_TRIANGLES;
+	switch (mesh.primitive)
+	{
+		case RenderPrimitive::Triangles:
+		case RenderPrimitive::TriangleStrip:
+		case RenderPrimitive::TriangleFan:
+			glPrimitive = GL_TRIANGLES;
+			break;
+		case RenderPrimitive::Quads:
+			glPrimitive = GL_QUADS;
+			break;
+		default:
+			return false;
+	}
+
+	const bool ownMatrix = dsiBeginMeshMatrix();
+
+	if (!mesh.compiledCommands.empty())
+	{
+		// The daylight moved since this mesh was compiled, or the dynamic
+		// light it should carry changed: recolour it (a bounded number of
+		// words a frame; the rest catch up over the next frames).
+		const std::uint32_t dynKey = dsiDynKeyForDraw();
+		if ((mesh.dsiLightGen != g_lightmapGeneration || mesh.dsiDynKey != dynKey) &&
+			g_dsiRelightWordsThisFrame < kDsiRelightWordsPerFrame)
+		{
+			const std::uint64_t relightStartUs = PlatformCompat::getMonotonicMicros();
+			g_dsiRelightWordsThisFrame += dsiRelightCompiledMeshDyn(const_cast<RenderCapturedMesh&>(mesh), dynKey);
+			g_dsiRelightUsWindow += static_cast<std::uint32_t>(PlatformCompat::getMonotonicMicros() - relightStartUs);
+		}
+	}
+	if (!mesh.compiledCommands.empty())
+	{
+		// Fast path: dsiRepackCapturedMeshStep() (see its own banner comment
+		// above) already compiled this mesh into packed GX command records
+		// once, back when it was repacked -- replay them by DMA straight into
+		// the geometry engine's FIFO port (DsiGxBurstWriter) instead of the
+		// per-vertex libnds call loop below, which still handles every mesh
+		// that is not compiled (yet). A grouped mesh (opaque terrain) is
+		// replayed group by group so the armed section cull can drop what
+		// the camera cannot see; anything else is one burst.
+		DsiGxBurstWriter burst(glPrimitive);
+		int sentVertices = mesh.vertexCount;
+		if (mesh.dsiTable.empty())
+		{
+			if (!dsiTerrainGuardAdmit(mesh.vertexCount / 4))
+			{
+				if (ownMatrix)
+					glPopMatrix(1);
+				return false;
+			}
+			burst.send(mesh.compiledCommands.data(), static_cast<std::uint32_t>(mesh.compiledCommands.size()));
+		}
+		else
+			sentVertices = 4 * dsiDrawCompiledGroups(mesh, burst);
+		burst.end();
+		if (ownMatrix)
+			glPopMatrix(1);
+		dsiRecordCapturedMeshReplay(true, sentVertices);
+		return true;
+	}
+
+	return drawCapturedMeshUncompiled(mesh, glPrimitive, ownMatrix);
 }
 
 } // namespace
@@ -9885,6 +9932,16 @@ void renderTranslate(float x, float y, float z)
 void dsiRenderTranslateInt(int x, int y, int z)
 {
 	glTranslatef32(inttof32(x), inttof32(y), inttof32(z));
+}
+
+void dsiBeginSectionMeshes()
+{
+	g_dsiSectionScale = 1u;
+}
+
+void dsiEndSectionMeshes()
+{
+	g_dsiSectionScale = 0u;
 }
 // glRotatef() converts the angle in DOUBLE precision (angle * 32768 / 360.0,
 // a double literal: float->double, double multiply and divide, double->int),

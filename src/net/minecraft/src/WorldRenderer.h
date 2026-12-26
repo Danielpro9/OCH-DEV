@@ -40,6 +40,10 @@ extern unsigned g_dsiSectionGraphEpoch;
 // moved in between (RenderGlobal.cpp).
 extern unsigned g_dsiRendererFlagSerial;
 #define DSI_RENDERER_FLAGS_CHANGED() (++g_dsiRendererFlagSerial)
+// How many (renderer, pass) pairs hold a non-empty extraTextureMeshes list
+// (connected-texture atlases): RenderList::render() walks its entries for
+// them only while this is not 0.
+extern unsigned g_dsiExtraTextureMeshPasses;
 #else
 #define DSI_RENDERER_FLAGS_CHANGED() ((void)0)
 #endif
