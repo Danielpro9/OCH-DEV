@@ -28,6 +28,16 @@ class EntityPlayerSP;
 class MouseHelper;
 class ScaledResolution;
 class GuiIngame;
+
+#if defined(DSI_NTR_BUILD)
+// The RAM counter's line (EntityRenderer.cpp) rides on the chat's text-layer
+// text while the chat holds the layer: 0 while it is off, otherwise a stamp
+// that changes with its text; drawn into a text being written; told that the
+// text on the layer this frame carries it.
+unsigned dsiRamCounterLayerStamp(const Minecraft *mc);
+void dsiRamCounterDrawOnLayer(Minecraft *mc);
+void dsiRamCounterCarried();
+#endif
 class GuiScreen;
 class GuiParticle;
 class ChunkProviderLoadOrGenerate;

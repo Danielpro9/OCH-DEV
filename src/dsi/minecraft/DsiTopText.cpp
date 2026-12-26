@@ -34,6 +34,8 @@ bool g_writing = false;
 int g_front = 0;        // page on screen
 int g_scale = 1;
 int g_tileCount = 0;
+// Some of the text being written found no tile left (dsiTopTextFull()).
+bool g_full = false;
 // g_cellTile and g_mask: shared WRAM on a DS (system/DsiSpareRam.h), the
 // heap elsewhere; made by initOnce().
 std::uint16_t (*g_cellTile)[kCols] = nullptr;
@@ -185,7 +187,10 @@ __attribute__((noinline)) unsigned cellTileTake(int cy, int cx)
 	if (tile == 0)
 	{
 		if (g_tileCount + 1 >= kPageTiles)
+		{
+			g_full = true;
 			return 0;
+		}
 		tile = static_cast<std::uint16_t>(++g_tileCount);
 		const int back = g_front ^ 1;
 		if (cy < g_cellRowsLo)
@@ -602,7 +607,13 @@ void dsiTopTextBegin(int scale)
 	g_cellRowsLo = kRows;
 	g_cellRowsHi = -1;
 	g_tileCount = 0;
+	g_full = false;
 	g_stageOff = false;
+}
+
+bool dsiTopTextFull()
+{
+	return g_full;
 }
 
 void dsiTopTextEnd()

@@ -1540,6 +1540,13 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 		std::uint32_t sig = 2166136261u;
 		auto mix = [&sig](std::uint32_t v) { sig = (sig ^ v) * 16777619u; };
 		mix(static_cast<std::uint32_t>(chatScroll)); mix(chatOpen ? 1u : 0u); mix(static_cast<std::uint32_t>(hudHeight));
+#if defined(DSI_NTR_BUILD)
+		// The RAM counter's line rides on this text (EntityRenderer.cpp): as
+		// 3D glyphs beside it, it cost ~6 ms of every frame the chat showed.
+		static bool s_chatRamOnLayer = false;
+		const unsigned ramStamp = dsiRamCounterLayerStamp(mc);
+		mix(ramStamp);
+#endif
 		int_t shownLines = 0;
 		for (int_t i5 = 0; i5 + chatScroll < (int_t)chatMessageList.size() && i5 < chatLines; i5++)
 		{
@@ -1564,10 +1571,20 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 					if (line->updateCounter >= chatLifeTicks && !chatOpen) continue;
 					fr->drawString(line->message, 2, (hudHeight - 48) - i5 * 9, 0xffffffff);
 				}
+#if defined(DSI_NTR_BUILD)
+				// Last, so the chat's own text is never the part left out
+				// of a full page; the counter then stays 3D.
+				dsiRamCounterDrawOnLayer(mc);
+				s_chatRamOnLayer = ramStamp != 0u && !dsiTopTextFull();
+#endif
 				dsiTopTextEnd();
 				s_chatSig = sig;
 				s_chatShown = true;
 			}
+#if defined(DSI_NTR_BUILD)
+			if (s_chatRamOnLayer)
+				dsiRamCounterCarried();
+#endif
 		}
 		else
 			s_chatShown = false;

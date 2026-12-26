@@ -22,6 +22,9 @@ bool dsiTopTextAvailable();
 void dsiTopTextBegin(int scale);
 // Shows the text written since dsiTopTextBegin().
 void dsiTopTextEnd();
+// Whether some of the text written since dsiTopTextBegin() was left out
+// because the page ran out of tiles.
+bool dsiTopTextFull();
 // The text stays shown this frame (call every frame it should be visible;
 // a frame without the call hides the layer).
 void dsiTopTextKeep();

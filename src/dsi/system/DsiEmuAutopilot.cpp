@@ -5,6 +5,7 @@
 
 #include "dsi/system/DsiEmuAutopilot.h"
 
+#include <cstdio>
 #include <string>
 
 #include <nds.h>
@@ -15,6 +16,7 @@
 #include "net/minecraft/src/EnumOptions.h"
 #include "net/minecraft/src/GameSettings.h"
 #include "net/minecraft/src/GuiContainerCreative.h"
+#include "net/minecraft/src/GuiIngame.h"
 #include "net/minecraft/src/GuiInventory.h"
 #include "net/minecraft/src/GuiMainMenu.h"
 #include "net/minecraft/src/RenderEngine.h"
@@ -91,6 +93,9 @@ volatile int g_emuGuiOpen = 0;
 volatile int g_emuShowRam = 0;
 // 1: the debug screen (F3) is shown from the first frame of play.
 volatile int g_emuShowDebug = 0;
+// > 0: a chat line is added every this many play frames, so the chat keeps
+// showing lines (its text-layer session, the RAM counter's line riding on it).
+volatile int g_emuChatEvery = 0;
 
 // The sampling interrupt's handler: does nothing; the debugger's breakpoint
 // is the point (an IRQ root in ld/ds_codecache_resident.txt: never cold).
@@ -283,6 +288,12 @@ void dsiEmuAutopilotFrame()
 		{
 			mc->renderEngine->dsiLogResidentTextures("play again");
 			g_vramStep = 5;
+		}
+		if (g_emuChatEvery > 0 && g_playFrames % g_emuChatEvery == 0 && mc->ingameGUI != nullptr)
+		{
+			char line[48];
+			std::snprintf(line, sizeof(line), "emu chat line %d", g_playFrames / g_emuChatEvery);
+			mc->ingameGUI->addChatMessage(line);
 		}
 		EntityPlayerSP *p = mc->thePlayer;
 		if (g_emuFly > 0)

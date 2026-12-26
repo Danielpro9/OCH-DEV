@@ -105,25 +105,38 @@
 
 namespace
 {
+// The counter's line, re-read every 15 frames; s_ramStamp changes with it.
+unsigned s_ramPeakKb = 0, s_ramFrame = 0, s_ramStamp = 1;
+char s_ramText[48] = "";
+// The chat's text on the layer this frame carries the line (dsiRamCounterCarried()).
+bool s_ramCarried = false;
+
 // Top-left: in use / ceiling, what is left, and the highest in-use so far.
 void dsiDrawRamCounter(Minecraft *mc)
 {
+    const bool carried = s_ramCarried;
+    s_ramCarried = false;
     if (mc == nullptr || mc->fontRenderer == nullptr || mc->gameSettings == nullptr ||
         !mc->gameSettings->showRam)
         return;
     // Walking the heap is not free: re-read it every 15 frames.
-    static unsigned peakKb = 0, inUseKb = 0, ceilingKb = 0, frame = 0;
-    static char text[48] = "";
     DSI_EMU_SCOPE("ram:counter");
-    if (frame++ % 15u == 0u)
+    if (s_ramFrame++ % 15u == 0u)
     {
         DSI_EMU_SCOPE("ram:read");
-        inUseKb = dsiGetHeapInUseFast() / 1024u;
-        ceilingKb = dsiGetHeapCeiling() / 1024u;
-        if (inUseKb > peakKb)
-            peakKb = inUseKb;
+        const unsigned inUseKb = dsiGetHeapInUseFast() / 1024u;
+        const unsigned ceilingKb = dsiGetHeapCeiling() / 1024u;
+        if (inUseKb > s_ramPeakKb)
+            s_ramPeakKb = inUseKb;
         const unsigned freeKb = ceilingKb > inUseKb ? ceilingKb - inUseKb : 0u;
-        std::snprintf(text, sizeof(text), "RAM %u/%uK free %uK pk %uK", inUseKb, ceilingKb, freeKb, peakKb);
+        char text[sizeof(s_ramText)];
+        std::snprintf(text, sizeof(text), "RAM %u/%uK free %uK pk %uK", inUseKb, ceilingKb, freeKb, s_ramPeakKb);
+        if (std::strcmp(text, s_ramText) != 0)
+        {
+            std::strcpy(s_ramText, text);
+            if (++s_ramStamp == 0u)
+                s_ramStamp = 1u;
+        }
     }
     // Clear of the FPS line (top-left) and of the extended-info column (also top-left,
     // ten lines or so): the counter takes the bottom-left of the top screen, which the
@@ -134,10 +147,10 @@ void dsiDrawRamCounter(Minecraft *mc)
     // math) cost ~6 ms of every frame on this CPU (log 7a056c5f, render= phase).
     // Written again only when the text changes (every 15 frames at most).
     static unsigned s_layerWrites = ~0u;
-    static char s_layerText[48] = "";
+    static char s_layerText[sizeof(s_ramText)] = "";
     if (!dsiTopTextInUse())
     {
-        if (s_layerWrites == dsiTopTextWrites() && std::strcmp(s_layerText, text) == 0)
+        if (s_layerWrites == dsiTopTextWrites() && std::strcmp(s_layerText, s_ramText) == 0)
         {
             dsiTopTextKeep();
             return;
@@ -145,14 +158,36 @@ void dsiDrawRamCounter(Minecraft *mc)
         DSI_EMU_SCOPE("ram:layer");
         const int pixelScale = sr.getScaledWidth() > 0 ? mc->displayWidth / sr.getScaledWidth() : 1;
         dsiTopTextBegin(pixelScale);
-        mc->fontRenderer->drawStringWithShadow(text, 2, sr.getScaledHeight() - 10, 0xFFFF55);
+        mc->fontRenderer->drawStringWithShadow(s_ramText, 2, sr.getScaledHeight() - 10, 0xFFFF55);
         dsiTopTextEnd();
         s_layerWrites = dsiTopTextWrites();
-        std::strcpy(s_layerText, text);
+        std::strcpy(s_layerText, s_ramText);
         return;
     }
-    mc->fontRenderer->drawStringWithShadow(text, 2, sr.getScaledHeight() - 10, 0xFFFF55);
+    // The chat holds the layer and its text carries the line (GuiIngame.cpp;
+    // a line that changed just now is in its text from the next frame on).
+    if (carried)
+        return;
+    mc->fontRenderer->drawStringWithShadow(s_ramText, 2, sr.getScaledHeight() - 10, 0xFFFF55);
 }
+}
+
+unsigned dsiRamCounterLayerStamp(const Minecraft *mc)
+{
+    return mc != nullptr && mc->gameSettings != nullptr && mc->gameSettings->showRam ? s_ramStamp : 0u;
+}
+
+void dsiRamCounterDrawOnLayer(Minecraft *mc)
+{
+    if (dsiRamCounterLayerStamp(mc) == 0u || mc->fontRenderer == nullptr || s_ramText[0] == '\0')
+        return;
+    ScaledResolution sr(mc->gameSettings, mc->displayWidth, mc->displayHeight);
+    mc->fontRenderer->drawStringWithShadow(s_ramText, 2, sr.getScaledHeight() - 10, 0xFFFF55);
+}
+
+void dsiRamCounterCarried()
+{
+    s_ramCarried = true;
 }
 #endif
 
