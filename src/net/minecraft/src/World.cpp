@@ -1009,7 +1009,10 @@ int World::getBlockId(int x, int y, int z)
     return getBlockIdNear(x, y, z);
 }
 
-__attribute__((noinline)) int World::getBlockIdNear(int x, int y, int z)
+// ARM in ITCM on the DS (PLATFORM_NTR_HOT_CODE): the block read of entity
+// movement, collision and the view (1.1% of the play samples, emulator U60
+// flight R3), with the provider's chunk cache inlined.
+__attribute__((noinline)) PLATFORM_NTR_HOT_CODE int World::getBlockIdNear(int x, int y, int z)
 {
     if (!chunkLocalDecoration.isActive() && static_cast<unsigned>(y) < static_cast<unsigned>(WorldHeight::HEIGHT) &&
         !populationFastPathActive && dsiDirectProviderOf == chunkProvider && dsiDirectProvider != nullptr)

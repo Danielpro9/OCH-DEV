@@ -303,8 +303,13 @@ void init()
 		std::strncpy(g_path, path.c_str(), sizeof(g_path) - 1);
 		g_fd = open(g_path, O_RDONLY);
 		// FatFs keeps the file's cluster runs, so a seek does not walk the FAT.
-		if (g_fd >= 0)
-			fatInitLookupCache(g_fd, 4096);
+		// More runs than 4 KB holds leaves a partial map that seeks must not
+		// read: the file is opened again without one.
+		if (g_fd >= 0 && fatInitLookupCache(g_fd, 4096) > 0)
+		{
+			close(g_fd);
+			g_fd = open(g_path, O_RDONLY);
+		}
 		if (g_fd < 0)
 			fail("could not open the .nds file");
 	}

@@ -533,8 +533,7 @@ void ExtendedBlockStorage::unpackIds()
 	if (packLog < 0)
 		return;
 	std::vector<byte_t> plain((size_t)BLOCK_COUNT);
-	for (int_t r = 0; r < BLOCK_COUNT / 16; ++r)
-		unpackRow(r, plain.data() + (size_t)r * 16u);
+	unpackAll(plain.data());
 	blockLSBArray = std::move(plain);
 	packedIds.reset();
 	setPackLog(-1);
@@ -594,6 +593,141 @@ void ExtendedBlockStorage::unpackRow(int_t row, byte_t *dst16) const
 	}
 }
 
+// The whole section at once (save, readBlockIds(), unpackIds()): unpackRow()
+// 256 times was a call, a switch and a palette read for every id (~5.6
+// instructions an id, lab). The cells are laid out in id order (row r holds
+// ids 16r..16r+15, the bits of a word from the low end), so the packed bytes
+// are walked straight through, each turned into the ids it holds by a table
+// made from the palette: one load per 2 ids (4 bits), 4 ids (2 bits), a pair
+// (the planar three bits) or 4 ids (1 bit). Same bytes as unpackRow().
+//
+// dst need not be aligned (the save appends the ids right after an NBT tag):
+// the words are stored at the aligned address below it, each one merged with
+// what the previous one spilled past its end; the bytes before dst are kept
+// and the last spill is stored a byte at a time, so nothing past dst +
+// BLOCK_COUNT is written.
+namespace
+{
+struct UnpackSink
+{
+	PackWord *p;
+	std::uint32_t carry;
+	unsigned sl, sr1;
+	explicit UnpackSink(byte_t *dst)
+	{
+		const unsigned m = (unsigned)(reinterpret_cast<std::uintptr_t>(dst) & 3u);
+		p = reinterpret_cast<PackWord *>(dst - m);
+		sl = 8u * m;
+		sr1 = 31u - 8u * m; // (v >> 1) >> sr1: v >> (32 - 8m), and 0 when aligned
+		carry = m != 0u ? (std::uint32_t)(*p) & ((1u << sl) - 1u) : 0u;
+	}
+	void put(std::uint32_t v)
+	{
+		*p++ = carry | (v << sl);
+		carry = (v >> 1) >> sr1;
+	}
+	void finish()
+	{
+		ubyte_t *b = reinterpret_cast<ubyte_t *>(p);
+		for (unsigned i = 0; i < sl; i += 8u)
+			*b++ = (ubyte_t)(carry >> i);
+	}
+};
+}
+
+PLATFORM_NTR_ARM_CODE __attribute__((noinline)) void ExtendedBlockStorage::unpackAll(byte_t *dst) const
+{
+	const ubyte_t *const pal = idPalette;
+	const ubyte_t *const src = packedIds.get();
+	if (packLog == 3)
+	{
+		std::memset(dst, (int)pal[0], (size_t)BLOCK_COUNT);
+		return;
+	}
+	UnpackSink out(dst);
+	switch (packLog)
+	{
+	case 2:
+	{
+		// A packed byte: two ids (low nibble first) as a little-endian halfword.
+		std::uint32_t t[256];
+		for (unsigned b = 0; b < 256u; ++b)
+			t[b] = (std::uint32_t)pal[b & 15u] | ((std::uint32_t)pal[b >> 4] << 8);
+		const PackWord *w = reinterpret_cast<const PackWord *>(src);
+		for (unsigned i = 0; i < (unsigned)BLOCK_COUNT / 8u; ++i)
+		{
+			const std::uint32_t a = w[i];
+			out.put(t[a & 255u] | (t[(a >> 8) & 255u] << 16));
+			out.put(t[(a >> 16) & 255u] | (t[a >> 24] << 16));
+		}
+		break;
+	}
+	case 1:
+	{
+		// A packed byte: four ids.
+		std::uint32_t lo[16];
+		for (unsigned n = 0; n < 16u; ++n)
+			lo[n] = (std::uint32_t)pal[n & 3u] | ((std::uint32_t)pal[n >> 2] << 8);
+		std::uint32_t t[256];
+		for (unsigned b = 0; b < 256u; ++b)
+			t[b] = lo[b & 15u] | (lo[b >> 4] << 16);
+		const PackWord *w = reinterpret_cast<const PackWord *>(src);
+		for (unsigned i = 0; i < (unsigned)BLOCK_COUNT / 16u; ++i)
+		{
+			const std::uint32_t a = w[i];
+			out.put(t[a & 255u]);
+			out.put(t[(a >> 8) & 255u]);
+			out.put(t[(a >> 16) & 255u]);
+			out.put(t[a >> 24]);
+		}
+		break;
+	}
+	case 4:
+	{
+		// Two ids from the planes: their four low bits and their two high
+		// bits make a 6-bit index into a table of id pairs.
+		std::uint32_t pr[64];
+		for (unsigned i = 0; i < 64u; ++i)
+			pr[i] = (std::uint32_t)pal[(i & 3u) | (((i >> 4) & 1u) << 2)] |
+				((std::uint32_t)pal[((i >> 2) & 3u) | (((i >> 5) & 1u) << 2)] << 8);
+		const PackWord *lowW = reinterpret_cast<const PackWord *>(src);
+		const PackHalf *highH = reinterpret_cast<const PackHalf *>(src + kPlanarHighOffset);
+		for (unsigned r = 0; r < (unsigned)BLOCK_COUNT / 16u; ++r)
+		{
+			const std::uint32_t a = lowW[r];
+			const std::uint32_t h = highH[r];
+#pragma GCC unroll 4
+			for (unsigned q = 0; q < 4u; ++q)
+			{
+				const std::uint32_t i0 = ((a >> (8u * q)) & 15u) | (((h >> (4u * q)) & 3u) << 4);
+				const std::uint32_t i1 = ((a >> (8u * q + 4u)) & 15u) | (((h >> (4u * q + 2u)) & 3u) << 4);
+				out.put(pr[i0] | (pr[i1] << 16));
+			}
+		}
+		break;
+	}
+	default:
+	{
+		// One bit an id: a nibble is four ids.
+		const std::uint32_t p0 = pal[0], p1 = pal[1];
+		std::uint32_t t[16];
+		for (unsigned n = 0; n < 16u; ++n)
+			t[n] = ((n & 1u) ? p1 : p0) | (((n & 2u) ? p1 : p0) << 8) | (((n & 4u) ? p1 : p0) << 16) |
+				(((n & 8u) ? p1 : p0) << 24);
+		const PackWord *w = reinterpret_cast<const PackWord *>(src);
+		for (unsigned i = 0; i < (unsigned)BLOCK_COUNT / 32u; ++i)
+		{
+			const std::uint32_t a = w[i];
+#pragma GCC unroll 8
+			for (unsigned k = 0; k < 8u; ++k)
+				out.put(t[(a >> (4u * k)) & 15u]);
+		}
+		break;
+	}
+	}
+	out.finish();
+}
+
 const std::vector<byte_t> &ExtendedBlockStorage::readBlockIds() const
 {
 	if (packLog < 0)
@@ -601,8 +735,7 @@ const std::vector<byte_t> &ExtendedBlockStorage::readBlockIds() const
 	static std::vector<byte_t> s_scratch;
 	if (s_scratch.size() != (size_t)BLOCK_COUNT)
 		s_scratch.assign((size_t)BLOCK_COUNT, 0);
-	for (int_t r = 0; r < BLOCK_COUNT / 16; ++r)
-		unpackRow(r, s_scratch.data() + (size_t)r * 16u);
+	unpackAll(s_scratch.data());
 	return s_scratch;
 }
 #endif
@@ -875,9 +1008,7 @@ void ExtendedBlockStorage::appendBlockIds(std::vector<byte_t> &out) const
 	if (packLog >= 0)
 	{
 		out.resize(pos + (std::size_t)BLOCK_COUNT);
-		byte_t *const dst = out.data() + pos;
-		for (int_t r = 0; r < BLOCK_COUNT / 16; ++r)
-			unpackRow(r, dst + (size_t)r * 16u);
+		unpackAll(out.data() + pos);
 		return;
 	}
 #endif

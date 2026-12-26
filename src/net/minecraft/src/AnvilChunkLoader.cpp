@@ -333,6 +333,19 @@ bool ntrReadChunk(const std::string &worldDir, int_t x, int_t z, std::vector<byt
 // (external/zlib/deflate.c). ~12 KB of state while a chunk is saved.
 constexpr int kNtrDeflateMemLevel = 4;
 
+// The DS chunk file is a zlib stream (then the raw length, 4 bytes): the save
+// runs a raw deflate and writes the zlib wrapper itself -- the header of a
+// 512-byte window at level 1 (0x18 0x19, what deflate() writes for these
+// settings) and the Adler-32 of the NBT, big-endian, after the last block.
+// The same bytes as deflate()'s own wrapper. That one sums the input as
+// read_buf() copies it into the 1 KB window, a few hundred bytes a call, each
+// call ending in two 32-bit divisions and a byte loop for the tail; here each
+// NBT piece (a ~10 KB section) is summed once, nearly all of it 64 bytes at a
+// time (adler32.c's dsiAdler32Blocks). Adler-32 was ~18% of a save's deflate
+// time (emulator flight R3, sampled).
+constexpr std::size_t kNtrSaveOut = 2048; // one SD write
+constexpr unsigned char kNtrZlibHeader[2] = {0x18, 0x19};
+
 // What a DS chunk save costs, by part (serialize, deflate, SD writes, the
 // close and rename), summed over the saves of the last report: one log line per
 // 16 saves, so a real-hardware log says where a save's time goes.
@@ -1472,7 +1485,17 @@ bool AnvilChunkLoader::beginSlicedSave(World *world, Chunk *chunk)
         slicedSave.compressedOut.clear();
         std::memset(&slicedSave.zs, 0, sizeof(slicedSave.zs));
         slicedSave.streamInitialized =
-            deflateInit2(&slicedSave.zs, 1, Z_DEFLATED, 9, kNtrDeflateMemLevel, Z_RLE) == Z_OK;
+            deflateInit2(&slicedSave.zs, 1, Z_DEFLATED, -9, kNtrDeflateMemLevel, Z_RLE) == Z_OK;
+        if (slicedSave.streamInitialized)
+        {
+            slicedSave.compressedOut.assign(kNtrSaveOut, 0);
+            slicedSave.compressedOut[0] = kNtrZlibHeader[0];
+            slicedSave.compressedOut[1] = kNtrZlibHeader[1];
+            slicedSave.ntrOutLen = 2;
+            slicedSave.ntrAdler = static_cast<std::uint32_t>(adler32(
+                adler32(0L, Z_NULL, 0), reinterpret_cast<const Bytef *>(slicedSave.rawNbt.data()),
+                static_cast<uInt>(slicedSave.rawNbt.size())));
+        }
         return true;
 #endif
 
@@ -1559,7 +1582,7 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
             const int kParts = Chunk::SECTION_COUNT + 2;
             if (slicedSave.streamInitialized)
             {
-                constexpr std::size_t kOut = 2048; // one SD write
+                constexpr std::size_t kOut = kNtrSaveOut;
                 constexpr std::size_t kIn = 512;   // compressed per step
                 z_stream &zs = slicedSave.zs;
                 std::vector<byte_t> &out = slicedSave.compressedOut;
@@ -1581,6 +1604,9 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                             g_ntrSaveStats.serializeUs += PlatformCompat::getMonotonicMicros() - partUs;
                             if (slicedSave.rawNbt.empty())
                                 continue;
+                            slicedSave.ntrAdler = static_cast<std::uint32_t>(adler32(slicedSave.ntrAdler,
+                                reinterpret_cast<const Bytef *>(slicedSave.rawNbt.data()),
+                                static_cast<uInt>(slicedSave.rawNbt.size())));
                         }
                     }
                     zs.next_out = reinterpret_cast<Bytef *>(out.data()) + slicedSave.ntrOutLen;
@@ -1615,7 +1641,7 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                     if (rc == Z_STREAM_END)
                     {
                         const std::uint64_t lastWriteUs = PlatformCompat::getMonotonicMicros();
-                        g_ntrSaveStats.outBytes += slicedSave.ntrOutLen + 4u;
+                        g_ntrSaveStats.outBytes += slicedSave.ntrOutLen + 8u;
                         g_ntrSaveStats.rawBytes += slicedSave.ntrRaw;
                         struct LastWrite
                         {
@@ -1627,14 +1653,18 @@ bool AnvilChunkLoader::continueSlicedSave(long_t budgetUs)
                                 g_ntrSaveStats.ioSave.add(io);
                             }
                         } lastWrite{lastWriteUs, g_dsiDiskStats};
+                        // The zlib stream's Adler-32 (big-endian), then the raw length.
                         const std::size_t raw = slicedSave.ntrRaw;
-                        unsigned char trailer[4] = {static_cast<unsigned char>(raw & 0xff),
+                        const std::uint32_t adler = slicedSave.ntrAdler;
+                        unsigned char trailer[8] = {static_cast<unsigned char>(adler >> 24),
+                            static_cast<unsigned char>(adler >> 16), static_cast<unsigned char>(adler >> 8),
+                            static_cast<unsigned char>(adler), static_cast<unsigned char>(raw & 0xff),
                             static_cast<unsigned char>((raw >> 8) & 0xff), static_cast<unsigned char>((raw >> 16) & 0xff),
                             static_cast<unsigned char>((raw >> 24) & 0xff)};
                         if (slicedSave.ntrOutLen > 0 &&
                             std::fwrite(out.data(), 1, slicedSave.ntrOutLen, slicedSave.ntrFile) != slicedSave.ntrOutLen)
                             failed = true;
-                        if (!failed && std::fwrite(trailer, 1, 4, slicedSave.ntrFile) != 4)
+                        if (!failed && std::fwrite(trailer, 1, 8, slicedSave.ntrFile) != 8)
                             failed = true;
                         break;
                     }

@@ -97,6 +97,9 @@ private:
         bool ntrFinishing = false;
         // Next piece of the chunk's NBT to serialize and write (writeChunkNbtDirect's `part`).
         int ntrPart = 0;
+        // Adler-32 of the NBT so far: the deflate stream is raw and the zlib
+        // wrapper (header, this checksum) is written around it here.
+        std::uint32_t ntrAdler = 1;
     };
     SlicedSaveTask slicedSave;
 

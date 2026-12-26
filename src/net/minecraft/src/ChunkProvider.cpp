@@ -234,7 +234,9 @@ void ChunkProvider::hotStore(int_t i, int_t j, Chunk *chunk)
 	entry.topology = chunkTopologyVersion;
 }
 
-Chunk *ChunkProvider::frontLookup(int_t i, int_t j)
+// ARM in ITCM on the DS: every chunk lookup that misses the hot entries
+// starts here.
+PLATFORM_NTR_HOT_CODE Chunk *ChunkProvider::frontLookup(int_t i, int_t j)
 {
 	if (frontCacheVersion != chunkTopologyVersion)
 	{

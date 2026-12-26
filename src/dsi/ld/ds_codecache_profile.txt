@@ -1781,6 +1781,7 @@
 6 .text._ZNK20ExtendedBlockStorage13getExtBlockIDEiii.part
 24 .text._ZNK20ExtendedBlockStorage14appendBlockIdsERSt6vectorIaSaIaEE
 6 .text._ZNK20ExtendedBlockStorage8allIdsInEPKb
+24 .text._ZNK20ExtendedBlockStorage9unpackAllEPa
 6 .text._ZNK20ExtendedBlockStorage9unpackRowEiPa
 6 .text._ZNK20NoiseGeneratorPerlin18dsiAddFixedOctaveQEPlfffiiifffi.constprop
 4 .text._ZNK20StructureBoundingBox11isVecInsideEiii

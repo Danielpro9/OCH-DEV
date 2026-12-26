@@ -155,6 +155,9 @@ public:
 	}
 	// The 16 ids of row `row` (index y << 4 | z) of a packed section.
 	void unpackRow(int_t row, byte_t *dst16) const;
+	// All BLOCK_COUNT ids of a packed section, in order (dst at any alignment;
+	// only dst .. dst + BLOCK_COUNT - 1 are written).
+	void unpackAll(byte_t *dst) const;
 	// Row `row` of a packed section when its 16 cells hold one id: true and
 	// that id, from at most two word loads (no decode). Most rows underground
 	// and at the top of the terrain are one id (stone, air).

@@ -447,7 +447,17 @@ int_t MathHelper::func_40346_b(double d)
 }
 
 // ARM: ~20 instructions with conditional execution, ~40 in Thumb-1.
-PLATFORM_DSI_ARM_CODE int_t MathHelper::floor_double(double d)
+// One of the most called leaf functions of a frame (entity movement and
+// collision, the camera, the view): ARM in ITCM on the DS, where a main-RAM
+// copy refetched its lines through the 8 KB instruction cache between the
+// callers' own code (1.1% of the play samples, emulator U60 flight R3). The
+// DSi's ITCM is full: ARM in main RAM there.
+#if defined(DSI_NTR_BUILD)
+PLATFORM_NTR_HOT_CODE __attribute__((noinline))
+#else
+PLATFORM_DSI_ARM_CODE
+#endif
+int_t MathHelper::floor_double(double d)
 {
 #if PLATFORM_INTEGER_FLOOR_DOUBLE
 	// Same value as the expression below, without the six libgcc calls a core

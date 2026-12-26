@@ -7403,7 +7403,8 @@ bool dsiTilePartDrawable(const std::uint32_t* table)
 // INT16_MAX) and |planeD| <= 2^30 (clamped by the caller), so the sum stays
 // below 1.48e9 < 2^31. Was 64-bit: two-register multiplies and compares on
 // the ARM9 for 48 plane tests a section.
-bool dsiClusterInFrustum(const std::uint32_t* table, int c)
+// ARM in ITCM on the DS: up to eight calls per drawn section.
+PLATFORM_NTR_HOT_CODE bool dsiClusterInFrustum(const std::uint32_t* table, int c)
 {
 	const DsiSectionCull& cull = g_sectionCull;
 	const std::int16_t* lo = DsiDrawTable::clusterMin(table, c);
