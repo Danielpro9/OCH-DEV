@@ -1,4 +1,4 @@
-# OptiCraft: Nintendo DSi / DS Edition
+# OptiCraft: Nintendo DSi / DS Edition DEV REPO
 
 Minecraft Java 1.2.5 running natively on the **Nintendo DSi** and **Nintendo DS / DS Lite** — a port of OptiCraft Heritage, an independent clean-room C++ reimplementation of classic Minecraft.
 
