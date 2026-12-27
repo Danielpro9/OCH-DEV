@@ -1,6 +1,6 @@
 # OptiCraft: Nintendo DSi / DS Edition DEV REPO
 
-Minecraft Java 1.2.5 running natively on the **Nintendo DSi** and **Nintendo DS / DS Lite** — a port of OptiCraft Heritage, an independent clean-room C++ reimplementation of classic Minecraft.
+Minecraft Java 1.2.5 running natively on the **Nintendo DSi** and **Nintendo DS / DS Lite**  a port of OptiCraft Heritage, an independent clean-room C++ reimplementation of classic Minecraft.
 
 This port is focused on the Nintendo DSi and Nintendo DS, optimizing the codebase to run smoothly on both consoles while development continues to push performance even further on the consoles.
 
@@ -32,7 +32,7 @@ This entire port (both the Nintendo DSi and original Nintendo DS builds) was cre
 ## World Generation Modes
 
 ### Breeze:
-World Terrain Built from scratch exclusively for the Nintendo DS and DSi hardware and limits—aiming for Java-level biome variety while matching or surpassing Opticraft terrain performance.
+World Terrain Built from scratch exclusively for the Nintendo DS and DSi hardware and limits aiming for Java biomes variety while matching or surpassing Opticraft terrain performance.
 
 ### OptiCraft:
 Inherited from the base project (a lightweight reimplementation of Minecraft Java terrain), retained and kept simplified to fit within hardware limits.
