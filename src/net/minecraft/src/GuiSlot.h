@@ -44,6 +44,9 @@ public:
 private:
 	void bindAmountScrolled();
 	void overlayBackground(int_t top, int_t bottom, int_t alphaTop, int_t alphaBottom);
+#ifdef DSI_PLATFORM
+	void drawOnBottomCanvas(int_t mouseX, int_t mouseY, int_t scrollBarX, int_t scrollBarX2);
+#endif
 
 protected:
 	Minecraft *mc;

@@ -60,6 +60,9 @@ constexpr int kIconCacheSize = 32; // plain DS: 4 MB (~530 bytes an entry)
 constexpr int kIconCacheSize = 96;
 #endif
 
+// itemId of a kTex command drawn tinted: this flag and the tint's RGB.
+constexpr std::int32_t kTintFlag = 0x1000000;
+
 enum CommandType : std::uint8_t
 {
 	kFill,
@@ -881,7 +884,11 @@ void drawTex(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const B
 	const int y1 = b.y1 < clip.y1 ? b.y1 : clip.y1;
 	if (x1 <= x0 || y1 <= y0)
 		return;
-	const int tintR = (cmd.c0 >> 16) & 0xff, tintG = (cmd.c0 >> 8) & 0xff, tintB = cmd.c0 & 0xff;
+	// Glyphs carry their colour in c0; a tinted texture (dsiBottomCanvasTexScaledTint)
+	// carries it in itemId, flagged by kTintFlag.
+	const bool tinted = glyph || (cmd.itemId & kTintFlag) != 0;
+	const std::uint32_t tint = glyph ? cmd.c0 : static_cast<std::uint32_t>(cmd.itemId);
+	const int tintR = (tint >> 16) & 0xff, tintG = (tint >> 8) & 0xff, tintB = tint & 0xff;
 	const int tintA = static_cast<int>(cmd.c0 >> 24) & 0xff;
 	const int alpha = glyph ? (tintA == 0 ? 255 : tintA) : 255;
 
@@ -919,7 +926,7 @@ void drawTex(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const B
 				{
 					const std::uint16_t c15 = view.pal[i];
 					int r = (c15 & 31) << 3, g = ((c15 >> 5) & 31) << 3, bl = ((c15 >> 10) & 31) << 3;
-					if (glyph)
+					if (tinted)
 					{
 						r = r * tintR / 255;
 						g = g * tintG / 255;
@@ -950,7 +957,7 @@ void drawTex(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const B
 				int r = ((p & 31) << 3) | ((p & 31) >> 2);
 				int g = (((p >> 5) & 31) << 3) | (((p >> 5) & 31) >> 2);
 				int bl = (((p >> 10) & 31) << 3) | (((p >> 10) & 31) >> 2);
-				if (glyph)
+				if (tinted)
 				{
 					r = r * tintR / 255;
 					g = g * tintG / 255;
@@ -1397,6 +1404,55 @@ void dsiBottomCanvasTexRect(int x, int y, int u, int v, int w, int h)
 	cmd.tex = tex;
 	cmd.c0 = 0xffffffffu;
 	record(cmd);
+}
+
+void dsiBottomCanvasTexScaledTint(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH,
+	unsigned int rgb)
+{
+	Canvas *c = g_c;
+	if (c == nullptr || !c->active || w <= 0 || h <= 0 || srcW <= 0 || srcH <= 0 || texId <= 0)
+		return;
+	ensureSheet(*c, texId);
+	Command cmd = blank(kTex);
+	cmd.x = static_cast<std::int16_t>(x);
+	cmd.y = static_cast<std::int16_t>(y);
+	cmd.w = static_cast<std::int16_t>(w);
+	cmd.h = static_cast<std::int16_t>(h);
+	cmd.u = static_cast<std::int16_t>(u);
+	cmd.v = static_cast<std::int16_t>(v);
+	cmd.tex = texId;
+	cmd.c1 = (static_cast<std::uint32_t>(srcW) << 16) | static_cast<std::uint32_t>(srcH);
+	cmd.itemId = kTintFlag | static_cast<std::int32_t>(rgb & 0xffffffu);
+	record(cmd);
+}
+
+void dsiBottomCanvasTiles(int texId, int x0, int y0, int x1, int y1, int scrollY, unsigned int rgb)
+{
+	if (texId <= 0 || x1 <= x0 || y1 <= y0)
+		return;
+	// 32x32 GUI pixels a tile, lined up with (0, -scrollY) as the 3D engine's
+	// UV = position / 32 puts them; part tiles at the edges.
+	int phase = (y0 + scrollY) % 32;
+	if (phase < 0)
+		phase += 32;
+	for (int ty = y0 - phase; ty < y1; ty += 32)
+	{
+		const int top = ty < y0 ? y0 : ty;
+		const int bottom = ty + 32 > y1 ? y1 : ty + 32;
+		if (bottom <= top)
+			continue;
+		const int v = (top - ty) * 8;
+		const int vh = (bottom - top) * 8;
+		for (int tx = x0 - (x0 % 32 + 32) % 32; tx < x1; tx += 32)
+		{
+			const int left = tx < x0 ? x0 : tx;
+			const int right = tx + 32 > x1 ? x1 : tx + 32;
+			if (right <= left)
+				continue;
+			dsiBottomCanvasTexScaledTint(texId, left, top, right - left, bottom - top, (left - tx) * 8, v,
+				(right - left) * 8, vh, rgb);
+		}
+	}
 }
 
 void dsiBottomCanvasTexScaled(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH, bool mirror)

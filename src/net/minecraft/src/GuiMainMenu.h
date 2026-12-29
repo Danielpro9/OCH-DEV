@@ -46,6 +46,12 @@ public:
     static bool dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen);
     static void dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t height);
     static void dsiDrawSubMenuTop(Minecraft *mc, int_t width, int_t height, float_t partialTick);
+    // Minecraft::displayGuiScreen(): the GUI zoom for `screen` (vanilla layouts are
+    // made for 320x240; on the 256x192 bottom screen the ones that do not fit get a
+    // 320x240 canvas scaled down to it). Before initGui (by name, for the screens
+    // whose initGui reads the SD card), then after it (by the layout).
+    static bool dsiMenuZoomByName(Minecraft *mc, GuiScreen *screen);
+    static bool dsiMenuLayoutOverflows(Minecraft *mc, GuiScreen *screen);
 #endif
 #endif
 private:

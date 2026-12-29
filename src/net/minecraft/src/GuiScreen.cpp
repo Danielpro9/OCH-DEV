@@ -310,6 +310,14 @@ void GuiScreen::setWorldAndResolution(Minecraft *minecraft, int_t w, int_t h)
 	controlList.clear();
 	initGui();
 #if PLATFORM_DSI
+	// Whether a button ends past an edge of the screen: Minecraft::displayGuiScreen()
+	// then lays the screen out again on a 320x240 GUI, scaled down to the screen.
+	dsiLayoutOverflowed = false;
+	if (dynamic_cast<GuiContainer *>(this) == nullptr)
+		for (GuiButton *button : controlList)
+			if (button != nullptr && (button->xPosition < 0 || button->xPosition + button->getButtonWidth() > width ||
+				button->yPosition + button->getButtonHeight() > height - 4))
+				dsiLayoutOverflowed = true;
 	// Vanilla screens (Legacy UI off) stack their buttons for a taller screen than the
 	// DS's 192 lines: options and video settings ran off the bottom. When the lowest
 	// button ends past the screen, the block moves up under the title and the rows are

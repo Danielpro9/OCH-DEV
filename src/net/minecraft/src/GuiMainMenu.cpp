@@ -52,6 +52,7 @@
 #endif
 #include <algorithm>
 #include <cstring>
+#include "GuiIngameMenu.h"
 #include <typeinfo>
 #include <fstream>
 #include <memory>
@@ -748,7 +749,8 @@ static bool dsiPauseSplitWanted(Minecraft *mc, GuiScreen *screen)
         return std::strstr(name, "Legacy") != nullptr &&
             (std::strstr(name, "Options") != nullptr || std::strstr(name, "Controls") != nullptr ||
              std::strstr(name, "Warning") != nullptr);
-    static const char *const kVanilla[] = {"GuiOptions", "GuiVideoSettings", "GuiControls", "GuiOptiCraftOptions", "GuiBetaOptions"};
+    static const char *const kVanilla[] = {"GuiOptions", "GuiVideoSettings", "GuiControls", "GuiOptiCraftOptions",
+        "GuiBetaOptions", "GuiLanguage", "SettingsOF"};
     for (const char *needle : kVanilla)
         if (std::strstr(name, needle) != nullptr)
             return true;
@@ -762,26 +764,61 @@ bool GuiMainMenu::dsiSplitMenuWanted(Minecraft *mc, GuiScreen *screen)
     if (screen == nullptr || mc->theWorld != nullptr || dynamic_cast<GuiMainMenu *>(screen) != nullptr ||
         !dsiSubMenuBackdropAvailable(mc))
         return false;
-    // The multiplayer screens (local/online choice, server list, direct connect, LAN
-    // join, connecting...) stay on the top screen, so the virtual keyboard keeps the
-    // bottom one (user request).
-    const char *const name = typeid(*screen).name();
-    if (!mc->gameSettings->legacyUI)
-    {
-        // Vanilla screens: only the plain button screens, whose widgets all go through
-        // the recorded drawing. Lists (worlds, packs, languages) draw their rows
-        // straight to the 3D engine and stay on the top screen.
-        static const char *const kVanilla[] = {"GuiOptions", "GuiVideoSettings", "GuiControls", "GuiOptiCraftOptions", "GuiBetaOptions"};
-        for (const char *needle : kVanilla)
-            if (std::strstr(name, needle) != nullptr)
-                return true;
+    // Every menu outside a world goes to the bottom screen, where a tap picks a
+    // world, a server or a LAN game (user request); lists record themselves too
+    // (GuiSlot::drawOnBottomCanvas). While the virtual keyboard is open the menu
+    // moves to the top screen and the keyboard takes the bottom (EntityRenderer).
+    // The skin selector draws its players with the 3D engine and stays on top.
+    return std::strstr(typeid(*screen).name(), "GuiSkinSelector") == nullptr;
+}
+
+namespace
+{
+// The multiplayer screens: dark dirt on the top screen instead of the title art.
+bool dsiMultiplayerScreen(GuiScreen *screen)
+{
+    if (screen == nullptr)
         return false;
-    }
-    static const char *const kTopOnly[] = {"Multiplayer", "GuiDsi", "Server", "Connect", "Disconnected"};
-    for (const char *needle : kTopOnly)
+    const char *const name = typeid(*screen).name();
+    static const char *const kMultiplayer[] = {"Multiplayer", "GuiDsiLan", "Server", "Connect", "Disconnected"};
+    for (const char *needle : kMultiplayer)
         if (std::strstr(name, needle) != nullptr)
-            return false;
-    return true;
+            return true;
+    return false;
+}
+
+// Vanilla-layout screens on the bottom screen (the Legacy UI ones are made for
+// 256x192; the pause menu fits it).
+bool dsiZoomCandidate(Minecraft *mc, GuiScreen *screen)
+{
+    if (screen == nullptr || dynamic_cast<GuiIngameMenu *>(screen) != nullptr ||
+        !GuiMainMenu::dsiSplitMenuWanted(mc, screen))
+        return false;
+    return std::strstr(typeid(*screen).name(), "Legacy") == nullptr;
+}
+}
+
+bool GuiMainMenu::dsiMenuZoomByName(Minecraft *mc, GuiScreen *screen)
+{
+    if (!dsiZoomCandidate(mc, screen))
+        return false;
+    // Lists whose initGui reads the SD card (worlds, servers, packs) or checks it
+    // (a new world's folder name): laid out once, at the size they need.
+    const char *const name = typeid(*screen).name();
+    static const char *const kLarge[] = {"GuiSelectWorld", "GuiMultiplayer", "GuiTexturePacks", "GuiCreateWorld"};
+    for (const char *needle : kLarge)
+        if (std::strstr(name, needle) != nullptr)
+            return true;
+    return false;
+}
+
+bool GuiMainMenu::dsiMenuLayoutOverflows(Minecraft *mc, GuiScreen *screen)
+{
+    if (!dsiZoomCandidate(mc, screen))
+        return false;
+    // Any button past an edge (two-column vanilla screens are 310 wide) or, before
+    // GuiScreen's squeeze moved them up, below the screen.
+    return screen->dsiLayoutOverflowed;
 }
 
 // The still panorama behind a menu on the bottom screen (what the title shows).
@@ -795,16 +832,14 @@ void GuiMainMenu::dsiDrawSubMenuBottomBackdrop(Minecraft *mc, int_t width, int_t
     }
     if (!mc->gameSettings->legacyUI)
     {
-        // Vanilla's dirt background, tiled and darkened as the 3D engine draws it.
+        // Vanilla's dark dirt background (the 0x404040 tint GuiScreen::drawBackground
+        // gives it), tiled as the 3D engine draws it. Tinted while it is drawn: a
+        // translucent fill over the whole canvas is dropped (it stands for a screen's
+        // dim over the world), which left the dirt at full brightness.
         static CachedTextureId cachedDirt;
         const int_t dirt = cachedDirt.get(mc->renderEngine, "/gui/background.png");
         if (dirt > 0)
-        {
-            for (int_t ty = 0; ty < height; ty += 32)
-                for (int_t tx = 0; tx < width; tx += 32)
-                    dsiBottomCanvasTexScaled(static_cast<int>(dirt), tx, ty, 32, 32, 0, 0, 256, 256, false);
-            dsiBottomCanvasFill(0, 0, width, height, 0xe0000000u);
-        }
+            dsiBottomCanvasTiles(static_cast<int>(dirt), 0, 0, width, height, 0, 0x404040u);
         else
             dsiBottomCanvasFill(0, 0, width, height, 0xff2b2f38u);
         return;
@@ -867,6 +902,29 @@ void GuiMainMenu::dsiDrawSubMenuTop(Minecraft *mc, int_t width, int_t height, fl
         const std::string paused = "Game Paused";
         font->drawStringWithShadow(paused, (width - font->getStringWidth(paused)) / 2, height - height / 6, 0xffffff);
         (void)partialTick;
+        return;
+    }
+    if (dsiMultiplayerScreen(mc->currentScreen))
+    {
+        // Multiplayer (server list, LAN, connecting...): vanilla's dark dirt.
+        static CachedTextureId cachedDirt;
+        const int_t dirt = cachedDirt.get(mc->renderEngine, "/gui/background.png");
+        Tessellator *tess = &Tessellator::instance;
+        renderDisable(RenderCapability::Lighting);
+        renderDisable(RenderCapability::Fog);
+        if (dirt > 0)
+        {
+            renderBindTexture(dirt);
+            renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            const float_t f = 32.0f;
+            tess->startDrawingQuads();
+            tess->setColorOpaque_I(0x404040);
+            tess->addVertexWithUV(0, height, 0.0, 0.0, static_cast<float_t>(height) / f);
+            tess->addVertexWithUV(width, height, 0.0, static_cast<float_t>(width) / f, static_cast<float_t>(height) / f);
+            tess->addVertexWithUV(width, 0, 0.0, static_cast<float_t>(width) / f, 0.0);
+            tess->addVertexWithUV(0, 0, 0.0, 0.0, 0.0);
+            tess->draw();
+        }
         return;
     }
     if (!mc->gameSettings->legacyUI)

@@ -55,6 +55,12 @@ void dsiBottomCanvasTexRect(int x, int y, int u, int v, int w, int h);
 // the sheet (any texture size), nearest neighbour, transparent texels skipped,
 // optionally mirrored left to right.
 void dsiBottomCanvasTexScaled(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH, bool mirror);
+// The same, every texel multiplied by `rgb` (0xRRGGBB): vanilla's darkened dirt.
+void dsiBottomCanvasTexScaledTint(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH,
+	unsigned int rgb);
+// Texture `texId` tiled over (x0, y0)-(x1, y1) at 32x32 GUI pixels a tile, as
+// vanilla's dirt backgrounds are, scrolled up by scrollY and tinted by `rgb`.
+void dsiBottomCanvasTiles(int texId, int x0, int y0, int x1, int y1, int scrollY, unsigned int rgb);
 // The size of the sheet the canvas samples for `texId` (as decoded: a skin file
 // keeps its own 64x32 or 64x64 layout). False if it cannot be read.
 bool dsiBottomCanvasSheetSize(int texId, int *w, int *h);
@@ -77,6 +83,8 @@ inline void dsiBottomCanvasFill(int, int, int, int, unsigned int) {}
 inline void dsiBottomCanvasGradient(int, int, int, int, unsigned int, unsigned int) {}
 inline void dsiBottomCanvasTexRect(int, int, int, int, int, int) {}
 inline void dsiBottomCanvasTexScaled(int, int, int, int, int, int, int, int, int, bool) {}
+inline void dsiBottomCanvasTexScaledTint(int, int, int, int, int, int, int, int, int, unsigned int) {}
+inline void dsiBottomCanvasTiles(int, int, int, int, int, int, unsigned int) {}
 inline bool dsiBottomCanvasSheetSize(int, int *, int *) { return false; }
 inline void dsiBottomCanvasTexScaledBound(int, int, int, int, int, int, int, int) {}
 inline void dsiBottomCanvasGlyph(int, int, int, int, unsigned int) {}

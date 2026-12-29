@@ -84,6 +84,10 @@ protected:
 
 public:
 	GuiParticle *guiParticles;  // field_25091_h
+#ifdef DSI_PLATFORM
+	// setWorldAndResolution(): a button ended past an edge of the screen.
+	bool dsiLayoutOverflowed = false;
+#endif
 
 private:
 	bool isJavaUiKeyboardNavigationEnabled() const;

@@ -181,6 +181,8 @@ public:
     // DSi: the tick just ran getMouseOver(); the frame drawn right after it
     // reuses that instead of tracing again (EntityRenderer::renderWorld()).
     bool mouseOverFreshFromTick = false;
+    // DSi: displayGuiScreen() gave the current menu a 320x240 GUI (GUI zoom 0.8).
+    bool dsiMenuZoomed = false;
     ModelBiped *field_9242_w;
     MovingObjectPosition *objectMouseOver;
     GameSettings *gameSettings;

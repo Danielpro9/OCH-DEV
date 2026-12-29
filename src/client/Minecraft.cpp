@@ -1733,6 +1733,15 @@ void Minecraft::displayGuiScreen(GuiScreen *guiscreen)
 
     currentScreen = guiscreen;
 #if PLATFORM_DSI && DSI_BOTTOM_MENU
+    // The previous menu's 320x240 GUI (below) ends with it. (A double chest sets
+    // its own zoom in its constructor; it never follows a zoomed menu.)
+    if (dsiMenuZoomed)
+    {
+        ScaledResolution::setGuiZoom(1.0);
+        dsiMenuZoomed = false;
+    }
+#endif
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
     // Menus outside a world are laid out for the bottom screen (no banner above them).
     {
         const bool dsiSplit = GuiMainMenu::dsiSplitMenuWanted(this, guiscreen);
@@ -1791,10 +1800,29 @@ void Minecraft::displayGuiScreen(GuiScreen *guiscreen)
             ownedGuiScreens.push_back(guiscreen);
 
         setIngameNotInFocus();
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+        // Vanilla menus are laid out for a 320x240 GUI at least. On the bottom
+        // screen the ones that do not fit 256x192 (two columns of 150-wide buttons,
+        // a tall stack) are laid out on 320x240 and the canvas scales that down.
+        if (GuiMainMenu::dsiMenuZoomByName(this, guiscreen))
+        {
+            ScaledResolution::setGuiZoom(0.8);
+            dsiMenuZoomed = true;
+        }
+#endif
         ScaledResolution scaledresolution(gameSettings, displayWidth, displayHeight);
         int_t i = scaledresolution.getScaledWidth();
         int_t j = scaledresolution.getScaledHeight();
         guiscreen->setWorldAndResolution(this, i, j);
+#if PLATFORM_DSI && DSI_BOTTOM_MENU
+        if (!dsiMenuZoomed && GuiMainMenu::dsiMenuLayoutOverflows(this, guiscreen))
+        {
+            ScaledResolution::setGuiZoom(0.8);
+            dsiMenuZoomed = true;
+            ScaledResolution zoomed(gameSettings, displayWidth, displayHeight);
+            guiscreen->setWorldAndResolution(this, zoomed.getScaledWidth(), zoomed.getScaledHeight());
+        }
+#endif
         skipRenderWorld = false;
     }
     else
