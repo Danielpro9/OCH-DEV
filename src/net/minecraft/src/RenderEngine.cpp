@@ -19,6 +19,8 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -39,6 +41,8 @@
 #include "GLAllocation.h"
 #include "ImageBuffer.h"
 #include "TextureFX.h"
+#include "MathHelper.h"
+#include "java/Random.h"
 #include "TexturePackBase.h"
 #include "TexturePackList.h"
 #include "ThreadDownloadImageData.h"
@@ -2597,6 +2601,34 @@ void RenderEngine::dsiLogResidentTextures(const char *when)
 }
 #endif
 
+#if defined(DSI_EMU_TEST)
+void RenderEngine::dsiEmuLogTextureFx(const char *when)
+{
+	TexturePackBase *selected = texturePack != nullptr ? texturePack->getSelectedTexturePack() : nullptr;
+	MC_LOG_INFO("emu", "%s: pack '%s' default=%d dynamicTexturesUpdated=%d animatedFire=%d animatedPortal=%d\n", when,
+		selected != nullptr ? selected->texturePackFileName.c_str() : "(none)", isDefaultTexturePack() ? 1 : 0,
+		dynamicTexturesUpdated ? 1 : 0, Config::isAnimatedFire() ? 1 : 0, Config::isAnimatedPortal() ? 1 : 0);
+	for (TextureFX *fx : textureList)
+	{
+		if (fx == nullptr || fx->tileImage != 0)
+			continue;
+		const bool fire = Block::fire != nullptr &&
+			(fx->iconIndex == Block::fire->blockIndexInTexture || fx->iconIndex == Block::fire->blockIndexInTexture + 16);
+		const bool portal = Block::portal != nullptr && fx->iconIndex == Block::portal->blockIndexInTexture;
+		if (!fire && !portal)
+			continue;
+		int opaque = 0;
+		for (int i = 0; i < 256; ++i)
+			if (fx->imageData[i * 4 + 3] != 0)
+				++opaque;
+		auto it = textureFxHasFrame.find(fx);
+		MC_LOG_INFO("emu", "  fx icon %d animated=%d hasFrame=%d opaque=%d custom=%d\n", (int)fx->iconIndex,
+			fx->isAnimationEnabled() ? 1 : 0, it != textureFxHasFrame.end() && it->second ? 1 : 0, opaque,
+			specialTextureAnimations.count(fx->iconIndex) != 0 ? 1 : 0);
+	}
+}
+#endif
+
 void RenderEngine::clearDecodedTextureCache()
 {
 	field_28151_c.clear();
@@ -2758,9 +2790,209 @@ void RenderEngine::updateDynamicTextures()
 		}
 	}
 
+#if defined(DSI_NTR_BUILD)
+	if (!dynamicTexturesUpdated)
+		dsiBakeStaticFireAndPortal(terrainTexture);
+#endif
 	updateCustomAnimations();
 	dynamicTexturesUpdated = true;
 }
+
+#if defined(DSI_NTR_BUILD)
+namespace
+{
+// The fire generator's picture (TextureFlamesFX) after 20 updates, in 16.16
+// fixed point (with the float generators the whole bake below took 173 ms in
+// the emulator, 37-41 ms this way, most of it the palette mapping of the
+// uploads). `heat` is scratch for two 16x20 grids.
+void dsiFireStill(std::int32_t *heat, byte_t *rgba, bool anaglyph)
+{
+	std::int32_t *cur = heat, *next = heat + 320;
+	std::memset(heat, 0, 640 * sizeof(std::int32_t));
+	std::uint32_t seed = 0x2545f491u;
+	auto random16 = [&seed]() -> std::int32_t
+	{
+		seed = seed * 1664525u + 1013904223u;
+		return static_cast<std::int32_t>(seed >> 16);
+	};
+	for (int_t tick = 0; tick < 20; ++tick)
+	{
+		for (int_t i = 0; i < 16; ++i)
+		{
+			for (int_t j = 0; j < 19; ++j)
+			{
+				// 18 times the cell below plus the 3x2 block at and below it,
+				// over 24 * 1.06.
+				std::int32_t sum = cur[i + (j + 1) * 16] * 18;
+				for (int_t i1 = i - 1; i1 <= i + 1; ++i1)
+					if (i1 >= 0 && i1 < 16)
+						sum += cur[i1 + j * 16] + cur[i1 + (j + 1) * 16];
+				next[i + j * 16] = static_cast<std::int32_t>((static_cast<std::int64_t>(sum) * 2576) >> 16);
+			}
+			// The bottom row: r1 * r2 * r3 * 4 + r4 * 0.1 + 0.2.
+			std::int32_t r = (random16() * random16()) >> 16;
+			r = (r * random16()) >> 16;
+			next[i + 19 * 16] = r * 4 + ((random16() * 6554) >> 16) + 13107;
+		}
+		std::swap(cur, next);
+	}
+	for (int_t k = 0; k < 256; ++k)
+	{
+		std::int32_t f = static_cast<std::int32_t>((static_cast<std::int64_t>(cur[k]) * 117965) >> 16); // * 1.8
+		if (f > 65535)
+			f = 65535;
+		if (f < 0)
+			f = 0;
+		const std::uint32_t f2 = (static_cast<std::uint32_t>(f) * static_cast<std::uint32_t>(f)) >> 16;
+		const std::uint32_t f4 = (f2 * f2) >> 16;
+		const std::uint32_t f8 = (f4 * f4) >> 16;
+		const std::uint32_t f10 = (f8 * f2) >> 16;
+		int_t red = static_cast<int_t>((static_cast<std::uint32_t>(f) * 155u) >> 16) + 100;
+		int_t green = static_cast<int_t>((f2 * 255u) >> 16);
+		int_t blue = static_cast<int_t>((f10 * 255u) >> 16);
+		if (anaglyph)
+		{
+			const int_t r1 = (red * 30 + green * 59 + blue * 11) / 100;
+			const int_t g1 = (red * 30 + green * 70) / 100;
+			const int_t b1 = (red * 30 + blue * 70) / 100;
+			red = r1;
+			green = g1;
+			blue = b1;
+		}
+		rgba[k * 4 + 0] = static_cast<byte_t>(red);
+		rgba[k * 4 + 1] = static_cast<byte_t>(green);
+		rgba[k * 4 + 2] = static_cast<byte_t>(blue);
+		rgba[k * 4 + 3] = static_cast<byte_t>(f < 32768 ? 0 : 255);
+	}
+}
+
+// atan2(y, x) as an angle in 65536ths of a turn, for small integers (within
+// 0.004 rad): atan(z) ~ pi/4 z + 0.273 z (1 - z) on the first octant.
+std::int32_t dsiAtan2Turn(std::int32_t y, std::int32_t x)
+{
+	if (x == 0 && y == 0)
+		return 0;
+	const std::int32_t ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+	const bool steep = ay > ax;
+	const std::int32_t z = ((steep ? ax : ay) << 14) / (steep ? ay : ax); // Q14, 0..1
+	std::int32_t angle = ((z * 8192) >> 14) + ((((2847 * z) >> 14) * (16384 - z)) >> 14);
+	if (steep)
+		angle = 16384 - angle;
+	if (x < 0)
+		angle = 32768 - angle;
+	return y < 0 ? -angle : angle;
+}
+
+// The portal generator's first frame (TexturePortalFX's constructor, i == 0),
+// with its random sequence, in fixed point: no 24 KB frame table and no float
+// atan2 per pixel. Within one step per channel of the float version.
+void dsiPortalStill(byte_t *rgba, bool anaglyph)
+{
+	Random random(100LL);
+	for (int_t j = 0; j < 16; ++j)
+	{
+		for (int_t k = 0; k < 16; ++k)
+		{
+			std::int32_t f = 0; // 16.16
+			for (int_t l = 0; l < 2; ++l)
+			{
+				// f3 = a / 8 and f4 = b / 8, wrapped into [-1, 1).
+				std::int32_t a = j - l * 8, b = k - l * 8;
+				if (a < -8)
+					a += 16;
+				if (a >= 8)
+					a -= 16;
+				if (b < -8)
+					b += 16;
+				if (b >= 8)
+					b -= 16;
+				const std::int32_t r2 = a * a + b * b; // f5 = r2 / 64
+				// atan2(f4, f3) + (2l - f5 * 10) * (2l - 1), in 65536ths of a turn.
+				const std::int32_t twist = (l * 2 * 10430) - ((r2 * 26076) >> 4);
+				const std::int32_t angle = dsiAtan2Turn(b, a) + (l == 0 ? -twist : twist);
+				const std::int32_t sine = MathHelper::sinIndexQ16(static_cast<int_t>(angle & 0xffff));
+				// (sin + 1) / 2 / (f5 + 1) * 0.5
+				f += ((sine + 65536) * 16) / (64 + r2);
+			}
+			f += static_cast<std::int32_t>(random.nextFloat() * 6553.6f);
+			const std::int32_t sq = static_cast<std::int32_t>((static_cast<std::int64_t>(f) * f) >> 16);
+			const std::int32_t quad = static_cast<std::int32_t>((static_cast<std::int64_t>(sq) * sq) >> 16);
+			int_t red = static_cast<int_t>(((static_cast<std::int64_t>(sq) * 200) >> 16) + 55);
+			int_t green = static_cast<int_t>((static_cast<std::int64_t>(quad) * 255) >> 16);
+			int_t blue = static_cast<int_t>(((static_cast<std::int64_t>(f) * 100) >> 16) + 155);
+			const int_t alpha = blue;
+			if (anaglyph)
+			{
+				const int_t r1 = (red * 30 + green * 59 + blue * 11) / 100;
+				const int_t g1 = (red * 30 + green * 70) / 100;
+				const int_t b1 = (red * 30 + blue * 70) / 100;
+				red = r1;
+				green = g1;
+				blue = b1;
+			}
+			const int_t at = (k * 16 + j) * 4;
+			rgba[at + 0] = static_cast<byte_t>(red);
+			rgba[at + 1] = static_cast<byte_t>(green);
+			rgba[at + 2] = static_cast<byte_t>(blue);
+			rgba[at + 3] = static_cast<byte_t>(alpha);
+		}
+	}
+}
+}
+
+// Plain DS registers no texture generators (Minecraft.cpp; the portal's frames
+// alone are 24 KB), so fire and the nether portal drew terrain.png's own
+// placeholder tiles: "FIRE TEX!" and a flat blue square. After every load of
+// the atlas (dynamicTexturesUpdated is false until the next update) each gets
+// one generated picture instead -- the still frame the DSi shows with animated
+// fire / portal off -- made in a 3.5 KB block that lives only for this call.
+void RenderEngine::dsiBakeStaticFireAndPortal(int_t terrainTexture)
+{
+	const int_t tileWidth = Config::getIconWidthTerrain();
+	if (terrainTexture < 0 || tileWidth <= 0 || tileWidth > 16 || !isDefaultTexturePack() || Block::fire == nullptr ||
+		Block::portal == nullptr)
+		return;
+#if defined(DSI_EMU_TEST)
+	const std::uint64_t emuT0 = PlatformCompat::getMonotonicMicros();
+#endif
+	std::unique_ptr<std::int32_t[]> block(new (std::nothrow) std::int32_t[640 + 256]);
+	if (!block)
+		return;
+	byte_t *rgba = reinterpret_cast<byte_t *>(block.get() + 640);
+	const bool anaglyph = options != nullptr && options->anaglyph;
+	auto put = [&](int_t icon)
+	{
+		// A halved atlas (8-pixel tiles) takes every other pixel, as
+		// uploadTextureFxTile() does, without its lasting scratch tables.
+		const byte_t *pixels = rgba;
+		byte_t *scaled = reinterpret_cast<byte_t *>(block.get()); // the fire's grids, done with
+		if (tileWidth != 16)
+		{
+			for (int_t y = 0; y < tileWidth; ++y)
+				for (int_t x = 0; x < tileWidth; ++x)
+					std::memcpy(&scaled[(y * tileWidth + x) * 4], &rgba[((y * 16 / tileWidth) * 16 + x * 16 / tileWidth) * 4], 4);
+			pixels = scaled;
+		}
+		updateTextureSubImageRegion(terrainTexture, (icon % 16) * tileWidth, (icon / 16) * tileWidth, tileWidth,
+			tileWidth, pixels);
+	};
+	dsiFireStill(block.get(), rgba, anaglyph);
+	put(Block::fire->blockIndexInTexture);
+	// The second layer (the planes crossing the first): the same flames
+	// mirrored, so the two do not line up.
+	for (int_t y = 0; y < 16; ++y)
+		for (int_t x = 0; x < 8; ++x)
+			for (int_t c = 0; c < 4; ++c)
+				std::swap(rgba[(y * 16 + x) * 4 + c], rgba[(y * 16 + 15 - x) * 4 + c]);
+	put(Block::fire->blockIndexInTexture + 16);
+	dsiPortalStill(rgba, anaglyph);
+	put(Block::portal->blockIndexInTexture);
+#if defined(DSI_EMU_TEST)
+	MC_LOG_INFO("emu", "fire and portal pictures made in %u us\n",
+		(unsigned)(PlatformCompat::getMonotonicMicros() - emuT0));
+#endif
+}
+#endif
 
 void RenderEngine::refreshTextures()
 {
