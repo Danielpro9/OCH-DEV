@@ -19,64 +19,49 @@ namespace
 {
 constexpr int kMaxIcon = 24;
 
-// Isometric cube layout, computed once per icon size: which face covers each
-// icon pixel and where in that face (0-255 across each axis). Corners (for a
-// 24 pixel icon): top T, left L, right R, centre C; the side faces hang
-// kCubeSide pixels below. Other sizes scale all of these.
-struct CubeTexel
+// The item's shape as the inventory draws it (RenderBlocks::renderBlockAsItem()):
+// boxes in 1/256 of a block, x and z across, y up.
+struct IconBox
 {
-	std::int8_t face = -1; // 0 top, 1 left, 2 right
-	std::uint8_t s = 0;
-	std::uint8_t t = 0;
+	int x0, y0, z0, x1, y1, z1;
 };
-CubeTexel g_cube[kMaxIcon][kMaxIcon];
-int g_cubeSize = 0;
 
-void buildCubeMap(int size)
+int itemShape(Block *block, IconBox *box)
 {
-	const float k = static_cast<float>(size) / 24.0f;
-	const float Tx = 12.0f * k, Ty = 0.5f * k;
-	const float Lx = 1.0f * k, Ly = 6.0f * k;
-	const float Rx = 23.0f * k, Ry = 6.0f * k;
-	const float Cx = 12.0f * k, Cy = 11.5f * k;
-	const float kCubeSide = 12.0f * k;
-	for (int y = 0; y < kMaxIcon; ++y)
-		for (int x = 0; x < kMaxIcon; ++x)
-			g_cube[y][x] = CubeTexel();
-	for (int y = 0; y < size; ++y)
+	const int type = block->getRenderType();
+	int n = 0;
+	auto add = [&](int x0, int y0, int z0, int x1, int y1, int z1) { box[n++] = IconBox{x0, y0, z0, x1, y1, z1}; };
+	if (type == 10) // stairs: the full-height half at the back, the step in front
 	{
-		for (int x = 0; x < size; ++x)
-		{
-			const float px = x + 0.5f, py = y + 0.5f;
-			CubeTexel &out = g_cube[y][x];
-			// Top: p = L + s*(T-L) + t*(C-L).
-			const float ax = Tx - Lx, ay = Ty - Ly, bx = Cx - Lx, by = Cy - Ly;
-			const float det = ax * by - ay * bx;
-			const float dx = px - Lx, dy = py - Ly;
-			float s = (dx * by - dy * bx) / det;
-			float t = (ax * dy - ay * dx) / det;
-			if (s >= 0.0f && s < 1.0f && t >= 0.0f && t < 1.0f)
-			{
-				out.face = 0;
-				out.s = static_cast<std::uint8_t>(s * 256.0f);
-				out.t = static_cast<std::uint8_t>((1.0f - t) * 255.0f);
-				continue;
-			}
-			// Left: p = L + s*(C-L) + t*(0, side). Right: p = C + s*(R-C) + t*(0, side).
-			const bool left = px < Cx;
-			const float ox = left ? Lx : Cx, oy = left ? Ly : Cy;
-			const float ex = left ? Cx : Rx, ey = left ? Cy : Ry;
-			s = (px - ox) / (ex - ox);
-			t = (py - (oy + s * (ey - oy))) / kCubeSide;
-			if (s >= 0.0f && s < 1.0f && t >= 0.0f && t < 1.0f)
-			{
-				out.face = left ? 1 : 2;
-				out.s = static_cast<std::uint8_t>(s * 256.0f);
-				out.t = static_cast<std::uint8_t>(t * 256.0f);
-			}
-		}
+		add(0, 0, 0, 256, 256, 128);
+		add(0, 0, 128, 256, 128, 256);
 	}
-	g_cubeSize = size;
+	else if (type == 11) // fence: two posts, two rails
+	{
+		add(96, 0, 0, 160, 256, 64);
+		add(96, 0, 192, 160, 256, 256);
+		add(112, 208, -32, 144, 240, 288);
+		add(112, 80, -32, 144, 112, 288);
+	}
+	else if (type == 21) // fence gate: two posts and the gate between them
+	{
+		add(112, 77, 0, 144, 256, 32);
+		add(112, 77, 224, 144, 256, 256);
+		add(112, 128, 0, 144, 240, 256);
+	}
+	else if (block == Block::stairSingle) // slab: the lower half
+		add(0, 0, 0, 256, 128, 256);
+	else if (block == Block::trapdoor) // setBlockBoundsForItemRender(): 3/16 thick, centred
+		add(0, 104, 0, 256, 152, 256);
+	else if (block == Block::pressurePlateStone || block == Block::pressurePlatePlanks)
+		add(0, 96, 0, 256, 160, 256);
+	else if (block == Block::button)
+		add(80, 96, 96, 176, 160, 160);
+	else if (block == Block::enchantmentTable)
+		add(0, 0, 0, 256, 192, 256);
+	else
+		add(0, 0, 0, 256, 256, 256);
+	return n;
 }
 
 // Tile texel at (s, t) in 0-255, tinted and shaded (shade 0-256), as an
@@ -107,28 +92,87 @@ void flatIcon(std::uint16_t *icon, int size, const DsiIconAtlas &atlas, int inde
 		}
 }
 
-// Full cube the way the inventory shows blocks: top, then the two sides with
-// the inventory's lighting (left lighter than right).
-void cubeIcon(std::uint16_t *icon, int size, const DsiIconAtlas &atlas, Block *block, int meta)
+// The block the way the inventory shows it: its boxes seen from above, the west
+// face on the left and the south face on the right, lit as the inventory lights
+// them (left lighter than right). The icon is a 24-unit grid: the top face's
+// corners at left (1, 6), top (12, 0.5), front (12, 11.5) and right (23, 6), the
+// sides 12 units tall. Each pixel's line of sight is cast through the boxes in
+// whole numbers (1/256 of a block): a = x and b = z where it meets the ground
+// plane, and along the line x falls and z rises by 12/11 of the height.
+void blockIcon(std::uint16_t *icon, int size, const DsiIconAtlas &atlas, Block *block, int meta)
 {
-	if (g_cubeSize != size)
-		buildCubeMap(size);
 	const int tint = block->getRenderColor(meta) & 0xffffff;
 	const int sideTint = block->blockID == Block::grass->blockID ? 0xffffff : tint;
 	const int tex[3] = {
 		block->getBlockTextureFromSideAndMetadata(1, meta),
-		block->getBlockTextureFromSideAndMetadata(2, meta),
-		block->getBlockTextureFromSideAndMetadata(5, meta),
+		block->getBlockTextureFromSideAndMetadata(4, meta),
+		block->getBlockTextureFromSideAndMetadata(3, meta),
 	};
 	const int faceTint[3] = {tint, sideTint, sideTint};
 	const int faceShade[3] = {256, 205, 154};
+	IconBox boxes[4];
+	const int count = itemShape(block, boxes);
+	int topLimit[4], bottomLimit[4];
+	for (int i = 0; i < count; ++i)
+	{
+		bottomLimit[i] = boxes[i].y0 * 12 / 11;
+		topLimit[i] = boxes[i].y1 * 12 / 11;
+	}
+	auto clamp255 = [](int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); };
 	for (int y = 0; y < size; ++y)
 		for (int x = 0; x < size; ++x)
 		{
-			const CubeTexel &c = g_cube[y][x];
-			if (c.face < 0)
+			// The pixel's centre in 1/256 of a grid unit, from the left corner one
+			// side height down (where the line of sight meets y = 0).
+			const int wx = (2 * x + 1) * 24 * 128 / size - 256;
+			const int wy = (2 * y + 1) * 24 * 128 / size - 18 * 256;
+			const int a0 = (wx - 2 * wy) / 22;
+			const int b0 = (wx + 2 * wy) / 22;
+			// Nearest the viewer: the largest h (12/11 of the height) any box has
+			// on this line where the line leaves it.
+			int bestH = -0x40000000, bestFace = -1;
+			for (int i = 0; i < count; ++i)
+			{
+				const IconBox &b = boxes[i];
+				int lo = a0 - b.x1, hi = a0 - b.x0, face = 1;
+				if (b.z0 - b0 > lo)
+					lo = b.z0 - b0;
+				if (b.z1 - b0 < hi)
+				{
+					hi = b.z1 - b0;
+					face = 2;
+				}
+				if (bottomLimit[i] > lo)
+					lo = bottomLimit[i];
+				if (topLimit[i] <= hi)
+				{
+					hi = topLimit[i];
+					face = 0;
+				}
+				if (lo < hi && hi > bestH)
+				{
+					bestH = hi;
+					bestFace = face;
+				}
+			}
+			if (bestFace < 0)
 				continue;
-			icon[y * size + x] = sampleTile(atlas, tex[c.face], c.s, c.t, faceTint[c.face], faceShade[c.face]);
+			const int a = a0 - bestH, b = b0 + bestH, height = bestH * 11 / 12;
+			int s, t;
+			if (bestFace == 0)
+			{
+				s = a;
+				t = b;
+			}
+			else
+			{
+				s = bestFace == 1 ? b : a;
+				t = 256 - height;
+			}
+			const std::uint16_t c = sampleTile(atlas, tex[bestFace], clamp255(s), clamp255(t), faceTint[bestFace],
+				faceShade[bestFace]);
+			if (c != 0)
+				icon[y * size + x] = c;
 		}
 }
 } // namespace
@@ -161,7 +205,7 @@ void dsiBuildItemIcon(std::uint16_t *icon, int size, ItemStack *stack, const Dsi
 	if (id < 256 && Block::blocksList[id] != nullptr && RenderBlocks::renderItemIn3d(Block::blocksList[id]->getRenderType()))
 	{
 		if (terrain != nullptr)
-			cubeIcon(icon, size, *terrain, Block::blocksList[id], damage);
+			blockIcon(icon, size, *terrain, Block::blocksList[id], damage);
 	}
 	else if (item->func_46058_c())
 	{
