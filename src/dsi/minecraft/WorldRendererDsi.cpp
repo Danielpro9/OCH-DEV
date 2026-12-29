@@ -634,6 +634,12 @@ struct DsiMeshBuildProfile
 	std::uint64_t rebuildUs = 0;
 	// Per World::DsiMark* bit: rebuilds of a mesh with geometry it caused.
 	std::uint32_t reasonCount[6] = {};
+#if defined(DSI_EMU_TEST)
+	// Emulator test builds: of those rebuilds, the ones that made the very
+	// mesh they replaced (same GX words), per cause, and the ones that could
+	// not be compared (the shown mesh recoloured by daylight or a held light).
+	std::uint32_t sameCount = 0, sameReason[6] = {}, uncompared = 0;
+#endif
 };
 DsiMeshBuildProfile g_dsiMeshBuildProfile;
 
@@ -667,10 +673,19 @@ void dsiMeshProfileUnits(std::uint32_t out[DSI_MESH_PROFILE_UNITS])
 	out[6] = static_cast<std::uint32_t>(profile.publishUs);
 }
 
+#if defined(DSI_EMU_TEST)
+// Set by the publish step: 1 the new mesh is word for word the one it
+// replaces, 2 they could not be compared, 0 otherwise.
+static int g_dsiEmuSameMesh = 0;
+#endif
+
 void WorldRenderer::updateRenderer()
 {
 	if (!needsUpdate)
 		return;
+#if defined(DSI_EMU_TEST)
+	g_dsiEmuSameMesh = 0;
+#endif
 
 	const std::uint64_t startUs = PlatformCompat::getMonotonicMicros();
 	const bool hadMesh = isInitialized;
@@ -694,6 +709,17 @@ void WorldRenderer::updateRenderer()
 			for (int bit = 0; bit < 6; ++bit)
 				if ((dsiBuildReasons >> bit) & 1u)
 					++profile.reasonCount[bit];
+#if defined(DSI_EMU_TEST)
+			if (g_dsiEmuSameMesh == 1)
+			{
+				++profile.sameCount;
+				for (int bit = 0; bit < 6; ++bit)
+					if ((dsiBuildReasons >> bit) & 1u)
+						++profile.sameReason[bit];
+			}
+			else if (g_dsiEmuSameMesh == 2)
+				++profile.uncompared;
+#endif
 		}
 		if (wasUrgent)
 			++profile.urgent;
@@ -742,6 +768,11 @@ void WorldRenderer::updateRenderer()
 			(unsigned)profile.reasonCount[0], (unsigned)profile.reasonCount[1], (unsigned)profile.reasonCount[2],
 			(unsigned)profile.reasonCount[3], (unsigned)profile.reasonCount[4], (unsigned)profile.reasonCount[5],
 			g_dsiFluidOnlyBuilds);
+#if defined(DSI_EMU_TEST)
+		MC_LOG_INFO("dsi.perf", "section rebuilds (128) that made the mesh they replaced: %u (light=%u tick=%u fluid=%u), not compared %u\n",
+			(unsigned)profile.sameCount, (unsigned)profile.sameReason[0], (unsigned)profile.sameReason[4],
+			(unsigned)profile.sameReason[5], (unsigned)profile.uncompared);
+#endif
 		profile = DsiMeshBuildProfile{};
 	}
 }
@@ -2319,6 +2350,34 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiMissingSourceX0 = (int)ccx0;
 		dsiMissingSourceZ0 = (int)ccz0;
 	}
+#if defined(DSI_EMU_TEST)
+	if (isInitialized)
+	{
+		auto sameWords = [](const RenderStaticMesh &a, const RenderStaticMesh &b) -> int
+		{
+			const RenderCapturedMesh &x = a.captured, &y = b.captured;
+			if (x.dsiLightGen != y.dsiLightGen || x.dsiDynKey != y.dsiDynKey)
+				return 2;
+			return x.vertexCount == y.vertexCount && x.compiledCommands.size() == y.compiledCommands.size() &&
+				x.raw.size() == y.raw.size() &&
+				(x.compiledCommands.empty() || std::memcmp(x.compiledCommands.data(), y.compiledCommands.data(),
+					x.compiledCommands.size() * sizeof(std::uint32_t)) == 0) ? 1 : 0;
+		};
+		int same = 1;
+		for (int_t p = 0; p < 2 && same != 0; ++p)
+		{
+			if (dsiBuildFluidOnly && p == 0)
+				continue;
+			const int a = sameWords(dsiStagingMesh[p], dsiLiveMesh[p]);
+			const int b = sameWords(dsiStagingMeshFast[p], dsiLiveMeshFast[p]);
+			if (a == 0 || b == 0 || extraTextureMeshes[p].size() != dsiBuildExtraTextureMeshes[p].size())
+				same = 0;
+			else if (a == 2 || b == 2)
+				same = 2;
+		}
+		g_dsiEmuSameMesh = same;
+	}
+#endif
 	for (int_t p = 0; p < 2; ++p)
 	{
 		DSI_EMU_SCOPE("publish:swap");

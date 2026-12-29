@@ -41,4 +41,8 @@ private:
     float uv[6][4];       // per quad: u at its far and near edge, v at its top and bottom
     float normal[6][3];
     bool mirrored;
+    // Bit q: quad q has no area (a flat box's four edge quads, e.g. the
+    // dragon's wing membranes): nothing to see, so the DS build leaves it
+    // out of the meshes (16 polygons and 64 vertices a dragon frame).
+    std::uint8_t flatQuads;
 };

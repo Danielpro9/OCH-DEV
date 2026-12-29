@@ -1,4 +1,9 @@
+#include "dsi/DsiEmuScope.h"
 #include "BlockFire.h"
+
+#include <cstdint>
+#include <cstring>
+#include "platform/PlatformConfig.h"
 
 #include "BlockPortal.h"
 #include "IBlockAccess.h"
@@ -73,12 +78,22 @@ int_t BlockFire::tickRate()
 
 void BlockFire::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
+	DSI_EMU_SCOPE("BlockFire::updateTick");
+#if PLATFORM_DSI
+	// The same two tests on the block below, read once, and the type test
+	// (RTTI, the dearer of the two) only on bedrock.
+	const int_t belowId = world->getBlockId(i, j - 1, k);
+	bool eternalFire = belowId == Block::netherrack->blockID;
+	if (belowId == Block::bedrock->blockID && dynamic_cast<WorldProviderEnd *>(world->worldProvider) != nullptr)
+		eternalFire = true;
+#else
 	bool eternalFire = world->getBlockId(i, j - 1, k) == Block::netherrack->blockID;
 	if (dynamic_cast<WorldProviderEnd *>(world->worldProvider) != nullptr &&
 	    world->getBlockId(i, j - 1, k) == Block::bedrock->blockID)
 	{
 		eternalFire = true;
 	}
+#endif
 
 	if (!canPlaceBlockAt(world, i, j, k))
 	{
@@ -117,13 +132,51 @@ void BlockFire::updateTick(World *world, int_t i, int_t j, int_t k, Random &rand
 		const bool highHumidity = world->isBlockHighHumidity(i, j, k);
 		const int_t humidityModifier = highHumidity ? -50 : 0;
 
+		{
+		DSI_EMU_SCOPE("fire:catch");
 		tryToCatchBlockOnFire(world, i + 1, j, k, 300 + humidityModifier, random, metadata);
 		tryToCatchBlockOnFire(world, i - 1, j, k, 300 + humidityModifier, random, metadata);
 		tryToCatchBlockOnFire(world, i, j - 1, k, 250 + humidityModifier, random, metadata);
 		tryToCatchBlockOnFire(world, i, j + 1, k, 250 + humidityModifier, random, metadata);
 		tryToCatchBlockOnFire(world, i, j, k - 1, 300 + humidityModifier, random, metadata);
 		tryToCatchBlockOnFire(world, i, j, k + 1, 300 + humidityModifier, random, metadata);
+		}
 
+		DSI_EMU_SCOPE("fire:spread");
+#if PLATFORM_DSI
+		// The loop below reads the 5x5x8 box around this cell: per cell an
+		// air test and, for air, its six neighbours' burn chances -- up to 371
+		// reads of at most 144 cells. Each is read once here. A read has no
+		// side effect and only a block set can change what one returns, so
+		// what was read is forgotten after every block this loop sets: the
+		// reads, the random draws and the sets keep their order and values.
+		struct SpreadCells
+		{
+			World *world;
+			int_t x0, y0, z0;
+			std::uint32_t known[(5 * 5 * 8 + 31) / 32];
+			std::uint8_t ids[5 * 5 * 8];
+			int_t id(int_t x, int_t y, int_t z)
+			{
+				const int_t index = ((x - x0) * 5 + (z - z0)) * 8 + (y - y0);
+				const std::uint32_t bit = 1u << (index & 31);
+				if (known[index >> 5] & bit)
+					return ids[index];
+				const int_t value = world->getBlockId(x, y, z);
+				if (static_cast<unsigned>(value) < 256u)
+				{
+					ids[index] = static_cast<std::uint8_t>(value);
+					known[index >> 5] |= bit;
+				}
+				return value;
+			}
+			int_t chance(int_t x, int_t y, int_t z, int_t best, const int_t *table)
+			{
+				const int_t value = table[id(x, y, z)];
+				return value > best ? value : best;
+			}
+		} cells{world, i - 2, j - 2, k - 2, {}, {}};
+#endif
 		for (int_t x = i - 1; x <= i + 1; ++x)
 		{
 			for (int_t z = k - 1; z <= k + 1; ++z)
@@ -141,7 +194,21 @@ void BlockFire::updateTick(World *world, int_t i, int_t j, int_t k, Random &rand
 						chanceScale += (y - (j + 1)) * 100;
 					}
 
+#if PLATFORM_DSI
+					// getChanceOfNeighborsEncouragingFire(), from the memo.
+					int_t encouragement = 0;
+					if (cells.id(x, y, z) == 0)
+					{
+						encouragement = cells.chance(x + 1, y, z, encouragement, chanceToEncourageFire);
+						encouragement = cells.chance(x - 1, y, z, encouragement, chanceToEncourageFire);
+						encouragement = cells.chance(x, y - 1, z, encouragement, chanceToEncourageFire);
+						encouragement = cells.chance(x, y + 1, z, encouragement, chanceToEncourageFire);
+						encouragement = cells.chance(x, y, z - 1, encouragement, chanceToEncourageFire);
+						encouragement = cells.chance(x, y, z + 1, encouragement, chanceToEncourageFire);
+					}
+#else
 					const int_t encouragement = getChanceOfNeighborsEncouragingFire(world, x, y, z);
+#endif
 					if (encouragement <= 0)
 					{
 						continue;
@@ -165,7 +232,13 @@ void BlockFire::updateTick(World *world, int_t i, int_t j, int_t k, Random &rand
 						{
 							newMetadata = 15;
 						}
+						{
+						DSI_EMU_SCOPE("fire:spreadset");
 						world->setBlockAndMetadataWithNotify(x, y, z, blockID, newMetadata);
+						}
+#if PLATFORM_DSI
+						std::memset(cells.known, 0, sizeof(cells.known));
+#endif
 					}
 				}
 			}

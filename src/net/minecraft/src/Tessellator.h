@@ -206,8 +206,12 @@ public:
 	// words, from the same tile texture, without the float/double work --
 	// every value it computes is an exact integer in v16/t16 units. False,
 	// nothing written, wherever addAxisAlignedFaceTiledDsi() would refuse.
+	// uvPush: how many sixteenths each edge (-u, +u, -v, +v, the face's own
+	// axes as the greedy mesher names them) was pushed out by in the corner
+	// and extent given; the texture carries on over them at its own scale, so
+	// the face's own blocks keep their texels where they were.
 	bool addAxisAlignedFaceTiledSixteenthsDsi(int_t side, int_t x, int_t y, int_t z, int_t width, int_t height,
-		int_t tile, const std::int32_t *cornerColors = nullptr);
+		int_t tile, const std::int32_t *cornerColors = nullptr, const int_t *uvPush = nullptr);
 	// Only WorldRendererDsi.cpp's chunk builder drains the pre-converted
 	// stream (captureFastPreconverted()). Every other RenderBlocks user that
 	// meets the fast-face eligibility -- renderBlockFallingSand() (brightness

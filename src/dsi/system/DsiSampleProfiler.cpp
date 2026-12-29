@@ -7,10 +7,14 @@
 #include <nds.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 #include "platform/Log.h"
 #include "dsi/system/DsiCrashHandler.h"
+#if defined(DSI_CODE_CACHE)
+#include "dsi/system/DsiCodeCache.h"
+#endif
 
 // Top of the IRQ-mode stack (BlocksDS linker script). The BIOS IRQ stub pushes
 // {r0-r3, r12, lr} there before jumping to libnds' dispatcher, and libnds does
@@ -102,6 +106,48 @@ void report(const std::uint32_t *srcKeys, const std::uint16_t *srcCounts, unsign
 		MC_LOG_INFO("dsi.perf", "%s %08lx %u\n", tag, (unsigned long)((keys[best] - 1u) << shift), (unsigned)counts[best]);
 		keys[best] = 0;
 	}
+}
+// Every bucket with a share worth naming, packed twelve to a line ("spm addr
+// count ..."): the 48 hottest were half of the samples or less, the rest of
+// the time spread thin over hundreds of buckets. The lowest count printed is
+// the smallest power of two that keeps it to kPackedMax buckets. Code read
+// from the cartridge into the code cache's arena is named by its address as
+// the linker placed it (the build's symbols), while it is still loaded.
+constexpr unsigned kPackedMax = 384;
+void reportPacked(const std::uint32_t *keys, const std::uint16_t *counts, unsigned size, unsigned shift)
+{
+	unsigned floor = 2;
+	for (;;)
+	{
+		unsigned n = 0;
+		for (unsigned i = 0; i < size; ++i)
+			if (keys[i] != 0u && counts[i] >= floor)
+				++n;
+		if (n <= kPackedMax || floor >= 0x8000u)
+			break;
+		floor <<= 1;
+	}
+	char line[200];
+	int len = 0, pairs = 0;
+	for (unsigned i = 0; i < size; ++i)
+	{
+		if (keys[i] == 0u || counts[i] < floor)
+			continue;
+		std::uint32_t addr = (keys[i] - 1u) << shift;
+#if defined(DSI_CODE_CACHE)
+		addr = DsiCodeCache::linkAddress(addr + (1u << shift) / 2u) & ~((1u << shift) - 1u);
+#endif
+		len += std::snprintf(line + len, sizeof(line) - (std::size_t)len, " %lx %u", (unsigned long)addr, (unsigned)counts[i]);
+		if (++pairs == 12)
+		{
+			MC_LOG_INFO("dsi.perf", "spm%s\n", line);
+			len = 0;
+			pairs = 0;
+		}
+	}
+	if (pairs > 0)
+		MC_LOG_INFO("dsi.perf", "spm%s\n", line);
+	MC_LOG_INFO("dsi.perf", "spm floor %u\n", floor);
 }
 } // namespace
 
@@ -258,7 +304,7 @@ void dsiSampleProfilerTick()
 
 	MC_LOG_INFO("dsi.perf", "sampleprof2 samples=%lu dropped=%lu helpers=%lu\n", (unsigned long)samples,
 		(unsigned long)dropped, (unsigned long)helperSamples);
-	report(pcCopy.key, pcCopy.count, kPcBuckets, kPcLines, kBucketShift, "sp");
+	reportPacked(pcCopy.key, pcCopy.count, kPcBuckets, kBucketShift);
 	report(callerKey, callerCount, kCallerBuckets, kCallerLines, 5, "sc");
 }
 

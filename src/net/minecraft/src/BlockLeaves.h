@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BlockLeavesBase.h"
+#include "platform/PlatformConfig.h"
 
 class IBlockAccess;
 class EntityPlayer;
@@ -35,4 +36,10 @@ private:
 	void removeLeaves(World *world, int_t i, int_t j, int_t k);
 	int_t baseIndexInPNG;
 	signed char *adjacentTreeBlocks; // holds -2..4 only
+#if PLATFORM_DSI
+	// What the field's centre cell held after the last decay check that ran:
+	// a check whose chunks are not all there reads it (true before any ran,
+	// as the zero-filled field did).
+	bool dsiLastCentreReached = true;
+#endif
 };

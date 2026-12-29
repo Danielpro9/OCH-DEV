@@ -1310,6 +1310,10 @@ static int_t biomeTint(const SectionSlab &slab, const int_t *grid, int_t x, int_
 bool g_dsiGreedySmooth = false;
 // dsiGetLighting(), read once per dsi_greedy_mesh_face() call instead of once per face.
 static bool g_dsiGreedyLighting = true;
+// Faces pushed past concave edges (dsiGreedyConcaveEdges()) only while the
+// rasteriser's own seam filler ("Fill Seams", anti-aliasing) is off: with it
+// on there is no gap left to close, and the check would only cost time.
+static bool g_dsiGreedySeamPush = false;
 
 // Always inlined into its one caller: out of line it is 2.2 KB that either
 // takes ITCM from the mob tick or adds a call per cell from main RAM; an
@@ -1609,6 +1613,69 @@ struct TileUvT16
 	std::int32_t u0, u1, v0, v1;
 };
 TileUvT16 g_tileUv[256];
+
+// A face's corner and extent in sixteenths of a block, the edges in push[]
+// (-u, +u, -v, +v of the face as dsi_greedy_mesh_face() walks it, in
+// sixteenths) pushed out: bottom and top faces span x (u) and z (v), the z
+// faces x and y, the x faces z and y.
+struct FaceSixteenths
+{
+	int_t x, y, z, w, h;
+};
+inline FaceSixteenths faceSixteenths(int_t face, int_t x, int_t y, int_t z, int_t width, int_t height,
+	const int_t push[4])
+{
+	FaceSixteenths s = {x * 16, y * 16, z * 16, width * 16 + push[0] + push[1], height * 16 + push[2] + push[3]};
+	if (face <= 1)
+	{
+		s.x -= push[0];
+		s.z -= push[2];
+	}
+	else if (face <= 3)
+	{
+		s.x -= push[0];
+		s.y -= push[2];
+	}
+	else
+	{
+		s.z -= push[0];
+		s.y -= push[2];
+	}
+	return s;
+}
+
+// An atlas tile's corner coordinates carried on over the edges in cont[] at
+// the tile's own scale (width x height blocks of it on the face), so the
+// face's own blocks keep their texels and only the pushed-out strip reads
+// past the tile's border -- the concave-corner push (dsiGreedyConcaveEdges()),
+// whose strip lies between two opaque cubes. Faces 2 and 5 mirror u (u1 sits
+// at -u); the side faces' v0 is their top (+v), the bottom and top faces' v0
+// is at -v.
+inline void continueTileUv(int_t face, TileUvT16 &uv, int_t width, int_t height, const int_t cont[4])
+{
+	const std::int32_t du = (uv.u1 - uv.u0) / (width * 16);
+	const std::int32_t dv = (uv.v1 - uv.v0) / (height * 16);
+	if (face == 2 || face == 5)
+	{
+		uv.u1 += cont[0] * du;
+		uv.u0 -= cont[1] * du;
+	}
+	else
+	{
+		uv.u0 -= cont[0] * du;
+		uv.u1 += cont[1] * du;
+	}
+	if (face <= 1)
+	{
+		uv.v0 -= cont[2] * dv;
+		uv.v1 += cont[3] * dv;
+	}
+	else
+	{
+		uv.v1 += cont[2] * dv;
+		uv.v0 -= cont[3] * dv;
+	}
+}
 bool g_tileUvReady[256];
 int g_tileUvTexture = 0;
 int g_tileUvWidth = 0;
@@ -1681,10 +1748,31 @@ PLATFORM_NTR_HOT_CODE static bool tileUvT16(int textureId, int_t texture, TileUv
 // kDsiGreedySeamOverlap) -- [0] -X, [1] +X, [2] -Z, [3] +Z, 1 = pushed; only
 // ever non-null for grass top faces. Integers: as floats every test of them
 // was a soft-float comparison call (~60k a smooth bench mesh).
+// emitQuad() for a face with a concave-corner push (cont, sixteenths a
+// edge; see dsiGreedyConcaveEdges()), the grass overlap (overlap) with it:
+// the integer emitters only, the tile carried on over the pushed edges at
+// its own scale. Out of line and out of the ITCM, which is full; false, with
+// nothing written, where they refuse -- the face then goes out unpushed.
+__attribute__((noinline)) bool emitQuadPushed(int_t face, const FaceKey &key, int_t x, int_t y, int_t z,
+	int_t width, int_t height, bool tiled, const int_t overlap[4], const int_t cont[4])
+{
+	Tessellator &t = Tessellator::instance;
+	const int_t push[4] = {overlap[0] + cont[0], overlap[1] + cont[1], overlap[2] + cont[2], overlap[3] + cont[3]};
+	const FaceSixteenths fs = faceSixteenths(face, x, y, z, width, height, push);
+	if (tiled && (width > 1 || height > 1))
+		return t.addAxisAlignedFaceTiledSixteenthsDsi(face, fs.x, fs.y, fs.z, fs.w, fs.h, key.texture, nullptr, push);
+	TileUvT16 tileUv;
+	if (!tileUvT16(stepTerrainAtlas(), key.texture, tileUv))
+		return false;
+	continueTileUv(face, tileUv, width, height, cont);
+	return t.addAxisAlignedFaceSixteenthsDsi(face, fs.x, fs.y, fs.z, fs.w, fs.h,
+		tileUv.u0, tileUv.u1, tileUv.v0, tileUv.v1);
+}
+
 PLATFORM_NTR_HOT_CODE static void emitQuad(int_t face, const FaceKey &key,
 	                 int_t x, int_t y, int_t z,
 	                 int_t width, int_t height, bool tiled,
-	                 const int_t *edgeOverlap = nullptr)
+	                 const int_t *edgeOverlap = nullptr, const int_t *edgeCont = nullptr)
 {
 	const int_t overlap[4] = {
 		edgeOverlap != nullptr && face <= 1 ? edgeOverlap[0] : 0,
@@ -1700,6 +1788,8 @@ PLATFORM_NTR_HOT_CODE static void emitQuad(int_t face, const FaceKey &key,
 	Tessellator &t = Tessellator::instance;
 	t.setBrightness(key.brightness & 0x00FFFFFF); // bits 24-31: the smooth-lighting corner code
 	t.setColorOpaque((int_t)key.red, (int_t)key.green, (int_t)key.blue);
+	if (edgeCont != nullptr && emitQuadPushed(face, key, x, y, z, width, height, tiled, overlap, edgeCont))
+		return;
 
 	// Tiled merge: the run was allowed past DSI_GREEDY_MAX_MERGE because this
 	// tile has its own repeating texture (dsiEnsureTerrainTile()). If writing
@@ -2084,10 +2174,45 @@ const SmoothVtx kVerts[6][4] = {
 
 // overlap: the seam overlap of a top/bottom face, in sixteenths per edge
 // ([0] -X, [1] +X, [2] -Z, [3] +Z), or nullptr.
-void emitSmoothQuad(int_t face, const FaceKey &key, const SmoothCorners &sc, int_t x, int_t y, int_t z,
-	                const int_t *overlap = nullptr)
+// emitSmoothQuad()'s integer path for a face with a concave-corner push
+// (see emitQuadPushed()).
+__attribute__((noinline)) bool emitSmoothQuadPushed(int_t face, const FaceKey &key, const SmoothCorners &sc,
+	int_t x, int_t y, int_t z, const int_t *overlap, const int_t cont[4])
 {
 	Tessellator &t = Tessellator::instance;
+	TileUvT16 tileUv;
+	if (!tileUvT16(stepTerrainAtlas(), key.texture, tileUv))
+		return false;
+	std::int32_t colors[4];
+	std::int32_t lights[4];
+	for (int_t i = 0; i < 4; ++i)
+	{
+		const int_t corner = kVerts[face][i].corner;
+		const int_t shade = sc.shade[corner];
+		colors[i] = Tessellator::packOpaqueColorWord((int_t)((key.red * shade) >> 8),
+			(int_t)((key.green * shade) >> 8), (int_t)((key.blue * shade) >> 8));
+		lights[i] = sc.light[corner];
+	}
+	const bool oneLight = sc.light[1] == sc.light[0] && sc.light[2] == sc.light[0] && sc.light[3] == sc.light[0];
+	t.setBrightness(sc.light[0]);
+	t.setColorOpaque((int_t)key.red, (int_t)key.green, (int_t)key.blue);
+	const int_t push[4] = {
+		(overlap != nullptr && face <= 1 ? overlap[0] : 0) + cont[0],
+		(overlap != nullptr && face <= 1 ? overlap[1] : 0) + cont[1],
+		(overlap != nullptr && face <= 1 ? overlap[2] : 0) + cont[2],
+		(overlap != nullptr && face <= 1 ? overlap[3] : 0) + cont[3]};
+	continueTileUv(face, tileUv, 1, 1, cont);
+	const FaceSixteenths fs = faceSixteenths(face, x, y, z, 1, 1, push);
+	return t.addAxisAlignedFaceSixteenthsDsi(face, fs.x, fs.y, fs.z, fs.w, fs.h,
+		tileUv.u0, tileUv.u1, tileUv.v0, tileUv.v1, 0, colors, oneLight ? nullptr : lights);
+}
+
+void emitSmoothQuad(int_t face, const FaceKey &key, const SmoothCorners &sc, int_t x, int_t y, int_t z,
+	                const int_t *overlap = nullptr, const int_t *cont = nullptr)
+{
+	Tessellator &t = Tessellator::instance;
+	if (cont != nullptr && emitSmoothQuadPushed(face, key, sc, x, y, z, overlap, cont))
+		return;
 	// Integer path first: the same words the per-vertex calls below write
 	// (kVerts' corner order is the one addAxisAlignedFaceSixteenthsDsi() writes
 	// its four corners in), without their float conversions -- ~60 soft-float
@@ -2160,8 +2285,30 @@ inline unsigned aoLevelOfShade(unsigned short shade)
 // A run of faces with the same corner code: one quad, one colour per corner.
 // False when the integer emitters do not take it (the caller then writes the
 // faces one by one).
+// emitAoRun() for a run with a concave-corner push (see emitQuadPushed()):
+// Tessellator state and corner colours as the caller set them.
+__attribute__((noinline)) bool emitAoRunPushed(int_t face, const FaceKey &key, int_t x, int_t y, int_t z,
+	int_t width, int_t height, bool tiled, const int_t *overlap, const int_t cont[4], const std::int32_t colors[4])
+{
+	Tessellator &t = Tessellator::instance;
+	const int_t push[4] = {
+		(overlap != nullptr && face <= 1 ? overlap[0] : 0) + cont[0],
+		(overlap != nullptr && face <= 1 ? overlap[1] : 0) + cont[1],
+		(overlap != nullptr && face <= 1 ? overlap[2] : 0) + cont[2],
+		(overlap != nullptr && face <= 1 ? overlap[3] : 0) + cont[3]};
+	const FaceSixteenths fs = faceSixteenths(face, x, y, z, width, height, push);
+	if (tiled && (width > 1 || height > 1))
+		return t.addAxisAlignedFaceTiledSixteenthsDsi(face, fs.x, fs.y, fs.z, fs.w, fs.h, key.texture, colors, push);
+	TileUvT16 tileUv;
+	if (!tileUvT16(stepTerrainAtlas(), key.texture, tileUv))
+		return false;
+	continueTileUv(face, tileUv, width, height, cont);
+	return t.addAxisAlignedFaceSixteenthsDsi(face, fs.x, fs.y, fs.z, fs.w, fs.h,
+		tileUv.u0, tileUv.u1, tileUv.v0, tileUv.v1, 0, colors);
+}
+
 bool emitAoRun(int_t face, const FaceKey &key, int_t x, int_t y, int_t z, int_t width, int_t height,
-	           bool tiled, const int_t *overlap)
+	           bool tiled, const int_t *overlap, const int_t *cont = nullptr)
 {
 	static const unsigned short kLevelShade[4] = {256, 205, 154, 102};
 	const unsigned code = aoCodeOf(key);
@@ -2175,6 +2322,8 @@ bool emitAoRun(int_t face, const FaceKey &key, int_t x, int_t y, int_t z, int_t 
 	}
 	t.setBrightness(key.brightness & 0x00FFFFFF);
 	t.setColorOpaque((int_t)key.red, (int_t)key.green, (int_t)key.blue);
+	if (cont != nullptr && emitAoRunPushed(face, key, x, y, z, width, height, tiled, overlap, cont, colors))
+		return true;
 	const int_t o0 = overlap != nullptr && face <= 1 ? overlap[0] : 0;
 	const int_t o1 = overlap != nullptr && face <= 1 ? overlap[1] : 0;
 	const int_t o2 = overlap != nullptr && face <= 1 ? overlap[2] : 0;
@@ -3066,6 +3215,78 @@ static bool greedyTileReady(int atlas, int tile)
 	return true;
 }
 
+// Concave corners, on every face: an edge of a face (or of a merged run of
+// them) where each cell along it has an opaque cube beside it, in the face's
+// plane, and another one in front of that. Pushed out there (kConcavePush
+// sixteenths), the face lies between those two cubes, where no viewpoint
+// outside them can see it, and covers the pixels the rasterizer leaves
+// between it and the face rising from that edge: the DS snaps every vertex
+// to a whole pixel, so where the two meet at a T-junction (merged
+// differently) a crack showed the sky or fog behind (user report: the block
+// edges "in the void"; Fill Seams' antialiasing only blurred them). Both
+// faces of such a corner are pushed (each one's test is the other's mirror),
+// so near the corner line every pixel is covered by both and the depth test
+// keeps the one in front, with its own texels; the strips themselves are
+// never in front. Where two pushed edges meet, the corner of the rectangle
+// lies on the diagonal neighbours: those must be opaque too, or one of the
+// two edges is not pushed. The grass-top overlap (+u/+v, overlap) counts as
+// a pushed edge there. c00: the slab index of the run's first cell (u, v);
+// out[]: -u, +u, -v, +v, in sixteenths; true when any is pushed. A cell of a
+// chunk that is not resident does not count as opaque here. Out of line and
+// out of the ITCM (full); called once a quad. With "Fill Seams" on, the
+// rasteriser closes the gaps itself: nothing is pushed (the test is here, not
+// at the callers, which are in the full ITCM).
+__attribute__((noinline)) bool dsiGreedyConcaveEdges(const std::uint8_t *ids, const bool *opaque, int_t face,
+	int_t c00, int_t width, int_t height, const int_t *overlap, int_t out[4])
+{
+	if (!g_dsiGreedySeamPush)
+		return false;
+	constexpr int_t kConcavePush = 2;
+	constexpr int_t kStepX = 1, kStepZ = kSlabSide, kStepY = kSlabSide * kSlabSide;
+	const int_t uStep = face <= 3 ? kStepX : kStepZ;
+	const int_t vStep = face <= 1 ? kStepZ : kStepY;
+	const int_t nStep = face == 0 ? -kStepY : face == 1 ? kStepY : face == 2 ? -kStepZ
+		: face == 3 ? kStepZ : face == 4 ? -kStepX : kStepX;
+	auto hiddenAt = [&](int_t index) -> bool
+	{
+		const std::uint8_t a = ids[index], b = ids[index + nStep];
+		return a != kNotResident && b != kNotResident && opaque[a] && opaque[b];
+	};
+	auto hiddenAlong = [&](int_t start, int_t along, int_t count) -> bool
+	{
+		for (int_t i = 0; i < count; ++i, start += along)
+			if (!hiddenAt(start))
+				return false;
+		return true;
+	};
+	const int_t c10 = c00 + (width - 1) * uStep;
+	const int_t c01 = c00 + (height - 1) * vStep;
+	const int_t c11 = c10 + (height - 1) * vStep;
+	bool push[4] = {
+		hiddenAlong(c00 - uStep, vStep, height),
+		hiddenAlong(c10 + uStep, vStep, height),
+		hiddenAlong(c00 - vStep, uStep, width),
+		hiddenAlong(c01 + vStep, uStep, width)};
+	if (!(push[0] | push[1] | push[2] | push[3]))
+		return false;
+	const bool pushedU1 = push[1] || (overlap != nullptr && overlap[1] != 0);
+	if (push[2] && ((push[0] && !hiddenAt(c00 - uStep - vStep)) || (pushedU1 && !hiddenAt(c10 + uStep - vStep))))
+		push[2] = false;
+	if (push[3] && ((push[0] && !hiddenAt(c01 - uStep + vStep)) || (pushedU1 && !hiddenAt(c11 + uStep + vStep))))
+		push[3] = false;
+	if (overlap != nullptr && overlap[3] != 0)
+	{
+		// The grass overlap on +v meeting a pushed u edge.
+		if (push[0] && !hiddenAt(c01 - uStep + vStep))
+			push[0] = false;
+		if (push[1] && !hiddenAt(c11 + uStep + vStep))
+			push[1] = false;
+	}
+	for (int_t e = 0; e < 4; ++e)
+		out[e] = push[e] ? kConcavePush : 0;
+	return push[0] | push[1] | push[2] | push[3];
+}
+
 PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 	                      int x0, int y0, int z0,
 	                      int x1, int y1, int z1)
@@ -3102,6 +3323,7 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 #endif
 	g_dsiGreedySmooth = Minecraft::isAmbientOcclusionEnabled();
 	g_dsiGreedyLighting = dsiGetLighting();
+	g_dsiGreedySeamPush = !dsiGetEdgeFill();
 #ifdef DSI_BENCH_FORCE_SMOOTH
 	g_dsiGreedySmooth = true; // emulator bench only
 #endif
@@ -3364,8 +3586,11 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 						overlap[1] = seamNeighbourAt(seamGroup, u + 1, v) ? 1 : 0;
 						overlap[3] = seamNeighbourAt(seamGroup, u, v + 1) ? 1 : 0;
 					}
+					int_t concave[4];
+					const bool anyConcave = dsiGreedyConcaveEdges(slab.ids, slab.opaque, face,
+						slabCellIndex(slab, x, y, z), 1, 1, seamGroup != 0 ? overlap : nullptr, concave);
 					emitSmoothQuad(face, key, g_greedySmoothCorners[v * 16 + u], x, y, z,
-						seamGroup != 0 ? overlap : nullptr);
+						seamGroup != 0 ? overlap : nullptr, anyConcave ? concave : nullptr);
 					emittedAny = true;
 				}
 			}
@@ -3454,9 +3679,13 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					for (int_t du = 0; du < width && edgeOverlap[3] == 0; ++du)
 						if (grassTopAt(u + du, v + height)) edgeOverlap[3] = 1;
 				}
+				int_t concave[4];
+				const bool anyConcave = dsiGreedyConcaveEdges(slab.ids, slab.opaque, face,
+					slabCellIndex(slab, x, y, z), width, height, grassTop ? edgeOverlap : nullptr, concave);
 				if (aoCode != 0u)
 				{
-					if (!emitAoRun(face, mask[first], x, y, z, width, height, tiled, grassTop ? edgeOverlap : nullptr))
+					if (!emitAoRun(face, mask[first], x, y, z, width, height, tiled, grassTop ? edgeOverlap : nullptr,
+							anyConcave ? concave : nullptr))
 					{
 						// Not taken by the integer emitters: the faces one by one.
 						static const unsigned short kLevelShadeF[4] = {256, 205, 154, 102};
@@ -3476,7 +3705,8 @@ PLATFORM_NTR_HOT_CODE bool dsi_greedy_mesh_face(ChunkCache &cc, int face,
 					}
 				}
 				else
-					emitQuad(face, mask[first], x, y, z, width, height, tiled, grassTop ? edgeOverlap : nullptr);
+					emitQuad(face, mask[first], x, y, z, width, height, tiled, grassTop ? edgeOverlap : nullptr,
+						anyConcave ? concave : nullptr);
 				emittedAny = true;
 			}
 		}

@@ -14,6 +14,7 @@
 #include "net/minecraft/src/PlayerController.h"
 #include "net/minecraft/src/PlayerControllerCreative.h"
 #include "net/minecraft/src/PlayerControllerSP.h"
+#include "net/minecraft/src/RenderGlobal.h"
 #include "net/minecraft/src/World.h"
 #include "net/minecraft/src/WorldInfo.h"
 #include "pc/lwjgl/Keyboard.h"
@@ -233,6 +234,10 @@ void LegacyDebugOptions::actionPerformed(GuiButton *button)
         dsiSetEdgeFill(!dsiGetEdgeFill());
         if (fillSeamsButton != nullptr)
             fillSeamsButton->displayString = dsiGetEdgeFill() ? "Fill Seams: ON" : "Fill Seams: OFF";
+        // Without it the terrain meshes close their seams themselves
+        // (dsiGreedyConcaveEdges()): built again either way.
+        if (mc != nullptr && mc->renderGlobal != nullptr)
+            mc->renderGlobal->markAllRenderersDirty();
         return;
     case BUTTON_UNLOCK_60:
         if (dsiJavaTerrain())

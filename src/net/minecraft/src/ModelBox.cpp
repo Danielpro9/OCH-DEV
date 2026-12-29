@@ -2,6 +2,7 @@
 #include "ModelRenderer.h"
 #include "Tessellator.h"
 #include "Vec3D.h"
+#include "platform/PlatformConfig.h"
 
 namespace
 {
@@ -48,6 +49,19 @@ ModelBox::ModelBox(ModelRenderer* renderer, int textureOffsetX, int textureOffse
     corner[1][1] = y2;
     corner[2][0] = z;
     corner[2][1] = z2;
+    // Quads 0-1 span y and z, 2-3 x and z, 4-5 x and y (kQuadCorners).
+    {
+        const bool flatX = corner[0][0] == corner[0][1];
+        const bool flatY = corner[1][0] == corner[1][1];
+        const bool flatZ = corner[2][0] == corner[2][1];
+#if PLATFORM_DSI
+        flatQuads = static_cast<std::uint8_t>(((flatY || flatZ) ? 0x03u : 0u) | ((flatX || flatZ) ? 0x0Cu : 0u) |
+            ((flatX || flatY) ? 0x30u : 0u));
+#else
+        (void)flatX; (void)flatY; (void)flatZ;
+        flatQuads = 0;
+#endif
+    }
 
     const float textureWidth = renderer != nullptr ? renderer->textureWidth : 64.0f;
     const float textureHeight = renderer != nullptr ? renderer->textureHeight : 32.0f;
@@ -133,6 +147,8 @@ void ModelBox::render(Tessellator* tessellator, float scale) const
 {
     for (int q = 0; q < 6; ++q)
     {
+        if ((flatQuads >> q) & 1u)
+            continue;
         tessellator->startDrawingQuads();
         emitQuad(tessellator, q, scale);
         tessellator->draw();
@@ -142,7 +158,8 @@ void ModelBox::render(Tessellator* tessellator, float scale) const
 void ModelBox::emitInto(Tessellator* tessellator, float scale) const
 {
     for (int q = 0; q < 6; ++q)
-        emitQuad(tessellator, q, scale);
+        if (!((flatQuads >> q) & 1u))
+            emitQuad(tessellator, q, scale);
 }
 
 ModelBox* ModelBox::setBoxName(const std::string& name)

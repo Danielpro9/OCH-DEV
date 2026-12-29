@@ -5786,6 +5786,73 @@ float World::getBlockDensity(Vec3D* vec, AxisAlignedBB* aabb) // func_675_a
     const float densityStepY = densityStep(densityHeight);
     const float densityStepZ = densityStep(densityDepth);
 
+#if PLATFORM_DSI
+    // Every ray below goes from a sample to `vec` through the cells its march
+    // enters (rayTraceBlocks()), and only a block there can stop it. When all
+    // those cells are air, every ray is clear and the answer is 1 -- so check
+    // the cells once instead of marching 27 rays (a TNT pile going off: each
+    // blast weighed ~200 primed TNT this way, 250 ms a blast on the DS).
+    // Per axis the march stays between the cells its samples start in and
+    // vec's cell, as it only ever moves toward vec. Rounding can upset that
+    // near a cell border: a start that rounds up onto the border above takes
+    // that cell too, and with vec within a hair of a border the march can
+    // wander off (a host test of 9M marches found it leaving the box by up to
+    // 1000 cells), so such a blast casts its rays as before -- a creeper's,
+    // whose feet stand on the border; a primed TNT's centre is half a block
+    // up. The samples are worked out exactly as the loop below does. Host
+    // test: 3.7M boxes checked, every cell of ~110M marches inside.
+    {
+        int_t lo[3], hi[3];
+        const double ends[3] = {vec->xCoord, vec->yCoord, vec->zCoord};
+        const float mins[3] = {densityMinX, densityMinY, densityMinZ};
+        const float extents[3] = {densityWidth, densityHeight, densityDepth};
+        const float steps[3] = {densityStepX, densityStepY, densityStepZ};
+        constexpr double kHair = 1.0 / 256.0;
+        long_t cells = 1;
+        bool nearBorder = false;
+        for (int_t axis = 0; axis < 3; ++axis)
+        {
+            const double end = ends[axis];
+            const int_t endCell = MathHelper::floor_double(end);
+            int_t low = endCell, high = endCell;
+            for (float f = 0.0f; f <= 1.0f; f += steps[axis])
+            {
+                const double sample = end + static_cast<double>(mins[axis] + extents[axis] * f);
+                const int_t cell = MathHelper::floor_double(sample);
+                const int_t reach = sample - static_cast<double>(cell) > 1.0 - kHair ? cell + 1 : cell;
+                if (cell < low)
+                    low = cell;
+                if (reach > high)
+                    high = reach;
+            }
+            const double endFraction = end - static_cast<double>(endCell);
+            if (endFraction < kHair || endFraction > 1.0 - kHair)
+                nearBorder = true;
+            lo[axis] = low;
+            hi[axis] = high;
+            cells *= static_cast<long_t>(high - low + 1);
+        }
+        bool clear = !nearBorder && cells <= 2048 && lo[1] >= 0 && hi[1] < WorldHeight::HEIGHT;
+        for (int_t cx = lo[0] >> 4; clear && cx <= (hi[0] >> 4); ++cx)
+            for (int_t cz = lo[2] >> 4; clear && cz <= (hi[2] >> 4); ++cz)
+                clear = chunkExists(cx, cz);
+        if (clear)
+        {
+            ChunkLookupCache cache;
+            for (int_t y = lo[1]; clear && y <= hi[1]; ++y)
+                for (int_t x = lo[0]; clear && x <= hi[0]; ++x)
+                    for (int_t z = lo[2]; z <= hi[2]; ++z)
+                        if (getBlockIdFast(cache, x, y, z) != 0)
+                        {
+                            clear = false;
+                            break;
+                        }
+            if (clear)
+                return 1.0f;
+        }
+    }
+#endif
+
     int visible = 0;
     int total = 0;
 
@@ -7460,6 +7527,7 @@ bool World::dsiRunLightFill(std::uint64_t deadlineUs)
 
 void World::updateLightByType(EnumSkyBlock *type, int_t x, int_t y, int_t z)
 {
+	DSI_EMU_SCOPE("World::updateLightByType");
     if (type == nullptr)
         return;
 

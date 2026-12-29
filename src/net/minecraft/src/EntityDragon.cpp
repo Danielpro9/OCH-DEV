@@ -1,3 +1,4 @@
+#include "dsi/DsiEmuScope.h"
 #include "EntityDragon.h"
 
 #include <cmath>
@@ -129,6 +130,7 @@ EntityEnderCrystal *EntityDragon::getHealingEnderCrystal()
 
 void EntityDragon::onLivingUpdate()
 {
+	DSI_EMU_SCOPE("EntityDragon::onLivingUpdate");
 #if PLATFORM_PROFILE_RENDER_PHASES
     // Reported as its own tick phase so the End fight shows up in the frame
     // log separately from the entTick total it is part of.

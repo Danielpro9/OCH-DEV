@@ -930,7 +930,7 @@ batch:
 }
 
 bool Tessellator::addAxisAlignedFaceTiledSixteenthsDsi(int_t side, int_t x, int_t y, int_t z,
-	int_t width, int_t height, int_t tile, const std::int32_t *cornerColors)
+	int_t width, int_t height, int_t tile, const std::int32_t *cornerColors, const int_t *uvPush)
 {
 	if (!dsiTerrainFastEmit || !isDrawing || drawMode != 7 || hasNormals || !hasColor || !hasBrightness ||
 		side < 0 || side > 5 || convertQuadsToTriangles || width <= 0 || height <= 0)
@@ -942,11 +942,25 @@ bool Tessellator::addAxisAlignedFaceTiledSixteenthsDsi(int_t side, int_t x, int_
 	// addAxisAlignedFaceTiledDsi()'s UVs: 0..width tiles across, 0..height
 	// down, in t16 (16 per texel) of a tile texels wide -- width/16 tiles is
 	// width * texels t16 exactly.
-	const std::int32_t u1 = width * texels;
-	const std::int32_t v1 = height * texels;
-	if (u1 > 32767 || v1 > 32767)
+	std::int32_t u0 = 0, u1 = width * texels;
+	std::int32_t v0 = 0, v1 = height * texels;
+	if (uvPush != nullptr)
+	{
+		// The tile repeats from the face's own corner, not from the pushed-out
+		// one: the corner at the start of u (v) takes minus its push. Sides 2
+		// and 5 mirror u (u0 sits at +u), and the side faces' v0 is their top
+		// (+v); the bottom and top faces' v0 is at -v.
+		const bool mirroredU = side == 2 || side == 5;
+		const std::int32_t uStartPush = mirroredU ? uvPush[1] : uvPush[0];
+		const std::int32_t vStartPush = side <= 1 ? uvPush[2] : uvPush[3];
+		u0 -= uStartPush * texels;
+		u1 -= uStartPush * texels;
+		v0 -= vStartPush * texels;
+		v1 -= vStartPush * texels;
+	}
+	if (u0 < -32768 || u1 > 32767 || v0 < -32768 || v1 > 32767)
 		return false;
-	return addAxisAlignedFaceSixteenthsDsi(side, x, y, z, width, height, 0, u1, 0, v1, tag, cornerColors);
+	return addAxisAlignedFaceSixteenthsDsi(side, x, y, z, width, height, u0, u1, v0, v1, tag, cornerColors);
 }
 
 bool Tessellator::addAxisAlignedFaceTiledDsi(int_t side, tess_coord_t x, tess_coord_t y, tess_coord_t z,

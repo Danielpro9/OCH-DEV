@@ -1,4 +1,5 @@
-﻿#include "Explosion.h"
+﻿#include "dsi/DsiEmuScope.h"
+#include "Explosion.h"
 #include "java/Arithmetic.h"
 #include "DamageSource.h"
 
@@ -38,6 +39,7 @@ Explosion::Explosion(World *world, Entity *entity, double x, double y, double z,
 
 void Explosion::doExplosionA()
 {
+	DSI_EMU_SCOPE("Explosion::doExplosionA");
     float f = explosionSize;
     int_t i = 16;
 
@@ -73,6 +75,8 @@ void Explosion::doExplosionA()
         return dsiLoss[k];
     };
 #endif
+    {
+    DSI_EMU_SCOPE("explA:rays");
     for (int_t j = 0; j < i; j++)
     {
         for (int_t l = 0; l < i; l++)
@@ -202,7 +206,9 @@ void Explosion::doExplosionA()
             }
         }
     }
+    }
 
+    DSI_EMU_SCOPE("explA:entities");
     explosionSize *= 2.0f;
     int_t k  = MathHelper::floor_double(explosionX - (double)explosionSize - 1.0);
     int_t i1 = MathHelper::floor_double(explosionX + (double)explosionSize + 1.0);
@@ -235,7 +241,11 @@ void Explosion::doExplosionA()
             // burst of twenty blasts in one frame ran the plain DS out of heap).
             const int_t vecMark = Vec3D::poolMark();
             const int_t boxMark = AxisAlignedBB::poolMark();
-            double d12 = worldObj->getBlockDensity(vec3d, entity->boundingBox);
+            double d12;
+            {
+            DSI_EMU_SCOPE("explA:density");
+            d12 = worldObj->getBlockDensity(vec3d, entity->boundingBox);
+            }
             Vec3D::poolRelease(vecMark);
             AxisAlignedBB::poolRelease(boxMark);
             double d13 = (1.0 - d4) * d12;
@@ -253,6 +263,7 @@ void Explosion::doExplosionA()
 
 void Explosion::doExplosionB(bool flag)
 {
+	DSI_EMU_SCOPE("Explosion::doExplosionB");
     Random &random = worldObj->rand;
 #if PLATFORM_FLOAT_EXPLOSION_MATH
     const int_t originBlockX = MathHelper::floor_double(explosionX);
@@ -267,6 +278,7 @@ void Explosion::doExplosionB(bool flag)
     worldObj->spawnParticle("hugeexplosion", explosionX, explosionY, explosionZ, 0.0, 0.0, 0.0);
 
     std::vector<ChunkPosTuple> blockList = destroyedBlockPositions.valuesInIterationOrder();
+    DSI_EMU_SCOPE("explB:blocks");
 
     for (int_t i = (int_t)blockList.size() - 1; i >= 0; i--)
     {

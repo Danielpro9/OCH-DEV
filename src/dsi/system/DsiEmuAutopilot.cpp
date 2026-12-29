@@ -4,6 +4,7 @@
 #if defined(DSI_EMU_TEST)
 
 #include "dsi/system/DsiEmuAutopilot.h"
+#include "dsi/system/DsiEmuScenarios.h"
 
 #include <cstdio>
 #include <string>
@@ -345,6 +346,9 @@ void dsiEmuAutopilotFrame()
 			p->rotationPitch = p->prevRotationPitch = 15.0f;
 			p->motionX = p->motionY = p->motionZ = 0.0;
 			p->fallDistance = 0.0f;
+			// A staged scene (fire, TNT, the End) at its frame; it may move the
+			// camera (the End).
+			dsiEmuScenarioFrame(mc, g_playFrames, g_emuHoverAt);
 			if ((g_playFrames % 600) == 0)
 				MC_LOG_INFO("emu", "autopilot: frame %d pos %d %d %d", g_emuFrame, (int)p->posX, (int)p->posY, (int)p->posZ);
 			g_down = 0;

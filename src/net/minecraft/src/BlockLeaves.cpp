@@ -14,6 +14,7 @@
 #include "StatList.h"
 #include "Entity.h"
 #include "java/Arithmetic.h"
+#include <cstdint>
 
 BlockLeaves::BlockLeaves(int_t i, int_t j) : BlockLeavesBase(i, j, Material::leaves, false)
 {
@@ -86,11 +87,77 @@ void BlockLeaves::onBlockRemoval(World *world, int_t i, int_t j, int_t k)
 	}
 }
 
+#if PLATFORM_DSI
+namespace
+{
+// Whether a log lies at most four steps from (i, j, k) along leaves: what the
+// distance field of updateTick() below leaves in its centre cell. The field's
+// pass d gives the leaves d steps from a log the value d, and a path of at
+// most four steps from the centre never leaves the 9x9x9 box it is filled
+// over, so a walk out from the centre answers the same question. It reads at
+// most the 129 cells within four steps, each once (the field read all 729 and
+// swept its box four times: ~2 ms a decaying leaf on the DS, 1.7 ms a tick
+// with a forest burning), and needs no 32 KB field.
+bool dsiLeavesReachLog(World *world, int_t i, int_t j, int_t k)
+{
+	// The 9x9x9 box around (i, j, k): x * 81 + y * 9 + z, offsets -4..4.
+	constexpr int_t kCentre = 4 * 81 + 4 * 9 + 4;
+	std::uint32_t seen[(729 + 31) / 32] = {};
+	std::uint16_t queue[64];
+	const int_t logId = Block::wood->blockID;
+	const int_t leavesId = Block::leaves->blockID;
+	seen[kCentre >> 5] |= 1u << (kCentre & 31);
+	queue[0] = kCentre;
+	int_t head = 0, tail = 1;
+	// Cells 0-3 steps out along leaves: their neighbours are 1-4 steps out.
+	for (int_t depth = 0; depth < 4 && head < tail; ++depth)
+	{
+		const int_t end = tail;
+		for (; head < end; ++head)
+		{
+			const int_t cell = queue[head];
+			const int_t cx = cell / 81, cy = (cell / 9) % 9, cz = cell % 9;
+			static constexpr std::int8_t kStep[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+			for (int_t n = 0; n < 6; ++n)
+			{
+				const int_t nx = cx + kStep[n][0], ny = cy + kStep[n][1], nz = cz + kStep[n][2];
+				const int_t next = nx * 81 + ny * 9 + nz;
+				const std::uint32_t bit = 1u << (next & 31);
+				if (seen[next >> 5] & bit)
+					continue;
+				seen[next >> 5] |= bit;
+				const int_t id = world->getBlockId(i + nx - 4, j + ny - 4, k + nz - 4);
+				if (id == logId)
+					return true;
+				if (id == leavesId && depth < 3)
+					queue[tail++] = static_cast<std::uint16_t>(next);
+			}
+		}
+	}
+	return false;
+}
+}
+#endif
+
 void BlockLeaves::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
     DSI_EMU_SCOPE("BlockLeaves::updateTick");
 	if (world->multiplayerWorld) return;
 	int_t l = world->getBlockMetadata(i, j, k);
+#if PLATFORM_DSI
+	if ((l & 8) != 0 && (l & 4) == 0)
+	{
+		const int_t reach = 4 + 1;
+		if (world->checkChunksExist(JavaArithmetic::intSub(i, reach), JavaArithmetic::intSub(j, reach), JavaArithmetic::intSub(k, reach),
+			JavaArithmetic::intAdd(i, reach), JavaArithmetic::intAdd(j, reach), JavaArithmetic::intAdd(k, reach)))
+			dsiLastCentreReached = dsiLeavesReachLog(world, i, j, k);
+		if (dsiLastCentreReached)
+			world->setBlockMetadata(i, j, k, l & -9);
+		else
+			removeLeaves(world, i, j, k);
+	}
+	return;
+#endif
 	if ((l & 8) != 0 && (l & 4) == 0)
 	{
 		byte_t byte0 = 4;
