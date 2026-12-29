@@ -751,6 +751,15 @@ Box rawBox(const Canvas &c, const Command &cmd)
 		x1 = x0 + clampi(px(c, 16) - px(c, 0), 1, kMaxIcon);
 		y1 = y0 + clampi(py(c, 16) - py(c, 0), 1, kMaxIcon);
 	}
+	else if (cmd.type == kGlyph && cmd.c1 != 0)
+	{
+		// dsiBottomCanvasGlyphNative(): 8x8 screen pixels, offset (v, damage) from
+		// where the anchor lands.
+		x0 = px(c, cmd.x) + cmd.v;
+		y0 = py(c, cmd.y) + cmd.damage;
+		x1 = x0 + 8;
+		y1 = y0 + 8;
+	}
 	else
 	{
 		x0 = px(c, cmd.x);
@@ -1516,6 +1525,36 @@ void dsiBottomCanvasGlyph(int textureId, int glyph, int x, int y, unsigned int a
 	cmd.u = static_cast<std::int16_t>(glyph);
 	cmd.tex = textureId;
 	cmd.c0 = argb;
+	record(cmd);
+}
+
+bool dsiBottomCanvasZoomedOut()
+{
+	return g_c != nullptr && g_c->active && g_c->scaleX < 0x10000;
+}
+
+int dsiBottomCanvasSpan(int guiWidth)
+{
+	return g_c != nullptr ? static_cast<int>((static_cast<std::int64_t>(guiWidth) * g_c->scaleX) >> 16) : guiWidth;
+}
+
+void dsiBottomCanvasGlyphNative(int textureId, int glyph, int anchorX, int anchorY, int dx, int dy, unsigned int argb)
+{
+	Canvas *c = g_c;
+	if (c == nullptr || !c->active || textureId <= 0)
+		return;
+	ensureSheet(*c, textureId);
+	Command cmd = blank(kGlyph);
+	cmd.x = static_cast<std::int16_t>(anchorX);
+	cmd.y = static_cast<std::int16_t>(anchorY);
+	cmd.w = 8;
+	cmd.h = 8;
+	cmd.u = static_cast<std::int16_t>(glyph);
+	cmd.v = static_cast<std::int16_t>(dx);
+	cmd.damage = static_cast<std::int16_t>(dy);
+	cmd.tex = textureId;
+	cmd.c0 = argb;
+	cmd.c1 = 1; // drawn at the font's size (rawBox)
 	record(cmd);
 }
 

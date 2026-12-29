@@ -52,6 +52,16 @@ private:
 	float_t dsiRenderStringToCanvas(const std::string &s, float_t x, float_t y, int_t color, bool shadow,
 		struct DsiGlyphSink *sink = nullptr);
 #endif
+public:
+#ifdef DSI_PLATFORM
+	// A zoomed-out bottom-screen menu draws text at the font's own size; a string
+	// drawn while this is set (button labels, centred titles) keeps its centre
+	// where the layout put it, any other keeps its left end. fitWidth > 0 (a
+	// button's): a label wider than that many GUI pixels take on the screen is
+	// drawn with its letters closer together, not past the button's ends.
+	static void dsiSetCanvasTextCentred(bool centred, int_t fitWidth = 0);
+#endif
+private:
 	int_t getCharIndex(char_t c);
 	void readCustomCharWidths(const std::string &textureFile, RenderEngine *renderEngine);
 

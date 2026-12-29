@@ -94,8 +94,14 @@ void GuiButton::drawButton(Minecraft *mc, int_t mouseX, int_t mouseY)
 		color = 0xffffa0;
 	else
 		color = 0xe0e0e0;
+#ifdef DSI_PLATFORM
+	FontRenderer::dsiSetCanvasTextCentred(true, width - 4);
+#endif
 	fontrenderer->drawStringWithShadow(displayString,
 		(xPosition + width / 2) - cachedWidth / 2, yPosition + (height - 8) / 2, color);
+#ifdef DSI_PLATFORM
+	FontRenderer::dsiSetCanvasTextCentred(false);
+#endif
 }
 
 void GuiButton::mouseDragged(Minecraft *mc, int_t mouseX, int_t mouseY)

@@ -137,7 +137,13 @@ void Gui::drawGradientRect(int_t x1, int_t y1, int_t x2, int_t y2, int_t colorTo
 
 void Gui::drawCenteredString(FontRenderer *fontrenderer, const std::string &s, int_t x, int_t y, int_t color)
 {
+#ifdef DSI_PLATFORM
+	FontRenderer::dsiSetCanvasTextCentred(true);
+#endif
 	fontrenderer->drawStringWithShadow(s, x - fontrenderer->getStringWidth(s) / 2, y, color);
+#ifdef DSI_PLATFORM
+	FontRenderer::dsiSetCanvasTextCentred(false);
+#endif
 }
 
 void Gui::drawString(FontRenderer *fontrenderer, const std::string &s, int_t x, int_t y, int_t color)
