@@ -7,6 +7,7 @@
 
 #include "dsi/system/DsiUiTour.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <typeinfo>
 
@@ -16,6 +17,15 @@
 #include "dsi/system/DsiEmuAutopilot.h"
 #include "net/minecraft/src/EntityPlayerSP.h"
 #include "net/minecraft/src/GameSettings.h"
+#include "net/minecraft/src/Block.h"
+#include "net/minecraft/src/InventoryPlayer.h"
+#include "net/minecraft/src/ItemStack.h"
+#include "net/minecraft/src/BlockFire.h"
+#include "net/minecraft/src/BlockPortal.h"
+#include "net/minecraft/src/MathHelper.h"
+#include "net/minecraft/src/RenderEngine.h"
+#include "net/minecraft/src/World.h"
+#include <cmath>
 #include "net/minecraft/src/GuiContainerCreative.h"
 #include "net/minecraft/src/GuiControls.h"
 #include "net/minecraft/src/GuiCreateWorld.h"
@@ -63,7 +73,15 @@ extern volatile int g_emuCreative;
 //   G  start a world and wait until playing    P  pause menu
 //   I  inventory    X  close the screen        Q  end: dsiEmuShotReady(-1)
 //   H  hide / show the HUD (F1)
+//   F  fire on netherrack and a lit nether portal 4 blocks ahead of the player
+//   V  list the textures holding texture VRAM in the log
+//   B  hotbar: stairs, slab, fence, fence gate, trapdoor, pressure plate,
+//      button, enchantment table, furnace (shaped item icons)
 volatile char g_emuTour[512] = {0};
+// Set by the debugger: World::generateSpawnPoint() runs the OptiCraft terrain's
+// land search whatever the candidate chunk holds (1), or finding no land at all
+// (2: the longest search).
+volatile int g_emuSpawnSearch = 0;
 }
 
 // The tour's shots: the debugger's breakpoint is the point (roots in
@@ -285,6 +303,59 @@ std::uint32_t tourFrame(Minecraft *mc)
 		break;
 	case 'X':
 		mc->displayGuiScreen(nullptr);
+		break;
+	case 'F':
+		if (mc->theWorld != nullptr && mc->thePlayer != nullptr)
+		{
+			// Placed without block updates, so the frame-less parts stay put.
+			World *w = mc->theWorld;
+			const double yaw = mc->thePlayer->rotationYaw * 3.14159265358979 / 180.0;
+			const int fx = MathHelper::floor_double(mc->thePlayer->posX - std::sin(yaw) * 4.0);
+			const int fz = MathHelper::floor_double(mc->thePlayer->posZ + std::cos(yaw) * 4.0);
+			const int fy = MathHelper::floor_double(mc->thePlayer->posY) - 2;
+			w->setBlock(fx, fy, fz, Block::netherrack->blockID);
+			w->setBlock(fx, fy + 1, fz, Block::fire->blockID);
+			// A lit 4x5 obsidian frame 7 blocks ahead, across the view.
+			const double ax = -std::sin(yaw), az = std::cos(yaw);
+			const bool alongX = std::fabs(az) >= std::fabs(ax); // looking along z: the frame runs along x
+			const int cx = MathHelper::floor_double(mc->thePlayer->posX + ax * 7.0);
+			const int cz = MathHelper::floor_double(mc->thePlayer->posZ + az * 7.0);
+			const int px0 = alongX ? cx - 1 : cx, pz0 = alongX ? cz : cz - 1;
+			const int dx = alongX ? 1 : 0, dz = alongX ? 0 : 1;
+			for (int i = 0; i < 4; ++i)
+			{
+				w->setBlock(px0 + i * dx, fy, pz0 + i * dz, Block::obsidian->blockID);
+				w->setBlock(px0 + i * dx, fy + 4, pz0 + i * dz, Block::obsidian->blockID);
+			}
+			for (int j = 1; j <= 3; ++j)
+			{
+				w->setBlock(px0, fy + j, pz0, Block::obsidian->blockID);
+				w->setBlock(px0 + 3 * dx, fy + j, pz0 + 3 * dz, Block::obsidian->blockID);
+				w->setBlock(px0 + dx, fy + j, pz0 + dz, Block::portal->blockID);
+				w->setBlock(px0 + 2 * dx, fy + j, pz0 + 2 * dz, Block::portal->blockID);
+			}
+			w->markBlocksDirty(std::min(fx, px0) - 1, fy - 1, std::min(fz, pz0) - 1, std::max(fx, px0 + 3) + 1, fy + 5,
+				std::max(fz, pz0 + 3) + 1);
+			MC_LOG_INFO("tour", "fire at %d,%d,%d, portal from %d,%d\n", fx, fy + 1, fz, px0, pz0);
+		}
+		break;
+	case 'B':
+		if (mc->thePlayer != nullptr && mc->thePlayer->inventory != nullptr)
+		{
+			Block *const blocks[9] = {Block::stairCompactPlanks, Block::stairSingle, Block::fence, Block::fenceGate,
+				Block::trapdoor, Block::pressurePlateStone, Block::button, Block::enchantmentTable,
+				Block::stoneOvenIdle};
+			for (int i = 0; i < 9; ++i)
+				mc->thePlayer->inventory->setInventorySlotContents(i, new ItemStack(blocks[i], 1));
+		}
+		break;
+	case 'V':
+		// "play" also dumps the 8-bit textures' VRAM to fat:/OptiCraft/texdump.bin.
+		if (mc->renderEngine != nullptr)
+		{
+			mc->renderEngine->dsiEmuLogTextureFx("tour");
+			mc->renderEngine->dsiLogResidentTextures("play");
+		}
 		break;
 	case 'H':
 		if (mc->gameSettings != nullptr)
