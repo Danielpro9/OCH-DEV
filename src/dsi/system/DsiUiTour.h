@@ -10,4 +10,6 @@ std::uint32_t dsiUiTourKeysDown();
 std::uint32_t dsiUiTourKeysUp();
 // The touch screen: where the tour taps, else the real one.
 void dsiUiTourTouchRead(touchPosition *touch);
+// A shot of the bottom screen now (the debugger's breakpoint dumps it).
+void dsiEmuShotReady(int id);
 #endif

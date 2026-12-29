@@ -21,6 +21,7 @@
 #include "dsi/minecraft/DsiBottomHotbar.h"
 #include "dsi/minecraft/DsiCapturedMeshRepack.h"
 #include "dsi/minecraft/DsiBottomIcons.h"
+#include "dsi/system/DsiUiTour.h"
 #include "java/BufferedImage.h"
 #include "net/minecraft/src/ItemStack.h"
 #include "net/minecraft/src/RenderEngine.h"
@@ -1660,8 +1661,87 @@ void dsiBottomCanvasEnd()
 	showHardware(c);
 }
 
+#ifndef DSI_CANVAS_TEST
+namespace
+{
+// Nothing on the bottom screen outside play (a world loading or saving, a menu
+// drawn on the top screen, between screens): vanilla's dark dirt, tiled by the
+// sub engine as BG0, instead of black. The texture is read for the occasion and
+// dropped; what stays is in the sub engine's VRAM, which the hotbar and the
+// canvas overwrite when they take the screen back. In play with no screen open
+// (the HUD hidden, the hotbar about to come back) the screen is left as it is.
+__attribute__((noinline)) void showBackdrop()
+{
+	Minecraft *mc = Minecraft::getMinecraft();
+	if (mc == nullptr || mc->renderEngine == nullptr || (mc->theWorld != nullptr && mc->currentScreen == nullptr))
+		return;
+	const std::vector<int_t> argb = mc->renderEngine->readTextureImageData("/gui/background.png");
+	int n = 1;
+	while (n * n < static_cast<int>(argb.size()))
+		++n;
+	const bool haveTexture = n >= 2 && n * n == static_cast<int>(argb.size());
+	vramSetBankH(VRAM_H_SUB_BG);
+	vramSetBankI(VRAM_I_SUB_BG_0x06208000);
+	// One texel 2x2 pixels (32 GUI pixels a texture tile, as GuiScreen draws it):
+	// a 32x32-pixel pattern, 16 tiles of 8x8 at 8 bits a pixel from tile base 0,
+	// darkened to 0x404040 as vanilla does. Palette entries from 1.
+	volatile std::uint16_t *tiles = reinterpret_cast<volatile std::uint16_t *>(0x06200000);
+	std::uint16_t palette[256];
+	int colours = 1;
+	palette[0] = RGB15(3, 2, 1);
+	for (int t = 0; t < 16; ++t)
+		for (int y = 0; y < 8; y += 1)
+			for (int x = 0; x < 8; x += 2)
+			{
+				std::uint8_t pair[2];
+				for (int k = 0; k < 2; ++k)
+				{
+					const int sx = ((t & 3) * 8 + x + k) / 2, sy = ((t >> 2) * 8 + y) / 2;
+					std::uint16_t c15 = RGB15(5, 4, 3);
+					if (haveTexture)
+					{
+						const std::uint32_t p = static_cast<std::uint32_t>(argb[(sy * n / 16) * n + sx * n / 16]);
+						c15 = RGB15((((p >> 16) & 0xff) * 64 / 255) >> 3, (((p >> 8) & 0xff) * 64 / 255) >> 3,
+							((p & 0xff) * 64 / 255) >> 3);
+					}
+					int i = 1;
+					while (i < colours && palette[i] != c15)
+						++i;
+					if (i == colours && colours < 256)
+						palette[colours++] = c15;
+					pair[k] = static_cast<std::uint8_t>(i < colours ? i : colours - 1);
+				}
+				tiles[(t * 64 + y * 8 + x) / 2] = static_cast<std::uint16_t>(pair[0] | (pair[1] << 8));
+			}
+	for (int i = 0; i < colours; ++i)
+		BG_PALETTE_SUB[i] = palette[i];
+	// The map where the hotbar keeps its own (28 KB in): a 4x4-tile pattern.
+	volatile std::uint16_t *map = reinterpret_cast<volatile std::uint16_t *>(0x06200000 + 14 * 2048);
+	for (int y = 0; y < 32; ++y)
+		for (int x = 0; x < 32; ++x)
+			map[y * 32 + x] = static_cast<std::uint16_t>((y & 3) * 4 + (x & 3));
+	REG_BG0CNT_SUB = BG_32x32 | BG_COLOR_256 | BG_MAP_BASE(14) | BG_TILE_BASE(0) | BG_PRIORITY(3);
+	REG_BG0HOFS_SUB = 0;
+	REG_BG0VOFS_SUB = 0;
+	videoSetModeSub(MODE_0_2D | DISPLAY_BG0_ACTIVE);
+	// The hotbar's tiles and palette were where these are now.
+	dsiBottomHotbarReset();
+#if defined(DSI_EMU_TEST)
+	static int emuShots = 0; // the first three, for the tour (shots 900-902)
+	if (emuShots < 3)
+		dsiEmuShotReady(900 + emuShots++);
+#endif
+}
+}
+#endif
+
 void dsiBottomCanvasAfterSwap()
 {
+#ifndef DSI_CANVAS_TEST
+	if ((REG_DISPCNT_SUB & (DISPLAY_BG0_ACTIVE | DISPLAY_BG1_ACTIVE | DISPLAY_BG2_ACTIVE | DISPLAY_BG3_ACTIVE |
+		DISPLAY_SPR_ACTIVE)) == 0)
+		showBackdrop();
+#endif
 	if (g_c == nullptr)
 		return;
 	if (!g_c->active && !g_c->parked && ++g_c->idleFrames > 3)
