@@ -13,6 +13,9 @@ _ZN12_GLOBAL__N_1L15logCrashAndHaltEv*
 ?*dsiSlowCpuIrq*
 ?*dsiSampleIrqEntry*
 ?*dsiEmuSampleTick*
+# Emulator test builds: the debugger stops here for each menu-tour shot.
+?*dsiEmuShotReady*
+?*dsiEmuShotPrep*
 
 # The code cache itself: what runs while a module is being read.
 [loader_roots]
