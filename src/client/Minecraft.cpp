@@ -121,6 +121,9 @@
 #include "net/minecraft/src/StringTranslate.h"
 #include "net/minecraft/src/GuiContainerCreative.h"
 #include "net/minecraft/src/GuiMainMenu.h"
+#if PLATFORM_DSI
+#include "net/minecraft/src/VirtualKeyboard.h"
+#endif
 #include "net/minecraft/src/GuiSleepMP.h"
 #include "net/minecraft/src/GuiUnused.h"
 #include "net/minecraft/src/IChunkProvider.h"
@@ -1740,6 +1743,10 @@ void Minecraft::displayGuiScreen(GuiScreen *guiscreen)
         ScaledResolution::setGuiZoom(1.0);
         dsiMenuZoomed = false;
     }
+    // The on-screen keyboard closes with the screen whose field opened it: it
+    // kept pointing at that field after the screen was freed (a chat open when
+    // the death screen replaces it, say).
+    VirtualKeyboard::instance().screenClosed();
 #endif
 #if PLATFORM_DSI && DSI_BOTTOM_MENU
     // Menus outside a world are laid out for the bottom screen (no banner above them).

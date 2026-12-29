@@ -9,6 +9,11 @@
 #include "Slot.h"
 #include "platform/ConsoleInputClock.h"
 #include "platform/Input.h"
+#if defined(DSI_PLATFORM)
+#include "EntityPlayerSP.h"
+#include "InventoryPlayer.h"
+#include "Minecraft.h"
+#endif
 
 namespace
 {
@@ -257,6 +262,21 @@ void ContainerSlotNavigator::tick()
     // mouseClicked drops that edge while the controller owns the selection,
     // the same way it does for A, so the slot is not clicked twice -- hence
     // gating this specific trigger on !pointerOwnsClick.
+#if defined(DSI_PLATFORM)
+    // DSi: B closes the container, as Start does (user request; L already places
+    // one / splits a stack). With a stack held on the cursor it still places one,
+    // since closing would throw the stack out.
+    if ((pad.pressed & PLATFORM_TEXT_BACK) != 0)
+    {
+        Minecraft *mc = Minecraft::getMinecraft();
+        EntityPlayerSP *player = mc != nullptr ? mc->thePlayer : nullptr;
+        if (player != nullptr && player->inventory != nullptr && player->inventory->getItemStack() == nullptr)
+        {
+            player->closeScreen();
+            return;
+        }
+    }
+#endif
     if (!pointerOwnsClick && (pad.pressed & PLATFORM_TEXT_BACK) != 0)
     {
         activateControllerSelection();

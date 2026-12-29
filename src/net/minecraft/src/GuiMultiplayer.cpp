@@ -141,6 +141,9 @@ void GuiMultiplayer::initGui()
     loadServerList();
     lwjgl::Keyboard::enableRepeatEvents(true);
     controlList.clear();
+#ifdef DSI_PLATFORM
+    dsiListTakesLeftRight = true; // Left/Right step the server list
+#endif
     delete serverSlotContainer;
     serverSlotContainer = new GuiSlotServer(this);
     initGuiControls();

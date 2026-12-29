@@ -106,6 +106,17 @@ void VirtualKeyboard::notifyFocus(GuiTextField* field, bool focused)
 	platformSetTextInputExclusive(focusedField != nullptr);
 }
 
+#ifdef DSI_PLATFORM
+void VirtualKeyboard::screenClosed()
+{
+	if (focusedField == nullptr)
+		return;
+	focusedField = nullptr;
+	platformNotifyTextInputClosed();
+	platformSetTextInputExclusive(false);
+}
+#endif
+
 void VirtualKeyboard::tick()
 {
 	if (!isActive())

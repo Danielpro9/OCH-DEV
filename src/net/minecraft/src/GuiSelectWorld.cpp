@@ -51,6 +51,9 @@ DSI_MENU_CODE void GuiSelectWorld::initGui()
 	worldSlotContainer = new GuiWorldSlot(this);
 	worldSlotContainer->registerScrollButtons(controlList, 4, 5);
 	initButtons();
+#ifdef DSI_PLATFORM
+	dsiListTakesLeftRight = true; // Left/Right step the world list
+#endif
 }
 
 #ifdef DSI_PLATFORM
