@@ -24,7 +24,9 @@ public:
     Render* getEntityClassRenderObject(std::type_index classType);
     Render* getEntityRenderObject(Entity* entity);
 
-    void cacheActiveRenderInfo(World* world, RenderEngine* renderengine, FontRenderer* fontrenderer, EntityLiving* entityliving, GameSettings* gamesettings, float f);
+    // viewPos: the entity's interpolated position at f when the caller has it
+    // already (the same expression, so the same bits).
+    void cacheActiveRenderInfo(World* world, RenderEngine* renderengine, FontRenderer* fontrenderer, EntityLiving* entityliving, GameSettings* gamesettings, float f, const double *viewPos = nullptr);
     void renderEntity(Entity* entity, float f);
     void renderEntityWithPosYaw(Entity* entity, double d, double d1, double d2, float f, float f1);
     void setWorld(World* world);

@@ -133,6 +133,30 @@ unsigned g_dsiRendererFlagSerial = 0; // see WorldRenderer.h
 namespace
 {
 #if PLATFORM_DSI
+// x truncated toward zero (|x - out| < 1), from the high word of the double
+// alone -- a few integer instructions where (int)x is a libgcc call; false
+// for |x| >= 2^20 (and infinities and NaNs), which the caller then leaves to
+// its exact test. Always inline: as a function of its own the DS code cache
+// took it for cold code and read it back from the cartridge now and then
+// (a 1.6 ms frame each time), though every frame calls it.
+__attribute__((always_inline)) inline bool dsiTruncSmall(double x, int &out)
+{
+	std::uint64_t bits;
+	std::memcpy(&bits, &x, sizeof(bits));
+	const std::uint32_t hi = static_cast<std::uint32_t>(bits >> 32);
+	const int e = static_cast<int>((hi >> 20) & 0x7ffu) - 1023;
+	if (e < 0)
+	{
+		out = 0;
+		return true;
+	}
+	if (e > 19)
+		return false;
+	const int v = static_cast<int>(((hi & 0xfffffu) | 0x100000u) >> (20 - e));
+	out = (hi >> 31) != 0u ? -v : v;
+	return true;
+}
+
 // std::sort(list, list + n, EntitySorter(entity)), with the same permutation:
 // the comparator's squared distances are the same double expressions, worked
 // out once per renderer (by its unique chunkIndex) instead of twice in every
@@ -1265,6 +1289,31 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 	const std::uint32_t cycEntPrep = platformProfileRenderPhaseBegin();
 #endif
 
+#if PLATFORM_DSI
+	// The viewer's position at f was worked out four times over here (both
+	// caches below, then twice more): 36 soft-float double operations a frame
+	// for one result. Once, then handed on -- the same expression on the same
+	// entity and f, so the same bits everywhere.
+	EntityLiving *entityliving = mc->renderViewEntity;
+	const double dsiViewPos[3] = {
+		entityliving->lastTickPosX + (entityliving->posX - entityliving->lastTickPosX) * (double)f,
+		entityliving->lastTickPosY + (entityliving->posY - entityliving->lastTickPosY) * (double)f,
+		entityliving->lastTickPosZ + (entityliving->posZ - entityliving->lastTickPosZ) * (double)f};
+	TileEntityRenderer::instance.cacheActiveRenderInfo(worldObj, renderEngine, mc->fontRenderer, mc->renderViewEntity, f, dsiViewPos);
+	RenderManager::instance->cacheActiveRenderInfo(worldObj, renderEngine, mc->fontRenderer, mc->renderViewEntity, mc->gameSettings, f, dsiViewPos);
+
+	countEntitiesTotal = 0;
+	countEntitiesRendered = 0;
+	countEntitiesHidden = 0;
+
+	RenderManager::renderPosX = dsiViewPos[0];
+	RenderManager::renderPosY = dsiViewPos[1];
+	RenderManager::renderPosZ = dsiViewPos[2];
+
+	TileEntityRenderer::staticPlayerX = dsiViewPos[0];
+	TileEntityRenderer::staticPlayerY = dsiViewPos[1];
+	TileEntityRenderer::staticPlayerZ = dsiViewPos[2];
+#else
 	TileEntityRenderer::instance.cacheActiveRenderInfo(worldObj, renderEngine, mc->fontRenderer, mc->renderViewEntity, f);
 	RenderManager::instance->cacheActiveRenderInfo(worldObj, renderEngine, mc->fontRenderer, mc->renderViewEntity, mc->gameSettings, f);
 
@@ -1281,6 +1330,7 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 	TileEntityRenderer::staticPlayerX = entityliving->lastTickPosX + (entityliving->posX - entityliving->lastTickPosX) * (double)f;
 	TileEntityRenderer::staticPlayerY = entityliving->lastTickPosY + (entityliving->posY - entityliving->lastTickPosY) * (double)f;
 	TileEntityRenderer::staticPlayerZ = entityliving->lastTickPosZ + (entityliving->posZ - entityliving->lastTickPosZ) * (double)f;
+#endif
 
 #if PLATFORM_PC
 	// Vanilla 1.2.5 keeps the lightmap active for the complete entity pass.
@@ -1346,6 +1396,19 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 	int_t dsiMobsDrawn = 0;
 	static std::vector<Entity *> dsiDrawList;
 	dsiDrawList.clear();
+	// The radius test below, first in whole blocks: each coordinate truncated
+	// is within a block of the double, so a mob whose truncated offsets are D
+	// and E blocks is more than D - 2 and E - 2 away, and its float offsets
+	// (two roundings, 2^-23 relative at most) more than D - 3 and E - 3. When
+	// (D - 3)^2 + (E - 3)^2 passes floor(r * r) + 1, the float sum of squares
+	// is above the float r * r, as the test below would find: the mob is
+	// skipped without its two double subtractions, two conversions and
+	// three float multiplies (~12 us a mob on the DS; most of a frame's
+	// living entities are past the radius). Anything nearer, or too far from
+	// the origin for the shortcut, takes the float test as before.
+	int dsiCamX = 0, dsiCamZ = 0;
+	const bool dsiCamWhole = dsiTruncSmall(vec3d->xCoord, dsiCamX) && dsiTruncSmall(vec3d->zCoord, dsiCamZ);
+	const int dsiFarSq = static_cast<int>(s_dsiEntityRadius * s_dsiEntityRadius) + 1;
 #endif
 	for (int_t j = 0; j < (int_t)list.size(); j++)
 	{
@@ -1374,6 +1437,42 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 		if (entity1 != mc->renderViewEntity && !entity1->ignoreFrustumCheck && dynamic_cast<EntityLiving *>(entity1) != nullptr)
 #endif
 		{
+#if PLATFORM_DSI
+			int dsiEntX, dsiEntZ;
+			bool dsiFar = false;
+			if (dsiCamWhole && dsiTruncSmall(entity1->posX, dsiEntX) && dsiTruncSmall(entity1->posZ, dsiEntZ))
+			{
+				int farX = dsiEntX - dsiCamX;
+				int farZ = dsiEntZ - dsiCamZ;
+				farX = farX < 0 ? -farX : farX;
+				farZ = farZ < 0 ? -farZ : farZ;
+				if (farX > 1000 || farZ > 1000)
+					dsiFar = true;
+				else
+				{
+					farX = farX > 3 ? farX - 3 : 0;
+					farZ = farZ > 3 ? farZ - 3 : 0;
+					dsiFar = farX * farX + farZ * farZ > dsiFarSq;
+				}
+			}
+#if defined(DSI_EMU_TEST)
+			// Emulator test builds: one skip in eight is checked against the float test.
+			static unsigned s_skips = 0;
+			if (dsiFar && (++s_skips & 7u) == 0u)
+			{
+				static unsigned s_checked = 0, s_mismatches = 0;
+				const float cx = static_cast<float>(entity1->posX - vec3d->xCoord);
+				const float cz = static_cast<float>(entity1->posZ - vec3d->zCoord);
+				const float cr = s_dsiEntityRadius;
+				if (!(cx * cx + cz * cz > cr * cr) && ++s_mismatches <= 8u)
+					MC_LOG_INFO("dsi.perf", "entity radius shortcut MISMATCH at %d,%d", dsiEntX, dsiEntZ);
+				if ((++s_checked & 255u) == 0u)
+					MC_LOG_INFO("dsi.perf", "entity radius shortcut checked=%u mismatches=%u", s_checked, s_mismatches);
+			}
+#endif
+			if (dsiFar)
+				continue;
+#endif
 			const float dx = static_cast<float>(entity1->posX - vec3d->xCoord);
 			const float dz = static_cast<float>(entity1->posZ - vec3d->zCoord);
 #if PLATFORM_DSI
@@ -1389,6 +1488,14 @@ void RenderGlobal::renderEntities(Vec3D *vec3d, ICamera *icamera, float f)
 				continue;
 			}
 		}
+#endif
+#if PLATFORM_DSI
+		// The viewer's own body, in first person: the last test below, asked
+		// first. It skipped the entity after the range and frustum tests had
+		// passed it (~45 us of soft-float a frame); none of the three has an
+		// effect, so the order changes nothing else.
+		if (entity1 == mc->renderViewEntity && !mc->gameSettings->thirdPersonView && !mc->renderViewEntity->isPlayerSleeping())
+			continue;
 #endif
 		if (!entity1->isInRangeToRenderVec3D(vec3d))
 		{

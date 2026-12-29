@@ -262,7 +262,7 @@ bool TileEntityRenderer::renderStaticPart(TileEntity *tileentity, double d, doub
     return false;
 }
 
-void TileEntityRenderer::cacheActiveRenderInfo(World *world, RenderEngine *renderengine, FontRenderer *fontrenderer, EntityLiving *entityliving, float f)
+void TileEntityRenderer::cacheActiveRenderInfo(World *world, RenderEngine *renderengine, FontRenderer *fontrenderer, EntityLiving *entityliving, float f, const double *viewPos)
 {
     if (worldObj != world)
         setWorld(world);
@@ -271,6 +271,13 @@ void TileEntityRenderer::cacheActiveRenderInfo(World *world, RenderEngine *rende
     fontRenderer      = fontrenderer;
     playerYaw   = entityliving->prevRotationYaw   + (entityliving->rotationYaw   - entityliving->prevRotationYaw)   * f;
     playerPitch = entityliving->prevRotationPitch + (entityliving->rotationPitch - entityliving->prevRotationPitch) * f;
+    if (viewPos != nullptr)
+    {
+        playerX = viewPos[0];
+        playerY = viewPos[1];
+        playerZ = viewPos[2];
+        return;
+    }
     playerX = entityliving->lastTickPosX + (entityliving->posX - entityliving->lastTickPosX) * (double)f;
     playerY = entityliving->lastTickPosY + (entityliving->posY - entityliving->lastTickPosY) * (double)f;
     playerZ = entityliving->lastTickPosZ + (entityliving->posZ - entityliving->lastTickPosZ) * (double)f;

@@ -538,7 +538,7 @@ Render* RenderManager::getEntityRenderObject(Entity* entity) {
     return resolved;
 }
 
-void RenderManager::cacheActiveRenderInfo(World* world, RenderEngine* renderengine, FontRenderer* fontrenderer, EntityLiving* entityliving, GameSettings* gamesettings, float f) {
+void RenderManager::cacheActiveRenderInfo(World* world, RenderEngine* renderengine, FontRenderer* fontrenderer, EntityLiving* entityliving, GameSettings* gamesettings, float f, const double *viewPos) {
     worldObj = world;
     renderEngine = renderengine;
     options = gamesettings;
@@ -558,6 +558,12 @@ void RenderManager::cacheActiveRenderInfo(World* world, RenderEngine* renderengi
     }
     if (gamesettings->thirdPersonView == 2) {
         playerViewY += 180.0f;
+    }
+    if (viewPos != nullptr) {
+        field_1222_l = viewPos[0];
+        field_1221_m = viewPos[1];
+        field_1220_n = viewPos[2];
+        return;
     }
     field_1222_l = entityliving->lastTickPosX + (entityliving->posX - entityliving->lastTickPosX) * (double)f;
     field_1221_m = entityliving->lastTickPosY + (entityliving->posY - entityliving->lastTickPosY) * (double)f;

@@ -23,7 +23,8 @@ public:
     bool renderStaticPart(TileEntity *tileentity, double d, double d1, double d2);
     bool prepareStaticPart(TileEntity *tileentity);
     // func_217_a — caches camera/render context before a render pass
-    void cacheActiveRenderInfo(World* world, RenderEngine* renderengine, FontRenderer* fontrenderer, EntityLiving* entityliving, float f);
+    // viewPos: as RenderManager::cacheActiveRenderInfo's.
+    void cacheActiveRenderInfo(World* world, RenderEngine* renderengine, FontRenderer* fontrenderer, EntityLiving* entityliving, float f, const double *viewPos = nullptr);
     void getPistonExtensionRender(World* world);
     void getPistonExtensionFacing();
     void getPistonExtensionBounds(FontRenderer* fontrenderer);

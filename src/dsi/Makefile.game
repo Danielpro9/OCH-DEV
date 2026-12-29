@@ -700,10 +700,16 @@ NTR_ARM_CPP := ../java/Random.cpp \
 # reason to keep it Thumb; CPU time comes first now): the chunk import and
 # skylight, the decoration (trees, grass, flowers, reeds, sand, caves) and its
 # target, the block reads, the section build (renderer step, tessellator,
-# per-block renderer, render info, visibility, water merge) and the entity
-# physics. Files with ITCM_CODE functions stay Thumb (DsiGreedyMesh.cpp,
+# per-block renderer, render info, visibility, water merge) and the block
+# collision sweep. Files with ITCM_CODE functions stay Thumb (DsiGreedyMesh.cpp,
 # MathHelper.cpp, AxisAlignedBB.cpp: ARM would grow ITCM); their hot parts
 # are ARM already (PLATFORM_NTR_HOT_CODE).
+# Entity.cpp and EntityLiving.cpp (moveEntity, onUpdate, onLivingUpdate, ...)
+# are Thumb again: their time is the double-precision library calls (111 in
+# moveEntity, the same in either mode) and instruction-cache fills -- tens of
+# KB run once per mob per tick through an 8 KB cache. Thumb is 23% smaller
+# there (8.4 KB less RAM) and no slower: the player's tick in the emulator
+# went 1792 -> 1750 us, the same drift as code these files do not touch.
 NTR_ARM_CPP += ../net/minecraft/src/Chunk.cpp \
 		   ../platform/world/ChunkLocalDecorationTarget.cpp \
 		   ../net/minecraft/src/BiomeDecorator.cpp \
@@ -726,8 +732,6 @@ NTR_ARM_CPP += ../net/minecraft/src/Chunk.cpp \
 		   render/DsiBlockRenderInfo.cpp \
 		   render/DsiSectionVisibility.cpp \
 		   render/DsiWaterMerge.cpp \
-		   ../net/minecraft/src/Entity.cpp \
-		   ../net/minecraft/src/EntityLiving.cpp \
 		   ../net/minecraft/src/BiomeGenBase.cpp \
 		   ../net/minecraft/src/WorldChunkManagerFast.cpp \
 		   ../platform/world/PlatformBlockCollisionSweeper.cpp \
