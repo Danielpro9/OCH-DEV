@@ -22,6 +22,9 @@ protected:
     void drawSlot(int_t index, int_t x, int_t y, int_t height, Tessellator *tess) override;
 
 private:
+#ifdef DSI_PLATFORM
+    static std::string dsiLanguageLabel(const std::string &code, const std::string &name);
+#endif
     GuiLanguage *languageGui;
     std::vector<std::string> languageCodes;
     std::map<std::string, std::string> languages;
