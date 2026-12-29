@@ -66,6 +66,11 @@ public:
 	// OptiCraft (heightmap) worlds: where the water of the chunk the surface
 	// pass just finished is, for the caves (g_caveWaterColumns, MapGenCaves.h).
 	void caveWaterSummary(int_t chunkX, int_t chunkZ, const byte_t *blocks);
+	// World creation (OptiCraft worlds): the terrain height of every column of
+	// chunk (chunkX, chunkZ), heights[z * 16 + x], from the heightmap pass
+	// alone, run into `scratch` (32 KB, any content): no chunk is made. Below
+	// PLATFORM_HEIGHTMAP_SEA_LEVEL - 1 the column is under water.
+	void dsiProbeTerrainHeights(int_t chunkX, int_t chunkZ, byte_t *scratch, byte_t heights[256]);
 #endif
 	void replaceBlocksForBiomeHeightmap(int_t chunkX, int_t chunkZ, byte_t *blocks, BiomeGenBase **biomes);
 #endif
