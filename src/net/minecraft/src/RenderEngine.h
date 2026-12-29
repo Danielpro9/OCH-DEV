@@ -51,6 +51,10 @@ public:
 	// colours -- with no way to tell what was holding it.
 	void dsiLogResidentTextures(const char *when);
 #endif
+#if defined(DSI_EMU_TEST)
+	// The fire / portal procedural tiles' state, for the emulator tour.
+	void dsiEmuLogTextureFx(const char *when);
+#endif
 
 	// Bumped once every time deleteTexture() actually frees a GPU texture
 	// slot (releaseTexture()/releaseTexturesWithPrefix() both funnel through
@@ -168,6 +172,9 @@ private:
 	SpecialTextureFxResult updateDefaultTerrainTextureFx(TextureFX *texturefx, int_t texture, int_t tileWidth);
 	bool updateStaticProceduralTextureFx(TextureFX *texturefx);
 	void uploadTextureFxTile(TextureFX *texturefx, int_t texture, int_t tileWidth);
+#if defined(DSI_NTR_BUILD)
+	void dsiBakeStaticFireAndPortal(int_t terrainTexture);
+#endif
 	void rebuildDefaultTerrainFxTiles();
 	const std::vector<byte_t> *getDefaultTerrainFxTile(int_t iconIndex) const;
 

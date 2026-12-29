@@ -291,36 +291,62 @@ DSI_MENU_CODE void LegacyPlayGameScreen::moveSelection(int_t direction)
     if (controlList.empty() || direction == 0)
         return;
 
+    // The rows: Create New World, Play Tutorial, then each world with its X
+    // (delete) beside it. Up/Down go a row up or down and stay on the worlds or
+    // on the X buttons; Left/Right (moveSideways()) go between the two.
+    const int_t count = static_cast<int_t>(controlList.size());
+    const int_t current = selectedControlIndex;
+    const int_t column = current >= 2 ? (current - 2) & 1 : 0;
     if (direction < 0)
     {
-        if (selectedControlIndex > 0)
+        const int_t target = current >= 4 ? current - 2 : current >= 2 ? 1 : current - 1;
+        if (target >= 0)
         {
-            selectControl(selectedControlIndex - 1);
+            selectControl(target);
             mc->sndManager->playSoundFX("random.focus", 1.0f, 1.0f);
         }
         else if (page > 0)
         {
             --page;
             rebuildButtons();
-            selectControl(static_cast<int_t>(controlList.size()) - 1);
+            // The last world of the page before (not its X).
+            const int_t size = static_cast<int_t>(controlList.size());
+            selectControl(size >= 4 ? size - 2 : size - 1);
             mc->sndManager->playSoundFX("random.scroll", 1.0f, 1.0f);
         }
         return;
     }
 
-    if (selectedControlIndex + 1 < static_cast<int_t>(controlList.size()))
+    const int_t target = current < 2 ? current + 1 : current + 2;
+    if (target < count)
     {
-        selectControl(selectedControlIndex + 1);
+        selectControl(target);
         mc->sndManager->playSoundFX("random.focus", 1.0f, 1.0f);
     }
     else if (page < maxPage())
     {
         ++page;
         rebuildButtons();
-        selectControl(std::min<int_t>(2, static_cast<int_t>(controlList.size()) - 1));
+        selectControl(std::min<int_t>(2 + column, static_cast<int_t>(controlList.size()) - 1));
         mc->sndManager->playSoundFX("random.scroll", 1.0f, 1.0f);
     }
 }
+
+#ifdef DSI_PLATFORM
+// Left/Right on a world row: between the world and its X (delete) button.
+DSI_MENU_CODE void LegacyPlayGameScreen::moveSideways(int_t direction)
+{
+    if (hoveredControlIndex >= 0 || selectedControlIndex < 2)
+        return;
+    const bool onDelete = ((selectedControlIndex - 2) & 1) != 0;
+    const int_t target = direction > 0 && !onDelete ? selectedControlIndex + 1
+        : direction < 0 && onDelete ? selectedControlIndex - 1 : -1;
+    if (target < 0 || target >= static_cast<int_t>(controlList.size()))
+        return;
+    selectControl(target);
+    mc->sndManager->playSoundFX("random.focus", 1.0f, 1.0f);
+}
+#endif
 
 DSI_MENU_CODE void LegacyPlayGameScreen::updateScreen()
 {
@@ -362,6 +388,12 @@ DSI_MENU_CODE void LegacyPlayGameScreen::updateScreen()
         moveSelection(-1);
     else if ((pad.pressed & PLATFORM_TEXT_DOWN) != 0)
         moveSelection(1);
+#if PLATFORM_DSI
+    else if ((pad.pressed & PLATFORM_TEXT_LEFT) != 0)
+        moveSideways(-1);
+    else if ((pad.pressed & PLATFORM_TEXT_RIGHT) != 0)
+        moveSideways(1);
+#endif
 #if PLATFORM_PS2
     if ((pad.pressed & PLATFORM_TEXT_TYPE) != 0)
         activateSelection();

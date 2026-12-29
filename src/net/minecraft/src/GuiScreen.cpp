@@ -28,6 +28,7 @@
 // Minecraft forward-included via header chain
 class Minecraft;
 #include "Minecraft.h"
+#include "StringTranslate.h"
 
 namespace
 {
@@ -310,6 +311,14 @@ void GuiScreen::setWorldAndResolution(Minecraft *minecraft, int_t w, int_t h)
 	controlList.clear();
 	initGui();
 #if PLATFORM_DSI
+	// Whether a button ends past an edge of the screen: Minecraft::displayGuiScreen()
+	// then lays the screen out again on a 320x240 GUI, scaled down to the screen.
+	dsiLayoutOverflowed = false;
+	if (dynamic_cast<GuiContainer *>(this) == nullptr)
+		for (GuiButton *button : controlList)
+			if (button != nullptr && (button->xPosition < 0 || button->xPosition + button->getButtonWidth() > width ||
+				button->yPosition + button->getButtonHeight() > height - 4))
+				dsiLayoutOverflowed = true;
 	// Vanilla screens (Legacy UI off) stack their buttons for a taller screen than the
 	// DS's 192 lines: options and video settings ran off the bottom. When the lowest
 	// button ends past the screen, the block moves up under the title and the rows are
@@ -646,20 +655,40 @@ void GuiScreen::handleConsoleJavaUiNavigation()
 	// here, pad.pressed below is guaranteed empty already. Kept anyway as
 	// cheap insurance against that ordering guarantee ever drifting, and to
 	// match the Wii branch's shape instead of silently diverging from it.
+	// The B press that just closed the on-screen keyboard (this same tick) is not
+	// a press for the screen.
+	const bool keyboardJustClosed = platformConsumeTextInputJustClosed();
 	if (!suppressPointerInput && platformMenuPointerActive())
 		return;
 	const PlatformTextInputSnapshot pad = platformTextInputSnapshot(platformMenuPad());
 	// B held + a direction is for a list (the server list scrolls with it): the buttons
 	// keep their highlight.
 	const bool backHeld = (pad.held & PLATFORM_TEXT_BACK) != 0;
+	const unsigned int directions = PLATFORM_TEXT_UP | PLATFORM_TEXT_DOWN | PLATFORM_TEXT_LEFT | PLATFORM_TEXT_RIGHT;
+	// B goes back (the screen's Cancel / Done / Back button), on release: B held
+	// with a direction steps a list instead.
+	if ((pad.pressed & PLATFORM_TEXT_BACK) != 0 && !keyboardJustClosed)
+		dsiBackArmed = true;
+	if (dsiBackArmed && (pad.pressed & directions) != 0)
+		dsiBackArmed = false;
+	if (dsiBackArmed && !backHeld)
+	{
+		dsiBackArmed = false;
+		if (dsiPressBackButton())
+			return;
+	}
+	// Up/Down stay in a column of buttons, Left/Right go to the other column (a
+	// slider takes them for its value).
 	if (!backHeld && (pad.pressed & PLATFORM_TEXT_UP) != 0)
-		moveKeyboardSelection(-1);
+		dsiMoveKeyboardSelection(0, -1);
 	else if (!backHeld && (pad.pressed & PLATFORM_TEXT_DOWN) != 0)
-		moveKeyboardSelection(1);
-	else if ((pad.pressed & PLATFORM_TEXT_LEFT) != 0)
-		adjustKeyboardSelection(-1);
-	else if ((pad.pressed & PLATFORM_TEXT_RIGHT) != 0)
-		adjustKeyboardSelection(1);
+		dsiMoveKeyboardSelection(0, 1);
+	else if ((pad.pressed & (PLATFORM_TEXT_LEFT | PLATFORM_TEXT_RIGHT)) != 0)
+	{
+		const int_t direction = (pad.pressed & PLATFORM_TEXT_LEFT) != 0 ? -1 : 1;
+		if (!adjustKeyboardSelection(direction) && !dsiListTakesLeftRight)
+			dsiMoveKeyboardSelection(direction, 0);
+	}
 	if ((pad.pressed & PLATFORM_TEXT_TYPE) != 0)
 		activateKeyboardSelection();
 #else
@@ -684,6 +713,111 @@ void GuiScreen::handleConsoleJavaUiNavigation()
 	if (menuPointerInputSuppressed(mc) && (pad.pressed & PLATFORM_TEXT_TYPE) != 0)
 		activateKeyboardSelection();
 #endif
+}
+#endif
+
+#if PLATFORM_DSI
+// The nearest usable button from the selected one in a direction, by the buttons'
+// rectangles: Up/Down prefer a button of the same column (under the column the
+// selection came down, across a wide button such as Done), Left/Right one of the
+// same row. Past the last one, around to the other end of that column or row.
+bool GuiScreen::dsiMoveKeyboardSelection(int_t dx, int_t dy)
+{
+	const int_t count = static_cast<int_t>(controlList.size());
+	int_t current = keyboardSelectedControlIndex;
+	if (current < 0 || current >= count || controlList[current] == nullptr ||
+		!controlList[current]->enabled || !controlList[current]->enabled2)
+		return moveKeyboardSelection(dx + dy);
+
+	GuiButton *from = controlList[current];
+	const int_t fromX = from->xPosition, fromY = from->yPosition;
+	const int_t fromW = from->getButtonWidth(), fromH = from->getButtonHeight();
+	if (dsiNavColumnX < fromX || dsiNavColumnX >= fromX + fromW)
+		dsiNavColumnX = fromX + fromW / 2;
+	const int_t fromCx = fromX + fromW / 2, fromCy = fromY + fromH / 2;
+
+	int_t best = -1, bestScore = 0, wrap = -1, wrapScore = 0;
+	for (int_t i = 0; i < count; ++i)
+	{
+		GuiButton *button = controlList[i];
+		if (i == current || button == nullptr || !button->enabled || !button->enabled2)
+			continue;
+		const int_t x = button->xPosition, y = button->yPosition;
+		const int_t w = button->getButtonWidth(), h = button->getButtonHeight();
+		const int_t cx = x + w / 2, cy = y + h / 2;
+		int_t along, across;
+		bool lined;
+		if (dy != 0)
+		{
+			along = (cy - fromCy) * dy;
+			across = cx > dsiNavColumnX ? cx - dsiNavColumnX : dsiNavColumnX - cx;
+			lined = x <= dsiNavColumnX && dsiNavColumnX < x + w;
+		}
+		else
+		{
+			along = (cx - fromCx) * dx;
+			across = cy > fromCy ? cy - fromCy : fromCy - cy;
+			lined = y < fromY + fromH && fromY < y + h;
+		}
+		// Same column/row first, then the nearest along the way, then across.
+		const int_t score = (lined ? 0 : 1 << 20) + (along > 0 ? along : -along) * 4 + across;
+		if (along > 0)
+		{
+			if (best < 0 || score < bestScore)
+				best = i, bestScore = score;
+		}
+		else if (along < 0 && lined)
+		{
+			// Around: the farthest one back in the same column or row.
+			const int_t back = -along * 4 - across;
+			if (wrap < 0 || back > wrapScore)
+				wrap = i, wrapScore = back;
+		}
+	}
+	// A row ends at its last button: Left/Right go around only inside the row.
+	if (best >= 0 && dx != 0 && bestScore >= (1 << 20))
+		best = -1;
+	if (best < 0)
+		best = wrap;
+	if (best < 0)
+		return false;
+	if (focusedTextField != nullptr)
+		focusedTextField->setFocused(false);
+	keyboardSelectedControlIndex = best;
+	if (dx != 0)
+		dsiNavColumnX = controlList[best]->xPosition + controlList[best]->getButtonWidth() / 2;
+	syncKeyboardSelection();
+	return true;
+}
+
+// B: the screen's way back, its Cancel (No, Back) button, else Done.
+bool GuiScreen::dsiPressBackButton()
+{
+	if (focusedTextField != nullptr && focusedTextField->getFocused())
+		return false;
+	StringTranslate *tr = StringTranslate::getInstance();
+	const std::string labels[] = {tr->translateKey("gui.cancel"), "Cancel", tr->translateKey("gui.no"), "Back",
+		tr->translateKey("gui.done"), "Done", tr->translateKey("gui.toMenu")};
+	GuiButton *target = nullptr;
+	int_t targetRank = 7;
+	for (GuiButton *button : controlList)
+	{
+		if (button == nullptr || !button->enabled || !button->enabled2)
+			continue;
+		for (int_t rank = 0; rank < targetRank; ++rank)
+			if (button->displayString == labels[rank])
+			{
+				target = button;
+				targetRank = rank;
+				break;
+			}
+	}
+	if (target == nullptr)
+		return false;
+	if (mc != nullptr && mc->sndManager != nullptr)
+		mc->sndManager->playSoundFX("random.click", 1.0f, 1.0f);
+	actionPerformed(target);
+	return true;
 }
 #endif
 

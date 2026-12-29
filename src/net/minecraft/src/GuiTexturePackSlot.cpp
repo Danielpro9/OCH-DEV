@@ -1,4 +1,7 @@
 #include "GuiTexturePackSlot.h"
+#ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#endif
 #include "GuiTexturePacks.h"
 #include "TexturePackList.h"
 #include "TexturePackBase.h"
@@ -48,6 +51,12 @@ void GuiTexturePackSlot::drawSlot(int_t i, int_t x, int_t y, int_t h, Tessellato
 	TexturePackBase *texturepackbase = (TexturePackBase *)list[i];
 	texturepackbase->bindThumbnailTexture(parentTexturePackGui->mc);
 	renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+#ifdef DSI_PLATFORM
+	if (dsiBottomCanvasActive()) // the list is on the bottom screen
+		dsiBottomCanvasTexScaledBound(x, y, 32, h, 0, 0, 256, 256);
+	else
+#endif
+	{
 	tess->startDrawingQuads();
 	tess->setColorOpaque_I(0xffffff);
 	tess->addVertexWithUV(x,      y + h, 0.0, 0.0, 1.0);
@@ -55,6 +64,7 @@ void GuiTexturePackSlot::drawSlot(int_t i, int_t x, int_t y, int_t h, Tessellato
 	tess->addVertexWithUV(x + 32, y,     0.0, 1.0, 0.0);
 	tess->addVertexWithUV(x,      y,     0.0, 0.0, 0.0);
 	tess->draw();
+	}
 	parentTexturePackGui->drawString(parentTexturePackGui->fontRenderer, texturepackbase->texturePackFileName,    x + 32 + 2, y + 1,       0xffffff);
 	parentTexturePackGui->drawString(parentTexturePackGui->fontRenderer, texturepackbase->firstDescriptionLine,  x + 32 + 2, y + 12,      0x808080);
 	parentTexturePackGui->drawString(parentTexturePackGui->fontRenderer, texturepackbase->secondDescriptionLine, x + 32 + 2, y + 12 + 10, 0x808080);

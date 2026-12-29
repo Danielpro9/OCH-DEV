@@ -15,10 +15,13 @@
 #include "platform/PlatformCompat.h"
 #include "client/Minecraft.h"
 #if defined(DSI_EMU_TEST)
-// Emulator test builds only: the autopilot's buttons on top of the real ones.
-#include "dsi/system/DsiEmuAutopilot.h"
-#define keysHeld() dsiEmuKeysHeld()
-#define keysDown() dsiEmuKeysDown()
+// Emulator test builds only: the autopilot's buttons and a menu tour's (taps
+// too) on top of the real ones.
+#include "dsi/system/DsiUiTour.h"
+#define keysHeld() dsiUiTourKeysHeld()
+#define keysDown() dsiUiTourKeysDown()
+#define keysUp() dsiUiTourKeysUp()
+#define touchRead(t) dsiUiTourTouchRead(t)
 #endif
 
 // Menu-navigation input: the D-pad and A/B drive the console-style menu list

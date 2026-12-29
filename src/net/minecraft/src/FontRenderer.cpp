@@ -363,6 +363,18 @@ inline int dsiTruncFloat(float f)
 }
 }
 
+namespace
+{
+bool g_dsiCanvasTextCentred = false;
+int_t g_dsiCanvasTextFit = 0;
+}
+
+void FontRenderer::dsiSetCanvasTextCentred(bool centred, int_t fitWidth)
+{
+	g_dsiCanvasTextCentred = centred;
+	g_dsiCanvasTextFit = fitWidth;
+}
+
 float_t FontRenderer::dsiRenderStringToCanvas(const std::string &s, float_t x, float_t y, int_t k, bool shadow, DsiGlyphSink *sink)
 {
 	auto shaded = [shadow](int_t colour)
@@ -402,6 +414,32 @@ float_t FontRenderer::dsiRenderStringToCanvas(const std::string &s, float_t x, f
 	int_t cursor = 0;
 	const int_t originX = JavaArithmetic::floatToInt(x);
 	const int_t originY = JavaArithmetic::floatToInt(y);
+	// A zoomed-out bottom-screen menu (a 320x240 layout on 256x192): the glyphs at
+	// the font's own size, laid out from one anchor point. Shrunk with the layout,
+	// nearest sampling dropped a row and a column of every glyph (H read as I I).
+	// The shadow pass (one GUI pixel down and right) is one screen pixel off.
+	const bool native = sink == nullptr && dsiBottomCanvasZoomedOut();
+	int_t anchorX = 0, anchorY = 0, nativeLeft = 0, nativeTop = 0, nativeCentre = 0, fitNum = 1, fitDen = 1;
+	if (native)
+	{
+		const int_t shift = shadow ? 1 : 0;
+		anchorX = originX - shift;
+		anchorY = originY - shift + 4; // the glyph row's middle
+		nativeLeft = shift;
+		nativeTop = shift - 4;
+		if (g_dsiCanvasTextCentred)
+		{
+			const int_t width = getStringWidth(s);
+			anchorX += width / 2;
+			nativeCentre = width / 2;
+			const int_t room = g_dsiCanvasTextFit > 0 ? dsiBottomCanvasSpan(g_dsiCanvasTextFit) : 0;
+			if (room > 0 && width > room)
+			{
+				fitNum = room;
+				fitDen = width;
+			}
+		}
+	}
 	// Asked once for the string instead of once a glyph: the texture is the
 	// same for all of them, and getCharIndex() answers code units below 256
 	// from this table.
@@ -482,6 +520,14 @@ float_t FontRenderer::dsiRenderStringToCanvas(const std::string &s, float_t x, f
 				if (underline)
 					sink->fill(gx - 1, originY + 8, gx + advance, originY + 9, static_cast<unsigned int>(colour) | 0xff000000u);
 			}
+		}
+		else if (native)
+		{
+			const int_t dx = nativeLeft + (cursor - nativeCentre) * fitNum / fitDen;
+			dsiBottomCanvasGlyphNative(texture, glyph, anchorX, anchorY, dx, nativeTop, static_cast<unsigned int>(colour));
+			if (bold)
+				dsiBottomCanvasGlyphNative(texture, glyph, anchorX, anchorY, dx + 1, nativeTop,
+					static_cast<unsigned int>(colour));
 		}
 		else
 		{

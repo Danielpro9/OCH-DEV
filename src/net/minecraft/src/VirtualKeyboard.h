@@ -23,6 +23,11 @@ public:
 	// is focused; focusing a different field resets the selection.
 	void notifyFocus(GuiTextField* field, bool focused);
 	bool isActive() const { return focusedField != nullptr; }
+#ifdef DSI_PLATFORM
+	// Minecraft::displayGuiScreen(): the screen that opened the keyboard is going
+	// away (and its field with it, when the screen is freed), so it closes too.
+	void screenClosed();
+#endif
 
 	// Per-frame while active: read the pad and inject input events.
 	void tick();

@@ -55,6 +55,8 @@
 #include "EntityLiving.h"
 #include <unordered_set>
 #include <vector>
+#include <memory>
+#include <new>
 #if PLATFORM_RANDOM_TICK_PROFILE_INTERVAL > 0
 #include <cstdio> // the randomBlocks per-branch breakdown
 #endif
@@ -72,6 +74,7 @@
 #include "ChunkProvider.h"
 #include "EntityPlayer.h"
 #include "ChunkProviderLoadOrGenerate.h"
+#include "ChunkProviderGenerate.h"
 #include "MathHelper.h"
 #include "IChunkProvider.h"
 #include "SpawnListEntry.h"
@@ -654,6 +657,118 @@ IChunkProvider* World::getChunkProvider()
     return new ChunkProvider(this, chunkLoader, worldProvider->getChunkProvider());
 }
 
+#if defined(DSI_PLATFORM)
+// The OptiCraft terrain (not Java, Beta or Breeze) draws its land and sea from
+// its own continental noise, not from the biome findBiomePosition() picks, so
+// the candidate chunk can be open sea with no dry top block: the spawn then
+// stayed at the average ground level, in the air over the water. The land is
+// looked for with the generator's heightmap pass alone, chunk by chunk in
+// rings around the candidate (1 to kRings chunks out), into one 32 KB buffer:
+// no chunk is made or kept for it (on the DS a 3x3 area of chunks does not fit
+// the heap at this point). The first ring with land gives its column nearest
+// the candidate spot; that chunk is made (the spawn chunk, made next anyway)
+// and the spawn put on its top block. No land within the rings: on the water's
+// surface of the candidate column, not in the air over it.
+#if defined(DSI_EMU_TEST)
+extern "C" volatile int g_emuSpawnSearch; // DsiUiTour.cpp
+#endif
+static void dsiFindLandSpawn(World *world, IChunkProvider *provider, Chunk *candidate, int_t chunkX,
+    int_t chunkZ, int_t &spawnX, int_t &spawnY, int_t &spawnZ)
+{
+    if (WorldGenProfile::javaTerrain() || WorldGenProfile::betaTerrain() || WorldGenProfile::breezeTerrain())
+        return;
+    const int_t waterTop = candidate->getHeightValue(spawnX & 15, spawnZ & 15) - 1;
+    if (waterTop >= 0 && waterTop < WorldHeight::HEIGHT)
+        spawnY = waterTop;
+    ChunkProvider *cache = dynamic_cast<ChunkProvider *>(provider);
+    ChunkProviderGenerate *generator =
+        cache != nullptr ? dynamic_cast<ChunkProviderGenerate *>(cache->dsiGenerator()) : nullptr;
+    if (generator == nullptr)
+        return;
+    std::unique_ptr<byte_t[]> scratch(new (std::nothrow) byte_t[32768]);
+    if (!scratch)
+        return;
+    constexpr int_t kRings = 5; // 120 chunks at most, 80 blocks out
+    constexpr int_t kDry = PLATFORM_HEIGHTMAP_SEA_LEVEL; // stone top above the water's surface (y 62)
+#if defined(DSI_EMU_TEST)
+    const int_t dry = g_emuSpawnSearch == 2 ? 256 : kDry;
+#else
+    const int_t dry = kDry;
+#endif
+    const long_t startNs = System::nanoTime();
+    byte_t heights[256];
+    int_t probes = 0;
+    for (int_t ring = 1; ring <= kRings; ++ring)
+    {
+        int_t bestDistance = -1, bestX = 0, bestZ = 0;
+        for (int_t dz = -ring; dz <= ring; ++dz)
+            for (int_t dx = -ring; dx <= ring; ++dx)
+            {
+                if (dx != -ring && dx != ring && dz != -ring && dz != ring)
+                    continue; // inside the ring: looked at already
+                const int_t cx = chunkX + dx, cz = chunkZ + dz;
+                generator->dsiProbeTerrainHeights(cx, cz, scratch.get(), heights);
+                ++probes;
+                for (int_t z = 0; z < 16; ++z)
+                    for (int_t x = 0; x < 16; ++x)
+                    {
+                        if (heights[z * 16 + x] < dry)
+                            continue;
+                        const int_t wx = JavaArithmetic::intAdd(JavaArithmetic::intShl(cx, 4), x);
+                        const int_t wz = JavaArithmetic::intAdd(JavaArithmetic::intShl(cz, 4), z);
+                        const int_t ox = wx - spawnX, oz = wz - spawnZ;
+                        const int_t distance = ox * ox + oz * oz;
+                        if (bestDistance < 0 || distance < bestDistance)
+                        {
+                            bestDistance = distance;
+                            bestX = wx;
+                            bestZ = wz;
+                        }
+                    }
+            }
+        if (bestDistance < 0)
+            continue;
+        scratch.reset();
+        Chunk *chunk = world->getChunkFromChunkCoords(JavaArithmetic::intShr(bestX, 4), JavaArithmetic::intShr(bestZ, 4));
+        if (chunk == nullptr)
+            break;
+        // The made chunk's top block there (caves, lakes and trees are not in
+        // the heightmap): solid, or else the chunk's solid top nearest to it.
+        int_t found = -1, foundX = 0, foundZ = 0, foundY = 0;
+        for (int_t z = 0; z < 16; ++z)
+            for (int_t x = 0; x < 16; ++x)
+            {
+                const int_t y = chunk->getHeightValue(x, z) - 1;
+                if (y < 0 || y >= WorldHeight::HEIGHT)
+                    continue;
+                const int_t id = chunk->getBlockID(x, y, z);
+                Block *block = id > 0 && id < Block::BLOCK_REGISTRY_SIZE ? Block::blocksList[id] : nullptr;
+                if (block == nullptr || block->blockMaterial == nullptr || !block->blockMaterial->getIsSolid())
+                    continue;
+                const int_t ox = x - (bestX & 15), oz = z - (bestZ & 15);
+                const int_t distance = ox * ox + oz * oz;
+                if (found < 0 || distance < found)
+                {
+                    found = distance;
+                    foundX = x;
+                    foundZ = z;
+                    foundY = y;
+                }
+            }
+        if (found >= 0)
+        {
+            spawnX = JavaArithmetic::intAdd(bestX & ~15, foundX);
+            spawnZ = JavaArithmetic::intAdd(bestZ & ~15, foundZ);
+            spawnY = foundY;
+        }
+        break;
+    }
+    MC_LOG_INFO("world", "spawn: candidate chunk %d,%d is sea; %d chunks looked at in %d ms; spawn %d,%d,%d\n",
+        (int)chunkX, (int)chunkZ, (int)probes, (int)((System::nanoTime() - startNs) / 1000000), (int)spawnX,
+        (int)spawnY, (int)spawnZ);
+}
+#endif
+
 void World::generateSpawnPoint()
 {
     if (!worldProvider->canRespawnHere())
@@ -777,6 +892,17 @@ void World::generateSpawnPoint()
             spawnZ = JavaArithmetic::intAdd(chunkWorldZ, fallbackLocalZ);
             spawnY = fallbackY;
         }
+#if defined(DSI_PLATFORM)
+        else if (!foundGrass)
+            dsiFindLandSpawn(this, chunkProvider, spawnChunk, spawnChunkX, spawnChunkZ, spawnX, spawnY, spawnZ);
+#if defined(DSI_EMU_TEST)
+        if (g_emuSpawnSearch != 0 && (foundGrass || fallbackY >= 0))
+            dsiFindLandSpawn(this, chunkProvider, spawnChunk, spawnChunkX, spawnChunkZ, spawnX, spawnY, spawnZ);
+        MC_LOG_INFO("emu", "spawn %d,%d,%d top block %d (candidate chunk %d,%d, grass there %d)\n", (int)spawnX,
+            (int)spawnY, (int)spawnZ, (int)getBlockId(spawnX, spawnY, spawnZ), (int)spawnChunkX, (int)spawnChunkZ,
+            foundGrass ? 1 : 0);
+#endif
+#endif
     }
 #elif PLATFORM_BOUNDED_WORLD
     WorldLoadTrace::step("canCoordinateBeSpawn");

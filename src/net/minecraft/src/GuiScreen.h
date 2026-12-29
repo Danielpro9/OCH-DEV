@@ -84,6 +84,24 @@ protected:
 
 public:
 	GuiParticle *guiParticles;  // field_25091_h
+#ifdef DSI_PLATFORM
+	// setWorldAndResolution(): a button ended past an edge of the screen.
+	bool dsiLayoutOverflowed = false;
+
+protected:
+	// Left/Right step a list on this screen (the world and server lists), so the
+	// D-pad does not also move between the button columns.
+	bool dsiListTakesLeftRight = false;
+
+private:
+	// The DS pad in vanilla menus (handleConsoleJavaUiNavigation()).
+	bool dsiMoveKeyboardSelection(int_t dx, int_t dy);
+	bool dsiPressBackButton();
+	bool dsiBackArmed = false;
+	int_t dsiNavColumnX = -1;
+
+public:
+#endif
 
 private:
 	bool isJavaUiKeyboardNavigationEnabled() const;

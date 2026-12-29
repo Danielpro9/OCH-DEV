@@ -29,6 +29,9 @@ private:
     void activateSelection();
     void selectControl(int_t index);
     void moveSelection(int_t direction);
+#ifdef DSI_PLATFORM
+    void moveSideways(int_t direction);
+#endif
     int_t maxVisibleWorlds() const;
     int_t maxPage() const;
 

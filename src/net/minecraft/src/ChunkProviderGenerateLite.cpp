@@ -924,6 +924,26 @@ void ChunkProviderGenerate::generateTerrainHeightmap(int_t i, int_t j, byte_t *a
 
 
 #if PLATFORM_DSI
+void ChunkProviderGenerate::dsiProbeTerrainHeights(int_t chunkX, int_t chunkZ, byte_t *scratch, byte_t heights[256])
+{
+#if PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	// The pass works in the members a stepped task keeps its first stages'
+	// results in: a task caught between them starts its chunk again.
+	if (generationTask.active)
+		generationSharedStateClobbered = true;
+#endif
+	// generateTerrainHeightmap()'s three pieces, without its slow-call log
+	// (a land search runs dozens of them on purpose).
+	heightmapPrepareBiomes(chunkX, chunkZ);
+	heightmapPrepareBlend(chunkX, chunkZ);
+	heightmapColumns(scratch, 0, 16);
+	for (int_t x = 0; x < 16; ++x)
+		for (int_t z = 0; z < 16; ++z)
+			heights[z * 16 + x] = liteTerrainHeight[x * 16 + z];
+}
+#endif
+
+#if PLATFORM_DSI
 namespace
 {
 	typedef std::uint32_t __attribute__((__may_alias__)) LiteColumnWord;

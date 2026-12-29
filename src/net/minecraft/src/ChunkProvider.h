@@ -38,6 +38,10 @@ public:
 #endif
 	void setChunkLoadRadius(int_t radius);
 	void setChunkLoadRadiusFromRenderDistance(int_t renderDistance);
+#if PLATFORM_DSI
+	// The generator behind the cache (World::generateSpawnPoint()'s land search).
+	IChunkProvider *dsiGenerator() const { return chunkProvider; }
+#endif
 #if PLATFORM_ASYNC_CHUNK_GENERATION
 	enum class ChunkRequestStatus
 	{

@@ -430,7 +430,10 @@ void GuiIngameMenu::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 			float_t f1 = ((float_t)(updateCounter % 10) + partialTick) / 10.0f;
 			f1 = MathHelper::sin(f1 * 3.1415927f * 2.0f) * 0.2f + 0.8f;
 			int_t k = (int_t)(255.0f * f1);
-			drawString(fontRenderer, "Saving level..", 8, height - 16, k << 16 | k << 8 | k);
+			// A row above the hint row (height - 15): drawn over it, the two
+			// texts garbled each other while the save ran (DS/DSi save a chunk
+			// every half second, so for seconds).
+			drawString(fontRenderer, "Saving level..", 8, legacyHintRowY(height) - 12, k << 16 | k << 8 | k);
 		}
 
 		syncLegacySelection();

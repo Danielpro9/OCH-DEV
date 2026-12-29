@@ -55,6 +55,12 @@ void dsiBottomCanvasTexRect(int x, int y, int u, int v, int w, int h);
 // the sheet (any texture size), nearest neighbour, transparent texels skipped,
 // optionally mirrored left to right.
 void dsiBottomCanvasTexScaled(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH, bool mirror);
+// The same, every texel multiplied by `rgb` (0xRRGGBB): vanilla's darkened dirt.
+void dsiBottomCanvasTexScaledTint(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH,
+	unsigned int rgb);
+// Texture `texId` tiled over (x0, y0)-(x1, y1) at 32x32 GUI pixels a tile, as
+// vanilla's dirt backgrounds are, scrolled up by scrollY and tinted by `rgb`.
+void dsiBottomCanvasTiles(int texId, int x0, int y0, int x1, int y1, int scrollY, unsigned int rgb);
 // The size of the sheet the canvas samples for `texId` (as decoded: a skin file
 // keeps its own 64x32 or 64x64 layout). False if it cannot be read.
 bool dsiBottomCanvasSheetSize(int texId, int *w, int *h);
@@ -62,6 +68,14 @@ bool dsiBottomCanvasSheetSize(int texId, int *w, int *h);
 void dsiBottomCanvasTexScaledBound(int x, int y, int w, int h, int u, int v, int srcW, int srcH);
 // One 8x8 cell of the font sheet `textureId` at (x, y), tinted.
 void dsiBottomCanvasGlyph(int textureId, int glyph, int x, int y, unsigned int argb);
+// True while the canvas shrinks its GUI to the screen (a 320x240 layout zoomed out
+// to 256x192): text is then drawn at the font's own size, not shrunk with it.
+bool dsiBottomCanvasZoomedOut();
+// A glyph at the font's own size: its cell's top left corner `dx`, `dy` screen
+// pixels from where the GUI point (anchorX, anchorY) lands.
+void dsiBottomCanvasGlyphNative(int textureId, int glyph, int anchorX, int anchorY, int dx, int dy, unsigned int argb);
+// The screen pixels `guiWidth` GUI pixels take on the canvas.
+int dsiBottomCanvasSpan(int guiWidth);
 void dsiBottomCanvasItem(ItemStack *stack, int x, int y);
 
 #else
@@ -77,9 +91,14 @@ inline void dsiBottomCanvasFill(int, int, int, int, unsigned int) {}
 inline void dsiBottomCanvasGradient(int, int, int, int, unsigned int, unsigned int) {}
 inline void dsiBottomCanvasTexRect(int, int, int, int, int, int) {}
 inline void dsiBottomCanvasTexScaled(int, int, int, int, int, int, int, int, int, bool) {}
+inline void dsiBottomCanvasTexScaledTint(int, int, int, int, int, int, int, int, int, unsigned int) {}
+inline void dsiBottomCanvasTiles(int, int, int, int, int, int, unsigned int) {}
 inline bool dsiBottomCanvasSheetSize(int, int *, int *) { return false; }
 inline void dsiBottomCanvasTexScaledBound(int, int, int, int, int, int, int, int) {}
 inline void dsiBottomCanvasGlyph(int, int, int, int, unsigned int) {}
+inline bool dsiBottomCanvasZoomedOut() { return false; }
+inline void dsiBottomCanvasGlyphNative(int, int, int, int, int, int, unsigned int) {}
+inline int dsiBottomCanvasSpan(int guiWidth) { return guiWidth; }
 inline void dsiBottomCanvasItem(ItemStack *, int, int) {}
 
 #endif

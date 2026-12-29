@@ -21,6 +21,7 @@
 #include "dsi/minecraft/DsiBottomHotbar.h"
 #include "dsi/minecraft/DsiCapturedMeshRepack.h"
 #include "dsi/minecraft/DsiBottomIcons.h"
+#include "dsi/system/DsiUiTour.h"
 #include "java/BufferedImage.h"
 #include "net/minecraft/src/ItemStack.h"
 #include "net/minecraft/src/RenderEngine.h"
@@ -59,6 +60,9 @@ constexpr int kIconCacheSize = 32; // plain DS: 4 MB (~530 bytes an entry)
 #else
 constexpr int kIconCacheSize = 96;
 #endif
+
+// itemId of a kTex command drawn tinted: this flag and the tint's RGB.
+constexpr std::int32_t kTintFlag = 0x1000000;
 
 enum CommandType : std::uint8_t
 {
@@ -748,6 +752,15 @@ Box rawBox(const Canvas &c, const Command &cmd)
 		x1 = x0 + clampi(px(c, 16) - px(c, 0), 1, kMaxIcon);
 		y1 = y0 + clampi(py(c, 16) - py(c, 0), 1, kMaxIcon);
 	}
+	else if (cmd.type == kGlyph && cmd.c1 != 0)
+	{
+		// dsiBottomCanvasGlyphNative(): 8x8 screen pixels, offset (v, damage) from
+		// where the anchor lands.
+		x0 = px(c, cmd.x) + cmd.v;
+		y0 = py(c, cmd.y) + cmd.damage;
+		x1 = x0 + 8;
+		y1 = y0 + 8;
+	}
 	else
 	{
 		x0 = px(c, cmd.x);
@@ -881,7 +894,11 @@ void drawTex(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const B
 	const int y1 = b.y1 < clip.y1 ? b.y1 : clip.y1;
 	if (x1 <= x0 || y1 <= y0)
 		return;
-	const int tintR = (cmd.c0 >> 16) & 0xff, tintG = (cmd.c0 >> 8) & 0xff, tintB = cmd.c0 & 0xff;
+	// Glyphs carry their colour in c0; a tinted texture (dsiBottomCanvasTexScaledTint)
+	// carries it in itemId, flagged by kTintFlag.
+	const bool tinted = glyph || (cmd.itemId & kTintFlag) != 0;
+	const std::uint32_t tint = glyph ? cmd.c0 : static_cast<std::uint32_t>(cmd.itemId);
+	const int tintR = (tint >> 16) & 0xff, tintG = (tint >> 8) & 0xff, tintB = tint & 0xff;
 	const int tintA = static_cast<int>(cmd.c0 >> 24) & 0xff;
 	const int alpha = glyph ? (tintA == 0 ? 255 : tintA) : 255;
 
@@ -919,7 +936,7 @@ void drawTex(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const B
 				{
 					const std::uint16_t c15 = view.pal[i];
 					int r = (c15 & 31) << 3, g = ((c15 >> 5) & 31) << 3, bl = ((c15 >> 10) & 31) << 3;
-					if (glyph)
+					if (tinted)
 					{
 						r = r * tintR / 255;
 						g = g * tintG / 255;
@@ -950,7 +967,7 @@ void drawTex(Canvas &c, std::uint8_t (*surface)[kW], const Command &cmd, const B
 				int r = ((p & 31) << 3) | ((p & 31) >> 2);
 				int g = (((p >> 5) & 31) << 3) | (((p >> 5) & 31) >> 2);
 				int bl = (((p >> 10) & 31) << 3) | (((p >> 10) & 31) >> 2);
-				if (glyph)
+				if (tinted)
 				{
 					r = r * tintR / 255;
 					g = g * tintG / 255;
@@ -1399,6 +1416,55 @@ void dsiBottomCanvasTexRect(int x, int y, int u, int v, int w, int h)
 	record(cmd);
 }
 
+void dsiBottomCanvasTexScaledTint(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH,
+	unsigned int rgb)
+{
+	Canvas *c = g_c;
+	if (c == nullptr || !c->active || w <= 0 || h <= 0 || srcW <= 0 || srcH <= 0 || texId <= 0)
+		return;
+	ensureSheet(*c, texId);
+	Command cmd = blank(kTex);
+	cmd.x = static_cast<std::int16_t>(x);
+	cmd.y = static_cast<std::int16_t>(y);
+	cmd.w = static_cast<std::int16_t>(w);
+	cmd.h = static_cast<std::int16_t>(h);
+	cmd.u = static_cast<std::int16_t>(u);
+	cmd.v = static_cast<std::int16_t>(v);
+	cmd.tex = texId;
+	cmd.c1 = (static_cast<std::uint32_t>(srcW) << 16) | static_cast<std::uint32_t>(srcH);
+	cmd.itemId = kTintFlag | static_cast<std::int32_t>(rgb & 0xffffffu);
+	record(cmd);
+}
+
+void dsiBottomCanvasTiles(int texId, int x0, int y0, int x1, int y1, int scrollY, unsigned int rgb)
+{
+	if (texId <= 0 || x1 <= x0 || y1 <= y0)
+		return;
+	// 32x32 GUI pixels a tile, lined up with (0, -scrollY) as the 3D engine's
+	// UV = position / 32 puts them; part tiles at the edges.
+	int phase = (y0 + scrollY) % 32;
+	if (phase < 0)
+		phase += 32;
+	for (int ty = y0 - phase; ty < y1; ty += 32)
+	{
+		const int top = ty < y0 ? y0 : ty;
+		const int bottom = ty + 32 > y1 ? y1 : ty + 32;
+		if (bottom <= top)
+			continue;
+		const int v = (top - ty) * 8;
+		const int vh = (bottom - top) * 8;
+		for (int tx = x0 - (x0 % 32 + 32) % 32; tx < x1; tx += 32)
+		{
+			const int left = tx < x0 ? x0 : tx;
+			const int right = tx + 32 > x1 ? x1 : tx + 32;
+			if (right <= left)
+				continue;
+			dsiBottomCanvasTexScaledTint(texId, left, top, right - left, bottom - top, (left - tx) * 8, v,
+				(right - left) * 8, vh, rgb);
+		}
+	}
+}
+
 void dsiBottomCanvasTexScaled(int texId, int x, int y, int w, int h, int u, int v, int srcW, int srcH, bool mirror)
 {
 	Canvas *c = g_c;
@@ -1460,6 +1526,36 @@ void dsiBottomCanvasGlyph(int textureId, int glyph, int x, int y, unsigned int a
 	cmd.u = static_cast<std::int16_t>(glyph);
 	cmd.tex = textureId;
 	cmd.c0 = argb;
+	record(cmd);
+}
+
+bool dsiBottomCanvasZoomedOut()
+{
+	return g_c != nullptr && g_c->active && g_c->scaleX < 0x10000;
+}
+
+int dsiBottomCanvasSpan(int guiWidth)
+{
+	return g_c != nullptr ? static_cast<int>((static_cast<std::int64_t>(guiWidth) * g_c->scaleX) >> 16) : guiWidth;
+}
+
+void dsiBottomCanvasGlyphNative(int textureId, int glyph, int anchorX, int anchorY, int dx, int dy, unsigned int argb)
+{
+	Canvas *c = g_c;
+	if (c == nullptr || !c->active || textureId <= 0)
+		return;
+	ensureSheet(*c, textureId);
+	Command cmd = blank(kGlyph);
+	cmd.x = static_cast<std::int16_t>(anchorX);
+	cmd.y = static_cast<std::int16_t>(anchorY);
+	cmd.w = 8;
+	cmd.h = 8;
+	cmd.u = static_cast<std::int16_t>(glyph);
+	cmd.v = static_cast<std::int16_t>(dx);
+	cmd.damage = static_cast<std::int16_t>(dy);
+	cmd.tex = textureId;
+	cmd.c0 = argb;
+	cmd.c1 = 1; // drawn at the font's size (rawBox)
 	record(cmd);
 }
 
@@ -1565,8 +1661,87 @@ void dsiBottomCanvasEnd()
 	showHardware(c);
 }
 
+#ifndef DSI_CANVAS_TEST
+namespace
+{
+// Nothing on the bottom screen outside play (a world loading or saving, a menu
+// drawn on the top screen, between screens): vanilla's dark dirt, tiled by the
+// sub engine as BG0, instead of black. The texture is read for the occasion and
+// dropped; what stays is in the sub engine's VRAM, which the hotbar and the
+// canvas overwrite when they take the screen back. In play with no screen open
+// (the HUD hidden, the hotbar about to come back) the screen is left as it is.
+__attribute__((noinline)) void showBackdrop()
+{
+	Minecraft *mc = Minecraft::getMinecraft();
+	if (mc == nullptr || mc->renderEngine == nullptr || (mc->theWorld != nullptr && mc->currentScreen == nullptr))
+		return;
+	const std::vector<int_t> argb = mc->renderEngine->readTextureImageData("/gui/background.png");
+	int n = 1;
+	while (n * n < static_cast<int>(argb.size()))
+		++n;
+	const bool haveTexture = n >= 2 && n * n == static_cast<int>(argb.size());
+	vramSetBankH(VRAM_H_SUB_BG);
+	vramSetBankI(VRAM_I_SUB_BG_0x06208000);
+	// One texel 2x2 pixels (32 GUI pixels a texture tile, as GuiScreen draws it):
+	// a 32x32-pixel pattern, 16 tiles of 8x8 at 8 bits a pixel from tile base 0,
+	// darkened to 0x404040 as vanilla does. Palette entries from 1.
+	volatile std::uint16_t *tiles = reinterpret_cast<volatile std::uint16_t *>(0x06200000);
+	std::uint16_t palette[256];
+	int colours = 1;
+	palette[0] = RGB15(3, 2, 1);
+	for (int t = 0; t < 16; ++t)
+		for (int y = 0; y < 8; y += 1)
+			for (int x = 0; x < 8; x += 2)
+			{
+				std::uint8_t pair[2];
+				for (int k = 0; k < 2; ++k)
+				{
+					const int sx = ((t & 3) * 8 + x + k) / 2, sy = ((t >> 2) * 8 + y) / 2;
+					std::uint16_t c15 = RGB15(5, 4, 3);
+					if (haveTexture)
+					{
+						const std::uint32_t p = static_cast<std::uint32_t>(argb[(sy * n / 16) * n + sx * n / 16]);
+						c15 = RGB15((((p >> 16) & 0xff) * 64 / 255) >> 3, (((p >> 8) & 0xff) * 64 / 255) >> 3,
+							((p & 0xff) * 64 / 255) >> 3);
+					}
+					int i = 1;
+					while (i < colours && palette[i] != c15)
+						++i;
+					if (i == colours && colours < 256)
+						palette[colours++] = c15;
+					pair[k] = static_cast<std::uint8_t>(i < colours ? i : colours - 1);
+				}
+				tiles[(t * 64 + y * 8 + x) / 2] = static_cast<std::uint16_t>(pair[0] | (pair[1] << 8));
+			}
+	for (int i = 0; i < colours; ++i)
+		BG_PALETTE_SUB[i] = palette[i];
+	// The map where the hotbar keeps its own (28 KB in): a 4x4-tile pattern.
+	volatile std::uint16_t *map = reinterpret_cast<volatile std::uint16_t *>(0x06200000 + 14 * 2048);
+	for (int y = 0; y < 32; ++y)
+		for (int x = 0; x < 32; ++x)
+			map[y * 32 + x] = static_cast<std::uint16_t>((y & 3) * 4 + (x & 3));
+	REG_BG0CNT_SUB = BG_32x32 | BG_COLOR_256 | BG_MAP_BASE(14) | BG_TILE_BASE(0) | BG_PRIORITY(3);
+	REG_BG0HOFS_SUB = 0;
+	REG_BG0VOFS_SUB = 0;
+	videoSetModeSub(MODE_0_2D | DISPLAY_BG0_ACTIVE);
+	// The hotbar's tiles and palette were where these are now.
+	dsiBottomHotbarReset();
+#if defined(DSI_EMU_TEST)
+	static int emuShots = 0; // the first three, for the tour (shots 900-902)
+	if (emuShots < 3)
+		dsiEmuShotReady(900 + emuShots++);
+#endif
+}
+}
+#endif
+
 void dsiBottomCanvasAfterSwap()
 {
+#ifndef DSI_CANVAS_TEST
+	if ((REG_DISPCNT_SUB & (DISPLAY_BG0_ACTIVE | DISPLAY_BG1_ACTIVE | DISPLAY_BG2_ACTIVE | DISPLAY_BG3_ACTIVE |
+		DISPLAY_SPR_ACTIVE)) == 0)
+		showBackdrop();
+#endif
 	if (g_c == nullptr)
 		return;
 	if (!g_c->active && !g_c->parked && ++g_c->idleFrames > 3)

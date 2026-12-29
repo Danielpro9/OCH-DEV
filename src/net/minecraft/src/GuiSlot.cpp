@@ -7,6 +7,9 @@
 #include "pc/lwjgl/Mouse.h"
 #include "java/Arithmetic.h"
 #include "java/System.h"
+#ifdef DSI_PLATFORM
+#include "dsi/minecraft/DsiBottomCanvas.h"
+#endif
 
 namespace
 {
@@ -142,6 +145,11 @@ void GuiSlot::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 	drawBackground();
 	int_t size = getSize();
 	int_t scrollBarX  = width / 2 + 124;
+#ifdef DSI_PLATFORM
+	// On a 256-wide screen the bar sat half past the right edge.
+	if (scrollBarX + 6 > width)
+		scrollBarX = width - 6;
+#endif
 	int_t scrollBarX2 = scrollBarX + 6;
 
 	if (lwjgl::Mouse::isButtonDown(0))
@@ -200,6 +208,14 @@ void GuiSlot::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 	}
 
 	bindAmountScrolled();
+
+#ifdef DSI_PLATFORM
+	if (dsiBottomCanvasActive())
+	{
+		drawOnBottomCanvas(mouseX, mouseY, scrollBarX, scrollBarX2);
+		return;
+	}
+#endif
 
 	renderDisable(RenderCapability::Lighting);
 	renderDisable(RenderCapability::Fog);
@@ -318,6 +334,59 @@ void GuiSlot::drawScreen(int_t mouseX, int_t mouseY, float_t partialTick)
 	renderEnable(RenderCapability::AlphaTest);
 	renderDisable(RenderCapability::Blend);
 }
+
+#ifdef DSI_PLATFORM
+// The list recorded for the bottom screen's canvas (the menu went to the bottom
+// screen): the same pieces as the 3D path above, as canvas primitives.
+void GuiSlot::drawOnBottomCanvas(int_t mouseX, int_t mouseY, int_t scrollBarX, int_t scrollBarX2)
+{
+	const int dirt = static_cast<int>(cachedSlotBackgroundTextureId(mc));
+	const int_t size = getSize();
+	const int_t scrolled = (int_t)amountScrolled;
+	dsiBottomCanvasTiles(dirt, left, top, right, bottom, scrolled, 0x202020u);
+
+	const int_t contentX = width / 2 - 92 - 16;
+	const int_t contentY = (top + 4) - scrolled;
+	if (hasHeader)
+		drawHeader(contentX, contentY, &Tessellator::instance);
+	for (int_t i = 0; i < size; i++)
+	{
+		const int_t slotY = contentY + i * posZ + headerPadding;
+		const int_t slotH = posZ - 4;
+		if (slotY > bottom || slotY + slotH < top)
+			continue;
+		if (showSelectionBox && isSelected(i))
+		{
+			const int_t selL = width / 2 - 110;
+			const int_t selR = width / 2 + 110;
+			dsiBottomCanvasFill(selL, slotY - 2, selR, slotY + slotH + 2, 0xff808080u);
+			dsiBottomCanvasFill(selL + 1, slotY - 1, selR - 1, slotY + slotH + 1, 0xff000000u);
+		}
+		drawSlot(i, contentX, slotY, slotH, &Tessellator::instance);
+	}
+
+	// What scrolled out of the list is covered by the dirt above and below it.
+	dsiBottomCanvasTiles(dirt, 0, 0, width, top, 0, 0x404040u);
+	dsiBottomCanvasTiles(dirt, 0, bottom, width, height, 0, 0x404040u);
+	const int_t pad = 4;
+	dsiBottomCanvasGradient(left, top, right, top + pad, 0xff000000u, 0x00000000u);
+	dsiBottomCanvasGradient(left, bottom - pad, right, bottom, 0x00000000u, 0xff000000u);
+
+	const int_t maxScroll = getContentHeight() - (bottom - top - 4);
+	if (maxScroll > 0)
+	{
+		int_t thumbH = ((bottom - top) * (bottom - top)) / getContentHeight();
+		if (thumbH < 32) thumbH = 32;
+		if (thumbH > bottom - top - 8) thumbH = bottom - top - 8;
+		int_t thumbY = (scrolled * (bottom - top - thumbH)) / maxScroll + top;
+		if (thumbY < top) thumbY = top;
+		dsiBottomCanvasFill(scrollBarX, top, scrollBarX2, bottom, 0xff000000u);
+		dsiBottomCanvasFill(scrollBarX, thumbY, scrollBarX2, thumbY + thumbH, 0xff808080u);
+		dsiBottomCanvasFill(scrollBarX, thumbY, scrollBarX2 - 1, thumbY + thumbH - 1, 0xffc0c0c0u);
+	}
+	renderHoverState(mouseX, mouseY);
+}
+#endif
 
 void GuiSlot::overlayBackground(int_t topY, int_t bottomY, int_t alphaTop, int_t alphaBottom)
 {
