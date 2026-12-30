@@ -1123,7 +1123,7 @@ bool ChunkProvider::dsiServiceSlackPopulate(long_t budgetUs, int_t nearChunks)
 			const long_t dx = qx - curChunkX, dz = qz - curChunkZ;
 			if (dx > nearChunks || dx < -nearChunks || dz > nearChunks || dz < -nearChunks)
 				continue;
-			if (!canPopulateChunk(qx, qz))
+			if (!canPopulateChunk(qx, qz) || !canChunkExist(qx, qz))
 				continue;
 			const long_t distance = dx * dx + dz * dz;
 			if (bestDistance < 0 || distance < bestDistance)
@@ -1144,6 +1144,13 @@ bool ChunkProvider::dsiServiceSlackPopulate(long_t budgetUs, int_t nearChunks)
 		populateQueue.pop_front();
 		populateQueued.erase(key);
 		populateMidChunk = false;
+		return false;
+	}
+	if (!canChunkExist(coord.first, coord.second))
+	{
+		// The part-way chunk, left outside the window.
+		populateQueue.pop_front();
+		keepOutOfWindowPopulate(coord);
 		return false;
 	}
 	const long_t deadlineNs = System::nanoTime() + (long_t)budgetUs * 1000LL;
@@ -2223,6 +2230,37 @@ void ChunkProvider::queuePendingSave(Chunk *chunk)
 	++pendingSaveKeysNoted;
 }
 
+#if PLATFORM_DEFERRED_POPULATE
+void ChunkProvider::keepOutOfWindowPopulate(const std::pair<int_t, int_t> &coord)
+{
+	// provideChunk() hands out the blank chunk for a loaded chunk outside the
+	// window, so decorating it now would write nothing through the world and
+	// lose its light and entities (the End's dragon and crystals), while the
+	// old drop left it bare for good: nothing queues a loaded chunk again
+	// when the window comes back over it (emulator SC_E13: 19 of the 25 End
+	// chunks around the island's middle never decorated). It stays queued,
+	// key and all, until the window covers it or it unloads (then the drains
+	// drop it, and loading it again queues it as any loaded chunk). A part-way
+	// chunk set aside starts over (populateStep()'s own comment).
+	populateQueue.push_back(coord);
+	populateMidChunk = false;
+}
+
+void ChunkProvider::requeuePopulateAround(int_t i, int_t j)
+{
+	// A chunk back in the map without being published again (reclaimed from
+	// the save queue) queues what a publish queues: itself, and the chunks
+	// west and north of it whose decoration waited for it as their +x/+z
+	// neighbour (their entries were dropped while it was gone).
+	const int_t westX = JavaArithmetic::intSub(i, 1);
+	const int_t northZ = JavaArithmetic::intSub(j, 1);
+	enqueuePopulate(i, j);
+	enqueuePopulate(westX, j);
+	enqueuePopulate(i, northZ);
+	enqueuePopulate(westX, northZ);
+}
+#endif
+
 Chunk *ChunkProvider::reclaimPendingSave(std::uint64_t key)
 {
 	// The chunk mid-sliced-save is not in pendingSaveQueue any more (it was
@@ -2247,6 +2285,9 @@ Chunk *ChunkProvider::reclaimPendingSave(std::uint64_t key)
 				chunkMap[key] = active;
 				chunkList.push_back(active);
 				markChunkTopologyChanged();
+#if PLATFORM_DEFERRED_POPULATE
+				requeuePopulateAround(active->xPosition, active->zPosition);
+#endif
 				return active;
 			}
 		}
@@ -2288,6 +2329,9 @@ Chunk *ChunkProvider::reclaimPendingSave(std::uint64_t key)
 		chunkMap[key] = chunk;
 		chunkList.push_back(chunk);
 		markChunkTopologyChanged();
+#if PLATFORM_DEFERRED_POPULATE
+		requeuePopulateAround(chunk->xPosition, chunk->zPosition);
+#endif
 		return chunk;
 	}
 	return nullptr;
@@ -2573,6 +2617,15 @@ void ChunkProvider::drainPendingPopulate(int_t budget)
 			populateMidChunk = false; // the part-way chunk is always the front one
 			continue;
 		}
+#if PLATFORM_DSI
+		if (!canChunkExist(coord.first, coord.second))
+		{
+			// Loaded, but outside the streaming window (generated just before
+			// the window moved away): see keepOutOfWindowPopulate().
+			keepOutOfWindowPopulate(coord);
+			continue;
+		}
+#endif
 
 		int_t batchSteps = 0;
 		const bool complete = populateDeferredBatch(

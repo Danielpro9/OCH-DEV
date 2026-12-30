@@ -257,6 +257,10 @@ private:
 	Chunk *getLoadedChunk(int_t i, int_t j);
 	bool   canPopulateChunk(int_t i, int_t j);
 	void   enqueuePopulate(int_t i, int_t j);
+#if PLATFORM_DSI && PLATFORM_DEFERRED_POPULATE
+	void   keepOutOfWindowPopulate(const std::pair<int_t, int_t> &coord);
+	void   requeuePopulateAround(int_t i, int_t j);
+#endif
 	void   drainPendingPopulate(int_t budget);
 	bool   populateDeferredBatch(int_t i, int_t j, int_t maxSteps, long_t deadlineNs, int_t &stepsRun);
 	bool   populateDeferredStep(int_t i, int_t j);
