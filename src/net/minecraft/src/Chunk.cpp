@@ -1417,6 +1417,11 @@ void Chunk::updateSkylightNeighborHeight(int_t i, int_t j, int_t minY, int_t max
 {
 	if (worldObj == nullptr || maxY <= minY || !skylightNeighboursLoaded(i, j, neighbourhood))
 		return;
+	scheduleSkylightColumn(i, j, minY, maxY);
+}
+
+void Chunk::scheduleSkylightColumn(int_t i, int_t j, int_t minY, int_t maxY)
+{
 	minY = std::max(minY, WorldHeight::MIN_Y);
 	maxY = std::min(maxY, WORLD_HEIGHT);
 	if (maxY <= minY)
@@ -1425,12 +1430,27 @@ void Chunk::updateSkylightNeighborHeight(int_t i, int_t j, int_t minY, int_t max
 	isModified = true;
 }
 
+namespace
+{
+// getBlockLightOpacity() at local (i, y, k), y in 0..255 (no bounds to check).
+inline int_t columnOpacity(ExtendedBlockStorage *const *sections, int_t i, int_t y, int_t k)
+{
+	const ExtendedBlockStorage *section = sections[y >> 4];
+	if (section == nullptr)
+		return 0;
+	const int_t id = section->getExtBlockID(i, y & 15, k);
+	return validBlockId(id) ? Block::lightOpacity[id] : 0;
+}
+} // namespace
+
 void Chunk::relightBlock(int_t i, int_t j, int_t k)
 {
 	const int_t columnIndex = k << 4 | i;
 	const int_t oldHeight = heightMap[columnIndex];
 	int_t newHeight = std::max(j, oldHeight);
-	while (newHeight > 0 && getBlockLightOpacity(i, newHeight - 1, k) == 0)
+	// (j and the height map are 0..256: newHeight - 1 is a cell.)
+	ExtendedBlockStorage *const *const sections = storageArrays;
+	while (newHeight > 0 && columnOpacity(sections, i, newHeight - 1, k) == 0)
 		--newHeight;
 	if (newHeight == oldHeight)
 		return;
@@ -1474,22 +1494,41 @@ void Chunk::relightBlock(int_t i, int_t j, int_t k)
 		while (scanY > 0 && light > 0)
 		{
 			--scanY;
-			int_t opacity = getBlockLightOpacity(i, scanY, k);
+			ExtendedBlockStorage *section = storageArrays[scanY >> 4];
+			int_t opacity = 0;
+			if (section != nullptr)
+			{
+				const int_t id = section->getExtBlockID(i, scanY & 15, k);
+				opacity = validBlockId(id) ? Block::lightOpacity[id] : 0;
+			}
 			if (opacity == 0)
 				opacity = 1;
 			light = std::max(0, light - opacity);
-			ExtendedBlockStorage *section = storageArrays[scanY >> 4];
 			if (section != nullptr)
 				section->setExtSkylightValue(i, scanY & 15, k, light);
 		}
 
 		const int_t low = std::min(oldHeight, newHeight);
 		const int_t high = std::max(oldHeight, newHeight);
-		updateSkylightNeighborHeight(worldX - 1, worldZ, low, high, nullptr);
-		updateSkylightNeighborHeight(worldX + 1, worldZ, low, high, nullptr);
-		updateSkylightNeighborHeight(worldX, worldZ - 1, low, high, nullptr);
-		updateSkylightNeighborHeight(worldX, worldZ + 1, low, high, nullptr);
-		updateSkylightNeighborHeight(worldX, worldZ, low, high, nullptr);
+		// The five columns' updateSkylightNeighborHeight(), low < high: each
+		// needs its doChunksNearChunkExist(range 16), the chunks within one of
+		// the column's own, so the answer is a property of its chunk. Asked
+		// once for this one, and again only for a neighbour across its edge
+		// (one check where there were five, at most three on the edges).
+		const bool here = skylightNeighboursLoaded(worldX, worldZ, nullptr);
+		const auto loaded = [&](bool sameChunk, int_t x, int_t z) {
+			return sameChunk ? here : skylightNeighboursLoaded(x, z, nullptr);
+		};
+		if (loaded(i > 0, worldX - 1, worldZ))
+			scheduleSkylightColumn(worldX - 1, worldZ, low, high);
+		if (loaded(i < 15, worldX + 1, worldZ))
+			scheduleSkylightColumn(worldX + 1, worldZ, low, high);
+		if (loaded(k > 0, worldX, worldZ - 1))
+			scheduleSkylightColumn(worldX, worldZ - 1, low, high);
+		if (loaded(k < 15, worldX, worldZ + 1))
+			scheduleSkylightColumn(worldX, worldZ + 1, low, high);
+		if (here)
+			scheduleSkylightColumn(worldX, worldZ, low, high);
 	}
 	isModified = true;
 }

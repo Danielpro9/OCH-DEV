@@ -437,6 +437,9 @@ private:
 	                                 const SkylightNeighbourhood *neighbourhood);
 	void updateSkylightNeighborHeight(int_t i, int_t j, int_t minY, int_t maxY,
 	                                  const SkylightNeighbourhood *neighbourhood);
+	// updateSkylightNeighborHeight() once its neighbours are known loaded (and
+	// worldObj and minY < maxY checked).
+	void scheduleSkylightColumn(int_t i, int_t j, int_t minY, int_t maxY);
 	void relightBlock(int_t i, int_t j, int_t k);
 	void generateSkylightMap(const std::uint32_t *columnMask);
 #if PLATFORM_PRECOMPUTE_INITIAL_HEIGHTMAP && PLATFORM_BATCH_INITIAL_SKYLIGHT_RENDER_UPDATES && PLATFORM_DSI

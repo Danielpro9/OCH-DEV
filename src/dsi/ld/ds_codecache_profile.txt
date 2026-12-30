@@ -1633,7 +1633,7 @@
 10 .text._ZN9Container7addSlotEP4Slot
 10 .text._ZN9ContainerC2Ev.isra
 40 .text._ZN9ContainerD2Ev.isra
-6 .text._ZN9DsiBreeze11octavePatchEmllliiRA5_A5_l
+6 .text._ZN9DsiBreeze11octavePatchEmllliiRA5_A5_lll
 2 .text._ZN9DsiBreeze12keysFromSeedEx
 6 .text._ZN9DsiBreeze13latticeBiomesERKNS_4KeysEllllPNS_7ClimateEPh
 6 .text._ZN9DsiBreeze6cornerEmll
@@ -2217,6 +2217,7 @@
 6 .text._ZZN5World13dsiFloodLightEP12EnumSkyBlockiiiENKUliiiiE0_clEiiii
 6 .text._ZZN5World16updatingLightingEvENKUlbE_clEb
 16 .text._ZZN5World32handleMaterialAccelerationBlocksEiiiiiiP8MaterialP6EntityENKUlbbPKdE_clEbbS5_.part
+6 .text._ZZN9DsiBreeze13latticeBiomesERKNS_4KeysEllllPNS_7ClimateEPhENKUllE_clEl
 10 .text._ZZN9GuiIngame29renderPlayerStatusHudGeometryEiiP11TessellatorENKUliiiiiiiE_clEiiiiiii
 2 .text._ZZN9Minecraft12preloadWorldERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEENKUliiE_clEii
 11 .text._ZZN9Minecraft16displayGuiScreenEP9GuiScreenEN17ScreenSwitchTimerD2Ev.isra

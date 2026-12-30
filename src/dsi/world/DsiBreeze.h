@@ -138,28 +138,34 @@ inline int32_t octave(uint32_t key, int32_t x, int32_t z, int shift)
 
 // The same octave at the 5 x 5 points (x0 + step * i, z0 + step * j), with the
 // corners shared (the points span at most two cells: 4 * step <= 1 << shift),
-// added >> weight into out[i][j]. Bit for bit octave()'s values.
-DSI_BREEZE_ARM inline void octavePatch(uint32_t key, int32_t x0, int32_t z0, int32_t step, int shift, int weight, int32_t (&out)[5][5])
+// added >> weight into out[i][j]. Bit for bit octave()'s values. ni, nj (1..5):
+// only the points i < ni, j < nj (the others left as they are).
+DSI_BREEZE_ARM inline void octavePatch(uint32_t key, int32_t x0, int32_t z0, int32_t step, int shift, int weight, int32_t (&out)[5][5],
+	int32_t ni = 5, int32_t nj = 5)
 {
 	x0 += offsetX(key);
 	z0 += offsetZ(key);
 	const int32_t mask = (1 << shift) - 1;
 	const int32_t cx0 = x0 >> shift, cz0 = z0 >> shift;
 	int32_t ci[5], fx[5], cj[5], fz[5];
-	for (int32_t i = 0; i < 5; ++i)
+	for (int32_t i = 0; i < ni; ++i)
 	{
-		const int32_t x = x0 + step * i, z = z0 + step * i;
+		const int32_t x = x0 + step * i;
 		ci[i] = (x >> shift) - cx0;
 		fx[i] = fade(((x & mask) << 8) >> shift);
-		cj[i] = (z >> shift) - cz0;
-		fz[i] = fade(((z & mask) << 8) >> shift);
+	}
+	for (int32_t j = 0; j < nj; ++j)
+	{
+		const int32_t z = z0 + step * j;
+		cj[j] = (z >> shift) - cz0;
+		fz[j] = fade(((z & mask) << 8) >> shift);
 	}
 	int32_t v[3][3];
-	const int32_t lastB = cj[4] + 1;
-	for (int32_t a = 0; a <= ci[4] + 1; ++a)
+	const int32_t lastB = cj[nj - 1] + 1;
+	for (int32_t a = 0; a <= ci[ni - 1] + 1; ++a)
 		for (int32_t b = 0; b <= lastB; ++b)
 			v[a][b] = corner(key, cx0 + a, cz0 + b);
-	for (int32_t i = 0; i < 5; ++i)
+	for (int32_t i = 0; i < ni; ++i)
 	{
 		// Along x first, once per row of corners: what octave() works out
 		// for each of the point's two rows.
@@ -167,7 +173,7 @@ DSI_BREEZE_ARM inline void octavePatch(uint32_t key, int32_t x0, int32_t z0, int
 		int32_t p[3];
 		for (int32_t b = 0; b <= lastB; ++b)
 			p[b] = lerp(v[a][b], v[a + 1][b], fx[i]);
-		for (int32_t j = 0; j < 5; ++j)
+		for (int32_t j = 0; j < nj; ++j)
 			out[i][j] += lerp(p[cj[j]], p[cj[j] + 1], fz[j]) >> weight;
 	}
 }
@@ -387,7 +393,7 @@ DSI_BREEZE_ARM inline void planChunk(const Keys &k, int32_t chunkX, int32_t chun
 }
 
 // The biomes of the lattice points (4 * (lx0 + i), 4 * (lz0 + j)), i < w, j < h,
-// into out[j * w + i]. `grid` holds gridCount(lx0, lz0, w, h) entries.
+// into out[j * w + i]. `grid` holds latticeScratch(lx0, lz0, w, h) entries.
 // Grid points l0 / 2 .. (l0 + n - 1 + 1) / 2: an odd lattice index needs the
 // grid point after it too.
 inline int32_t gridSpan(int32_t l0, int32_t n)
@@ -400,19 +406,74 @@ inline int32_t gridCount(int32_t lx0, int32_t lz0, int32_t w, int32_t h)
 	return gridSpan(lx0, w) * gridSpan(lz0, h);
 }
 
+// The grid, then two rows of w lattice columns.
+inline int32_t latticeScratch(int32_t lx0, int32_t lz0, int32_t w, int32_t h)
+{
+	return gridCount(lx0, lz0, w, h) + 2 * w;
+}
+
+// The grid's climate at the ni x nj (1..5) points from block (x, z), 8 blocks
+// apart, into grid[j * stride + i]: climateAt()'s values, the octaves' corners
+// shared (octavePatch()).
+DSI_BREEZE_ARM inline void climatePatch(const Keys &k, int32_t x, int32_t z, Climate *grid, int32_t stride, int32_t ni, int32_t nj)
+{
+	int32_t continent[5][5] = {}, temperature[5][5] = {}, humidity[5][5] = {};
+	octavePatch(k.continent[0], x, z, 8, 10, 0, continent, ni, nj);
+	octavePatch(k.continent[1], x, z, 8, 9, 1, continent, ni, nj);
+	octavePatch(k.temperature[0], x, z, 8, 8, 0, temperature, ni, nj);
+	octavePatch(k.temperature[1], x, z, 8, 7, 1, temperature, ni, nj);
+	octavePatch(k.humidity[0], x, z, 8, 8, 0, humidity, ni, nj);
+	octavePatch(k.humidity[1], x, z, 8, 7, 1, humidity, ni, nj);
+	for (int32_t j = 0; j < nj; ++j)
+		for (int32_t i = 0; i < ni; ++i)
+			grid[j * stride + i] = Climate{32768 + continent[i][j] * kContinentGain,
+				32768 + temperature[i][j] * kClimateGain, 32768 + humidity[i][j] * kClimateGain};
+}
+
 DSI_BREEZE_SMALL inline void latticeBiomes(const Keys &k, int32_t lx0, int32_t lz0, int32_t w, int32_t h, Climate *grid, uint8_t *out)
 {
 	const int32_t gx0 = lx0 >> 1, gz0 = lz0 >> 1;
 	const int32_t gw = gridSpan(lx0, w), gh = gridSpan(lz0, h);
-	for (int32_t j = 0; j < gh; ++j)
-		for (int32_t i = 0; i < gw; ++i)
-			grid[j * gw + i] = climateAt(k, (gx0 + i) * 8, (gz0 + j) * 8);
-	auto at = [grid, gx0, gz0, gw](int32_t x, int32_t z) -> const Climate & {
-		return grid[((z >> 3) - gz0) * gw + (x >> 3) - gx0];
+	// Up to five by five grid points a patch.
+	for (int32_t tj = 0; tj < gh; tj += 5)
+		for (int32_t ti = 0; ti < gw; ti += 5)
+			climatePatch(k, (gx0 + ti) * 8, (gz0 + tj) * 8, grid + tj * gw + ti, gw, gw - ti < 5 ? gw - ti : 5,
+				gh - tj < 5 ? gh - tj : 5);
+	// latticeClimate() a row at a time: each grid row's climate at the w
+	// lattice columns (the mean of the two grid points about an odd one) made
+	// once, then a lattice row on a grid row takes it as it is and one between
+	// two rows the mean of the two -- the same means in the same order.
+	Climate *const rows = grid + gw * gh;
+	int32_t loaded[2] = {-1, -1};
+	auto xRow = [&](int32_t g) -> const Climate * {
+		Climate *const row = rows + (g & 1) * w;
+		if (loaded[g & 1] != g)
+		{
+			loaded[g & 1] = g;
+			const Climate *const src = grid + g * gw;
+			for (int32_t i = 0; i < w; ++i)
+			{
+				const int32_t lx = lx0 + i, gi = (lx >> 1) - gx0;
+				row[i] = (lx & 1) ? mean(src[gi], src[gi + 1]) : src[gi];
+			}
+		}
+		return row;
 	};
 	for (int32_t j = 0; j < h; ++j)
-		for (int32_t i = 0; i < w; ++i)
-			out[j * w + i] = static_cast<uint8_t>(classify(latticeClimate(at, (lx0 + i) * 4, (lz0 + j) * 4)));
+	{
+		const int32_t lz = lz0 + j, g = (lz >> 1) - gz0;
+		const Climate *const a = xRow(g);
+		uint8_t *const o = out + j * w;
+		if ((lz & 1) == 0)
+			for (int32_t i = 0; i < w; ++i)
+				o[i] = static_cast<uint8_t>(classify(a[i]));
+		else
+		{
+			const Climate *const b = xRow(g + 1);
+			for (int32_t i = 0; i < w; ++i)
+				o[i] = static_cast<uint8_t>(classify(mean(a[i], b[i])));
+		}
+	}
 }
 
 // The biome of column (x, z) from the lattice biomes of latticeBiomes(lx0, lz0, w, ...)

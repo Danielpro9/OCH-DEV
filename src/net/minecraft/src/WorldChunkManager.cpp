@@ -223,7 +223,7 @@ const std::vector<int_t> &WorldChunkManager::breezeBiomeIdArea(int_t x, int_t z,
     const int_t lx0 = coarse ? x : x >> 2, lz0 = coarse ? z : z >> 2;
     const int_t lw = coarse ? width : ((x + width - 1) >> 2) - lx0 + 2;
     const int_t lh = coarse ? height : ((z + height - 1) >> 2) - lz0 + 2;
-    breezeGrid.resize(static_cast<std::size_t>(DsiBreeze::gridCount(lx0, lz0, lw, lh)));
+    breezeGrid.resize(static_cast<std::size_t>(DsiBreeze::latticeScratch(lx0, lz0, lw, lh)));
     breezeLattice.resize(static_cast<std::size_t>(lw) * static_cast<std::size_t>(lh));
     DsiBreeze::latticeBiomes(breezeKeyset, lx0, lz0, lw, lh, breezeGrid.data(), breezeLattice.data());
     if (coarse)

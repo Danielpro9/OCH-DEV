@@ -851,7 +851,7 @@ private:
 	// 0 = not built.
 	std::uint32_t populationLoadedMask = 0;
 	std::uint32_t populationMaskTopology = 0;
-	bool populationRectLoaded(unsigned x0, unsigned z0, unsigned x1, unsigned z1);
+	bool populationRectLoaded(std::uint32_t topology, unsigned x0, unsigned z0, unsigned x1, unsigned z1);
 #endif
 	PopulationRegionAccessor populationRegionAccessor;
 	ChunkLocalDecorationTarget chunkLocalDecoration;

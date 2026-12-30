@@ -1326,8 +1326,12 @@ bool World::checkChunksExist(int minX, int minY, int minZ, int maxX, int maxY, i
         const unsigned x1 = static_cast<unsigned>(maxX - populationFastBaseX + 1);
         const unsigned z0 = static_cast<unsigned>(minZ - populationFastBaseZ + 1);
         const unsigned z1 = static_cast<unsigned>(maxZ - populationFastBaseZ + 1);
-        if (x0 < 4u && x1 < 4u && z0 < 4u && z1 < 4u && chunkProvider->getChunkTopologyVersion() != 0)
-            return populationRectLoaded(x0, z0, x1, z1);
+        if (x0 < 4u && x1 < 4u && z0 < 4u && z1 < 4u)
+        {
+            const std::uint32_t topology = chunkProvider->getChunkTopologyVersion();
+            if (topology != 0)
+                return populationRectLoaded(topology, x0, z0, x1, z1);
+        }
     }
 #endif
     
@@ -1348,9 +1352,8 @@ bool World::checkChunksExist(int minX, int minY, int minZ, int maxX, int maxY, i
 #if PLATFORM_DSI
 // checkChunksExist() for a rectangle inside the 4 x 4 around the population
 // pass: the same answer (every chunk in it loaded; the pass's own 2 x 2 is).
-bool World::populationRectLoaded(unsigned x0, unsigned z0, unsigned x1, unsigned z1)
+bool World::populationRectLoaded(std::uint32_t topology, unsigned x0, unsigned z0, unsigned x1, unsigned z1)
 {
-    const std::uint32_t topology = chunkProvider->getChunkTopologyVersion();
     if (topology != populationMaskTopology)
     {
         std::uint32_t mask = 0x0660u; // the 2 x 2: (1, 1), (2, 1), (1, 2), (2, 2)
