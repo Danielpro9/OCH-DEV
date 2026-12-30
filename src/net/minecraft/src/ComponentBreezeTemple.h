@@ -9,7 +9,7 @@ class StructureBoundingBox;
 class World;
 
 // Breeze worlds (WorldGenProfile::kBreeze): the small biome structures --
-// a jungle temple, a swamp hut, an igloo (no desert temple). At most one a
+// a swamp hut, an igloo (no desert or jungle temple). At most one a
 // 16x16-chunk region, in the chunk its seed picks and only in the biome it
 // belongs to. Each one fits inside the 16x16 blocks its chunk decorates
 // (blockX + 8 .. blockX + 23), so it is built whole by that chunk's populate,
@@ -29,7 +29,6 @@ public:
 private:
 	enum Kind
 	{
-		kJungleTemple,
 		kSwampHut,
 		kIgloo
 	};
@@ -57,7 +56,6 @@ private:
 	           int_t z2) const;
 	void setFacing(World *world, const StructureBoundingBox &cb, int_t x, int_t y, int_t z, int_t id, int_t meta) const;
 
-	void buildJungleTemple(World *world, Random &random, const StructureBoundingBox &cb);
 	void buildSwampHut(World *world, Random &random, const StructureBoundingBox &cb);
 	void buildIgloo(World *world, Random &random, const StructureBoundingBox &cb);
 

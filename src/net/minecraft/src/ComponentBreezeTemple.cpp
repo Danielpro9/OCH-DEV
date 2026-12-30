@@ -2,16 +2,11 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <vector>
 
 #include "BiomeGenBase.h"
 #include "Block.h"
 #include "Chunk.h"
-#include "Item.h"
-#include "ItemStack.h"
 #include "StructureBoundingBox.h"
-#include "StructurePieceTreasure.h"
-#include "TileEntityDispenser.h"
 #include "World.h"
 #include "java/Random.h"
 
@@ -26,31 +21,15 @@ constexpr int_t kWaterTop = 62;
 
 constexpr int_t kBiomeSwamp = 6;
 constexpr int_t kBiomeIcePlains = 12;
-constexpr int_t kBiomeJungle = 21;
 
 // Wool and block variants (1.2.5 metadata).
 constexpr int_t kWoolWhite = 0;
-constexpr int_t kStoneBrickMossy = 1, kStoneBrickChiseled = 3;
 constexpr int_t kPlanksSpruce = 1;
 constexpr int_t kTorchStanding = 5;
 
 int_t floorDiv(int_t a, int_t b)
 {
 	return a >= 0 ? a / b : -((-a + b - 1) / b);
-}
-
-const std::vector<StructurePieceTreasure> &templeLoot()
-{
-	static const std::vector<StructurePieceTreasure> loot = {
-		StructurePieceTreasure(Item::diamond->shiftedIndex, 0, 1, 3, 3),
-		StructurePieceTreasure(Item::ingotIron->shiftedIndex, 0, 1, 5, 10),
-		StructurePieceTreasure(Item::ingotGold->shiftedIndex, 0, 2, 7, 15),
-		StructurePieceTreasure(Item::bone->shiftedIndex, 0, 4, 6, 20),
-		StructurePieceTreasure(Item::rottenFlesh->shiftedIndex, 0, 3, 7, 16),
-		StructurePieceTreasure(Item::saddle->shiftedIndex, 0, 1, 1, 3),
-		StructurePieceTreasure(Item::goldNugget->shiftedIndex, 0, 2, 8, 10),
-	};
-	return loot;
 }
 } // namespace
 
@@ -74,7 +53,6 @@ bool ComponentBreezeTemple::generateIfHere(World *world, int_t chunkX, int_t chu
 	int_t sizeX, sizeY, sizeZ;
 	switch (biome->biomeID)
 	{
-	case kBiomeJungle: kind = kJungleTemple; sizeX = 11; sizeY = 11; sizeZ = 13; break;
 	case kBiomeSwamp: kind = kSwampHut; sizeX = 7; sizeY = 6; sizeZ = 9; break;
 	case kBiomeIcePlains: kind = kIgloo; sizeX = 9; sizeY = 5; sizeZ = 9; break;
 	default: return false;
@@ -145,7 +123,6 @@ bool ComponentBreezeTemple::addComponentParts(World *world, Random &random, cons
 {
 	switch (kind)
 	{
-	case kJungleTemple: buildJungleTemple(world, random, chunkBounds); break;
 	case kSwampHut: buildSwampHut(world, random, chunkBounds); break;
 	case kIgloo: buildIgloo(world, random, chunkBounds); break;
 	}
@@ -230,95 +207,6 @@ void ComponentBreezeTemple::setFacing(World *world, const StructureBoundingBox &
 		return;
 	world->setBlockAndMetadata(worldX, worldY, worldZ, id, meta);
 	world->setBlockMetadata(worldX, worldY, worldZ, meta);
-}
-
-// ------------------------------------------------------------ jungle temple
-//
-// Two mossy storeys on an 11 x 13 base: a hall with a chest in the back
-// corner and another behind a pressure plate a dispenser of arrows watches,
-// steps up through the ceiling to the roof terrace, and the upper room with
-// the third chest.
-void ComponentBreezeTemple::buildJungleTemple(World *world, Random &random, const StructureBoundingBox &cb)
-{
-	const int_t cobble = Block::cobblestone->blockID;
-	const int_t mossy = Block::cobblestoneMossy->blockID;
-	const int_t brick = Block::stoneBrick->blockID;
-	const int_t air = 0;
-	clear(world, cb, 0, 1, 0, 10, 10, 12);
-	for (int_t x = 0; x <= 10; ++x)
-		for (int_t z = 0; z <= 12; ++z)
-			clearCurrentPositionBlocksUpwards(world, x, 11, z, cb);
-
-	// Every stone block of it: mossy two times in five.
-	auto stone = [&](int_t x1, int_t y1, int_t z1, int_t x2, int_t y2, int_t z2) {
-		for (int_t y = y1; y <= y2; ++y)
-			for (int_t x = x1; x <= x2; ++x)
-				for (int_t z = z1; z <= z2; ++z)
-					set(world, cb, x, y, z, random.nextInt(5) < 2 ? mossy : cobble);
-	};
-
-	// Foundation, ground floor (y 0..5), upper storey (y 5..9).
-	for (int_t x = 0; x <= 10; ++x)
-		for (int_t z = 0; z <= 12; ++z)
-			fillCurrentPositionBlocksDownwards(world, cobble, 0, x, -1, z, cb);
-	stone(0, 0, 0, 10, 0, 12);
-	stone(0, 1, 0, 10, 4, 0);
-	stone(0, 1, 12, 10, 4, 12);
-	stone(0, 1, 1, 0, 4, 11);
-	stone(10, 1, 1, 10, 4, 11);
-	stone(0, 5, 0, 10, 5, 12);
-	stone(2, 6, 2, 8, 8, 2);
-	stone(2, 6, 10, 8, 8, 10);
-	stone(2, 6, 3, 2, 8, 9);
-	stone(8, 6, 3, 8, 8, 9);
-	stone(2, 9, 2, 8, 9, 10);
-	stone(4, 10, 5, 6, 10, 7);
-	for (int_t x : {0, 10})
-		for (int_t z : {0, 12})
-			fill(world, cb, x, 1, z, x, 6, z, brick, kStoneBrickChiseled);
-	for (int_t x : {2, 8})
-		for (int_t z : {2, 10})
-			set(world, cb, x, 10, z, brick, kStoneBrickMossy);
-
-	// Doorways: the front three wide, the upper room's back one.
-	fill(world, cb, 4, 1, 0, 6, 3, 0, air);
-	fill(world, cb, 5, 6, 10, 5, 7, 10, air);
-	// Windows.
-	for (int_t z : {4, 8})
-	{
-		set(world, cb, 0, 2, z, air);
-		set(world, cb, 10, 2, z, air);
-	}
-
-	// Steps up the left wall and through the ceiling to the terrace.
-	set(world, cb, 2, 1, 8, mossy);
-	set(world, cb, 2, 2, 9, mossy);
-	set(world, cb, 2, 3, 10, mossy);
-	set(world, cb, 2, 4, 11, mossy);
-	set(world, cb, 2, 5, 10, air);
-	set(world, cb, 2, 5, 11, air);
-
-	// Hall: torches, a chest in the back corner, a trapped one on the right.
-	set(world, cb, 4, 1, 4, Block::torchWood->blockID, kTorchStanding);
-	set(world, cb, 6, 1, 4, Block::torchWood->blockID, kTorchStanding);
-	createTreasureChestAtCurrentPosition(world, cb, random, 1, 1, 11, templeLoot(), 2 + random.nextInt(5));
-	createTreasureChestAtCurrentPosition(world, cb, random, 9, 1, 11, templeLoot(), 2 + random.nextInt(5));
-	set(world, cb, 9, 1, 10, Block::pressurePlateStone->blockID, 0);
-	setFacing(world, cb, 10, 1, 10, Block::dispenser->blockID, facing(kMinusX));
-	{
-		const int_t wx = getXWithOffset(10, 10), wy = getYWithOffset(1), wz = getZWithOffset(10, 10);
-		if (cb.isVecInside(wx, wy, wz))
-		{
-			TileEntityDispenser *dispenser = dynamic_cast<TileEntityDispenser *>(world->getBlockTileEntity(wx, wy, wz));
-			if (dispenser != nullptr)
-				dispenser->setInventorySlotContents(random.nextInt(dispenser->getSizeInventory()),
-				                                    new ItemStack(Item::arrow, 2 + random.nextInt(6)));
-		}
-	}
-
-	// Upper room: the third chest.
-	set(world, cb, 5, 6, 4, Block::torchWood->blockID, kTorchStanding);
-	createTreasureChestAtCurrentPosition(world, cb, random, 5, 6, 3, templeLoot(), 2 + random.nextInt(4));
 }
 
 // ---------------------------------------------------------------- swamp hut
