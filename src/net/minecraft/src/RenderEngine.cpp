@@ -2946,7 +2946,10 @@ void dsiPortalStill(byte_t *rgba, bool anaglyph)
 // the atlas (dynamicTexturesUpdated is false until the next update) each gets
 // one generated picture instead -- the still frame the DSi shows with animated
 // fire / portal off -- made in a 3.5 KB block that lives only for this call.
-void RenderEngine::dsiBakeStaticFireAndPortal(int_t terrainTexture)
+// Kept out of updateDynamicTextures(), which stays in RAM all through play:
+// on its own this runs from the code cache, once per atlas load (inlined it
+// made the resident function 1.4 KB bigger).
+__attribute__((noinline)) void RenderEngine::dsiBakeStaticFireAndPortal(int_t terrainTexture)
 {
 	const int_t tileWidth = Config::getIconWidthTerrain();
 	if (terrainTexture < 0 || tileWidth <= 0 || tileWidth > 16 || !isDefaultTexturePack() || Block::fire == nullptr ||
