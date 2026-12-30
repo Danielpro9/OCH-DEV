@@ -39,9 +39,12 @@ extern "C" {
 // frame 19746, the play-time functions packed together and 24 KB of the most
 // called ones resident): 192 KB 587 loads (974 ms of card reads), 176 KB 827
 // (1361 ms), 160 KB 1315 (2171 ms); the layout before, at 192 KB, 6554
-// (11376 ms). 176 KB keeps 16 KB for the game at 1.4x the loads of 192.
+// (11376 ms). Seven minutes of walking with structures generating (emulator
+// SW_W15A / SW_A240): 176 KB 2892 loads (4582 ms), 240 KB 869 (1408 ms), slow
+// structure pieces 185 -> 152, worst frame 75 -> 61 ms; 240 KB it is, 64 KB
+// of heap for a third of the card reads.
 #ifndef DSI_CC_ARENA_KB
-#define DSI_CC_ARENA_KB 176
+#define DSI_CC_ARENA_KB 240
 #endif
 // With a RAM expansion pak in slot 2 the modules are copied from there (RAM to
 // RAM, no card access): reloading one is cheap, so the arena can be smaller.
