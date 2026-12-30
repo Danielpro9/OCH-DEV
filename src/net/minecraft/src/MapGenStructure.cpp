@@ -216,6 +216,18 @@ PLATFORM_NTR_ARM_CODE bool MapGenStructure::sourceNeedsGeneration(int_t sourceCh
 	return needs;
 }
 
+#if PLATFORM_DSI
+void MapGenStructure::ensureStartAt(World *world, int_t sourceChunkX, int_t sourceChunkZ, long_t seed)
+{
+	const ulong_t key = ChunkCoordIntPair::chunkXZ2Long(sourceChunkX, sourceChunkZ);
+	if (sourceHasStart(key))
+		return;
+	worldObj = world;
+	rand.setSeed(seed);
+	addStructureStart(key, sourceChunkX, sourceChunkZ);
+}
+#endif
+
 PLATFORM_NTR_ARM_CODE void MapGenStructure::generateChunk(World *world, int_t sourceChunkX, int_t sourceChunkZ,
                                     int_t, int_t, byte_t *)
 {
@@ -408,9 +420,11 @@ void MapGenStructure::trimStructureStarts(int_t minBlockX, int_t minBlockZ, int_
 
 void MapGenStructure::appendIntersectingComponentBounds(
 	const StructureBoundingBox &area, std::vector<StructureBoundingBox> &out,
-	int_t horizontalPadding) const
+	int_t horizontalPadding, int_t minTopY) const
 {
 	const bool projectToAreaHeight = projectDecorationReservationToAreaHeight();
+	// Projected boxes take the area's height: none is too low.
+	const int_t lowestTop = projectToAreaHeight ? INT32_MIN : minTopY;
 	const int_t queryMinX = JavaArithmetic::intSub(area.minX, horizontalPadding);
 	const int_t queryMinZ = JavaArithmetic::intSub(area.minZ, horizontalPadding);
 	const int_t queryMaxX = JavaArithmetic::intAdd(area.maxX, horizontalPadding);
@@ -419,8 +433,10 @@ void MapGenStructure::appendIntersectingComponentBounds(
 	for (const auto &entry : coordMap)
 	{
 		StructureStart *start = entry.second;
+		// (A start's box holds all its pieces': none higher than its top.)
 		if (start == nullptr || !start->isSizeableStructure() || start->getBoundingBox() == nullptr ||
-		    !start->getBoundingBox()->intersectsWith(queryMinX, queryMinZ, queryMaxX, queryMaxZ))
+		    !start->getBoundingBox()->intersectsWith(queryMinX, queryMinZ, queryMaxX, queryMaxZ) ||
+		    start->getBoundingBox()->maxY < lowestTop)
 		{
 			continue;
 		}
@@ -429,7 +445,7 @@ void MapGenStructure::appendIntersectingComponentBounds(
 		{
 			StructureBoundingBox *componentBounds =
 				component != nullptr ? component->getBoundingBox() : nullptr;
-			if (componentBounds == nullptr)
+			if (componentBounds == nullptr || componentBounds->maxY < lowestTop)
 				continue;
 
 			const StructureBoundingBox reservedBounds = StructureReservation::makeBounds(

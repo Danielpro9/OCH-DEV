@@ -35,6 +35,8 @@ public:
 	// it, never finished.
 	bool stepStructureCoords(World *world, long long budgetUs);
 	bool structureCoordsReady() const { return ranBiomeCheck; }
+	// The three positions (chunks), once structureCoordsReady().
+	const std::array<ChunkCoordIntPair *, 3> &strongholdChunks() const { return structureCoords; }
 
 protected:
 	bool canSpawnStructureAtCoords(int_t chunkX, int_t chunkZ) override;

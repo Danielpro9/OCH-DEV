@@ -25,6 +25,10 @@ public:
 
 	bool generateStructuresInChunk(World *world, Random &random, int_t chunkX, int_t chunkZ);
 #if PLATFORM_DSI
+	// Breeze worlds (ChunkProviderGenerate::breezeV3Structures(), which says
+	// which sources hold one): a start at this source unless there is one
+	// already, made on a Random seeded with seed.
+	void ensureStartAt(World *world, int_t sourceChunkX, int_t sourceChunkZ, long_t seed);
 	// generateStructuresInChunk() one structure piece a call: the same pieces
 	// in the same order on the same random sequence. Whole, a chunk crossed
 	// by a mineshaft or a fortress was one 10-46 ms populate step (log
@@ -35,9 +39,12 @@ public:
 	bool dsiPlaceStructuresStep(World *world, Random &random, int_t chunkX, int_t chunkZ, bool &generated);
 #endif
 	bool isInsideStructure(int_t x, int_t y, int_t z) const;
+	// minTopY: leave out the boxes whose top (before any projection to the
+	// area's height) is below it.
 	void appendIntersectingComponentBounds(const StructureBoundingBox &area,
 	                                      std::vector<StructureBoundingBox> &out,
-	                                      int_t horizontalPadding = 0) const;
+	                                      int_t horizontalPadding = 0,
+	                                      int_t minTopY = INT32_MIN) const;
 	ChunkPosition *getNearestInstance(World *world, int_t x, int_t y, int_t z);
 
 	// Drops every cached StructureStart whose bounding box lies entirely outside
