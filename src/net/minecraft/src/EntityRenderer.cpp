@@ -1,4 +1,5 @@
 #include "platform/CastMemo.h"
+#include "dsi/system/DsiSampleProfiler.h"
 #include "dsi/DsiEmuScope.h"
 #include "dsi/system/DsiActivity.h"
 #include "platform/PlatformConfig.h"
@@ -930,6 +931,7 @@ void EntityRenderer::updateRenderer()
 void EntityRenderer::getMouseOver(float partialTicks)
 {
     DSI_EMU_SCOPE("EntityRenderer::getMouseOver");
+    DSI_SAMPLE_FOCUS_SCOPE(4);
     if (mc->renderViewEntity == nullptr || mc->theWorld == nullptr)
         return;
 
@@ -1466,6 +1468,8 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
     // Drawn in front of whatever the world left in the depth buffer.
     dsiSetFrontDepthSlice(true);
 #endif
+    {
+    DSI_EMU_SCOPE("hand:proj");
     renderMatrixMode(RenderMatrixMode::Projection);
     renderLoadIdentity();
 
@@ -1490,6 +1494,7 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
 
     renderMatrixMode(RenderMatrixMode::ModelView);
     renderLoadIdentity();
+    }
 
     if (mc->gameSettings->anaglyph)
     {
@@ -1497,11 +1502,14 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
     }
 
     renderPushMatrix();
+    {
+    DSI_EMU_SCOPE("hand:bob");
     hurtCameraEffect(partialTicks);
 
     if (mc->gameSettings->viewBobbing)
     {
         setupViewBobbing(partialTicks);
+    }
     }
 
     if (mc->gameSettings->thirdPersonView == 0 &&
@@ -1509,6 +1517,7 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
         !mc->gameSettings->hideGUI &&
         !mc->playerController->func_35643_e())
     {
+        DSI_EMU_SCOPE("hand:fp");
         enableLightmap(partialTicks);
         itemRenderer->renderItemInFirstPerson(partialTicks);
         disableLightmap(partialTicks);
@@ -1518,6 +1527,7 @@ void EntityRenderer::renderHand(float partialTicks, int anaglyphPass)
 
     if (mc->gameSettings->thirdPersonView == 0 && !mc->renderViewEntity->isPlayerSleeping())
     {
+        DSI_EMU_SCOPE("hand:ovl");
         itemRenderer->renderOverlays(partialTicks);
 #if !defined(DSI_PLATFORM)
         hurtCameraEffect(partialTicks);
@@ -2633,7 +2643,7 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
             const PlatformDrawSnapshot handDrawStart = platformProfileDrawSnapshot();
 #endif
             MC_ACTIVITY("render: hand");
-            { DSI_PHASE(kDsiPhHand); renderHand(partialTicks, eye); }
+            { DSI_PHASE(kDsiPhHand); DSI_SAMPLE_FOCUS_SCOPE(2); renderHand(partialTicks, eye); }
 #if PLATFORM_PROFILE_RENDER_PHASES
             platformProfileRenderPhaseEnd(cycHand, PlatformRenderPhase::Hand);
 #endif

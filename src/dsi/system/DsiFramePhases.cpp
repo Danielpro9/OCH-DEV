@@ -163,17 +163,29 @@ inline int appendNameValue(char *line, int n, const char *name, unsigned value)
 }
 }
 
+#if defined(DSI_SAMPLE_BY_PHASE)
+// The phase the sampling profiler tags its samples with (DsiSampleProfiler.cpp).
+extern "C" volatile int g_dsiSamplePhase;
+volatile int g_dsiSamplePhase = kDsiPhOther;
+#endif
+
 void dsiPhaseEnter(int phase, int &saved)
 {
 	charge(now());
 	saved = g_current;
 	g_current = phase;
+#if defined(DSI_SAMPLE_BY_PHASE)
+	g_dsiSamplePhase = phase;
+#endif
 }
 
 void dsiPhaseLeave(int saved)
 {
 	charge(now());
 	g_current = saved;
+#if defined(DSI_SAMPLE_BY_PHASE)
+	g_dsiSamplePhase = saved;
+#endif
 }
 
 #if defined(DSI_EMU_TEST)

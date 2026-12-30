@@ -747,6 +747,9 @@ protected:
 
 public:
 	bool findingSpawnPoint = false;
+#if defined(DSI_EMU_TEST)
+	IChunkProvider *emuChunkProvider() { return chunkProvider; }
+#endif
 
 private:
 	bool allPlayersSleeping = false;

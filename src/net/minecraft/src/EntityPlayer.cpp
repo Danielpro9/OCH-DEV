@@ -1,4 +1,5 @@
 #include "dsi/DsiEmuScope.h"
+#include "dsi/system/DsiSampleProfiler.h"
 #include "EntityPlayer.h"
 #include "java/Math.h"
 #include "java/Arithmetic.h"
@@ -181,6 +182,7 @@ bool EntityPlayer::isBlocking()
 void EntityPlayer::onUpdate()
 {
     DSI_EMU_SCOPE("EntityPlayer::onUpdate");
+    DSI_SAMPLE_FOCUS_SCOPE(1);
 	if (itemInUse != nullptr)
 	{
 		ItemStack *current = inventory->getCurrentItem();

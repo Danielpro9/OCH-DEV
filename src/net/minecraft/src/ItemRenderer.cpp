@@ -1,4 +1,5 @@
 #include "ItemRenderer.h"
+#include "dsi/DsiEmuScope.h"
 #include "Minecraft.h"
 #include "ItemStack.h"
 #include "Item.h"
@@ -447,11 +448,14 @@ void ItemRenderer::renderItemInFirstPerson(float partialTick) {
     }
 
     float pitch = player->prevRotationPitch + (player->rotationPitch - player->prevRotationPitch) * partialTick;
+    {
+    DSI_EMU_SCOPE("fp:light");
     renderPushMatrix();
     renderRotate(pitch, 1.0f, 0.0f, 0.0f);
     renderRotate(player->prevRotationYaw + (player->rotationYaw - player->prevRotationYaw) * partialTick, 0.0f, 1.0f, 0.0f);
     RenderHelper::enableStandardItemLighting();
     renderPopMatrix();
+    }
 
     float armPitch = player->prevRenderArmPitch + (player->renderArmPitch - player->prevRenderArmPitch) * partialTick;
     float armYaw = player->prevRenderArmYaw + (player->renderArmYaw - player->prevRenderArmYaw) * partialTick;
@@ -473,10 +477,13 @@ void ItemRenderer::renderItemInFirstPerson(float partialTick) {
     const int blockY = MathHelper::floor_double(player->posY);
     const int blockZ = MathHelper::floor_double(player->posZ);
     float brightness = 1.0f;
+    {
+    DSI_EMU_SCOPE("fp:bright");
     int packedLight = mc->theWorld->getLightBrightnessForSkyBlocks(blockX, blockY, blockZ, 0);
     OpenGlHelper::setLightmapTextureCoords(OpenGlHelper::lightmapTexUnit,
                                             static_cast<float>(packedLight & 0xffff),
                                             static_cast<float>((packedLight >> 16) & 0xffff));
+    }
     renderColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 
     Item* heldItem = itemstack != nullptr ? itemstack->getItem() : nullptr;
@@ -559,6 +566,7 @@ void ItemRenderer::renderItemInFirstPerson(float partialTick) {
         field_28131_f->renderMap(player, mc->renderEngine, mapdata);
         renderPopMatrix();
     } else if (itemstack != nullptr && heldItem != nullptr) {
+        DSI_EMU_SCOPE("fp:held");
         renderPushMatrix();
         const float handScale = 0.8f;
         EnumAction action = EnumAction::none;
@@ -645,6 +653,7 @@ void ItemRenderer::renderItemInFirstPerson(float partialTick) {
             renderRotate(180.0f, 0.0f, 1.0f, 0.0f);
         }
 
+        DSI_EMU_SCOPE("fp:renderItem");
         if (heldItem->func_46058_c()) {
             renderItem(player, itemstack, 0);
             int color = heldItem->getColorFromDamage(itemstack->getItemDamage(), 1);
@@ -659,6 +668,7 @@ void ItemRenderer::renderItemInFirstPerson(float partialTick) {
 
         renderPopMatrix();
     } else {
+        DSI_EMU_SCOPE("fp:arm");
         renderPushMatrix();
         const float handScale = 0.8f;
         float swing = player->getSwingProgress(partialTick);
@@ -681,6 +691,7 @@ void ItemRenderer::renderItemInFirstPerson(float partialTick) {
         renderRotate(200.0f, 1.0f, 0.0f, 0.0f);
         renderRotate(-135.0f, 0.0f, 1.0f, 0.0f);
         renderTranslate(5.6f, 0.0f, 0.0f);
+        DSI_EMU_SCOPE("fp:drawHand");
         Render* render = RenderManager::instance->getEntityRenderObject(player);
         RenderPlayer* playerRenderer = dynamic_cast<RenderPlayer*>(render);
         if (playerRenderer != nullptr) {
@@ -689,6 +700,7 @@ void ItemRenderer::renderItemInFirstPerson(float partialTick) {
         renderPopMatrix();
     }
 
+    DSI_EMU_SCOPE("fp:unlight");
     renderDisable(RenderCapability::RescaleNormal);
     RenderHelper::disableStandardItemLighting();
 }

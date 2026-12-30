@@ -1,4 +1,5 @@
 #include "platform/CastMemo.h"
+#include "dsi/system/DsiSampleProfiler.h"
 #include "dsi/DsiEmuScope.h"
 #include "platform/Log.h"
 #include <new>
@@ -2678,6 +2679,7 @@ bool ChunkProvider::saveChunks(bool flag, IProgressUpdate *iprogressupdate)
 bool ChunkProvider::unload100OldestChunks()
 {
     DSI_EMU_SCOPE("ChunkProvider::unload100OldestChunks");
+    DSI_SAMPLE_FOCUS_SCOPE(16);
 #if PLATFORM_DSI
 	// Breakdown of this call, logged only when the whole call is slow. Real-
 	// hardware log b0fe6c9d: World::tick's "chunkDrain" phase (this call)

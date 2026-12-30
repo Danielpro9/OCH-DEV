@@ -42,7 +42,20 @@ namespace
 {
 constexpr int kTimer = 3; // 2 is libnds' system counter; 0, 1 and 3 are unused
 constexpr unsigned kBucketShift = 7;  // 128-byte buckets: most functions land in a handful
+#if defined(DSI_SAMPLE_BY_PHASE)
+constexpr unsigned kPcBuckets = 8192; // power of two; a bucket per function and phase
+#else
 constexpr unsigned kPcBuckets = 4096; // power of two
+#endif
+// Tagged samples (DSI_SAMPLE_FOCUS / DSI_SAMPLE_BY_PHASE): the tag sits above
+// the bucket number, and is printed as the address's bits 26 and up.
+constexpr unsigned kTagShift = 26u - kBucketShift;
+#if defined(DSI_SAMPLE_FOCUS) || defined(DSI_SAMPLE_BY_PHASE)
+constexpr bool kTagged = true;
+#else
+constexpr bool kTagged = false;
+#endif
+static_assert((0x04000000u >> kBucketShift) + 1u <= (1u << kTagShift) + 1u, "tag overlaps the bucket");
 constexpr unsigned kCallerBuckets = 1024;
 constexpr unsigned kProbe = 8;
 constexpr int kPcLines = 48; // every line is an SD write: 140 of them were a 0.2-0.5 s stall per report (log 3953964e)
@@ -113,7 +126,11 @@ void report(const std::uint32_t *srcKeys, const std::uint16_t *srcCounts, unsign
 // the smallest power of two that keeps it to kPackedMax buckets. Code read
 // from the cartridge into the code cache's arena is named by its address as
 // the linker placed it (the build's symbols), while it is still loaded.
+#if defined(DSI_SAMPLE_BY_PHASE)
+constexpr unsigned kPackedMax = 1536;
+#else
 constexpr unsigned kPackedMax = 384;
+#endif
 void reportPacked(const std::uint32_t *keys, const std::uint16_t *counts, unsigned size, unsigned shift)
 {
 	unsigned floor = 2;
@@ -133,10 +150,13 @@ void reportPacked(const std::uint32_t *keys, const std::uint16_t *counts, unsign
 	{
 		if (keys[i] == 0u || counts[i] < floor)
 			continue;
-		std::uint32_t addr = (keys[i] - 1u) << shift;
+		const std::uint32_t tag = kTagged ? keys[i] >> kTagShift : 0u;
+		std::uint32_t addr = ((kTagged ? keys[i] & ((1u << kTagShift) - 1u) : keys[i]) - 1u) << shift;
 #if defined(DSI_CODE_CACHE)
-		addr = DsiCodeCache::linkAddress(addr + (1u << shift) / 2u) & ~((1u << shift) - 1u);
+		if (!kTagged || addr != 0x03ffff80u)
+			addr = DsiCodeCache::linkAddress(addr + (1u << shift) / 2u) & ~((1u << shift) - 1u);
 #endif
+		addr |= tag << 26;
 		len += std::snprintf(line + len, sizeof(line) - (std::size_t)len, " %lx %u", (unsigned long)addr, (unsigned)counts[i]);
 		if (++pairs == 12)
 		{
@@ -160,6 +180,13 @@ void reportPacked(const std::uint32_t *keys, const std::uint16_t *counts, unsign
 // itself is reported by the main loop through dsiHangReportIfAny().
 extern "C" volatile std::uint32_t g_dsiProgress;
 volatile std::uint32_t g_dsiProgress = 0;
+#if defined(DSI_SAMPLE_FOCUS)
+extern "C" volatile std::uint32_t g_dsiSampleFocusArea;
+volatile std::uint32_t g_dsiSampleFocusArea = 0;
+#endif
+#if defined(DSI_SAMPLE_BY_PHASE)
+extern "C" volatile int g_dsiSamplePhase; // DsiFramePhases.cpp
+#endif
 
 namespace
 {
@@ -216,8 +243,25 @@ extern "C" void dsiSampleIrq(const std::uint32_t *interruptedLr)
 		}
 	}
 #if DSI_PERF_LOG && DSI_SAMPLE_PROFILE_LOG
+	std::uint32_t tag = 0u;
+#if defined(DSI_SAMPLE_FOCUS)
+	const std::uint32_t area = g_dsiSampleFocusArea;
+#if defined(DSI_SAMPLE_BY_PHASE)
+	tag = area != 0u ? 32u + area : static_cast<std::uint32_t>(g_dsiSamplePhase);
+#else
+	if (area == 0u)
+		return;
+	tag = area;
+#endif
+#elif defined(DSI_SAMPLE_BY_PHASE)
+	tag = static_cast<std::uint32_t>(g_dsiSamplePhase);
+#endif
 	++g_samples;
-	if (!insert(g_pc.key, g_pc.count, kPcBuckets, (pc >> kBucketShift) + 1u))
+	// A tagged key keeps the tag above the bucket number: only code below
+	// 0x04000000 (main RAM, the TCMs) has a bucket of its own, the BIOS (its
+	// halt inside swiIntrWait()) shares one.
+	const std::uint32_t where = !kTagged || pc < 0x04000000u ? pc : 0x03ffff80u;
+	if (!insert(g_pc.key, g_pc.count, kPcBuckets, ((where >> kBucketShift) + 1u) | (tag << kTagShift)))
 		++g_dropped;
 	if ((pc >= g_helperLo && pc < g_helperHi) || (pc >= g_memLo && pc < g_memHi))
 	{

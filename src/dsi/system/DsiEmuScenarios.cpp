@@ -16,6 +16,7 @@
 #include "net/minecraft/src/BlockLeaves.h"
 #include "net/minecraft/src/BlockTallGrass.h"
 #include "net/minecraft/src/Chunk.h"
+#include "net/minecraft/src/ChunkProvider.h"
 #include "net/minecraft/src/EntityDragon.h"
 #include "net/minecraft/src/EntityPlayerSP.h"
 #include "net/minecraft/src/EntityTNTPrimed.h"
@@ -143,6 +144,45 @@ void dsiEmuScenarioFrame(Minecraft *mc, int playFrame, int hoverAt)
 			MC_LOG_INFO("emu", "scenario end: middle chunk %s, dragons=%d at %d %d %d",
 				middle == nullptr ? "not loaded" : (middle->isTerrainPopulated ? "decorated" : "not decorated"),
 				dragons, dx, dy, dz);
+			// Why not: is it queued, are its +x/+z neighbours there, how
+			// many loaded chunks around are decorated.
+			ChunkProvider *cp = dynamic_cast<ChunkProvider *>(w->emuChunkProvider());
+			int loaded = 0, decorated = 0;
+			for (int cz = -2; cz <= 2; ++cz)
+				for (int cx = -2; cx <= 2; ++cx)
+				{
+					Chunk *c = w->getChunkIfExists(cx, cz);
+					if (c == nullptr || c->isEmptyChunk())
+						continue;
+					++loaded;
+					decorated += c->isTerrainPopulated ? 1 : 0;
+				}
+			MC_LOG_INFO("emu", "scenario end: middle queued %d, queue %d, neighbours +x %d +z %d +xz %d, decorated %d of %d loaded",
+				cp != nullptr && cp->isChunkPopulationPending(0, 0) ? 1 : 0,
+#if PLATFORM_DEFERRED_POPULATE
+				cp != nullptr ? (int)cp->emuPopulateQueueSize() : -1,
+#else
+				-1,
+#endif
+				w->getChunkIfExists(1, 0) != nullptr ? 1 : 0, w->getChunkIfExists(0, 1) != nullptr ? 1 : 0,
+				w->getChunkIfExists(1, 1) != nullptr ? 1 : 0, decorated, loaded);
+			// The 5x5 around 0,0, north row first: D decorated, q queued,
+			// . loaded and waiting for nothing, _ not loaded.
+			char rows[5 * 6 + 1];
+			int at = 0;
+			for (int cz = -2; cz <= 2; ++cz)
+			{
+				for (int cx = -2; cx <= 2; ++cx)
+				{
+					Chunk *c = w->getChunkIfExists(cx, cz);
+					rows[at++] = c == nullptr || c->isEmptyChunk() ? '_' : c->isTerrainPopulated ? 'D'
+						: cp != nullptr && cp->isChunkPopulationPending(cx, cz) ? 'q' : '.';
+				}
+				rows[at++] = cz < 2 ? '/' : '\0';
+			}
+			rows[at] = '\0';
+			MC_LOG_INFO("emu", "scenario end: map %s, player chunk %d,%d", rows,
+				(int)p->posX >> 4, (int)p->posZ >> 4);
 		}
 		p->rotationYaw = p->prevRotationYaw = 90.0f;
 		p->rotationPitch = p->prevRotationPitch = 5.0f;

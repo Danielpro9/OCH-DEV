@@ -30,6 +30,44 @@
 #define DSI_SAMPLE_PROFILE_LOG 1
 #endif
 
+// Profiling builds only: -DDSI_SAMPLE_FOCUS=<mask> keeps the samples taken
+// inside the DSI_SAMPLE_FOCUS_SCOPE(bit) scopes whose bit is in the mask and
+// drops the rest, so a part of the frame or the tick gets a profile of its own
+// (1 the player's tick, 2 the first-person hand, 4 the block and entity pick,
+// 8 the random block ticks, 16 the chunk unload/save/populate step). Each
+// sample is tagged with its scope's area (the bit's index + 1), so one run
+// gives all of them apart. With -DDSI_SAMPLE_BY_PHASE as well, the samples
+// outside those scopes are kept too, tagged with the frame phase they fell in
+// (DsiFramePhases.h), and the areas are tags 33 and up.
+#if DSI_SAMPLE_PROFILER && defined(DSI_SAMPLE_FOCUS)
+extern "C" volatile std::uint32_t g_dsiSampleFocusArea;
+struct DsiSampleFocusScope
+{
+	std::uint32_t saved = 0u;
+	bool on;
+	explicit DsiSampleFocusScope(unsigned bit) : on((bit & (DSI_SAMPLE_FOCUS)) != 0u)
+	{
+		if (on)
+		{
+			saved = g_dsiSampleFocusArea;
+			g_dsiSampleFocusArea = static_cast<std::uint32_t>(__builtin_ctz(bit)) + 1u;
+		}
+	}
+	~DsiSampleFocusScope()
+	{
+		if (on)
+			g_dsiSampleFocusArea = saved;
+	}
+	DsiSampleFocusScope(const DsiSampleFocusScope &) = delete;
+	DsiSampleFocusScope &operator=(const DsiSampleFocusScope &) = delete;
+};
+#define DSI_SAMPLE_FOCUS_CAT2(a, b) a##b
+#define DSI_SAMPLE_FOCUS_CAT(a, b) DSI_SAMPLE_FOCUS_CAT2(a, b)
+#define DSI_SAMPLE_FOCUS_SCOPE(bit) DsiSampleFocusScope DSI_SAMPLE_FOCUS_CAT(dsiSampleFocus_, __LINE__)(bit)
+#else
+#define DSI_SAMPLE_FOCUS_SCOPE(bit) ((void)0)
+#endif
+
 #if DSI_SAMPLE_PROFILER
 void dsiSampleProfilerTick();
 // Hang watchdog (see DsiSampleProfiler.cpp): the frame loop bumps the counter,
@@ -48,3 +86,7 @@ inline void dsiHangKick() {}
 #endif
 
 #endif // DSI_PLATFORM
+
+#ifndef DSI_SAMPLE_FOCUS_SCOPE
+#define DSI_SAMPLE_FOCUS_SCOPE(bit) ((void)0)
+#endif

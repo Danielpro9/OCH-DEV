@@ -1,4 +1,5 @@
 #include "dsi/DsiEmuScope.h"
+#include "dsi/system/DsiSampleProfiler.h"
 #if defined(DSI_PLATFORM)
 #include "platform/PlatformConfig.h"
 #if PLATFORM_DSI
@@ -8332,6 +8333,7 @@ void World::func_48458_a(int_t chunkOriginX, int_t chunkOriginZ, Chunk *chunk)
 void World::updateBlocksAndPlayCaveSounds()
 {
     DSI_EMU_SCOPE("World::updateBlocksAndPlayCaveSounds");
+    DSI_SAMPLE_FOCUS_SCOPE(8);
     func_48461_r();
 
 #if PLATFORM_CACHE_RANDOM_TICK_CHUNKS
