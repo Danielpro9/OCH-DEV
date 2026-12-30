@@ -50,6 +50,7 @@ typedef std::uint32_t __attribute__((may_alias)) Word;
 constexpr std::uint8_t kTick = 1;   // ticked at random (Block::tickOnLoad): a section's tick count
 constexpr std::uint8_t kOpaque = 2; // stops light (Block::lightOpacity != 0): the height map
 constexpr std::uint8_t kCarve = 4;  // a cave cuts it: stone, dirt, grass (as Java's caves)
+constexpr std::uint8_t kDims = 8;   // stops some light, not all (lightOpacity 1..14): skyColumns()
 
 struct Ids
 {
@@ -144,6 +145,22 @@ struct Rng
 };
 
 // The keys of the generator's own randomness, from the world's Breeze keys.
+// x % 14, x % 12 (any x) and x % 3 (x < 65536) by a multiply: the DS build's -Os
+// makes a call to the library's division of each % by a constant (tens of
+// instructions each, 48 calls a chunk). Checked against % for every 32-bit x.
+inline std::uint32_t mod14(std::uint32_t x)
+{
+	return x - 14u * static_cast<std::uint32_t>((static_cast<std::uint64_t>(x >> 1) * 0x92492493u) >> 34);
+}
+inline std::uint32_t mod12(std::uint32_t x)
+{
+	return x - 12u * static_cast<std::uint32_t>((static_cast<std::uint64_t>(x >> 2) * 0x55555556u) >> 32);
+}
+inline std::uint32_t mod3Of16(std::uint32_t x)
+{
+	return x - 3u * ((x * 0xAAABu) >> 17);
+}
+
 inline std::uint32_t caveKey(const DsiBreeze::Keys &k) { return mix(k.column ^ 0x43617665u); }
 inline std::uint32_t oreKey(const DsiBreeze::Keys &k) { return mix(k.column ^ 0x4F726573u); }
 inline std::uint32_t plantKey(const DsiBreeze::Keys &k) { return mix(k.column ^ 0x506C6E74u); }
@@ -197,6 +214,8 @@ const Tables &tables()
 				f |= kTick;
 			if (Block::lightOpacity[id] != 0)
 				f |= kOpaque;
+			if (Block::lightOpacity[id] != 0 && Block::lightOpacity[id] < 15)
+				f |= kDims;
 		}
 		t.flags[id] = f;
 	}
@@ -235,8 +254,27 @@ const Tables &tables()
 
 // Biomes whose shore is sand: ocean, plains, desert, hills, forest and jungle.
 constexpr std::uint32_t kSandShore = 0x20001Fu;
-// A lattice point's surface: biome id, top block, filler block, flags.
-constexpr std::uint32_t kShoreFlag = 1u << 24, kColdFlag = 1u << 25;
+// A lattice point's surface: biome id, top block, filler block, flags
+// (kTopTickFlag: the top block is ticked at random).
+constexpr std::uint32_t kShoreFlag = 1u << 24, kColdFlag = 1u << 25, kTopTickFlag = 1u << 27;
+
+// The `depth` cells (0..8) under `top` set to `filler`: a jump into the stores,
+// not a loop, whose set-up cost more than its two or three stores.
+DSI_BREEZE_ARM inline void fillUnder(std::uint8_t *top, std::uint8_t filler, int depth)
+{
+	switch (depth)
+	{
+	case 8: top[-8 * 256] = filler; [[fallthrough]];
+	case 7: top[-7 * 256] = filler; [[fallthrough]];
+	case 6: top[-6 * 256] = filler; [[fallthrough]];
+	case 5: top[-5 * 256] = filler; [[fallthrough]];
+	case 4: top[-4 * 256] = filler; [[fallthrough]];
+	case 3: top[-3 * 256] = filler; [[fallthrough]];
+	case 2: top[-2 * 256] = filler; [[fallthrough]];
+	case 1: top[-256] = filler; [[fallthrough]];
+	default: break;
+	}
+}
 
 // ---- caves ----------------------------------------------------------------
 
@@ -424,7 +462,8 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Terrain(int_t chunkX, int_t c
 			const BiomeGenBase *const biome = BiomeGenBase::biomeList[biomeId];
 			surface[a][c] = biomeId | static_cast<std::uint32_t>(biome->topBlock & 0xff) << 8 |
 				static_cast<std::uint32_t>(biome->fillerBlock & 0xff) << 16 |
-				(((kSandShore >> biomeId) & 1u) != 0 ? kShoreFlag : 0u) | (DsiBreeze::cold(biomeId) ? kColdFlag : 0u);
+				(((kSandShore >> biomeId) & 1u) != 0 ? kShoreFlag : 0u) | (DsiBreeze::cold(biomeId) ? kColdFlag : 0u) |
+				((t.flags[biome->topBlock & 0xff] & kTick) != 0 ? kTopTickFlag : 0u);
 		}
 
 	// 1. Whole layers: bedrock at 0, stone up to the lowest a column can be (no
@@ -453,11 +492,16 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Terrain(int_t chunkX, int_t c
 	std::uint32_t hashZ[16];
 	for (int z = 0; z < 16; ++z)
 		hashZ[z] = static_cast<std::uint32_t>(chunkZ * 16 + z) * 0x85EBCA77u;
-	std::uint16_t firstAir[128] = {};
+	// The land's columns by height (h - 62): low half how many, high half how
+	// many of them with a top ticked at random; the sea's columns (first air
+	// at 63) counted apart. The sections' counts come from these at the end.
+	std::uint32_t landTops[64] = {};
+	int seaColumns = 0;
 	std::uint16_t ticks[kSections] = {};
 	std::uint8_t *const landTop = columns(b);
 	const std::uint8_t sand = id.sand, stone = id.stone;
 	const std::uint8_t *const flags = t.flags;
+	const std::uint32_t sandTopCount = 1u + ((flags[sand] & kTick) != 0 ? 0x10000u : 0u);
 	for (int x = 0; x < 16; ++x)
 	{
 		const int a = x >> 2, fx = x & 3;
@@ -468,11 +512,19 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Terrain(int_t chunkX, int_t c
 			fine[c] = plan.detail[a][c] * (4 - fx) + plan.detail[a + 1][c] * fx;
 		}
 		const std::uint32_t hashX = (static_cast<std::uint32_t>(chunkX * 16 + x) * 0x9E3779B1u) ^ keys.column;
-		for (int z = 0; z < 16; ++z)
+		// z by the lattice's cells: row[c] * 4 + (row[c + 1] - row[c]) * (z & 3)
+		// stepped, the same values.
+		std::int32_t at = 0, noise = 0, stepAt = 0, stepNoise = 0;
+		for (int z = 0; z < 16; ++z, at += stepAt, noise += stepNoise)
 		{
-			const int c = z >> 2, fz = z & 3;
-			const std::int32_t at = row[c] * 4 + (row[c + 1] - row[c]) * fz;
-			const std::int32_t noise = fine[c] * 4 + (fine[c + 1] - fine[c]) * fz;
+			if ((z & 3) == 0)
+			{
+				const int c = z >> 2;
+				at = row[c] * 4;
+				noise = fine[c] * 4;
+				stepAt = row[c + 1] - row[c];
+				stepNoise = fine[c + 1] - fine[c];
+			}
 			const int h = static_cast<int>(static_cast<std::uint32_t>(at) >> 20);
 			const std::uint32_t form = static_cast<std::uint32_t>((noise + 0xC00000) >> 18) & 0x7Fu;
 			const int column = z << 4 | x;
@@ -484,8 +536,12 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Terrain(int_t chunkX, int_t c
 			biomeIds[column] = static_cast<byte_t>(pick & 0xff);
 
 			std::uint8_t top = static_cast<std::uint8_t>(pick >> 8), filler = static_cast<std::uint8_t>(pick >> 16);
+			std::uint32_t topCount = 1u + ((pick >> 11) & 0x10000u); // kTopTickFlag to bit 16
 			if (static_cast<std::uint32_t>(h - 59) <= 4u && (pick & kShoreFlag) != 0 && noise > -1536 * 85 * 16)
+			{
 				top = filler = sand;
+				topCount = sandTopCount;
+			}
 			std::uint8_t *const p = b + column;
 			int depth = static_cast<int>((form + ((bits >> 24) & 15u)) >> 4);
 			if (depth > h - 1)
@@ -494,12 +550,9 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Terrain(int_t chunkX, int_t c
 			{
 				for (std::uint8_t *cell = p + (lo + 1) * 256, *const end = p + (h - depth) * 256; cell < end; cell += 256)
 					*cell = stone;
-				for (std::uint8_t *cell = p + (h - depth) * 256, *const end = p + h * 256; cell < end; cell += 256)
-					*cell = filler;
+				fillUnder(p + (h << 8), filler, depth);
 				p[h << 8] = top;
-				++firstAir[h + 1];
-				if ((flags[top] & kTick) != 0)
-					++ticks[h >> 4];
+				landTops[h - 62] += topCount;
 			}
 			else
 			{
@@ -516,10 +569,9 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Terrain(int_t chunkX, int_t c
 				}
 				for (std::uint8_t *cell = p + (lo + 1) * 256, *const end = p + (h - depth) * 256; cell < end; cell += 256)
 					*cell = stone;
-				for (std::uint8_t *cell = p + (h - depth) * 256, *const end = p + h * 256; cell < end; cell += 256)
-					*cell = filler;
+				fillUnder(p + (h << 8), filler, depth);
 				p[h << 8] = cap;
-				++firstAir[63];
+				++seaColumns;
 				if ((pick & kColdFlag) != 0)
 				{
 					p[62 << 8] = id.ice;
@@ -554,14 +606,21 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Terrain(int_t chunkX, int_t c
 			w[256 + i] ^= (w[256 + i] ^ bed4) & m4;
 		}
 	}
+	// Every column is solid from 0 up to its first air: layers 0..62 whole,
+	// then fewer columns layer by layer.
 	Notes &n = notes(b);
 	std::memset(&n, 0, sizeof(Notes));
-	int alive = 256;
-	for (int y = 0; y < 128; ++y)
+	n.blocks[0] = n.blocks[1] = n.blocks[2] = 16 * 256;
+	n.blocks[3] = 15 * 256;
+	int alive = 256 - seaColumns;
+	for (int y = 63; y < 127; ++y)
 	{
-		alive -= firstAir[y];
+		const std::uint32_t count = landTops[y - 63]; // land at y - 1
+		alive -= static_cast<int>(count & 0xFFFFu);
+		ticks[(y - 1) >> 4] = static_cast<std::uint16_t>(ticks[(y - 1) >> 4] + (count >> 16));
 		n.blocks[y >> 4] = static_cast<std::uint16_t>(n.blocks[y >> 4] + alive);
 	}
+	n.blocks[7] = static_cast<std::uint16_t>(n.blocks[7] + alive); // layer 127
 	for (int s = 0; s < kSections; ++s)
 		n.ticks[s] = ticks[s];
 }
@@ -690,9 +749,9 @@ struct Decor
 	std::uint8_t *through;   // skyColumns()
 	int highest;             // of heightMap
 
-	void set(int index, std::uint8_t block)
+	// The height map and skyColumns() after `block` is put at `index`.
+	void light(int index, std::uint8_t block)
 	{
-		cells.set(index, block);
 		if (flags[block] & kOpaque)
 		{
 			const int column = index & 255, above = (index >> 8) + 1;
@@ -707,6 +766,21 @@ struct Decor
 					through[column >> 3] = static_cast<std::uint8_t>(through[column >> 3] & ~bit);
 			}
 		}
+	}
+	void set(int index, std::uint8_t block)
+	{
+		cells.set(index, block);
+		light(index, block);
+	}
+	// set() where the caller has seen air (flags[0] is 0): the counts only go up.
+	void setOnAir(int index, std::uint8_t block)
+	{
+		const int s = index >> 12;
+		Notes &n = cells.n;
+		n.blocks[s] = static_cast<std::uint16_t>(n.blocks[s] + 1);
+		n.ticks[s] = static_cast<std::uint16_t>(n.ticks[s] + (flags[block] & kTick));
+		cells.b[index] = block;
+		light(index, block);
 	}
 	void setMeta(int index, int value)
 	{
@@ -735,7 +809,11 @@ struct Decor
 inline void leaf(Decor &d, int index, std::uint8_t leaves, int kind)
 {
 	if (d.air(index))
-		d.set(index, leaves, kind);
+	{
+		d.setOnAir(index, leaves);
+		if (kind != 0)
+			d.setMeta(index, kind);
+	}
 }
 
 // The layers of a round crown: radius by layer from the top down, corners kept
@@ -784,7 +862,8 @@ DSI_BREEZE_ARM void vines(Decor &d, Rng &rng, int column, int topY, int layers, 
 					const int index = vy << 8 | vz << 4 | vx;
 					if (!d.air(index))
 						break;
-					d.set(index, d.id.vine, kSide[side][2]);
+					d.setOnAir(index, d.id.vine);
+					d.setMeta(index, kSide[side][2]);
 				}
 			}
 	}
@@ -826,7 +905,11 @@ DSI_BREEZE_ARM bool growTree(Decor &d, Rng &rng, int column, int ground, Tree ki
 	const int leafKind = kind == kBush ? 0 : woodKind;
 	d.set((ground << 8) | column, d.id.dirt);
 	for (int y = base; y < base + height; ++y)
-		d.set(y << 8 | column, d.id.log, woodKind);
+	{
+		d.setOnAir(y << 8 | column, d.id.log); // the room checked above
+		if (woodKind != 0)
+			d.setMeta(y << 8 | column, woodKind);
+	}
 	const int top = base + height; // the layer over the trunk
 	switch (kind)
 	{
@@ -848,7 +931,10 @@ DSI_BREEZE_ARM bool growTree(Decor &d, Rng &rng, int column, int ground, Tree ki
 					{
 						const int index = y << 8 | (z + kSide[side][1]) << 4 | (x + kSide[side][0]);
 						if (d.air(index))
-							d.set(index, d.id.vine, kSide[side][2]);
+						{
+							d.setOnAir(index, d.id.vine);
+							d.setMeta(index, kSide[side][2]);
+						}
 					}
 		}
 		break;
@@ -976,6 +1062,19 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Decorate(int_t chunkX, int_t 
 			highest = 63 > highest ? 63 : highest;
 			continue;
 		}
+		// Most columns: the land's top still there (no cave opened it) and
+		// stopping the light -- the two walks below would end where they start.
+		const std::uint32_t topFlags = t.flags[b[y << 8 | column]];
+		if ((topFlags & kOpaque) != 0)
+		{
+			land[column] = static_cast<std::uint8_t>(y);
+			heightMap[column] = static_cast<std::uint8_t>(y + 1);
+			if ((topFlags & kDims) != 0)
+				through[column >> 3] = static_cast<std::uint8_t>(through[column >> 3] | 1u << (column & 7));
+			lowest = y + 1 < lowest ? y + 1 : lowest;
+			highest = y + 1 > highest ? y + 1 : highest;
+			continue;
+		}
 		while (y > 0 && b[y << 8 | column] == 0)
 			--y;
 		land[column] = static_cast<std::uint8_t>(y);
@@ -1068,50 +1167,59 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Decorate(int_t chunkX, int_t 
 		{
 			// Lily pads on the water.
 			if (roll < decor.lilies && ground >= 58 && b[62 << 8 | column] == id.water && b[63 << 8 | column] == 0)
-				d.set(63 << 8 | column, id.lily);
+				d.setOnAir(63 << 8 | column, id.lily);
 			continue;
 		}
 		if (!d.air(above))
 			continue;
 		const std::uint8_t soil = b[ground << 8 | column];
+		// The one-cell plants: which (0 none) and its value, put in one place.
+		std::uint8_t plant = 0;
+		int value = 0;
 		int threshold = decor.grass;
 		if (roll < threshold)
 		{
 			if (soil == id.grass)
-				d.set(above, id.tallGrass, (biomeIds[(column >> 4) * 16 + (column & 15)] == DsiBreeze::kJungle && (bits & 0x40000u)) ? 2 : 1);
-			continue;
+			{
+				plant = id.tallGrass;
+				value = (biomeIds[(column >> 4) * 16 + (column & 15)] == DsiBreeze::kJungle && (bits & 0x40000u)) ? 2 : 1;
+			}
 		}
-		if (roll < (threshold += decor.flowers))
+		else if (roll < (threshold += decor.flowers))
 		{
 			if (soil == id.grass)
-				d.set(above, (bits & 0x30000u) == 0 ? id.red : id.yellow);
-			continue;
+				plant = (bits & 0x30000u) == 0 ? id.red : id.yellow;
 		}
-		if (roll < (threshold += decor.mushrooms))
+		else if (roll < (threshold += decor.mushrooms))
 		{
 			if (soil == id.grass || soil == id.dirt || soil == static_cast<std::uint8_t>(Block::mycelium->blockID))
-				d.set(above, (bits & 0x10000u) ? id.brownMushroom : id.redMushroom);
-			continue;
+				plant = (bits & 0x10000u) ? id.brownMushroom : id.redMushroom;
 		}
-		if (roll < (threshold += decor.deadBushes))
+		else if (roll < (threshold += decor.deadBushes))
 		{
 			if (soil == id.sand) // the only block it stands on
-				d.set(above, id.deadBush);
+				plant = id.deadBush;
+		}
+		if (plant != 0)
+		{
+			d.setOnAir(above, plant);
+			if (value != 0)
+				d.setMeta(above, value);
 			continue;
 		}
-		if (roll < (threshold += decor.cacti))
+		if (roll >= threshold && roll < (threshold += decor.cacti))
 		{
 			// On sand, with air on all four sides at each of its 1..3 cells.
 			const int x = column & 15, z = column >> 4;
 			if (soil != id.sand || x == 0 || x == 15 || z == 0 || z == 15)
 				continue;
-			const int tall = 1 + static_cast<int>((bits >> 16) % 3u);
+			const int tall = 1 + static_cast<int>(mod3Of16(bits >> 16));
 			for (int k = 0; k < tall; ++k)
 			{
 				const int index = above + (k << 8);
 				if (!d.air(index) || !d.air(index - 1) || !d.air(index + 1) || !d.air(index - 16) || !d.air(index + 16))
 					break;
-				d.set(index, id.cactus);
+				d.setOnAir(index, id.cactus);
 			}
 		}
 	}
@@ -1119,7 +1227,7 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Decorate(int_t chunkX, int_t 
 	for (int tryIndex = 0; tryIndex < 10; ++tryIndex)
 	{
 		const std::uint32_t bits = rng.next();
-		const int x = 1 + static_cast<int>(bits % 14u), z = 1 + static_cast<int>((bits >> 8) % 14u);
+		const int x = 1 + static_cast<int>(mod14(bits)), z = 1 + static_cast<int>(mod14(bits >> 8));
 		const int column = z << 4 | x;
 		if (land[column] != 62 || !open(column))
 			continue;
@@ -1130,12 +1238,12 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Decorate(int_t chunkX, int_t 
 		if (sea[column - 1] != id.water && sea[column + 1] != id.water && sea[column - 16] != id.water &&
 			sea[column + 16] != id.water)
 			continue;
-		for (int k = 0, tall = 2 + static_cast<int>((bits >> 16) % 3u); k < tall; ++k)
+		for (int k = 0, tall = 2 + static_cast<int>(mod3Of16(bits >> 16)); k < tall; ++k)
 		{
 			const int index = (63 + k) << 8 | column;
 			if (!d.air(index))
 				break;
-			d.set(index, id.reed);
+			d.setOnAir(index, id.reed);
 		}
 	}
 	// Pumpkins: one chunk in 32, a few on grass.
@@ -1155,7 +1263,7 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Decorate(int_t chunkX, int_t 
 	for (int tryIndex = 0; tryIndex < 14; ++tryIndex)
 	{
 		const std::uint32_t bits = rng.next();
-		const int x = 2 + static_cast<int>(bits % 12u), z = 2 + static_cast<int>((bits >> 8) % 12u);
+		const int x = 2 + static_cast<int>(mod12(bits)), z = 2 + static_cast<int>(mod12(bits >> 8));
 		const int column = z << 4 | x;
 		const int biome = biomeIds[z * 16 + x] & 0xff;
 		const BiomeDecor &decor = decorOf(biome);

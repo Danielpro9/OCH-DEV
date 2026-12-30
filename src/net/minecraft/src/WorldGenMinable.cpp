@@ -97,12 +97,16 @@ bool carveIntoBuffer(const ChunkLocalDecorationTarget::RawWindow &window, Random
 // No clip but the world's height.
 constexpr DsiOreVein::Clip kWorldClip{-DsiOreVein::kWin, DsiOreVein::kWin, 0, 127, -DsiOreVein::kWin, DsiOreVein::kWin};
 
+#if DSI_BREEZE_CLASSIC
 // Breeze worlds' vein, all integer: the angle a 15-bit draw on the integer
 // sine, the end points straight in Q16, both end heights from one draw, and
 // every stride-th sphere (DsiOreVein::veinStride()). About a third of a
 // classic vein's cost was its soft-float set-up (sin, cos, products and
 // conversions). The same on both consoles. False only for sizes the fixed-
-// point carve does not take (none of the game's veins).
+// point carve does not take (none of the game's veins). Only the classic
+// form of Breeze comes here: the current one places its ores itself
+// (ChunkProviderGenerateBreeze3.cpp), and this code and its 700 bytes of
+// tables stayed in the DS's resident RAM for nothing.
 bool breezeVein(World *world, Random &random, int_t i, int_t j, int_t k, int n, int ore, int stoneId)
 {
 	const DsiOreVein::SizeTables *tables = DsiOreVein::tablesFor(n, LocalVeinSine{});
@@ -166,12 +170,13 @@ bool breezeVein(World *world, Random &random, int_t i, int_t j, int_t k, int n, 
 	random.restoreState(static_cast<long_t>(state));
 	return carved;
 }
+#endif
 } // namespace
 #endif
 
 bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, int_t k)
 {
-#if PLATFORM_DSI && PLATFORM_FLOAT_ORE_VEINS
+#if PLATFORM_DSI && PLATFORM_FLOAT_ORE_VEINS && DSI_BREEZE_CLASSIC
 	if (WorldGenProfile::breezeTerrain() && breezeVein(world, random, i, j, k, numberOfBlocks, minableBlockId,
 			Block::stone->blockID))
 		return true;
@@ -190,9 +195,13 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 	// every voxel test.
 	const int_t stoneId = Block::stone->blockID;
 #if PLATFORM_DSI && PLATFORM_FLOAT_ORE_VEINS
+#if DSI_BREEZE_CLASSIC
 	// Breeze worlds: every stride-th sphere (DsiOreVein::veinStride()), the
 	// same on both consoles; the skips below jump over that many draws.
 	const int stride = WorldGenProfile::breezeTerrain() ? DsiOreVein::veinStride(numberOfBlocks) : 1;
+#else
+	constexpr int stride = 1; // (Breeze worlds do not come here)
+#endif
 	auto skipVein = [&random, stride, this](const DsiOreVein::SizeTables *tables)
 	{
 		if (stride == 1)
@@ -200,6 +209,7 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 			random.advance(tables->jumpMul, tables->jumpAdd);
 			return;
 		}
+#if DSI_BREEZE_CLASSIC
 		// Two draws a carved sphere; per vein size, built once.
 		static ulong_t s_mul[DsiOreVein::kMaxBlocks + 1], s_add[DsiOreVein::kMaxBlocks + 1];
 		static bool s_ready[DsiOreVein::kMaxBlocks + 1];
@@ -210,6 +220,7 @@ bool WorldGenMinable::generate(World *world, Random &random, int_t i, int_t j, i
 			s_ready[n] = true;
 		}
 		random.advance(s_mul[n], s_add[n]);
+#endif
 	};
 	// DSi, decorating into the generator's own buffer (always, in game): the
 	// whole vein in 16.16 fixed point straight into that buffer -- see

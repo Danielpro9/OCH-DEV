@@ -790,15 +790,27 @@ void World::generateSpawnPoint()
     std::vector<BiomeGenBase *> &spawnBiomes = manager->getBiomesToSpawnIn();
     Random spawnRandom(getSeed());
     WorldLoadTrace::step("findBiomePosition");
+    int_t searchX = 0, searchZ = 0;
+#if PLATFORM_FAST_BIOME_SOURCE && PLATFORM_DSI
+    // Breeze: around a point well inside the land, as Java's search, not on
+    // whatever coast is nearest the origin (DsiBreeze::inlandSpawn()).
+    if (manager->breezeSource() && !isLimitedWorld())
+    {
+        std::int32_t x = 0, z = 0;
+        DsiBreeze::inlandSpawn(manager->breezeKeys(), 1024, x, z);
+        searchX = x;
+        searchZ = z;
+    }
+#endif
 #if defined(PS2_PLATFORM) || defined(DSI_PLATFORM)
-    ChunkPosition *position = manager->findBiomePosition(0, 0, 64, spawnBiomes, spawnRandom);
+    ChunkPosition *position = manager->findBiomePosition(searchX, searchZ, 64, spawnBiomes, spawnRandom);
 #else
-    ChunkPosition *position = manager->findBiomePosition(0, 0, 256, spawnBiomes, spawnRandom);
+    ChunkPosition *position = manager->findBiomePosition(searchX, searchZ, 256, spawnBiomes, spawnRandom);
 #endif
 
-    int_t spawnX = 0;
+    int_t spawnX = searchX;
     int_t spawnY = worldProvider->getAverageGroundLevel();
-    int_t spawnZ = 0;
+    int_t spawnZ = searchZ;
     if (position != nullptr)
     {
         spawnX = position->x;

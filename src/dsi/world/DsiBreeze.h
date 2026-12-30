@@ -5,7 +5,9 @@
 //
 // Climate. Three fields -- continent, temperature, humidity -- of hashed value noise
 // (two octaves each), worked out only on a grid of 8 blocks; a point between grid
-// points takes their mean. The ten biomes of the OptiCraft generator come from the
+// points takes their mean. The continent field leans to land (kContinentBias): one
+// land mass with seas of 500 to 1500 blocks here and there (about a fifth of the
+// world), not islands in a sea. The ten biomes of the OptiCraft generator come from the
 // same threshold table (WorldChunkManagerFast.cpp). A column takes the biome of one of
 // the lattice points (every 4 blocks) of its chunk next to it, chosen by a hash of the
 // column: irregular borders, as the GenLayer zoom gave, at no cost.
@@ -13,7 +15,9 @@
 // Shape. Each grid point takes its biome's height range (BiomeGenBase min/max),
 // smoothed over its 3 x 3 neighbours (weights 1 2 1): no steps at biome borders.
 // The height adds four octaves of the same noise (128 to 16 blocks) on the 4-block
-// lattice; columns interpolate the lattice.
+// lattice; columns interpolate the lattice. On land the valleys are half as deep as
+// the hills are high and the ground two blocks higher (surfaceQ16()), so that the
+// land stays above the sea but for lakes and swamps.
 //
 // Everything is a function of the world seed and the position: the generator
 // (ChunkProviderGenerateBreeze.cpp) and every biome query (WorldChunkManager) agree.
@@ -188,12 +192,22 @@ struct Climate
 // the table, i.e. how often the rarer biomes come.
 constexpr int32_t kContinentGain = 8;
 constexpr int32_t kClimateGain = 12;
+// Added to the continent field: the sea (below 0.42) takes about 20 % of the world
+// instead of 38 % (measured over 400 seeds), its seas no longer joined up round the
+// land.
+constexpr int32_t kContinentBias = 8901;
+
+// The continent field alone at a grid point (block coordinates, multiples of 8).
+DSI_BREEZE_SMALL inline int32_t continentAt(const Keys &k, int32_t x, int32_t z)
+{
+	return 32768 + kContinentBias + (octave(k.continent[0], x, z, 10) + (octave(k.continent[1], x, z, 9) >> 1)) * kContinentGain;
+}
 
 // At a grid point (block coordinates, multiples of 8).
 DSI_BREEZE_SMALL inline Climate climateAt(const Keys &k, int32_t x, int32_t z)
 {
 	Climate c;
-	c.continent = 32768 + (octave(k.continent[0], x, z, 10) + (octave(k.continent[1], x, z, 9) >> 1)) * kContinentGain;
+	c.continent = continentAt(k, x, z);
 	c.temperature = 32768 + (octave(k.temperature[0], x, z, 8) + (octave(k.temperature[1], x, z, 7) >> 1)) * kClimateGain;
 	c.humidity = 32768 + (octave(k.humidity[0], x, z, 8) + (octave(k.humidity[1], x, z, 7) >> 1)) * kClimateGain;
 	return c;
@@ -235,6 +249,52 @@ inline uint32_t classify(const Climate &c)
 	if (humidity < t030)
 		return kDesert;
 	return humidity > t075 ? kJungle : kPlains;
+}
+
+// Where a new world looks for its spawn (block coordinates), as Java's own
+// search: the nearest point to the origin well inside the land. Square rings of
+// grid points 64 blocks apart, out to `reach`; the first ring holding a point
+// whose continent value is at least 0.65 (the sea starts under 0.42) gives its
+// highest, else the highest of all. Over 300 seeds the sea was then more than
+// 160 blocks from the spawn for 96 % of them (66 % with the plain search near
+// the origin), the spawn a median 91 blocks from the origin.
+DSI_BREEZE_SMALL inline void inlandSpawn(const Keys &k, int32_t reach, int32_t &outX, int32_t &outZ)
+{
+	constexpr int32_t kStep = 64, kInland = 42598; // 0.65
+	int32_t bestX = 0, bestZ = 0, best = INT32_MIN;
+	for (int32_t r = 0; r * kStep <= reach; ++r)
+	{
+		int32_t ringX = 0, ringZ = 0, ring = INT32_MIN;
+		for (int32_t j = -r; j <= r; ++j)
+		{
+			// The ring's top and bottom rows whole, its sides two points a row.
+			const int32_t stride = (j == -r || j == r) ? 1 : 2 * r;
+			for (int32_t i = -r; i <= r; i += stride)
+			{
+				const int32_t c = continentAt(k, i * kStep, j * kStep);
+				if (c > ring)
+				{
+					ring = c;
+					ringX = i * kStep;
+					ringZ = j * kStep;
+				}
+			}
+		}
+		if (ring >= kInland)
+		{
+			outX = ringX;
+			outZ = ringZ;
+			return;
+		}
+		if (ring > best)
+		{
+			best = ring;
+			bestX = ringX;
+			bestZ = ringZ;
+		}
+	}
+	outX = bestX;
+	outZ = bestZ;
 }
 
 // BiomeGenBase's height range of the ten biomes, 16.16: {minHeight, maxHeight}.
@@ -290,6 +350,11 @@ inline int32_t pickZ(uint32_t bits, int32_t localZ) { return (localZ + static_ca
 // (-7680..7679 for the four octaves at 1, 1/2, 1/4, 1/8): 64 + base * 16
 // (-18..+24 blocks) + 24 * relief * n / 4096, relief = variation * 0.75 + 0.15
 // (0.15..1.15; * 0.5625 under the sea) -- the range of the earlier generator.
+// Land (base 0.1 and up; a ramp from base 0) is two blocks higher and its valleys
+// (n < 0) half as deep: with the full valleys a sixth of all land lay under the
+// sea, lakes that cut the land into islands (host map of 8192 x 8192 blocks:
+// water outside the ocean biome 16-23 % of the world, now 3.5-4 %, the hills as
+// before).
 inline int32_t surfaceQ16(const Shape &s, int32_t noise)
 {
 	int32_t offset = s.base * 16;
@@ -304,6 +369,14 @@ inline int32_t surfaceQ16(const Shape &s, int32_t noise)
 		relief = 75366;
 	if (s.base < 0)
 		relief = (relief * 9) >> 4;
+	else
+	{
+		// 0 .. 1.0 (16.16) for base 0 .. 0.1.
+		const int32_t land = s.base < 6554 ? s.base * 10 : 65540;
+		offset += land * 2;
+		if (noise < 0)
+			noise -= (noise * land) >> 17;
+	}
 	const int32_t amplitude8 = (24 * relief) >> 8; // 24 * relief in 8.8, below 7100
 	return 64 * 65536 + offset + ((amplitude8 * noise) >> 4);
 }
@@ -340,7 +413,7 @@ DSI_BREEZE_ARM inline void planChunk(const Keys &k, int32_t chunkX, int32_t chun
 	for (int32_t i = 0; i < 5; ++i)
 		for (int32_t j = 0; j < 5; ++j)
 		{
-			grid[i][j] = Climate{32768 + continent[i][j] * kContinentGain, 32768 + temperature[i][j] * kClimateGain,
+			grid[i][j] = Climate{32768 + kContinentBias + continent[i][j] * kContinentGain, 32768 + temperature[i][j] * kClimateGain,
 				32768 + humidity[i][j] * kClimateGain};
 			shape[i][j] = shapeOf(classify(grid[i][j]));
 		}
@@ -426,7 +499,7 @@ DSI_BREEZE_ARM inline void climatePatch(const Keys &k, int32_t x, int32_t z, Cli
 	octavePatch(k.humidity[1], x, z, 8, 7, 1, humidity, ni, nj);
 	for (int32_t j = 0; j < nj; ++j)
 		for (int32_t i = 0; i < ni; ++i)
-			grid[j * stride + i] = Climate{32768 + continent[i][j] * kContinentGain,
+			grid[j * stride + i] = Climate{32768 + kContinentBias + continent[i][j] * kContinentGain,
 				32768 + temperature[i][j] * kClimateGain, 32768 + humidity[i][j] * kClimateGain};
 }
 
