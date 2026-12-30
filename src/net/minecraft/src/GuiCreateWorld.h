@@ -53,8 +53,8 @@ protected:
     GuiButton *worldTypeButton;
     GuiButton *worldSizeButton;
     bool limitedWorld;
-    // "Terrain generation": WorldGenProfile::kSimplified or kJava. Offered where
-    // the build has both generators (offersTerrainChoice()).
+    // "Terrain generation": WorldGenProfile::kBreeze (first), kSimplified, kJava
+    // or kBeta. Offered where the build has more than one (offersTerrainChoice()).
     GuiButton *terrainGeneratorButton;
     // The generator after `current` on the "Terrain" button.
     static int_t nextTerrainGenerator(int_t current);

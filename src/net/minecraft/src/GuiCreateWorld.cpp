@@ -37,7 +37,9 @@ DSI_MENU_CODE GuiCreateWorld::GuiCreateWorld(GuiScreen *parent)
     , worldSizeButton(nullptr)
     , limitedWorld(false)
     , terrainGeneratorButton(nullptr)
-    , terrainGenerator(WorldGenProfile::defaultForNewWorlds())
+    // Where the choice is offered, Breeze comes first: the lightest terrain
+    // for a player who never opens "More World Options".
+    , terrainGenerator(offersTerrainChoice() ? WorldGenProfile::kBreeze : WorldGenProfile::defaultForNewWorlds())
     , seed("")
     , localizedNewWorldText(StatCollector::translateToLocal("selectWorld.newWorld"))
     , worldTypeIndex(0)
@@ -164,16 +166,17 @@ DSI_MENU_CODE void GuiCreateWorld::updateButtonText()
 DSI_MENU_CODE int_t GuiCreateWorld::nextTerrainGenerator(int_t current)
 {
 #if defined(DSI_NTR_BUILD)
-    // Plain DS: OptiCraft <-> Breeze (no Java or Beta generator here).
+    // Plain DS: Breeze <-> OptiCraft (no Java or Beta generator here).
     return current == WorldGenProfile::kBreeze ? WorldGenProfile::kSimplified : WorldGenProfile::kBreeze;
 #elif defined(DSI_BETA_TERRAIN)
-    // OptiCraft -> Breeze -> Java 1.2.5 -> Beta 1.7.3 -> OptiCraft.
-    return current == WorldGenProfile::kBreeze ? WorldGenProfile::kJava
-        : (current == WorldGenProfile::kJava ? WorldGenProfile::kBeta
-        : (current == WorldGenProfile::kBeta ? WorldGenProfile::kSimplified : WorldGenProfile::kBreeze));
+    // Breeze -> OptiCraft -> Java 1.2.5 -> Beta 1.7.3 -> Breeze.
+    return current == WorldGenProfile::kBreeze ? WorldGenProfile::kSimplified
+        : (current == WorldGenProfile::kSimplified ? WorldGenProfile::kJava
+        : (current == WorldGenProfile::kJava ? WorldGenProfile::kBeta : WorldGenProfile::kBreeze));
 #else
-    return current == WorldGenProfile::kBreeze ? WorldGenProfile::kJava
-        : (current == WorldGenProfile::kJava ? WorldGenProfile::kSimplified : WorldGenProfile::kBreeze);
+    // Breeze -> OptiCraft -> Java 1.2.5 -> Breeze.
+    return current == WorldGenProfile::kBreeze ? WorldGenProfile::kSimplified
+        : (current == WorldGenProfile::kSimplified ? WorldGenProfile::kJava : WorldGenProfile::kBreeze);
 #endif
 }
 
