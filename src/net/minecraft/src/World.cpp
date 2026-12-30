@@ -7285,7 +7285,7 @@ int_t World::dsiFloodLight(EnumSkyBlock *type, int_t x, int_t y, int_t z)
                     byte_t &cell = lights[index >> 1];
                     cell = (index & 1) == 0 ? static_cast<byte_t>((cell & 0xf0) | candidate)
                                             : static_cast<byte_t>((cell & 0x0f) | (candidate << 4));
-                    ps->dsiNoteWrite(0, 0, 0);
+                    ps->dsiNoteLightWrite();
                     const int_t neighbour = place + step;
                     const int_t nx = w.baseX + (neighbour & 127);
                     const int_t ny = (neighbour >> 14) & 255;

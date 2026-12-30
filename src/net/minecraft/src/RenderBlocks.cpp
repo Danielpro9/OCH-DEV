@@ -2301,6 +2301,9 @@ bool RenderBlocks::renderBlockReed(Block *block, int_t i, int_t j, int_t k)
 // (WorldRendererDsi.cpp); g_dsiCropLodUsed records that a crop took it.
 bool g_dsiCropLod = false;
 bool g_dsiCropLodUsed = false;
+// Set by every crop a section build meshes: the build's mesh then depends on
+// g_dsiCropLod.
+bool g_dsiCropSeen = false;
 #endif
 
 bool RenderBlocks::renderBlockCrops(Block *block, int_t i, int_t j, int_t k)
@@ -2309,6 +2312,7 @@ bool RenderBlocks::renderBlockCrops(Block *block, int_t i, int_t j, int_t k)
 	tessellator->setBrightness(block->getMixedBrightnessForBlock(blockAccess, i, j, k));
 	tessellator->setColorOpaque_F(1.0f, 1.0f, 1.0f);
 #ifdef DSI_PLATFORM
+	g_dsiCropSeen = true;
 	// Far away a crop is two crossed planes (4 quads, ~2 facing the eye)
 	// instead of four (7 quads, ~4 facing it): a wheat field was enough to
 	// push a frame past the GPU's 2048 polygons (log 2d4032ef).

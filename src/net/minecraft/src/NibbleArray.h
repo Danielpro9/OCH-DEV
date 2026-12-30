@@ -364,6 +364,15 @@ public:
 
 	bool isValid() const { return true; }
 
+	// For content digests (WorldRenderer::dsiComputeInputDigest()): while
+	// the bytes are not held, the compact form is this key (with twoBits);
+	// two arrays with the same key and bits hold the same nibbles.
+	std::uint32_t dsiFormKey() const
+	{
+		return (std::uint32_t)(unsigned char)uniformByte | (std::uint32_t)(unsigned char)secondValue << 8 |
+			(twoBits.empty() ? 0u : 1u << 16) | byteCount << 17;
+	}
+
 	std::vector<byte_t> data;
 	std::vector<std::uint8_t> twoBits; // two-value mode: bit per nibble index
 

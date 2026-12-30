@@ -1695,10 +1695,14 @@ static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48};
 #define DSI_FLUID_ONLY_REBUILD 1
 // A build whose opacity map is the one already published (by a 64-bit digest)
 // keeps its visibility graph and occluders (WorldRendererDsi.cpp, publish).
-// A rebuild whose inputs (the 27 sections' ids, metadata and light, the
-// viewer's distance class) are the published mesh's is skipped.
+// 1: a rebuild whose inputs (the 27 sections' ids, metadata and light by
+// value, the eye's decisions) are the published mesh's is skipped. Off: the
+// digest of the light took ~1.3 ms a build and saved 34 builds of ~1100 in
+// six minutes of walking (emulator SW_PH1), ~1 in five minutes hovering; the
+// rebuilds that remake their mesh are light marks whose light did change
+// somewhere in the 27 sections. Verified exact when on (SH_V15/SW_V15).
 #ifndef DSI_SKIP_UNCHANGED_REBUILDS
-#define DSI_SKIP_UNCHANGED_REBUILDS 1
+#define DSI_SKIP_UNCHANGED_REBUILDS 0
 #endif
 #ifndef DSI_KEEP_SAME_OPACITY
 #define DSI_KEEP_SAME_OPACITY 1

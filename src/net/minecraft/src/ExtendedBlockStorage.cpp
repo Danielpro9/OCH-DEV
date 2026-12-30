@@ -1048,7 +1048,7 @@ const NibbleArray &ExtendedBlockStorage::func_48697_j() const
 
 NibbleArray &ExtendedBlockStorage::getBlocklightArray()
 {
-	dsiNoteBulkWrite();
+	dsiNoteLightWrite();
 	// The caller may work on the bytes themselves.
 	blocklightArray.materialize();
 	return blocklightArray;
@@ -1061,7 +1061,7 @@ const NibbleArray &ExtendedBlockStorage::getBlocklightArray() const
 
 NibbleArray &ExtendedBlockStorage::getSkylightArray()
 {
-	dsiNoteBulkWrite();
+	dsiNoteLightWrite();
 	// The caller may work on the bytes themselves.
 	skylightArray.materialize();
 	return skylightArray;
@@ -1105,14 +1105,14 @@ void ExtendedBlockStorage::setBlockMetadataArray(NibbleArray array)
 
 void ExtendedBlockStorage::setBlocklightArray(NibbleArray array)
 {
-	dsiNoteBulkWrite();
+	dsiNoteLightWrite();
 	validateNibbleArraySize(array);
 	blocklightArray = std::move(array);
 }
 
 void ExtendedBlockStorage::setSkylightArray(NibbleArray array)
 {
-	dsiNoteBulkWrite();
+	dsiNoteLightWrite();
 	validateNibbleArraySize(array);
 	skylightArray = std::move(array);
 }

@@ -694,7 +694,7 @@ __attribute__((noinline)) PLATFORM_NTR_ARM_CODE bool Chunk::fillInitialSkylight(
 			if (sky[s] == nullptr)
 				sky[s] = reinterpret_cast<std::uint8_t *>(storageArrays[s]->getSkylightArray().data.data());
 			else
-				storageArrays[s]->dsiNoteBulkWrite();
+				storageArrays[s]->dsiNoteLightWrite();
 		}
 		return sky[s];
 	};

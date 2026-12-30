@@ -1753,7 +1753,6 @@
 6 .text._ZNK13ChunkProvider23chunkWindowCheckedEpochEv
 6 .text._ZNK13ChunkProvider31countLoadedGenerationNeighboursEii
 6 .text._ZNK13EntityAITasks6canUseEP17EntityAITaskEntry
-6 .text._ZNK13WorldRenderer21dsiComputeInputDigestEPm
 6 .text._ZNK14BiomeGenJungle26isReusableWorldGenForTreesEPK14WorldGenerator
 6 .text._ZNK14EntityTameable12getOwnerNameEv
 26 .text._ZNK14EntityTameable8getOwnerEv
@@ -2198,7 +2197,6 @@
 2 .text._ZZN9Minecraft12preloadWorldERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEENKUliiE_clEii
 11 .text._ZZN9Minecraft16displayGuiScreenEP9GuiScreenEN17ScreenSwitchTimerD2Ev.isra
 4 .text._ZZNK13WorldRenderer15dsiMeshRamBytesEvENKUlRK18RenderCapturedMeshE_clES2_.isra
-6 .text._ZZNK13WorldRenderer21dsiComputeInputDigestEPmENKUlmE_clEm
 6 .text._ZplPKcRK7jstring
 10 .text._ZplRK7jstringPKc
 6 .text._ZplRK7jstringS1_

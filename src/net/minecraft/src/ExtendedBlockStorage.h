@@ -229,7 +229,7 @@ public:
 	void setExtSkylightValue(int_t x, int_t y, int_t z, int_t value)
 	{
 		skylightArray.set(x, y, z, value);
-		dsiNoteWrite(x, y, z);
+		dsiNoteLightWrite();
 	}
 	int_t getExtSkylightValue(int_t x, int_t y, int_t z) const
 	{
@@ -239,7 +239,7 @@ public:
 	void setExtBlocklightValue(int_t x, int_t y, int_t z, int_t value)
 	{
 		blocklightArray.set(x, y, z, value);
-		dsiNoteWrite(x, y, z);
+		dsiNoteLightWrite();
 	}
 	int_t getExtBlocklightValue(int_t x, int_t y, int_t z) const
 	{
@@ -309,13 +309,26 @@ public:
 	// mesher's skip of rebuilds whose inputs did not change (WorldRendererDsi.cpp).
 	std::uint32_t dsiUid;
 	std::uint32_t dsiWriteSerial = 0;
+	// The same, less the writes of light: bumped by every write that may
+	// change an id or a metadata value. The mesher's digest takes the light
+	// by its values instead (a flood fill darkens cells and fills them back
+	// to the same levels, and each light change marks a box around it), so
+	// a rebuild that would make the same mesh is seen as one.
+	std::uint32_t dsiBlockSerial = 0;
 	void dsiNoteWrite(int_t, int_t, int_t)
 	{
 		// One counter: the per-plane ones cost ~20% of the skylight pass and
 		// a flood fill's writes, for skips real-hardware logs never saw.
 		++dsiWriteSerial;
+		++dsiBlockSerial;
 	}
 	void dsiNoteBulkWrite()
+	{
+		++dsiWriteSerial;
+		++dsiBlockSerial;
+	}
+	// A write of sky or block light only.
+	void dsiNoteLightWrite()
 	{
 		++dsiWriteSerial;
 	}

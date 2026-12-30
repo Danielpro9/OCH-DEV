@@ -210,18 +210,60 @@ public:
 	// A tile entity being freed (RenderGlobal::doNothingWithTileEntity()): out
 	// of the list a build under way collected too.
 	void dsiForgetBuildTileEntity(TileEntity *te);
-	// Everything a build reads from the world (the ids, metadata and light of
-	// the 3x3x3 sections around it, by ExtendedBlockStorage::dsiUid/
-	// dsiWriteSerial) and how the viewer's distance enters it, as of the start
-	// of the build that made the published mesh: a build whose inputs are the
-	// same would make the same mesh, so it is skipped (dsiBuildRendererStep()).
+	// Everything a build reads from the world, as of the start of the build
+	// that made the published mesh: the ids and metadata of the 3x3x3
+	// sections around it by ExtendedBlockStorage::dsiUid/dsiBlockSerial, and
+	// the light of every cell it can read (its own and two cells around) by
+	// value. With the same inputs and the same decisions the viewer's eye
+	// made (dsiInputEyeKey), a build would make the same mesh, so it is
+	// skipped (dsiBuildRendererStep()).
 	std::uint32_t dsiInputDigest[2] = {0u, 0u};
 	bool dsiInputDigestValid = false;
+#if defined(DSI_EMU_TEST)
+	// Emulator test builds: hash of the GX words this section last published,
+	// taken before any in-place relight (WorldRendererDsi.cpp).
+	std::uint32_t dsiEmuMeshHash = 0;
+	// The lightmaps those words were coloured with: meshes made under
+	// different daylight differ in their colours alone (the shown one is
+	// recoloured in place instead).
+	std::uint32_t dsiEmuMeshGen = 0;
+	// The digest said this rebuild would make the same mesh, and it was
+	// built anyway to check that (g_emuVerifySkips).
+	bool dsiEmuPredictedSame = false;
+	// The digest's parts (dsiComputeInputDigest) at this build's start and at
+	// the published one's, why this rebuild was not skipped (bits, see
+	// WorldRendererDsi.cpp), and how the published build ended.
+	std::uint32_t dsiEmuBuildParts[7] = {};
+	std::uint32_t dsiEmuParts[7] = {};
+	std::uint16_t dsiEmuCheck = 0;
+	bool dsiEmuWritten = false;
+	// Checking the digest (g_emuVerifySkips): every value it stands for, by
+	// value (dsiEmuFullDigest()), at this build's start and at the published
+	// one's; and the published meshes' words, one hash a mesh.
+	std::uint32_t dsiEmuBuildFull[4] = {};
+	std::uint32_t dsiEmuFull[4] = {};
+	std::uint32_t dsiEmuMeshParts[4] = {};
+	void dsiEmuFullDigest(std::uint32_t out[4]) const;
+	// Per section of the 27 (dx, dz, dy order): its ids and metadata by value
+	// and its uid and block serial, at the published mesh's build start.
+	std::uint32_t dsiEmuSlotIds[27] = {};
+	std::uint32_t dsiEmuSlotKey[27] = {};
+	void dsiEmuSlots(std::uint32_t ids[27], std::uint32_t key[27]) const;
+#endif
 	std::uint32_t dsiBuildInputDigest[2] = {0u, 0u};
-	int dsiBuildCamClass = 0;  // -1 until the build's first step, 0 = the viewer's distance mattered
-	int dsiInputCamClass = 0;
+	// What the viewer's eye decided in the build under way and in the one
+	// that made the published mesh (kDsiEye* bits, WorldRendererDsi.cpp):
+	// 0xFF before the build's first step.
+	std::uint8_t dsiBuildEyeKey = 0;
+	std::uint8_t dsiInputEyeKey = 0;
 	bool dsiDigestPrecomputed = false; // dsiBuildInputDigest already holds this build's
-	void dsiComputeInputDigest(std::uint32_t out[2]) const;
+	// Every write to those 27 sections, light included (dsiWriteSerial), as
+	// of the build's start: one during the build may have reached the mesh
+	// halfway (a cell darkened and not yet refilled), so the build's digest
+	// is then not kept.
+	std::uint32_t dsiBuildWriteSum = 0;
+	void dsiComputeInputDigest(std::uint32_t out[2], std::uint32_t &writeSum) const;
+	std::uint32_t dsiInputWriteSum() const;
 	void dsiForgetInputs() { dsiInputDigestValid = false; }
 	std::uint32_t dsiOpacityDigest[2] = {0u, 0u};
 	bool dsiOpacityDigestValid = false;

@@ -134,8 +134,25 @@ unsigned g_dsiMeshOomDrops = 0;
 extern unsigned g_dsiCaptureOomFails; // RenderAPI_DSI.cpp: renderCaptureInterleaved() found no block
 unsigned g_dsiFluidOnlyBuilds = 0; // translucent-only rebuilds (dsiBuildFluidOnly)
 unsigned g_dsiBuildsSkipped = 0;   // rebuilds skipped: nothing they read had changed
+#if defined(DSI_EMU_TEST)
+// Emulator test builds: set (by the flight script) to build the rebuilds the
+// digest would skip and check that each makes the mesh it replaces.
+extern "C" volatile int g_emuVerifySkips;
+__attribute__((used)) volatile int g_emuVerifySkips = 0;
+// The 27 sections' values at the start of the build in flight (whose renderer
+// is g_dsiEmuSlotOwner): checking the digest (g_emuVerifySkips) only.
+std::uint32_t g_dsiEmuSlotBuildIds[27];
+std::uint32_t g_dsiEmuSlotBuildKey[27];
+const WorldRenderer *g_dsiEmuSlotOwner = nullptr;
+unsigned g_dsiEmuVerifySame = 0, g_dsiEmuVerifyDiffer = 0, g_dsiEmuVerifyUnknown = 0;
+// The last digest's parts: 0 the section's place and settings and which
+// chunks are around, 1 its own ids (uid, block serial), 2 those of the 26
+// around, 3/4 its own sky/block light, 5/6 the light read around it.
+std::uint32_t g_dsiEmuDigestParts[7] = {};
+#endif
 unsigned g_dsiOpacityKept = 0;     // builds that kept their visibility graph and occluders
 extern bool g_dsiCropLodUsed;
+extern bool g_dsiCropSeen;    // RenderBlocks.cpp: a section build met a crop
 
 namespace
 {
@@ -639,6 +656,9 @@ struct DsiMeshBuildProfile
 	// mesh they replaced (same GX words), per cause, and the ones that could
 	// not be compared (the shown mesh recoloured by daylight or a held light).
 	std::uint32_t sameCount = 0, sameReason[6] = {}, uncompared = 0;
+	// Of the rebuilds that made the same mesh, why the digest did not skip
+	// them: per bit of WorldRenderer::dsiEmuCheck.
+	std::uint32_t sameWhy[11] = {};
 #endif
 };
 DsiMeshBuildProfile g_dsiMeshBuildProfile;
@@ -693,7 +713,12 @@ void WorldRenderer::updateRenderer()
 		(dsiLiveMesh[0].captured.vertexCount + dsiLiveMesh[1].captured.vertexCount +
 		 dsiLiveMeshFast[0].captured.vertexCount + dsiLiveMeshFast[1].captured.vertexCount) > 0;
 	const bool wasUrgent = urgentRebuild;
+	const unsigned skippedBefore = g_dsiBuildsSkipped;
 	const bool published = dsiBuildRendererStep(PLATFORM_CHUNK_BUILD_BLOCKS_PER_STEP);
+	// A rebuild skipped because nothing it reads changed (counted on its own
+	// in the mesh line): not a build here.
+	if (g_dsiBuildsSkipped != skippedBefore)
+		return;
 	DsiMeshBuildProfile &profile = g_dsiMeshBuildProfile;
 	const std::uint64_t stepUs = PlatformCompat::getMonotonicMicros() - startUs;
 	profile.totalUs += stepUs;
@@ -716,6 +741,9 @@ void WorldRenderer::updateRenderer()
 				for (int bit = 0; bit < 6; ++bit)
 					if ((dsiBuildReasons >> bit) & 1u)
 						++profile.sameReason[bit];
+				for (int bit = 0; bit < 11; ++bit)
+					if ((dsiEmuCheck >> bit) & 1u)
+						++profile.sameWhy[bit];
 			}
 			else if (g_dsiEmuSameMesh == 2)
 				++profile.uncompared;
@@ -762,16 +790,26 @@ void WorldRenderer::updateRenderer()
 			top[len] = '\0';
 			for (int id = 0; id < 256; ++id)
 				g_dsiTickMarkIds[id] = 0;
+#if defined(DSI_EMU_TEST)
+			MC_LOG_INFO("dsi.perf", "tick marks by block id:%s\n", top);
+#else
 			MC_LOG_DEBUG("dsi.perf", "tick marks by block id:%s\n", top);
+#endif
 		}
 		MC_LOG_INFO("dsi.perf", "section rebuild causes (128): light=%u edit=%u populate=%u publish=%u tick=%u fluid=%u (translucent-only builds so far: %u)\n",
 			(unsigned)profile.reasonCount[0], (unsigned)profile.reasonCount[1], (unsigned)profile.reasonCount[2],
 			(unsigned)profile.reasonCount[3], (unsigned)profile.reasonCount[4], (unsigned)profile.reasonCount[5],
 			g_dsiFluidOnlyBuilds);
 #if defined(DSI_EMU_TEST)
-		MC_LOG_INFO("dsi.perf", "section rebuilds (128) that made the mesh they replaced: %u (light=%u tick=%u fluid=%u), not compared %u\n",
+		MC_LOG_INFO("dsi.perf", "section rebuilds (128) that made the mesh they replaced: %u (light=%u tick=%u fluid=%u), not compared %u; skips so far %u, checked %u same %u other %u daylight moved\n",
 			(unsigned)profile.sameCount, (unsigned)profile.sameReason[0], (unsigned)profile.sameReason[4],
-			(unsigned)profile.sameReason[5], (unsigned)profile.uncompared);
+			(unsigned)profile.sameReason[5], (unsigned)profile.uncompared, g_dsiBuildsSkipped,
+			g_dsiEmuVerifySame, g_dsiEmuVerifyDiffer, g_dsiEmuVerifyUnknown);
+		MC_LOG_INFO("dsi.perf", "same-mesh rebuilds not skipped (128): digest unset: written during build=%u forgotten=%u; eye decisions: mixed in the build=%u changed since=%u; changed: place/chunks=%u own ids=%u ids around=%u own sky=%u own block=%u sky around=%u block around=%u\n",
+			(unsigned)profile.sameWhy[0], (unsigned)profile.sameWhy[2], (unsigned)profile.sameWhy[1],
+			(unsigned)profile.sameWhy[3], (unsigned)profile.sameWhy[4], (unsigned)profile.sameWhy[5],
+			(unsigned)profile.sameWhy[6], (unsigned)profile.sameWhy[7], (unsigned)profile.sameWhy[8],
+			(unsigned)profile.sameWhy[9], (unsigned)profile.sameWhy[10]);
 #endif
 		profile = DsiMeshBuildProfile{};
 	}
@@ -894,6 +932,81 @@ void WorldRenderer::dsiResetBuildState()
 	}
 }
 
+namespace
+{
+// What the viewer's eye decides in a section build (dsiEyeDecisions()): the
+// section's nearest point is beyond DSI_DECORATIVE_CULL_DISTANCE_SQ (wider
+// greedy merges), or beyond DSI_CROP_LOD_DISTANCE_SQ (crops as two planes),
+// or there is no eye (the Nether, no viewer) and neither applies. A build's
+// key adds whether it met a crop (then the crop form mattered) and whether
+// the decisions changed between its steps (nothing can be skipped against
+// it); 0xFF before its first step.
+constexpr std::uint8_t kDsiEyeFarMerge = 0x01;
+constexpr std::uint8_t kDsiEyeFarCrops = 0x02;
+constexpr std::uint8_t kDsiEyeNone = 0x04;
+constexpr std::uint8_t kDsiEyeDecided = kDsiEyeFarMerge | kDsiEyeFarCrops | kDsiEyeNone;
+constexpr std::uint8_t kDsiEyeCropsSeen = 0x20;
+constexpr std::uint8_t kDsiEyeMixed = 0x40;
+constexpr std::uint8_t kDsiEyeUnset = 0xFF;
+
+// The viewer's eye as section builds read it (the render view entity's
+// position, as floats); false in the Nether or with no viewer.
+bool dsiBuildEye(float &ex, float &ey, float &ez)
+{
+	Minecraft *mc = Minecraft::getMinecraft();
+	if (mc == nullptr || mc->renderViewEntity == nullptr || mc->theWorld == nullptr ||
+		mc->theWorld->worldProvider == nullptr || mc->theWorld->worldProvider->isNether)
+		return false;
+	EntityLiving *e = mc->renderViewEntity;
+	ex = static_cast<float>(e->posX);
+	ey = static_cast<float>(e->posY + e->getEyeHeight());
+	ez = static_cast<float>(e->posZ);
+	return true;
+}
+
+// The eye's decisions for the section [x0,x1] x [y0,y1] x [z0,z1], measured
+// from its nearest point: all that a build takes from where the viewer is
+// (the per-block decoration cull is off, DSI_DECORATION_DISTANCE_CULL).
+std::uint8_t dsiEyeDecisions(bool haveEye, float ex, float ey, float ez, int_t x0, int_t y0, int_t z0, int_t x1,
+	int_t y1, int_t z1)
+{
+	if (!haveEye)
+		return kDsiEyeNone;
+	const float nx = std::max(static_cast<float>(x0), std::min(ex, static_cast<float>(x1)));
+	const float ny = std::max(static_cast<float>(y0), std::min(ey, static_cast<float>(y1)));
+	const float nz = std::max(static_cast<float>(z0), std::min(ez, static_cast<float>(z1)));
+	const float dx = ex - nx, dy = ey - ny, dz = ez - nz;
+	const float nearSq = dx * dx + dy * dy + dz * dz;
+	std::uint8_t key = 0;
+	if (nearSq > DSI_DECORATIVE_CULL_DISTANCE_SQ)
+		key |= kDsiEyeFarMerge;
+	if (nearSq > DSI_CROP_LOD_DISTANCE_SQ)
+		key |= kDsiEyeFarCrops;
+#if DSI_DECORATION_DISTANCE_CULL
+	// The per-block cull decides alike for every cell only well inside or
+	// well beyond its distance.
+	const float fx = std::max(ex - static_cast<float>(x0), static_cast<float>(x1) - ex);
+	const float fy = std::max(ey - static_cast<float>(y0), static_cast<float>(y1) - ey);
+	const float fz = std::max(ez - static_cast<float>(z0), static_cast<float>(z1) - ez);
+	if (!(fx * fx + fy * fy + fz * fz + 1.0f < DSI_DECORATIVE_CULL_DISTANCE_SQ) &&
+		!(nearSq > DSI_DECORATIVE_CULL_DISTANCE_SQ + 1.0f))
+		key |= kDsiEyeMixed;
+#endif
+	return key;
+}
+
+// A rebuild deciding `now` decides as the build behind `published` did: the
+// same merges, and the same crop form if that build met crops.
+inline bool dsiEyeSameDecisions(std::uint8_t published, std::uint8_t now)
+{
+	if (((published | now) & kDsiEyeMixed) != 0)
+		return false;
+	const std::uint8_t care = static_cast<std::uint8_t>(
+		kDsiEyeFarMerge | kDsiEyeNone | ((published & kDsiEyeCropsSeen) != 0 ? kDsiEyeFarCrops : 0));
+	return ((published ^ now) & care) == 0;
+}
+}
+
 // A build being abandoned/restarted only ever has a half-finished staging
 // mesh, never a published live one -- dsiLiveMesh is untouched here.
 void WorldRenderer::dsiReleaseScratch()
@@ -922,9 +1035,25 @@ void WorldRenderer::dsiBeginBuildState()
 	dsiDirtyReasons = 0;
 	if (dsiDigestPrecomputed)
 		dsiDigestPrecomputed = false; // the skip check just worked it out
-	else
-		dsiComputeInputDigest(dsiBuildInputDigest);
-	dsiBuildCamClass = -1;
+	else if (DSI_SKIP_UNCHANGED_REBUILDS)
+	{
+		dsiComputeInputDigest(dsiBuildInputDigest, dsiBuildWriteSum);
+#if defined(DSI_EMU_TEST)
+		// A build started over (a chunk around came or went) or begun without
+		// the check: what the check predicted was for other inputs.
+		dsiEmuPredictedSame = false;
+#endif
+	}
+#if defined(DSI_EMU_TEST)
+	std::memcpy(dsiEmuBuildParts, g_dsiEmuDigestParts, sizeof dsiEmuBuildParts);
+	if (g_emuVerifySkips != 0)
+	{
+		dsiEmuFullDigest(dsiEmuBuildFull);
+		dsiEmuSlots(g_dsiEmuSlotBuildIds, g_dsiEmuSlotBuildKey);
+		g_dsiEmuSlotOwner = this;
+	}
+#endif
+	dsiBuildEyeKey = kDsiEyeUnset;
 	dsiBuildCullSubmerged = g_dsiViewCullsSubmerged;
 	// Water moved and nothing else: only the translucent pass can differ
 	// (World::dsiMarkFluidOnly). Needs a published opaque pass to keep, and
@@ -1036,46 +1165,46 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		}
 	}
 
-	// How the viewer's distance enters this build (the decoration cull, the
-	// far merge and crop forms below): 3 not at all, 1 the whole section is
-	// near enough that none of them applies, 2 far enough that all of them
-	// do (whatever the exact distance), 0 anything in between.
-	const int dsiCamClass = [&]() -> int
-	{
-		Minecraft *mc = Minecraft::getMinecraft();
-		if (mc == nullptr || mc->renderViewEntity == nullptr || mc->theWorld == nullptr ||
-			mc->theWorld->worldProvider == nullptr || mc->theWorld->worldProvider->isNether)
-			return 3;
-		EntityLiving *e = mc->renderViewEntity;
-		const float ex = static_cast<float>(e->posX), ey = static_cast<float>(e->posY + e->getEyeHeight()),
-			ez = static_cast<float>(e->posZ);
-		const float bx0 = static_cast<float>(x0), by0 = static_cast<float>(y0), bz0 = static_cast<float>(z0);
-		const float bx1 = static_cast<float>(x1), by1 = static_cast<float>(y1), bz1 = static_cast<float>(z1);
-		const float nx = ex - std::max(bx0, std::min(ex, bx1)), ny = ey - std::max(by0, std::min(ey, by1)),
-			nz = ez - std::max(bz0, std::min(ez, bz1));
-		const float fx = std::max(ex - bx0, bx1 - ex), fy = std::max(ey - by0, by1 - ey), fz = std::max(ez - bz0, bz1 - ez);
-		const float nearSq = nx * nx + ny * ny + nz * nz, farSq = fx * fx + fy * fy + fz * fz;
-		if (farSq + 1.0f < DSI_DECORATIVE_CULL_DISTANCE_SQ && nearSq + 1.0f < DSI_CROP_LOD_DISTANCE_SQ)
-			return 1;
-		if (nearSq > DSI_DECORATIVE_CULL_DISTANCE_SQ + 1.0f && nearSq > DSI_CROP_LOD_DISTANCE_SQ + 1.0f)
-			return 2;
-		return 0;
-	}();
+	// What the viewer's eye decides in this step (and would in a rebuild
+	// now): the wider greedy merges and the two-plane crops below.
+	float dsiEyeX = 0.0f, dsiEyeY = 0.0f, dsiEyeZ = 0.0f;
+	const bool dsiHaveEye = dsiBuildEye(dsiEyeX, dsiEyeY, dsiEyeZ);
+	const std::uint8_t dsiStepEyeKey = dsiEyeDecisions(dsiHaveEye, dsiEyeX, dsiEyeY, dsiEyeZ, x0, y0, z0, x1, y1, z1);
 	if (!dsiBuildActive)
 	{
+#if defined(DSI_EMU_TEST)
+		// Why the check below may not skip this rebuild (bits): 1 the published
+		// build saw writes while it ran, 2 the eye's decisions changed while it
+		// ran, 4 its digest was forgotten, 8 they differ now; 16 << part: that
+		// part of the digest changed.
+		dsiEmuCheck = 0;
+		if (isInitialized && !dsiInputDigestValid)
+			dsiEmuCheck |= dsiEmuWritten ? 1u : 4u;
+		if (isInitialized && !dsiEyeSameDecisions(dsiInputEyeKey, dsiStepEyeKey))
+			dsiEmuCheck |= (dsiInputEyeKey & kDsiEyeMixed) != 0 ? 2u : 8u;
+#endif
 		// Nothing this build would read has changed since the published mesh's
 		// build started: it would make that same mesh again. Light marks a box
 		// around every cell a flood fill touches (darkened and refilled to the
 		// same level included) and edits mark the 27 sections around them, so
 		// many marks change nothing a section shows.
-		if (DSI_SKIP_UNCHANGED_REBUILDS && isInitialized && dsiInputDigestValid && dsiCamClass != 0 &&
-			dsiCamClass == dsiInputCamClass)
+		if (DSI_SKIP_UNCHANGED_REBUILDS && isInitialized && dsiInputDigestValid &&
+			dsiEyeSameDecisions(dsiInputEyeKey, dsiStepEyeKey))
 		{
 			std::uint32_t digest[2];
-			dsiComputeInputDigest(digest);
+			dsiComputeInputDigest(digest, dsiBuildWriteSum);
 			dsiBuildInputDigest[0] = digest[0];
 			dsiBuildInputDigest[1] = digest[1];
 			dsiDigestPrecomputed = true; // dsiBeginBuildState() below takes it
+#if defined(DSI_EMU_TEST)
+			for (int part = 0; part < 7; ++part)
+				if (g_dsiEmuDigestParts[part] != dsiEmuParts[part])
+					dsiEmuCheck |= static_cast<std::uint16_t>(16u << part);
+			dsiEmuPredictedSame = false;
+			if (g_emuVerifySkips != 0 && digest[0] == dsiInputDigest[0] && digest[1] == dsiInputDigest[1])
+				dsiEmuPredictedSame = true;
+			else
+#endif
 			if (digest[0] == dsiInputDigest[0] && digest[1] == dsiInputDigest[1])
 			{
 				dsiDigestPrecomputed = false;
@@ -1089,10 +1218,11 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiBuildSourceAvailability = sourceAvailability;
 		dsiBuildSourceAvailabilityValid = true;
 	}
-	if (dsiBuildCamClass == -1)
-		dsiBuildCamClass = dsiCamClass;
-	else if (dsiBuildCamClass != dsiCamClass)
-		dsiBuildCamClass = 0;
+	// The eye's decisions, the same in every step of the build or mixed.
+	if (dsiBuildEyeKey == kDsiEyeUnset)
+		dsiBuildEyeKey = dsiStepEyeKey;
+	else if (((dsiBuildEyeKey ^ dsiStepEyeKey) & kDsiEyeDecided) != 0 || (dsiStepEyeKey & kDsiEyeMixed) != 0)
+		dsiBuildEyeKey |= kDsiEyeMixed;
 	// The slabs this step fills leave out faces under a fluid as the build
 	// started out doing (other sections' builds may have run in between).
 	g_dsiCullSubmerged = dsiBuildCullSubmerged;
@@ -1131,20 +1261,12 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// thinning out and terrain merging more aggressively past
 	// DSI_DECORATIVE_CULL_DISTANCE_SQ is now visible instead of hidden by
 	// haze, in exchange for keeping the performance win in that case too.
-	bool dsiCullDecorationByFog = false;
-	float dsiDecorEyeX = 0.0f, dsiDecorEyeY = 0.0f, dsiDecorEyeZ = 0.0f;
-	{
-		Minecraft *dsiMc = Minecraft::getMinecraft();
-		if (dsiMc != nullptr && dsiMc->renderViewEntity != nullptr && dsiMc->theWorld != nullptr &&
-			dsiMc->theWorld->worldProvider != nullptr && !dsiMc->theWorld->worldProvider->isNether)
-		{
-			EntityLiving *dsiDecorViewEntity = dsiMc->renderViewEntity;
-			dsiCullDecorationByFog = true;
-			dsiDecorEyeX = static_cast<float>(dsiDecorViewEntity->posX);
-			dsiDecorEyeY = static_cast<float>(dsiDecorViewEntity->posY + dsiDecorViewEntity->getEyeHeight());
-			dsiDecorEyeZ = static_cast<float>(dsiDecorViewEntity->posZ);
-		}
-	}
+	const bool dsiCullDecorationByFog = dsiHaveEye;
+	const float dsiDecorEyeX = dsiEyeX, dsiDecorEyeY = dsiEyeY, dsiDecorEyeZ = dsiEyeZ;
+	(void)dsiCullDecorationByFog;
+	(void)dsiDecorEyeX;
+	(void)dsiDecorEyeY;
+	(void)dsiDecorEyeZ;
 
 	// Greedy-mesh LOD experiment (dsi_set_greedy_max_merge_override()'s own
 	// comment, DsiGreedyMesh.h): reuses the exact same eye position and fog
@@ -1164,36 +1286,27 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 	// actually firing. The nearest-point form instead fires the moment ANY
 	// part of the section first crosses into the fog-hidden band, matching
 	// what an aggregate faces/quads ratio could not show.
-	if (dsiCullDecorationByFog)
-	{
-		const float dsiSectionNearX = std::max(static_cast<float>(x0), std::min(dsiDecorEyeX, static_cast<float>(x1)));
-		const float dsiSectionNearY = std::max(static_cast<float>(y0), std::min(dsiDecorEyeY, static_cast<float>(y1)));
-		const float dsiSectionNearZ = std::max(static_cast<float>(z0), std::min(dsiDecorEyeZ, static_cast<float>(z1)));
-		const float dx = dsiDecorEyeX - dsiSectionNearX;
-		const float dy = dsiDecorEyeY - dsiSectionNearY;
-		const float dz = dsiDecorEyeZ - dsiSectionNearZ;
-		if (dx * dx + dy * dy + dz * dz > DSI_DECORATIVE_CULL_DISTANCE_SQ)
-		{
-			dsi_set_greedy_max_merge_override(DSI_GREEDY_MAX_MERGE_FAR);
-		}
-		else
-		{
-			dsi_set_greedy_max_merge_override(-1);
-		}
-		g_dsiCropLod = dx * dx + dy * dy + dz * dz > DSI_CROP_LOD_DISTANCE_SQ;
-	}
-	else
-	{
-		dsi_set_greedy_max_merge_override(-1);
-		g_dsiCropLod = false;
-	}
+	// Both distances are measured once, in dsiEyeDecisions(), which the skip
+	// check above compares too.
+	dsi_set_greedy_max_merge_override((dsiStepEyeKey & kDsiEyeFarMerge) != 0 ? DSI_GREEDY_MAX_MERGE_FAR : -1);
+	g_dsiCropLod = (dsiStepEyeKey & kDsiEyeFarCrops) != 0;
 	g_dsiCropLodUsed = false;
+	g_dsiCropSeen = false;
 	// Whatever this step built with a far-form crop marks the section for a
-	// rebuild when the viewer comes near (drawCapturedTerrain()).
+	// rebuild when the viewer comes near (drawCapturedTerrain()); any crop
+	// makes the crop form one of the build's decisions.
 	struct CropLodNote
 	{
 		WorldRenderer *self;
-		~CropLodNote() { if (g_dsiCropLodUsed) self->dsiCropLod = true; g_dsiCropLodUsed = false; }
+		~CropLodNote()
+		{
+			if (g_dsiCropLodUsed)
+				self->dsiCropLod = true;
+			if (g_dsiCropSeen && self->dsiBuildEyeKey != kDsiEyeUnset)
+				self->dsiBuildEyeKey |= kDsiEyeCropsSeen;
+			g_dsiCropLodUsed = false;
+			g_dsiCropSeen = false;
+		}
 	} cropLodNote{this};
 
 	const uint64_t stepStartUs = PlatformCompat::getMonotonicMicros();
@@ -2351,31 +2464,75 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 		dsiMissingSourceZ0 = (int)ccz0;
 	}
 #if defined(DSI_EMU_TEST)
-	if (isInitialized)
 	{
-		auto sameWords = [](const RenderStaticMesh &a, const RenderStaticMesh &b) -> int
+		// The words of the meshes about to be published, hashed before any
+		// daylight or held-light recolour touches them, against the hash taken
+		// at this section's previous publish.
+		std::uint32_t h = 0x811C9DC5u;
+		std::uint32_t meshParts[4];
+		auto hashMesh = [&h](const RenderStaticMesh &m) -> std::uint32_t
 		{
-			const RenderCapturedMesh &x = a.captured, &y = b.captured;
-			if (x.dsiLightGen != y.dsiLightGen || x.dsiDynKey != y.dsiDynKey)
-				return 2;
-			return x.vertexCount == y.vertexCount && x.compiledCommands.size() == y.compiledCommands.size() &&
-				x.raw.size() == y.raw.size() &&
-				(x.compiledCommands.empty() || std::memcmp(x.compiledCommands.data(), y.compiledCommands.data(),
-					x.compiledCommands.size() * sizeof(std::uint32_t)) == 0) ? 1 : 0;
+			const RenderCapturedMesh &x = m.captured;
+			std::uint32_t one = 0x811C9DC5u;
+			one = (one ^ static_cast<std::uint32_t>(x.vertexCount)) * 0x01000193u;
+			one = (one ^ static_cast<std::uint32_t>(x.compiledCommands.size())) * 0x01000193u;
+			for (std::uint32_t w : x.compiledCommands)
+				one = (one ^ w) * 0x01000193u;
+			h = (h ^ one) * 0x01000193u;
+			return one;
 		};
-		int same = 1;
-		for (int_t p = 0; p < 2 && same != 0; ++p)
+		for (int_t p = 0; p < 2; ++p)
 		{
-			if (dsiBuildFluidOnly && p == 0)
-				continue;
-			const int a = sameWords(dsiStagingMesh[p], dsiLiveMesh[p]);
-			const int b = sameWords(dsiStagingMeshFast[p], dsiLiveMeshFast[p]);
-			if (a == 0 || b == 0 || extraTextureMeshes[p].size() != dsiBuildExtraTextureMeshes[p].size())
-				same = 0;
-			else if (a == 2 || b == 2)
-				same = 2;
+			meshParts[p * 2] = hashMesh(dsiStagingMesh[p]);
+			meshParts[p * 2 + 1] = hashMesh(dsiStagingMeshFast[p]);
+			h = (h ^ static_cast<std::uint32_t>(dsiBuildExtraTextureMeshes[p].size())) * 0x01000193u;
 		}
-		g_dsiEmuSameMesh = same;
+		h |= 1u;
+		std::uint32_t gen = 0x811C9DC5u;
+		for (int_t p = 0; p < 2; ++p)
+		{
+			gen = (gen ^ dsiStagingMesh[p].captured.dsiLightGen) * 0x01000193u;
+			gen = (gen ^ dsiStagingMeshFast[p].captured.dsiLightGen) * 0x01000193u;
+		}
+		g_dsiEmuSameMesh = !isInitialized || dsiBuildFluidOnly || dsiEmuMeshHash == 0 || gen != dsiEmuMeshGen ? 2 :
+			(h == dsiEmuMeshHash ? 1 : 0);
+		if (dsiEmuPredictedSame)
+		{
+			if (g_dsiEmuSameMesh == 1)
+				++g_dsiEmuVerifySame;
+			else if (g_dsiEmuSameMesh == 2 && isInitialized && !dsiBuildFluidOnly && dsiEmuMeshHash != 0)
+				++g_dsiEmuVerifyUnknown; // the daylight moved in between
+			else if (dsiInputWriteSum() != dsiBuildWriteSum)
+				++g_dsiEmuVerifyUnknown; // written while this build ran: it read the new state in part
+			else
+			{
+				++g_dsiEmuVerifyDiffer;
+				MC_LOG_WARN("dsi.perf", "digest skip check: section %d %d %d made another mesh (lightmaps %08x); meshes differing %d%d%d%d, vertices now %u %u %u %u; by value since the shown mesh's build: ids/meta %s, light %s, biomes %s, heights %s; reasons %x\n",
+					(int)posX, (int)posY, (int)posZ, (unsigned)gen, (int)(meshParts[0] != dsiEmuMeshParts[0]),
+					(int)(meshParts[1] != dsiEmuMeshParts[1]), (int)(meshParts[2] != dsiEmuMeshParts[2]),
+					(int)(meshParts[3] != dsiEmuMeshParts[3]), (unsigned)dsiStagingMesh[0].captured.vertexCount,
+					(unsigned)dsiStagingMeshFast[0].captured.vertexCount, (unsigned)dsiStagingMesh[1].captured.vertexCount,
+					(unsigned)dsiStagingMeshFast[1].captured.vertexCount,
+					dsiEmuBuildFull[0] != dsiEmuFull[0] ? "CHANGED" : "same", dsiEmuBuildFull[1] != dsiEmuFull[1] ? "CHANGED" : "same",
+					dsiEmuBuildFull[2] != dsiEmuFull[2] ? "CHANGED" : "same", dsiEmuBuildFull[3] != dsiEmuFull[3] ? "CHANGED" : "same",
+					(unsigned)dsiBuildReasons);
+				// Which of the 27 sections changed by value, and whether its uid
+				// or block serial moved with it.
+				if (g_dsiEmuSlotOwner != this)
+					MC_LOG_WARN("dsi.perf", "digest skip check: sections not recorded for this build\n");
+				else
+					for (int slot = 0; slot < 27; ++slot)
+						if (g_dsiEmuSlotBuildIds[slot] != dsiEmuSlotIds[slot] || g_dsiEmuSlotBuildKey[slot] != dsiEmuSlotKey[slot])
+							MC_LOG_WARN("dsi.perf", "digest skip check:   section dx %d dz %d dy %d: ids %08x -> %08x, uid/serial key %08x -> %08x; eye %02x -> %02x\n",
+								slot / 9 - 1, (slot / 3) % 3 - 1, slot % 3 - 1, (unsigned)dsiEmuSlotIds[slot],
+								(unsigned)g_dsiEmuSlotBuildIds[slot], (unsigned)dsiEmuSlotKey[slot],
+								(unsigned)g_dsiEmuSlotBuildKey[slot], (unsigned)dsiInputEyeKey, (unsigned)dsiBuildEyeKey);
+			}
+			dsiEmuPredictedSame = false;
+		}
+		dsiEmuMeshHash = h;
+		dsiEmuMeshGen = gen;
+		std::memcpy(dsiEmuMeshParts, meshParts, sizeof dsiEmuMeshParts);
 	}
 #endif
 	for (int_t p = 0; p < 2; ++p)
@@ -2522,10 +2679,41 @@ bool WorldRenderer::dsiBuildRendererStep(int_t blockBudget)
 #else
 	const bool dsiSubmergedStale = false;
 #endif
-	dsiInputDigestValid = dsiBuildCamClass > 0;
+	// Nothing written to the 27 sections while the build ran: the mesh is
+	// the one its starting inputs make.
+	dsiInputDigestValid = DSI_SKIP_UNCHANGED_REBUILDS && dsiInputWriteSum() == dsiBuildWriteSum;
 	dsiInputDigest[0] = dsiBuildInputDigest[0];
 	dsiInputDigest[1] = dsiBuildInputDigest[1];
-	dsiInputCamClass = dsiBuildCamClass;
+	{
+		// The eye's decisions behind the published mesh (this step's crops
+		// included). A translucent-only build keeps the opaque pass an earlier
+		// build made: their decisions must agree.
+		std::uint8_t eyeKey = dsiBuildEyeKey;
+		if (g_dsiCropSeen)
+			eyeKey |= kDsiEyeCropsSeen;
+		if (dsiBuildFluidOnly)
+		{
+			if (((eyeKey ^ dsiInputEyeKey) & kDsiEyeDecided) != 0)
+				eyeKey |= kDsiEyeMixed;
+			eyeKey |= dsiInputEyeKey & (kDsiEyeCropsSeen | kDsiEyeMixed);
+		}
+		dsiInputEyeKey = eyeKey;
+	}
+#if defined(DSI_EMU_TEST)
+	std::memcpy(dsiEmuFull, dsiEmuBuildFull, sizeof dsiEmuFull);
+	if (g_dsiEmuSlotOwner == this)
+	{
+		std::memcpy(dsiEmuSlotIds, g_dsiEmuSlotBuildIds, sizeof dsiEmuSlotIds);
+		std::memcpy(dsiEmuSlotKey, g_dsiEmuSlotBuildKey, sizeof dsiEmuSlotKey);
+	}
+	else
+	{
+		std::memset(dsiEmuSlotIds, 0xFF, sizeof dsiEmuSlotIds);
+		std::memset(dsiEmuSlotKey, 0xFF, sizeof dsiEmuSlotKey);
+	}
+	dsiEmuWritten = dsiInputWriteSum() != dsiBuildWriteSum;
+	std::memcpy(dsiEmuParts, dsiEmuBuildParts, sizeof dsiEmuParts);
+#endif
 	if (graphChanged)
 		++g_dsiSectionGraphEpoch;
 	needsUpdate = dirtyDuringBuild || dsiSubmergedStale;
@@ -2834,14 +3022,80 @@ void WorldRenderer::dsiForgetBuildTileEntity(TileEntity *te)
 		dsiBuildTileEntityRenderers.end());
 }
 
-void WorldRenderer::dsiComputeInputDigest(std::uint32_t out[2]) const
+namespace
+{
+// The light nibbles of one of the 27 sections around a build that the build
+// can read, fed to `mix`: of the section itself all of them, of the others
+// the two layers next to it on each axis where they touch (smooth lighting
+// reads a cell beyond a face; a slab, stair or farmland there reads its own
+// neighbours, one further). The held bytes by rows (two cells of x share a
+// byte, and the rows' x ranges are byte-aligned); a compact array by its
+// form, which covers every nibble.
+template <class Mix>
+inline void dsiMixLightRegion(const NibbleArray &n, int dx, int dy, int dz, Mix &mix)
+{
+	if (n.data.empty())
+	{
+		mix(n.dsiFormKey());
+		for (std::uint8_t bits : n.twoBits)
+			mix(bits);
+		return;
+	}
+	const std::uint8_t *bytes = reinterpret_cast<const std::uint8_t *>(n.data.data());
+	// Word reads need an aligned array of the usual size (an unaligned
+	// ARMv5 load reads the aligned word around it); anything else goes byte
+	// by byte, all of it.
+	if (n.data.size() != 2048u || (reinterpret_cast<std::uintptr_t>(bytes) & 3u) != 0u)
+	{
+		mix(static_cast<std::uint32_t>(n.data.size()));
+		for (std::size_t i = 0; i < n.data.size(); ++i)
+			mix(bytes[i]);
+		return;
+	}
+	const std::uint32_t *words = reinterpret_cast<const std::uint32_t *>(bytes);
+	const int y0 = dy < 0 ? 14 : 0, y1 = dy > 0 ? 1 : 15;
+	const int z0 = dz < 0 ? 14 : 0, z1 = dz > 0 ? 1 : 15;
+	if (dx == 0)
+	{
+		// Rows of 16 cells: 8 bytes, two words at (y << 5 | z << 1).
+		if (dz == 0)
+		{
+			for (int i = y0 << 5, e = (y1 + 1) << 5; i < e; ++i)
+				mix(words[i]);
+			return;
+		}
+		for (int y = y0; y <= y1; ++y)
+			for (int z = z0; z <= z1; ++z)
+			{
+				mix(words[y << 5 | z << 1]);
+				mix(words[y << 5 | z << 1 | 1]);
+			}
+		return;
+	}
+	// x 14-15 or 0-1: one byte a row.
+	const int xb = dx < 0 ? 7 : 0;
+	for (int y = y0; y <= y1; ++y)
+		for (int z = z0; z <= z1; ++z)
+			mix(bytes[y << 7 | z << 3 | xb]);
+}
+}
+
+void WorldRenderer::dsiComputeInputDigest(std::uint32_t out[2], std::uint32_t &writeSum) const
 {
 	std::uint32_t a = 0x811C9DC5u, b = 0x9E3779B9u;
+#if defined(DSI_EMU_TEST)
+	for (std::uint32_t &p : g_dsiEmuDigestParts)
+		p = 0x811C9DC5u;
+	std::uint32_t *part = &g_dsiEmuDigestParts[0];
+#endif
 	auto mix = [&](std::uint32_t v)
 	{
 		a = ((a << 5 | a >> 27) ^ v) * 0x01000193u;
 		b = (b ^ v ^ (a >> 7)) * 0x85EBCA77u;
 		b ^= b >> 13;
+#if defined(DSI_EMU_TEST)
+		*part = (*part ^ v) * 0x01000193u;
+#endif
 	};
 	mix(static_cast<std::uint32_t>(posX));
 	mix(static_cast<std::uint32_t>(posY));
@@ -2878,12 +3132,150 @@ void WorldRenderer::dsiComputeInputDigest(std::uint32_t out[2]) const
 						mix(0u);
 						continue;
 					}
+#if defined(DSI_EMU_TEST)
+					const bool own = dx == 0 && dy == 0 && dz == 0;
+					part = &g_dsiEmuDigestParts[own ? 1 : 2];
+#endif
 					mix(st->dsiUid);
-					mix(st->dsiWriteSerial);
+					mix(st->dsiBlockSerial);
+#if defined(DSI_EMU_TEST)
+					part = &g_dsiEmuDigestParts[own ? 3 : 5];
+#endif
+					dsiMixLightRegion(st->skylightNibbles(), (int)dx, (int)dy, (int)dz, mix);
+#if defined(DSI_EMU_TEST)
+					part = &g_dsiEmuDigestParts[own ? 4 : 6];
+#endif
+					dsiMixLightRegion(st->blocklightNibbles(), (int)dx, (int)dy, (int)dz, mix);
+#if defined(DSI_EMU_TEST)
+					part = &g_dsiEmuDigestParts[0];
+#endif
 				}
 			}
 	}
 	out[0] = a;
 	out[1] = b;
+	writeSum = dsiInputWriteSum();
+}
+
+#if defined(DSI_EMU_TEST)
+// Emulator test builds checking the digest (g_emuVerifySkips): the values the
+// digest stands for, cell by cell, over the 3x3 chunks' 27 sections: 0 ids
+// and metadata, 1 light, 2 biomes, 3 height maps.
+void WorldRenderer::dsiEmuSlots(std::uint32_t ids[27], std::uint32_t key[27]) const
+{
+	for (int i = 0; i < 27; ++i)
+		ids[i] = key[i] = 0;
+	if (worldObj == nullptr)
+		return;
+	const int_t cx0 = JavaArithmetic::intShr(posX, 4), cz0 = JavaArithmetic::intShr(posZ, 4);
+	const int_t sy0 = JavaArithmetic::intShr(posY, 4);
+	for (int_t dx = -1; dx <= 1; ++dx)
+		for (int_t dz = -1; dz <= 1; ++dz)
+		{
+			Chunk *c = worldObj->getChunkIfExists(cx0 + dx, cz0 + dz);
+			for (int_t dy = -1; dy <= 1; ++dy)
+			{
+				const int slot = (int)((dx + 1) * 9 + (dz + 1) * 3 + (dy + 1));
+				const int_t sy = sy0 + dy;
+				if (c == nullptr || c->isEmptyChunk())
+				{
+					ids[slot] = key[slot] = c == nullptr ? 1u : 2u;
+					continue;
+				}
+				const Chunk *cc = c;
+				const ExtendedBlockStorage *st = sy < 0 || sy >= Chunk::SECTION_COUNT ? nullptr : cc->getBlockStorage(sy);
+				if (st == nullptr)
+				{
+					ids[slot] = key[slot] = 3u;
+					continue;
+				}
+				std::uint32_t h = 0x811C9DC5u;
+				for (int_t y = 0; y < 16; ++y)
+					for (int_t z = 0; z < 16; ++z)
+						for (int_t x = 0; x < 16; ++x)
+							h = (h ^ (static_cast<std::uint32_t>(st->getExtBlockID(x, y, z)) |
+								static_cast<std::uint32_t>(st->getExtBlockMetadata(x, y, z)) << 16)) * 0x01000193u;
+				ids[slot] = h;
+				key[slot] = st->dsiUid * 0x9E3779B1u ^ st->dsiBlockSerial;
+			}
+		}
+}
+
+void WorldRenderer::dsiEmuFullDigest(std::uint32_t out[4]) const
+{
+	for (int i = 0; i < 4; ++i)
+		out[i] = 0x811C9DC5u;
+	auto mix = [out](int i, std::uint32_t v) { out[i] = (out[i] ^ v) * 0x01000193u; };
+	if (worldObj == nullptr)
+		return;
+	const int_t cx0 = JavaArithmetic::intShr(posX, 4), cz0 = JavaArithmetic::intShr(posZ, 4);
+	const int_t sy0 = JavaArithmetic::intShr(posY, 4);
+	for (int_t dx = -1; dx <= 1; ++dx)
+		for (int_t dz = -1; dz <= 1; ++dz)
+		{
+			Chunk *c = worldObj->getChunkIfExists(cx0 + dx, cz0 + dz);
+			if (c == nullptr || c->isEmptyChunk())
+			{
+				mix(0, 7u);
+				continue;
+			}
+			const Chunk *cc = c;
+			for (byte_t b : cc->getBiomeArray())
+				mix(2, static_cast<std::uint8_t>(b));
+			for (int i = 0; i < 256; ++i)
+				mix(3, static_cast<std::uint32_t>(cc->heightMap[i]));
+			for (int_t dy = -1; dy <= 1; ++dy)
+			{
+				const int_t sy = sy0 + dy;
+				if (sy < 0 || sy >= Chunk::SECTION_COUNT)
+					continue;
+				const ExtendedBlockStorage *st = cc->getBlockStorage(sy);
+				if (st == nullptr)
+				{
+					mix(0, 9u);
+					mix(1, 9u);
+					continue;
+				}
+				for (int_t y = 0; y < 16; ++y)
+					for (int_t z = 0; z < 16; ++z)
+						for (int_t x = 0; x < 16; ++x)
+						{
+							mix(0, static_cast<std::uint32_t>(st->getExtBlockID(x, y, z)) |
+								static_cast<std::uint32_t>(st->getExtBlockMetadata(x, y, z)) << 16);
+							mix(1, static_cast<std::uint32_t>(st->getExtSkylightValue(x, y, z)) |
+								static_cast<std::uint32_t>(st->getExtBlocklightValue(x, y, z)) << 8);
+						}
+			}
+		}
+}
+#endif
+
+// The chunks and sections around the build and every write to them, light
+// included: changes whenever any input can have changed.
+std::uint32_t WorldRenderer::dsiInputWriteSum() const
+{
+	std::uint32_t s = 0x9E3779B9u;
+	if (worldObj == nullptr)
+		return s;
+	const int_t cx0 = JavaArithmetic::intShr(posX, 4), cz0 = JavaArithmetic::intShr(posZ, 4);
+	const int_t sy0 = JavaArithmetic::intShr(posY, 4);
+	for (int_t dx = -1; dx <= 1; ++dx)
+		for (int_t dz = -1; dz <= 1; ++dz)
+		{
+			Chunk *c = worldObj->getChunkIfExists(cx0 + dx, cz0 + dz);
+			s = (s ^ static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(c))) * 0x01000193u;
+			if (c == nullptr || c->isEmptyChunk())
+				continue;
+			for (int_t dy = -1; dy <= 1; ++dy)
+			{
+				const int_t sy = sy0 + dy;
+				const Chunk *cc = c;
+				const ExtendedBlockStorage *st =
+					sy < 0 || sy >= Chunk::SECTION_COUNT ? nullptr : cc->getBlockStorage(sy);
+				s = (s ^ (st == nullptr ? 0u : st->dsiUid)) * 0x01000193u;
+				s = (s ^ (st == nullptr ? 0u : st->dsiWriteSerial)) * 0x01000193u;
+			}
+		}
+	return s;
 }
 
