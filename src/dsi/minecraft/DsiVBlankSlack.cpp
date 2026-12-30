@@ -596,14 +596,11 @@ void dsiPaceFrameBeforeFlush()
 
 void dsiWaitForSwapVBlank(std::uint64_t flushUs, long untilVBlankUs)
 {
-#if defined(DSI_FPS_PROBE)
-	// Test build: the next frame starts at once, without waiting for the refresh.
-	(void)flushUs;
-	(void)untilVBlankUs;
-	g_dsiLastVBlankUs = PlatformCompat::getMonotonicMicros();
-	g_dsiFrameStartUs = g_dsiLastVBlankUs;
-	return;
-#endif
+	// The FPS probe build (DSI_FPS_PROBE) waits here like the normal one: the
+	// 3D engine swaps only on a vblank and holds the next frame's geometry
+	// until then, so skipping the wait cannot show more frames -- it would only
+	// let the CPU run into the GPU's frame. The probe measures each frame's
+	// work instead (dsiPaceFrameBeforeFlush()).
 	// The swap was queued for the vblank untilVBlankUs after the flush (the
 	// GPU swaps on its own). If the slack work has run past it, that frame is
 	// up and the next one can start now: swiWaitForVBlank() would wait for

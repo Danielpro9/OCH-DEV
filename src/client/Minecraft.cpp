@@ -1470,9 +1470,12 @@ void Minecraft::run()
                             std::to_string(WorldRenderer::chunksUpdated) + " chunk updates";
 #if defined(DSI_FPS_PROBE)
                     {
+                        // Test build: the frame rate the frame's own work
+                        // allows (the screen shows at most 60), then the
+                        // frames really shown.
                         extern int dsiProbePotentialFps();
-                        debug += " (cpu: " + std::to_string(dsiProbePotentialFps()) + " fps)";
-                        (void)0;
+                        debug = std::to_string(dsiProbePotentialFps()) + " fps max (" + std::to_string(i) +
+                            " en pantalla), " + std::to_string(WorldRenderer::chunksUpdated) + " chunk updates";
                     }
 #endif
                     if (cpuGpuFrameNs > 0L)
