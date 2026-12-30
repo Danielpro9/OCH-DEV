@@ -2086,6 +2086,13 @@ extern "C"
 #endif
 int dsiBreezeTerrain(void);
 #define DSI_WORLDGEN(javaValue, simplifiedValue) (dsiJavaTerrain() ? (javaValue) : (simplifiedValue))
+// Breeze worlds: 0 = the third form (ChunkProviderGenerateBreeze3.cpp: caves,
+// ores, plants and trees of its own, written in the sections' layout, about a
+// third of the instructions); 1 = the earlier form (ChunkProviderGenerateBreeze.cpp
+// with the shared caves and decoration). The same land, sea and biomes either way.
+#ifndef DSI_BREEZE_CLASSIC
+#define DSI_BREEZE_CLASSIC 0
+#endif
 // The source sweep is fixed when the cave/ravine generators are built, which
 // happens after the world's generator is known (World's constructors).
 #define PLATFORM_CAVE_SOURCE_RADIUS_RUNTIME       1

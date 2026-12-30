@@ -313,6 +313,7 @@
 24 .text._ZN11ModelZombie17setRotationAnglesEffffff
 4 .text._ZN11NBTTagFloat16writeTagContentsERSo
 6 .text._ZN11NibbleArray3setEiiii
+6 .text._ZN11NibbleArrayC2ESt6vectorIaSaIaEEi.constprop.isra
 24 .text._ZN11RenderBiped19renderEquippedItemsEP12EntityLivingf
 16 .text._ZN11RenderSheep14doRenderLivingEP12EntityLivingdddff
 16 .text._ZN11RenderSheep16shouldRenderPassEP12EntityLivingif
@@ -582,6 +583,8 @@
 8 .text._ZN12_GLOBAL__N_118NtrChunkReadBuffer9underflowEv
 8 .text._ZN12_GLOBAL__N_118NtrChunkReadBufferD2Ev
 4 .text._ZN12_GLOBAL__N_118VectorOutputStreamC1ERSt6vectorIaSaIaEE
+6 .text._ZN12_GLOBAL__N_15Decor3setEih
+6 .text._ZN12_GLOBAL__N_15Decor3setEihi
 8 .text._ZN12_GLOBAL__N_17TopSink4fillEiiiij
 8 .text._ZN12_GLOBAL__N_17TopSink8glyphRunEiijPK15DsiGlyphRunItemi
 6 .text._ZN12_GLOBAL__N_18MapTimerD2Ev.isra
@@ -746,12 +749,16 @@
 4 .text._ZN12_GLOBAL__N_1L28dsiChunkMinSolidSurfaceYSlowEP5Chunk
 11 .text._ZN12_GLOBAL__N_1L29dsiIsDownscalableWorldTextureERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE
 11 .text._ZN12_GLOBAL__N_1L30dsiIsDownscalableGuiBackgroundERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE
+6 .text._ZN12_GLOBAL__N_1L3mixEm
 41 .text._ZN12_GLOBAL__N_1L4rgb8Eiii
+6 .text._ZN12_GLOBAL__N_1L5crownERNS_5DecorERNS_3RngEiiPKaii
+6 .text._ZN12_GLOBAL__N_1L5vinesERNS_5DecorERNS_3RngEiiiii.constprop
 7 .text._ZN12_GLOBAL__N_1L6chargeEy
 41 .text._ZN12_GLOBAL__N_1L6idxSetERNS_6CanvasEth
 11 .text._ZN12_GLOBAL__N_1L6isTypeEPKhPKc
 9 .text._ZN12_GLOBAL__N_1L6rawBoxERKNS_6CanvasERKNS_7CommandE
 41 .text._ZN12_GLOBAL__N_1L6recordERKNS_7CommandE
+6 .text._ZN12_GLOBAL__N_1L6tablesEv
 11 .text._ZN12_GLOBAL__N_1L7archiveEv
 41 .text._ZN12_GLOBAL__N_1L7drawTexERNS_6CanvasEPA256_hRKNS_7CommandERKNS_3BoxE
 6 .text._ZN12_GLOBAL__N_1L7sameKeyERKNS_7FaceKeyES2_
@@ -767,6 +774,7 @@
 6 .text._ZN12_GLOBAL__N_1L8slabKeptERNS_11SectionSlabE
 8 .text._ZN12_GLOBAL__N_1L8takeFromERNS_4ZoneEjPKc
 6 .text._ZN12_GLOBAL__N_1L8unitLessERKNS_9RawSampleERKNS_12RawThresholdE
+6 .text._ZN12_GLOBAL__N_1L9carveNodeERNS_7CarvingEiiiii
 8 .text._ZN12_GLOBAL__N_1L9drawDigitEiiih
 10 .text._ZN12_GLOBAL__N_1L9frameRectEiiiiih
 6 .text._ZN12_GLOBAL__N_1L9northEdgeEii
@@ -1024,6 +1032,7 @@
 1 .text._ZN15LegacyGuiButtonC2EiiiiiRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEf.constprop
 24 .text._ZN15MapGenMineshaft17getStructureStartEii
 6 .text._ZN15MapGenMineshaft25canSpawnStructureAtCoordsEii
+6 .text._ZN15MapGenStructure13ensureStartAtEP5Worldiix
 6 .text._ZN15MapGenStructure13generateChunkEP5WorldiiiiPa
 6 .text._ZN15MapGenStructure16settledSourceRowEiii
 6 .text._ZN15MapGenStructure17addStructureStartEyii
@@ -1175,10 +1184,15 @@
 24 .text._ZN20EntityAIWatchClosest17continueExecutingEv
 24 .text._ZN20ExtendedBlockStorage11widenPackedEv
 6 .text._ZN20ExtendedBlockStorage13setExtBlockIDEiiii
+6 .text._ZN20ExtendedBlockStorage16getSkylightArrayEv
+6 .text._ZN20ExtendedBlockStorage16setSkylightArrayE11NibbleArray
+6 .text._ZN20ExtendedBlockStorage18setBulkBlockCountsEii
 6 .text._ZN20ExtendedBlockStorage19setExtSkylightValueEiiii
 4 .text._ZN20ExtendedBlockStorage21setExtBlocklightValueEiiii
+6 .text._ZN20ExtendedBlockStorage23validateNibbleArraySizeERK11NibbleArray
 6 .text._ZN20ExtendedBlockStorage7packIdsEv.part
 8 .text._ZN20ExtendedBlockStorage9unpackIdsEv.part
+6 .text._ZN20ExtendedBlockStorageC2EiSt6vectorIaSaIaEESt10unique_ptrI11NibbleArraySt14default_deleteIS4_EES4_S4_S4_.isra
 40 .text._ZN20GuiContainerCreative10drawScreenEiif
 32 .text._ZN20GuiContainerCreative11onGuiClosedEv
 32 .text._ZN20GuiContainerCreative12updateScreenEv
@@ -1202,7 +1216,11 @@
 6 .text._ZN21ChunkProviderGenerate12populateStepEP14IChunkProviderii
 26 .text._ZN21ChunkProviderGenerate12provideChunkEii
 6 .text._ZN21ChunkProviderGenerate13breezeTerrainEiiPaS0_
+6 .text._ZN21ChunkProviderGenerate13breezeV3CavesEiiPa
+6 .text._ZN21ChunkProviderGenerate15breezeV3TerrainEiiPaS0_
+6 .text._ZN21ChunkProviderGenerate16breezeV3DecorateEiiPaS0_PKa
 6 .text._ZN21ChunkProviderGenerate16heightmapColumnsEPaii
+6 .text._ZN21ChunkProviderGenerate18breezeV3StructuresEiib
 6 .text._ZN21ChunkProviderGenerate18finishPopulateTaskEv
 6 .text._ZN21ChunkProviderGenerate18takeGeneratedChunkEv
 6 .text._ZN21ChunkProviderGenerate19beginGenerationTaskEii
@@ -1332,6 +1350,7 @@
 6 .text._ZN5Chunk12isEmptyChunkEv
 8 .text._ZN5Chunk12removeEntityEP6Entity
 4 .text._ZN5Chunk13onChunkUnloadEv
+6 .text._ZN5Chunk14breezeSkylightEPKa
 4 .text._ZN5Chunk16getBlockMetadataEiii
 24 .text._ZN5Chunk16setBlockMetadataEiiii
 6 .text._ZN5Chunk17canBlockSeeTheSkyEiii
@@ -1343,6 +1362,7 @@
 6 .text._ZN5Chunk19removeEntityAtIndexEP6Entityi
 6 .text._ZN5Chunk20enqueueRelightChecksEv.part
 26 .text._ZN5Chunk20getBlockLightOpacityEiii
+6 .text._ZN5Chunk20importBreezeSectionsEPKaS1_
 6 .text._ZN5Chunk21compactSectionNibblesEv.isra
 6 .text._ZN5Chunk22getPrecipitationHeightEii
 6 .text._ZN5Chunk22setBlockIDWithMetadataEiiiii
@@ -1758,6 +1778,7 @@
 26 .text._ZNK14EntityTameable8getOwnerEv
 6 .text._ZNK15MapGenStructure20sourceHasStartLookupEy
 6 .text._ZNK15MapGenStructure22isNegativeSourceCachedEy
+6 .text._ZNK15MapGenStructure33appendIntersectingComponentBoundsERK20StructureBoundingBoxRSt6vectorIS0_SaIS0_EEii.constprop
 10 .text._ZNK16DsiTexturePixels2atEj
 6 .text._ZNK16EntityMoveHelper10limitAngleEfff.isra
 6 .text._ZNK17DsiDepthOcclusion8FrameKeyeqERKS0_.constprop
@@ -1990,6 +2011,7 @@
 16 .text._ZNSt6vectorIaSaIaEE6insertIPKavEEN9__gnu_cxx17__normal_iteratorIPaS1_EENS6_IS4_S1_EET_SA_.isra
 4 .text._ZNSt6vectorIaSaIaEE6insertIPavEEN9__gnu_cxx17__normal_iteratorIS3_S1_EENS5_IPKaS1_EET_SA_
 6 .text._ZNSt6vectorIaSaIaEE6resizeEj
+6 .text._ZNSt6vectorIaSaIaEE6resizeEjRKa.constprop
 4 .text._ZNSt6vectorIaSaIaEE7reserveEj
 6 .text._ZNSt6vectorIaSaIaEEC2EjRKaRKS0_
 8 .text._ZNSt6vectorIaSaIaEEaSERKS1_.isra
@@ -2184,8 +2206,10 @@
 2 .text._ZZN16PlayerSkinLayout8toModernEPKhiPhENKUliiiiE_clEiiii
 2 .text._ZZN16PlayerSkinLayout8toModernEPKhiPhENKUliiiiiiE_clEiiiiii.constprop
 6 .text._ZZN19DsiSectionOcclusion7computeEiiPKSt5arrayIsLj6EEPKS0_IhLj6EEPbENKUliiE_clEii.constprop
+6 .text._ZZN21ChunkProviderGenerate18breezeV3StructuresEiibENKUlllE_clEll
 24 .text._ZZN22ComponentMineshaftRoom14buildComponentEP18StructureComponentRSt6vectorIS1_SaIS1_EER6RandomENKUlS1_iiiiiiE_clES1_iiiiii.isra
 8 .text._ZZN29ComponentStrongholdPortalRoom17addComponentPartsEP5WorldR6RandomRK20StructureBoundingBoxENKUliE_clEi
+6 .text._ZZN5Chunk14breezeSkylightEPKaENKUliE_clEi
 6 .text._ZZN5Chunk19fillInitialSkylightEPKmiPbENKUliE0_clEi
 26 .text._ZZN5Chunk19generateSkylightMapEPKmbbENKUlvE_clEv
 26 .text._ZZN5World13dsiFloodLightEP12EnumSkyBlockiiiENKUliiiE0_clEiii.isra

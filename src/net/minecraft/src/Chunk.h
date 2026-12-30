@@ -70,6 +70,18 @@ public:
 	// Chunk.cpp); call with 0..SECTION_COUNT in order, finish on the last.
 	void importGeneratedSections(const byte_t *blocks, std::size_t blockCount, const byte_t *metadata,
 	                             int_t firstSection, int_t endSection, bool finish);
+#if PLATFORM_DSI && !DSI_BREEZE_CLASSIC
+	// Breeze (dsi/world/DsiBreezeGen.h): its buffer is already in the sections'
+	// layout, with each section's counts and the height map worked out. Copies
+	// the sections that hold anything, metadata only where there is some.
+	void importBreezeSections(const byte_t *blocks, const byte_t *metadata);
+	// The first skylight of a chunk importBreezeSections() built: the nibbles,
+	// sections marked for render and state generateSkylightMap(nullptr, true,
+	// false) leaves, from the trusted heights, a layer pair at a time.
+	// buffer: the generation buffer the sections came from (its notes), or
+	// nullptr (worked out from the chunk).
+	void breezeSkylight(const byte_t *buffer);
+#endif
 	virtual ~Chunk();
 
 	virtual bool isAtLocation(int_t i, int_t j);

@@ -6,7 +6,9 @@
 
 #include "platform/PlatformTuning.h"
 
-#if PLATFORM_DSI && PLATFORM_USE_HEIGHTMAP_TERRAIN
+// Kept for DSI_BREEZE_CLASSIC builds (DsiWorldTuning.h); the third form is
+// ChunkProviderGenerateBreeze3.cpp.
+#if PLATFORM_DSI && PLATFORM_USE_HEIGHTMAP_TERRAIN && DSI_BREEZE_CLASSIC
 #include "ChunkProviderGenerate.h"
 #include "BiomeGenBase.h"
 #include "Block.h"

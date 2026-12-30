@@ -60,9 +60,46 @@ public:
 	void heightmapPrepareBlend(int_t i, int_t j);
 	void heightmapColumns(byte_t *abyte0, int_t l0, int_t l1);
 #if PLATFORM_DSI
+#if DSI_BREEZE_CLASSIC
 	// Breeze worlds: the whole terrain, surface, bedrock and biomes of a chunk
 	// in one pass (ChunkProviderGenerateBreeze.cpp, dsi/world/DsiBreeze.h).
 	void breezeTerrain(int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t biomeIds[256]);
+#else
+	// Breeze worlds (ChunkProviderGenerateBreeze3.cpp, dsi/world/DsiBreezeGen.h):
+	// the land, sea, surface, bedrock and biomes; the caves; ores, plants and
+	// trees, each one step, into a buffer in the sections' own layout; then the
+	// chunk from it (import and first skylight).
+	void breezeV3Terrain(int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t biomeIds[256]);
+	void breezeV3Caves(int_t chunkX, int_t chunkZ, byte_t *blocks);
+	void breezeV3Decorate(int_t chunkX, int_t chunkZ, byte_t *blocks, byte_t *metadata, const byte_t biomeIds[256]);
+	Chunk *breezeV3Chunk(int_t chunkX, int_t chunkZ, const byte_t biomeIds[256], const byte_t *blocks,
+		const byte_t *metadata);
+	// The structure starts within 8 chunks (mineshafts, villages,
+	// strongholds), sources decided by hashes. False while the stronghold
+	// positions are still being found, a 2 ms slice a call when sliced.
+	bool breezeV3Structures(int_t chunkX, int_t chunkZ, bool sliced);
+	// The last 16x16 sources of each parity (x, z): where their mineshafts
+	// start. A window of 17x17 sources lies in four of them at most, one of
+	// each parity, so none evicts another in a call.
+	struct BreezeMineRegion
+	{
+		std::int32_t x = 0, z = 0;
+		std::uint32_t key = 0;
+		std::uint8_t count = 0, valid = 0;
+		std::uint8_t at[14] = {}; // z << 4 | x
+	};
+	BreezeMineRegion breezeMineRegions[4];
+	// The same for villages: one candidate a 32x32-chunk region, its biomes
+	// checked once (0 not yet, 1 viable, 2 not).
+	struct BreezeVillageRegion
+	{
+		std::int32_t x = 0, z = 0;
+		std::uint32_t key = 0;
+		std::int32_t chunkX = 0, chunkZ = 0;
+		std::uint8_t valid = 0, viable = 0;
+	};
+	BreezeVillageRegion breezeVillageRegions[4];
+#endif
 	// OptiCraft (heightmap) worlds: where the water of the chunk the surface
 	// pass just finished is, for the caves (g_caveWaterColumns, MapGenCaves.h).
 	void caveWaterSummary(int_t chunkX, int_t chunkZ, const byte_t *blocks);

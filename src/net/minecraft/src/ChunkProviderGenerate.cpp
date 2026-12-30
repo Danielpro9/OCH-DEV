@@ -579,7 +579,11 @@ void ChunkProviderGenerate::generateBaseTerrain(int_t chunkX, int_t chunkZ, byte
 	{
 		seedChunkGeneration(chunkX, chunkZ);
 		WorldLoadTrace::step("terrain");
+#if DSI_BREEZE_CLASSIC
 		breezeTerrain(chunkX, chunkZ, blocks, biomeIds);
+#else
+		breezeV3Terrain(chunkX, chunkZ, blocks, biomeIds);
+#endif
 		return;
 	}
 #endif
@@ -591,6 +595,13 @@ void ChunkProviderGenerate::generateCaves(int_t chunkX, int_t chunkZ, byte_t *bl
 {
 #if !PLATFORM_SKIP_CAVE_GENERATION
 	WorldLoadTrace::step("caves");
+#if PLATFORM_DSI && PLATFORM_USE_HEIGHTMAP_TERRAIN && !DSI_BREEZE_CLASSIC
+	if (WorldGenProfile::breezeTerrain())
+	{
+		breezeV3Caves(chunkX, chunkZ, blocks);
+		return;
+	}
+#endif
 #if PLATFORM_DSI
 	{
 		// Every world: the same walk as the stepped task (generateCavesStep()),
@@ -701,6 +712,10 @@ bool ChunkProviderGenerate::generateRavinesStep(int_t chunkX, int_t chunkZ, byte
 
 bool ChunkProviderGenerate::generateStructuresStep(int_t chunkX, int_t chunkZ, byte_t *blocks, int_t &cursor)
 {
+#if PLATFORM_DSI && PLATFORM_USE_HEIGHTMAP_TERRAIN && !DSI_BREEZE_CLASSIC
+	if (WorldGenProfile::breezeTerrain())
+		return !DSI_STRUCTURES_ON || breezeV3Structures(chunkX, chunkZ, true);
+#endif
 	MapGenStructure *structureMapGenerators[3];
 	const int_t count = structureGenerators(structureMapGenerators);
 	if (count == 0)
@@ -744,6 +759,14 @@ int_t ChunkProviderGenerate::structureGenerators(MapGenStructure *out[3]) const
 
 void ChunkProviderGenerate::generateStructures(int_t chunkX, int_t chunkZ, byte_t *blocks)
 {
+#if PLATFORM_DSI && PLATFORM_USE_HEIGHTMAP_TERRAIN && !DSI_BREEZE_CLASSIC
+	if (WorldGenProfile::breezeTerrain())
+	{
+		if (DSI_STRUCTURES_ON)
+			breezeV3Structures(chunkX, chunkZ, false);
+		return;
+	}
+#endif
 	MapGenStructure *structureMapGenerators[3];
 	const int_t count = structureGenerators(structureMapGenerators);
 	if (count == 0)
@@ -1074,6 +1097,15 @@ Chunk *ChunkProviderGenerate::provideChunk(int_t chunkX, int_t chunkZ)
 	generateRavines(chunkX, chunkZ, scratchBlocks);
 	generateStructures(chunkX, chunkZ, scratchBlocks);
 	trimStructureStarts(chunkX, chunkZ);
+#if PLATFORM_DSI && PLATFORM_USE_HEIGHTMAP_TERRAIN && !DSI_BREEZE_CLASSIC && PLATFORM_INCREMENTAL_CHUNK_GENERATION
+	if (WorldGenProfile::breezeTerrain())
+	{
+		breezeV3Decorate(chunkX, chunkZ, scratchBlocks, scratchMeta, biomeIds);
+		Chunk *breezeChunk = breezeV3Chunk(chunkX, chunkZ, biomeIds, scratchBlocks, scratchMeta);
+		ntrReleaseSyncScratch();
+		return breezeChunk;
+	}
+#endif
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	// Synchronous path (not the incremental generation task): run the whole
 	// decorate stage to completion in one call rather than slicing it. Java
@@ -1166,7 +1198,10 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		// stepped state (generateCaves()): a task caught in its Caves stage
 		// starts over from its terrain.
 		const bool cavesClobbered =
-#if PLATFORM_DSI
+#if PLATFORM_DSI && PLATFORM_USE_HEIGHTMAP_TERRAIN && !DSI_BREEZE_CLASSIC
+			// (Breeze's caves keep nothing outside the task's buffer.)
+			generationTask.stage == GenerationStage::Caves && !WorldGenProfile::breezeTerrain();
+#elif PLATFORM_DSI
 			generationTask.stage == GenerationStage::Caves;
 #else
 			false;
@@ -1223,9 +1258,14 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 #if PLATFORM_DSI
 		if (WorldGenProfile::breezeTerrain())
 		{
+#if DSI_BREEZE_CLASSIC
 			// Breeze: the whole terrain in this one step (ChunkProviderGenerateBreeze.cpp).
 			breezeTerrain(generationTask.chunkX, generationTask.chunkZ, blocks, generationTask.biomeIds);
 			generationTask.columnTopBound = liteColumnTopMax();
+#else
+			// Breeze: the whole terrain in this one step (ChunkProviderGenerateBreeze3.cpp).
+			breezeV3Terrain(generationTask.chunkX, generationTask.chunkZ, blocks, generationTask.biomeIds);
+#endif
 			generationTask.sourceCursor = 0;
 			generationTask.stage = GenerationStage::Caves;
 			break;
@@ -1394,6 +1434,16 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		generationTask.stage = GenerationStage::Caves;
 		break;
 	case GenerationStage::Caves:
+#if PLATFORM_DSI && PLATFORM_USE_HEIGHTMAP_TERRAIN && !DSI_BREEZE_CLASSIC
+		if (WorldGenProfile::breezeTerrain())
+		{
+			// Breeze: all of its caves in one step; no ravines.
+			breezeV3Caves(generationTask.chunkX, generationTask.chunkZ, blocks);
+			generationTask.sourceCursor = 0;
+			generationTask.stage = DSI_STRUCTURES_ON ? GenerationStage::Structures : GenerationStage::Decorate;
+			break;
+		}
+#endif
 		// Sliced: stay on this stage until the source sweep reports completion, so
 		// the caller's time budget can stop between slices.
 		if (generateCavesStep(generationTask.chunkX, generationTask.chunkZ, blocks,
@@ -1431,6 +1481,17 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		break;
 #if PLATFORM_CHUNK_LOCAL_DECORATION
 	case GenerationStage::Decorate:
+#if PLATFORM_DSI && PLATFORM_USE_HEIGHTMAP_TERRAIN && !DSI_BREEZE_CLASSIC
+		if (WorldGenProfile::breezeTerrain())
+		{
+			// Breeze: ores, plants and trees in one step.
+			breezeV3Decorate(generationTask.chunkX, generationTask.chunkZ, blocks, generationTask.metadata.data(),
+				generationTask.biomeIds);
+			generationTask.sourceCursor = 0;
+			generationTask.stage = GenerationStage::BuildChunk;
+			break;
+		}
+#endif
 		// Sliced: vegetation (trees, grass, ores, ...) can be the single
 		// most expensive stage for a busy chunk, so it yields between
 		// batches of advanceDecoration() calls instead of running the
@@ -1460,6 +1521,16 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 			std::memcpy(biomeArray.data(), generationTask.biomeIds, std::min<std::size_t>(biomeArray.size(), 256));
 			generationTask.sourceCursor = 0;
 		}
+#if PLATFORM_USE_HEIGHTMAP_TERRAIN && !DSI_BREEZE_CLASSIC
+		if (WorldGenProfile::breezeTerrain())
+		{
+			// Breeze: its buffer is the sections already, one step.
+			generationTask.chunk->importBreezeSections(blocks, generationTask.metadata.data());
+			generationTask.sourceCursor = 0;
+			generationTask.stage = GenerationStage::Skylight;
+			break;
+		}
+#endif
 		const int_t first = generationTask.sourceCursor;
 		const int_t end = first + 2 < Chunk::SECTION_COUNT ? first + 2 : Chunk::SECTION_COUNT;
 		generationTask.chunk->importGeneratedSections(blocks, generationTask.blocks.size(),
@@ -1498,6 +1569,17 @@ bool ChunkProviderGenerate::advanceGenerationTask()
 		static const std::uint32_t kHalfColumns[2][8] = {
 			{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u, 0u, 0u},
 			{0u, 0u, 0u, 0u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu}};
+#if PLATFORM_USE_HEIGHTMAP_TERRAIN && !DSI_BREEZE_CLASSIC
+		if (WorldGenProfile::breezeTerrain())
+		{
+			// Breeze: the whole chunk in one step (Chunk::breezeSkylight()).
+			if (generationTask.chunk != nullptr)
+				generationTask.chunk->breezeSkylight(blocks);
+			generationTask.sourceCursor = 0;
+			generationTask.stage = GenerationStage::Done;
+			break;
+		}
+#endif
 		const int_t half = generationTask.sourceCursor;
 		if (generationTask.chunk != nullptr)
 			generationTask.chunk->generateSkylightMap(kHalfColumns[half & 1], true, half == 0);
