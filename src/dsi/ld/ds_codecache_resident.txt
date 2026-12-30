@@ -8,6 +8,8 @@
 # a FIFO handler runs in libnds's FIFO thread, which the cache must never see.)
 [irq_roots]
 _ZN12_GLOBAL__N_1L15logCrashAndHaltEv*
+# Called from logCrashAndHalt through DsiCrashSystemMode.s (not a call the plan sees).
+_ZN12_GLOBAL__N_1L20crashLogInSystemModeEv*
 ?*wifiSyncHandler*
 ?*onCompressResponse*
 ?*dsiSlowCpuIrq*

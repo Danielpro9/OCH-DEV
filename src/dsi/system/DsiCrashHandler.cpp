@@ -32,8 +32,8 @@
 #include <nds.h>
 #include <nds/cpu_asm.h>
 
+#include <cstddef>
 #include <cstdint>
-#include <cstdio>
 
 // Code the plain-DS code cache loaded runs at an arena address; reports give
 // the address the linker gave it, which the build's symbols resolve.
@@ -124,19 +124,116 @@ void showScreen(const char *title, const char *cause, unsigned long pc, unsigned
 // reason ("Unknown FIFO command", ...) was never shown (friend's crash photo,
 // build of 16 Nov: pc=libndsCrash+4, lr in the BIOS IRQ dispatcher).
 extern "C" const char *exceptionMsg;
+// Top of the main thread's stack (linker script). The log is written on it
+// once the game has stopped: nothing will return to the frames it held.
+extern "C" char __sp_usr[];
+// DsiCrashSystemMode.s: switches to System mode (IRQs on), moves to stackTop
+// and calls fn, which does not return.
+extern "C" void dsiCrashRunInSystemMode(void (*fn)(), std::uint32_t stackTop);
 
 namespace
 {
 
+// What the log pass below reports, filled in while still in the exception's
+// own mode.
+struct CrashReport
+{
+	const char *description;
+	std::uint32_t linkPc;
+	std::uint32_t linkLr;
+	std::uint32_t faultPc;
+	int thumb;
+	std::uint32_t regs[16];
+	char backtrace[64];
+	int found;
+};
+CrashReport g_report;
+
+// Text without the C library's stdio: in this toolchain its streams, malloc
+// and errno are thread-local, and libnds stops the console with "Using TLS
+// outside of a thread" when they are used in any mode but System -- which the
+// exception handler is not running in (libnds aeabi_read_tp.s).
+std::size_t appendText(char *dst, std::size_t at, std::size_t cap, const char *text, std::size_t maxChars = ~std::size_t(0))
+{
+	for (std::size_t n = 0; text[n] != '\0' && n < maxChars && at + 1 < cap; ++n)
+		dst[at++] = text[n];
+	dst[at] = '\0';
+	return at;
+}
+
+std::size_t appendHex8(char *dst, std::size_t at, std::size_t cap, std::uint32_t v)
+{
+	for (int shift = 28; shift >= 0 && at + 1 < cap; shift -= 4)
+	{
+		const unsigned d = (v >> shift) & 0xFu;
+		dst[at++] = static_cast<char>(d < 10 ? '0' + d : 'a' + (d - 10));
+	}
+	dst[at] = '\0';
+	return at;
+}
+
+// Writes the report to debug.log, then stops. Runs in System mode (see
+// dsiCrashRunInSystemMode()), with interrupts on: the DSi reaches its SD card
+// through the ARM7, whose replies arrive as FIFO interrupts. The screen is
+// already up, so a log that cannot be written changes nothing on it.
+[[noreturn]] void crashLogInSystemMode()
+{
+	REG_IME = 1;
+	const CrashReport &r = g_report;
+	MC_LOG_ERROR("dsi", "*** CRASH: %s at pc=0x%08lx (thumb=%d) ***\n",
+		r.description, (unsigned long)r.linkPc, r.thumb);
+	if (r.linkPc != r.faultPc || r.linkLr != r.regs[14])
+		MC_LOG_ERROR("dsi", "  (code cache: pc and lr given as linked; lr linked=%08lx)\n", (unsigned long)r.linkLr);
+	MC_LOG_ERROR("dsi", "  doing: %s\n", g_dsiActivity != nullptr ? g_dsiActivity : "?");
+	MC_LOG_ERROR("dsi", "  r0=%08lx r1=%08lx r2=%08lx r3=%08lx\n",
+		(unsigned long)r.regs[0], (unsigned long)r.regs[1], (unsigned long)r.regs[2], (unsigned long)r.regs[3]);
+	MC_LOG_ERROR("dsi", "  r4=%08lx r5=%08lx r6=%08lx r7=%08lx\n",
+		(unsigned long)r.regs[4], (unsigned long)r.regs[5], (unsigned long)r.regs[6], (unsigned long)r.regs[7]);
+	MC_LOG_ERROR("dsi", "  r8=%08lx r9=%08lx r10=%08lx r11=%08lx\n",
+		(unsigned long)r.regs[8], (unsigned long)r.regs[9], (unsigned long)r.regs[10], (unsigned long)r.regs[11]);
+	MC_LOG_ERROR("dsi", "  r12=%08lx sp=%08lx lr=%08lx pc(raw)=%08lx\n",
+		(unsigned long)r.regs[12], (unsigned long)r.regs[13], (unsigned long)r.regs[14], (unsigned long)r.regs[15]);
+	if (r.found > 0)
+		MC_LOG_ERROR("dsi", "  call sites on the stack: %s\n", r.backtrace);
+	MC_LOG_ERROR("dsi", "  at-crash heap=%u/%uKB vram=%u/512KB\n",
+		(unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
+		(unsigned)(dsiTotalTextureVramBytes() / 1024u));
+	McLog::flush();
+	// Same reasoning as libnds's own guruMeditationDump(): nothing after an
+	// exception can be assumed safe to run (a corrupted return address, a
+	// blown stack, ...), so stop here instead of trying to continue or exit
+	// cleanly.
+	while (true)
+	{
+	}
+}
+
 // Runs in the context enterException (exceptionHandler.s) sets up: its own
-// stack (exceptionStack, top at a fixed address in main RAM), CPU switched
-// back to a mode that can run ordinary C/C++, exceptionRegisters[0..15]
-// holding r0-r15 as they were at the moment of the fault. Same register
-// layout guruMeditationDump() (libnds's own handler) decodes -- pc needs the
-// same mode-dependent offset subtracted to point at the faulting
-// instruction rather than one or two instructions past it.
+// stack (exceptionStack, top at a fixed address in main RAM), in the mode of
+// the exception, exceptionRegisters[0..15] holding r0-r15 as they were at the
+// moment of the fault. Same register layout guruMeditationDump() (libnds's
+// own handler) decodes -- pc needs the same mode-dependent offset subtracted
+// to point at the faulting instruction rather than one or two instructions
+// past it.
 void logCrashAndHalt()
 {
+	// A fault while the first one is being reported (the log write, most
+	// often) comes back here. Its screen would hide the first one, which names
+	// the real cause, so it is kept (a friend's crash photo of 30 Dec showed
+	// only "Using TLS outside of a thread": the log write of the old handler,
+	// in exception mode, faulting again and redrawing the screen).
+	static volatile int s_entries = 0;
+	const int entry = s_entries;
+	s_entries = entry + 1;
+	if (entry != 0)
+	{
+		if (entry == 1)
+			dsierr::putStr("(stopped again while saving the log)");
+		while (true)
+		{
+		}
+	}
+
 	const std::uint32_t currentMode = getCPSR() & CPSR_MODE_MASK;
 	const std::uint32_t thumbState = *(EXCEPTION_STACK_TOP - 3) & CPSR_FLAG_T;
 	const int offset = thumbState ? 2 : 4;
@@ -161,7 +258,8 @@ void logCrashAndHalt()
 		if (faultPc >= crashFn && faultPc < crashFn + 16u && exceptionMsg != nullptr)
 		{
 			static char libMsg[96];
-			std::snprintf(libMsg, sizeof(libMsg), "System check: %.70s", exceptionMsg);
+			std::size_t n = appendText(libMsg, 0, sizeof(libMsg), "System check: ");
+			appendText(libMsg, n, sizeof(libMsg), exceptionMsg, 70);
 			description = libMsg;
 			shown = libMsg;
 		}
@@ -170,7 +268,7 @@ void logCrashAndHalt()
 	// check is libndsCrash itself and lr is the BIOS IRQ dispatcher, so the real caller
 	// is only on the stack. A word counts when it is inside the program image and the
 	// instruction before it is a call (Thumb BL pair or ARM BL).
-	static char backtrace[64];
+	char *backtrace = g_report.backtrace;
 	backtrace[0] = '\0';
 	int found = 0;
 	{
@@ -181,7 +279,7 @@ void logCrashAndHalt()
 		if (spValue >= 0x02000000u && spValue < regionEnd && (spValue & 3u) == 0u)
 		{
 			const volatile std::uint32_t *stack = reinterpret_cast<const volatile std::uint32_t *>(spValue);
-			int len = 0;
+			std::size_t len = 0;
 			const int words = static_cast<int>((regionEnd - spValue) / 4u);
 			for (int i = 0; i < 160 && i < words && found < 4; ++i)
 			{
@@ -203,8 +301,9 @@ void logCrashAndHalt()
 				}
 				if (!call)
 					continue;
-				len += std::snprintf(backtrace + len, sizeof(backtrace) - static_cast<std::size_t>(len), "%s%08lx",
-					found == 0 ? "" : " ", static_cast<unsigned long>(DSI_LINK_ADDRESS(w)));
+				if (found != 0)
+					len = appendText(backtrace, len, sizeof(g_report.backtrace), " ");
+				len = appendHex8(backtrace, len, sizeof(g_report.backtrace), DSI_LINK_ADDRESS(w));
 				++found;
 			}
 		}
@@ -212,52 +311,25 @@ void logCrashAndHalt()
 	if (found > 0)
 	{
 		static char withTrace[192];
-		std::snprintf(withTrace, sizeof(withTrace), "%s\nbt: %s", shown, backtrace);
+		std::size_t n = appendText(withTrace, 0, sizeof(withTrace), shown);
+		n = appendText(withTrace, n, sizeof(withTrace), "\nbt: ");
+		appendText(withTrace, n, sizeof(withTrace), backtrace);
 		shown = withTrace;
 	}
-	// First the screen (nothing here can hang), then the log.
+	// First the screen (nothing here can hang, nothing here uses the C
+	// library's streams), then the log.
 	dsierr::showScreen("THE GAME STOPPED", shown, linkPc, linkLr, true);
 
-#if defined(DSI_NTR_BUILD)
-	// Plain-DS build: nobody can read a log that is not there, and a black
-	// screen says nothing. Put the fault on the screen first (a photo of it is
-	// enough to resolve pc against dist/dsi/OptiCraftDs.sym.gz), then try the log.
-	videoSetModeSub(MODE_0_2D);
-	vramSetBankC(VRAM_C_SUB_BG);
-	consoleDemoInit();
-	std::printf("CRASH: %s\npc=%08lx thumb=%d\n", description, (unsigned long)linkPc, thumbState ? 1 : 0);
-	std::printf("r0=%08lx r1=%08lx\nr2=%08lx r3=%08lx\n", (unsigned long)exceptionRegisters[0],
-		(unsigned long)exceptionRegisters[1], (unsigned long)exceptionRegisters[2], (unsigned long)exceptionRegisters[3]);
-	std::printf("r4=%08lx r5=%08lx\nr6=%08lx r7=%08lx\n", (unsigned long)exceptionRegisters[4],
-		(unsigned long)exceptionRegisters[5], (unsigned long)exceptionRegisters[6], (unsigned long)exceptionRegisters[7]);
-	std::printf("sp=%08lx lr=%08lx\n", (unsigned long)exceptionRegisters[13], (unsigned long)linkLr);
-#endif
-	MC_LOG_ERROR("dsi", "*** CRASH: %s at pc=0x%08lx (thumb=%d) ***\n",
-		description, (unsigned long)linkPc, thumbState ? 1 : 0);
-	if (linkPc != faultPc || linkLr != static_cast<std::uint32_t>(exceptionRegisters[14]))
-		MC_LOG_ERROR("dsi", "  (code cache: pc and lr given as linked; lr linked=%08lx)\n", (unsigned long)linkLr);
-	MC_LOG_ERROR("dsi", "  r0=%08lx r1=%08lx r2=%08lx r3=%08lx\n",
-		(unsigned long)exceptionRegisters[0], (unsigned long)exceptionRegisters[1],
-		(unsigned long)exceptionRegisters[2], (unsigned long)exceptionRegisters[3]);
-	MC_LOG_ERROR("dsi", "  r4=%08lx r5=%08lx r6=%08lx r7=%08lx\n",
-		(unsigned long)exceptionRegisters[4], (unsigned long)exceptionRegisters[5],
-		(unsigned long)exceptionRegisters[6], (unsigned long)exceptionRegisters[7]);
-	MC_LOG_ERROR("dsi", "  r8=%08lx r9=%08lx r10=%08lx r11=%08lx\n",
-		(unsigned long)exceptionRegisters[8], (unsigned long)exceptionRegisters[9],
-		(unsigned long)exceptionRegisters[10], (unsigned long)exceptionRegisters[11]);
-	MC_LOG_ERROR("dsi", "  r12=%08lx sp=%08lx lr=%08lx pc(raw)=%08lx\n",
-		(unsigned long)exceptionRegisters[12], (unsigned long)exceptionRegisters[13],
-		(unsigned long)exceptionRegisters[14], (unsigned long)exceptionRegisters[15]);
-	if (found > 0)
-		MC_LOG_ERROR("dsi", "  call sites on the stack: %s\n", backtrace);
-	MC_LOG_ERROR("dsi", "  at-crash heap=%u/%uKB vram=%u/512KB\n",
-		(unsigned)(dsiGetHeapCommitted() / 1024u), (unsigned)(dsiGetHeapCeiling() / 1024u),
-		(unsigned)(dsiTotalTextureVramBytes() / 1024u));
-
-	// Same reasoning as libnds's own guruMeditationDump(): nothing after an
-	// exception can be assumed safe to run (a corrupted return address, a
-	// blown stack, ...), so stop here instead of trying to continue or exit
-	// cleanly.
+	g_report.description = description;
+	g_report.linkPc = linkPc;
+	g_report.linkLr = linkLr;
+	g_report.faultPc = faultPc;
+	g_report.thumb = thumbState ? 1 : 0;
+	for (int i = 0; i < 16; ++i)
+		g_report.regs[i] = static_cast<std::uint32_t>(exceptionRegisters[i]);
+	g_report.found = found;
+	dsiCrashRunInSystemMode(crashLogInSystemMode,
+		static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(__sp_usr)) & ~7u);
 	while (true)
 	{
 	}

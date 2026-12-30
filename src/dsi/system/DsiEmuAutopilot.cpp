@@ -115,6 +115,10 @@ volatile int g_emuShowDebug = 0;
 // > 0: a chat line is added every this many play frames, so the chat keeps
 // showing lines (its text-layer session, the RAM counter's line riding on it).
 volatile int g_emuChatEvery = 0;
+// > 0: the crash handler is entered at this play frame, in Abort mode as after
+// a fault (tests its screen and the lines it writes to debug.log).
+volatile int g_emuCrashAt = 0;
+void dsiEmuFakeException(); // DsiCrashSystemMode.s
 
 // The sampling interrupt's handler: does nothing; the debugger's breakpoint
 // is the point (an IRQ root in ld/ds_codecache_resident.txt: never cold).
@@ -307,6 +311,11 @@ void dsiEmuAutopilotFrame()
 		{
 			mc->renderEngine->dsiLogResidentTextures("play again");
 			g_vramStep = 5;
+		}
+		if (g_emuCrashAt > 0 && g_playFrames == g_emuCrashAt)
+		{
+			MC_LOG_INFO("emu", "deliberate crash at play frame %d", g_playFrames);
+			dsiEmuFakeException();
 		}
 		if (g_emuChatEvery > 0 && g_playFrames % g_emuChatEvery == 0 && mc->ingameGUI != nullptr)
 		{
