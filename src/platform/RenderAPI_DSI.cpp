@@ -10021,11 +10021,84 @@ void renderScaleDouble(double x, double y, double z)
 }
 void renderFrustum(double left, double right, double bottom, double top, double nearValue, double farValue)
 {
-	glFrustumf32(floattof32((float)left), floattof32((float)right), floattof32((float)bottom),
-	             floattof32((float)top), floattof32((float)nearValue), floattof32((float)farValue));
+	// Twice a frame (the world's projection, then the hand's at twice the far
+	// plane), with the same six values on nearly every frame: six double to
+	// float to fixed conversions and glFrustumf32()'s five hardware divisions
+	// each time, ~30 us of soft-float on the plain DS. The matrix is a
+	// function of the six values alone, so the last two sets' entries are kept
+	// and sent the way glFrustumf32() sends them (libnds videoGL.c: the same
+	// divf32()/mulf32() on the same fixed-point values, then the same sixteen
+	// MATRIX_MULT4x4 words in the same order).
+	struct FrustumMemo
+	{
+		std::uint32_t key[12];
+		std::int32_t m[6];
+		float nearF, farF;
+		bool valid;
+	};
+	static FrustumMemo s_memo[2] = {};
+	static int s_memoNext = 0;
+	std::uint32_t key[12];
+	std::memcpy(key + 0, &left, 8);
+	std::memcpy(key + 2, &right, 8);
+	std::memcpy(key + 4, &bottom, 8);
+	std::memcpy(key + 6, &top, 8);
+	std::memcpy(key + 8, &nearValue, 8);
+	std::memcpy(key + 10, &farValue, 8);
+	FrustumMemo *memo = nullptr;
+	for (FrustumMemo &m : s_memo)
+	{
+		if (!m.valid)
+			continue;
+		std::uint32_t diff = 0;
+		for (int i = 0; i < 12; ++i)
+			diff |= m.key[i] ^ key[i];
+		if (diff == 0)
+		{
+			memo = &m;
+			break;
+		}
+	}
+	if (memo == nullptr)
+	{
+		memo = &s_memo[s_memoNext];
+		s_memoNext ^= 1;
+		const int l = floattof32((float)left), r = floattof32((float)right);
+		const int b = floattof32((float)bottom), t = floattof32((float)top);
+		const int n = floattof32((float)nearValue), f = floattof32((float)farValue);
+		memo->m[0] = divf32(2 * n, r - l);
+		memo->m[1] = divf32(2 * n, t - b);
+		memo->m[2] = divf32(r + l, r - l);
+		memo->m[3] = divf32(t + b, t - b);
+		memo->m[4] = -divf32(f + n, f - n);
+		memo->m[5] = -divf32(2 * mulf32(f, n), f - n);
+		memo->nearF = (float)nearValue;
+		memo->farF = (float)farValue;
+		std::memcpy(memo->key, key, sizeof(key));
+		memo->valid = true;
+	}
+	MATRIX_MULT4x4 = memo->m[0];
+	MATRIX_MULT4x4 = 0;
+	MATRIX_MULT4x4 = 0;
+	MATRIX_MULT4x4 = 0;
 
-	const float nearF = (float)nearValue;
-	const float farF = (float)farValue;
+	MATRIX_MULT4x4 = 0;
+	MATRIX_MULT4x4 = memo->m[1];
+	MATRIX_MULT4x4 = 0;
+	MATRIX_MULT4x4 = 0;
+
+	MATRIX_MULT4x4 = memo->m[2];
+	MATRIX_MULT4x4 = memo->m[3];
+	MATRIX_MULT4x4 = memo->m[4];
+	MATRIX_MULT4x4 = floattof32(-1.0f);
+
+	MATRIX_MULT4x4 = 0;
+	MATRIX_MULT4x4 = 0;
+	MATRIX_MULT4x4 = memo->m[5];
+	MATRIX_MULT4x4 = 0;
+
+	const float nearF = memo->nearF;
+	const float farF = memo->farF;
 	if (g_fogFrustumNear != nearF || g_fogFrustumFar != farF)
 	{
 		g_fogFrustumNear = nearF;
