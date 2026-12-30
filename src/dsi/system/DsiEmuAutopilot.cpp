@@ -57,6 +57,17 @@ volatile int g_emuFly = 0;
 // > 0: the flight stops after this many frames of play and the player stays
 // there, looking the same way (a fixed view to compare two builds or options).
 volatile int g_emuHoverAt = 0;
+// != 0: while flying, the view turns this many 1/16 degrees a frame (what is
+// culled keeps changing: a light carried while looking around).
+volatile int g_emuSpin = 0;
+// 1: the dynamic light's recolour takes every cluster as in view (as it was
+// before it left those outside the view, RenderAPI_DSI.cpp), to measure
+// against.
+volatile int g_emuRelightEager = 0;
+// > 0: while hovering at the set spot (g_emuHoverX/Z below), the player
+// moves back and forth over four blocks along X, one block every this many
+// frames (a light carried around a built place, crossing a block that often).
+volatile int g_emuWobble = 0;
 // With g_emuHoverAt: the spot of the hover, in whole blocks (all 0: wherever
 // the flight is at that frame; Y 0: just above the ground there), so two
 // builds are compared on the very same view -- where the flight stops
@@ -316,6 +327,12 @@ void dsiEmuAutopilotFrame()
 			{
 				nx = g_emuHoverX + 0.5;
 				nz = g_emuHoverZ + 0.5;
+				if (g_emuWobble > 0)
+				{
+					// 0, 1, 2, 3, 4, 3, 2, 1 blocks, a step every g_emuWobble frames.
+					const int step = ((g_playFrames - g_emuHoverAt) / g_emuWobble) % 8;
+					nx += step <= 4 ? step : 8 - step;
+				}
 			}
 			double ny = p->posY;
 			World *w = mc->theWorld;
@@ -342,7 +359,8 @@ void dsiEmuAutopilotFrame()
 				MC_LOG_INFO("emu", "autopilot: submerged faces no longer culled");
 			}
 			p->setPosition(nx, ny, nz);
-			p->rotationYaw = p->prevRotationYaw = -76.0f;
+			p->rotationYaw = p->prevRotationYaw =
+				-76.0f + (g_emuSpin != 0 ? static_cast<float>((g_playFrames * g_emuSpin) % 5760) / 16.0f : 0.0f);
 			p->rotationPitch = p->prevRotationPitch = 15.0f;
 			p->motionX = p->motionY = p->motionZ = 0.0;
 			p->fallDistance = 0.0f;

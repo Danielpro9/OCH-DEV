@@ -102,6 +102,11 @@ extern long g_dsiDepthTested, g_dsiDepthHidden, g_dsiDepthOccluders, g_dsiDepthP
 extern long g_dsiDepthPasses, g_dsiDepthPassUs, g_dsiDepthParts, g_dsiDepthEdgeLines;
 #endif
 extern std::uint32_t g_dsiCompiledWriteSerial; // bumped on compiled-word writes, see DsiGxBurstWriter
+#if defined(DSI_EMU_TEST)
+// Emulator test builds, 1: the dynamic light's recolour takes every cluster as
+// in view (as before it left those outside the view; DsiEmuAutopilot.cpp).
+extern volatile int g_emuRelightEager;
+#endif
 // One 32-bit word of a captured vertex: an aligned load when the address is
 // word aligned (the vertex buffers are std::int32_t-backed), memcpy
 // otherwise. A std::memcpy of 4 or 8 bytes from a byte pointer is a libgcc
@@ -250,6 +255,21 @@ std::size_t dsiTileVramBytes();
 // Dynamic/daylight recolour of compiled meshes over the report window: words
 // walked, time spent, frames that hit the per-frame allowance.
 std::uint32_t g_dsiRelightWordsWindow = 0, g_dsiRelightUsWindow = 0, g_dsiRelightCappedFrames = 0;
+#if defined(DSI_EMU_TEST)
+// Test builds: why meshes were recoloured over the window (the light's key
+// changing, the daylight table changing, a mesh recoloured twice a frame).
+std::uint32_t g_dsiEmuDynKeyChanges = 0, g_dsiEmuGenChanges = 0, g_dsiEmuRelitMeshes = 0, g_dsiEmuRelitToZero = 0,
+	g_dsiEmuRelitTwice = 0, g_dsiEmuRelitDaylight = 0;
+std::int32_t g_dsiEmuDynLast[2][4] = {};
+const void* g_dsiEmuRelitThisFrame[64];
+std::uint32_t g_dsiEmuRelitThisFrameCount = 0;
+// Clusters marked out of date instead of recoloured (outside the view) and
+// marked ones recoloured once in view (with their words), and the check of
+// the colours in view (dsiEmuCheckColoursInView()).
+std::uint32_t g_dsiEmuStaleChecks = 0, g_dsiEmuStaleCheckWords = 0, g_dsiEmuStaleMismatches = 0,
+	g_dsiEmuStaleTooBig = 0, g_dsiEmuStaleMarked = 0, g_dsiEmuStaleMarkedWords = 0, g_dsiEmuStaleCaughtUp = 0,
+	g_dsiEmuStaleCaughtUpWords = 0, g_dsiEmuStaleCalls = 0;
+#endif
 void dsiReportCapturedMeshReplayIfDue()
 {
 	if (++g_dsiMeshReplayFrames < 300)
@@ -257,6 +277,20 @@ void dsiReportCapturedMeshReplayIfDue()
 	MC_LOG_INFO("dsi.perf", "relight words=%u/frame time=%uus/frame capped=%u frames\n",
 		(unsigned)(g_dsiRelightWordsWindow / 300u), (unsigned)(g_dsiRelightUsWindow / 300u), (unsigned)g_dsiRelightCappedFrames);
 	g_dsiRelightWordsWindow = g_dsiRelightUsWindow = g_dsiRelightCappedFrames = 0;
+#if defined(DSI_EMU_TEST)
+	MC_LOG_INFO("dsi.perf", "relight why: key changes=%u gen changes=%u meshes=%u (to 0: %u, daylight: %u, twice a frame: %u) light %d,%d,%d L%d before %d,%d,%d L%d\n",
+		(unsigned)g_dsiEmuDynKeyChanges, (unsigned)g_dsiEmuGenChanges, (unsigned)g_dsiEmuRelitMeshes,
+		(unsigned)g_dsiEmuRelitToZero, (unsigned)g_dsiEmuRelitDaylight, (unsigned)g_dsiEmuRelitTwice,
+		(int)g_dsiEmuDynLast[0][0], (int)g_dsiEmuDynLast[0][1], (int)g_dsiEmuDynLast[0][2], (int)g_dsiEmuDynLast[0][3],
+		(int)g_dsiEmuDynLast[1][0], (int)g_dsiEmuDynLast[1][1], (int)g_dsiEmuDynLast[1][2], (int)g_dsiEmuDynLast[1][3]);
+	g_dsiEmuDynKeyChanges = g_dsiEmuGenChanges = g_dsiEmuRelitMeshes = g_dsiEmuRelitToZero = g_dsiEmuRelitTwice =
+		g_dsiEmuRelitDaylight = 0;
+	MC_LOG_INFO("dsi.perf", "relight out of view: marked=%u clusters (%u words) caught up=%u (%u words); in view checked=%u groups (%u words) too big=%u mismatches=%u\n",
+		(unsigned)g_dsiEmuStaleMarked, (unsigned)g_dsiEmuStaleMarkedWords, (unsigned)g_dsiEmuStaleCaughtUp,
+		(unsigned)g_dsiEmuStaleCaughtUpWords, (unsigned)g_dsiEmuStaleChecks, (unsigned)g_dsiEmuStaleCheckWords,
+		(unsigned)g_dsiEmuStaleTooBig, (unsigned)g_dsiEmuStaleMismatches);
+	g_dsiEmuStaleMarked = g_dsiEmuStaleMarkedWords = g_dsiEmuStaleCaughtUp = g_dsiEmuStaleCaughtUpWords = 0;
+#endif
 	const int gpuSamples = g_dsiGpuSamples > 0 ? g_dsiGpuSamples : 1;
 	MC_LOG_INFO("dsi.perf", "gpu polys=%ld/%d verts=%ld/%d (avg/max of 2048/6144) cull drawn=%lld face=%lld frustum=%lld quads tiles=%d/%uB shed=%d/%d\n",
 		(long)(g_dsiGpuPolysSum / gpuSamples), g_dsiGpuPolysMax,
@@ -5278,7 +5312,86 @@ inline std::uint32_t dsiDynWalkRangeFast(std::uint32_t* words, std::uint32_t beg
 }
 }
 
-std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t dynKey)
+// What the draw keeps of a grouped mesh this frame (dsiGroupViewFor()): a
+// group of cluster c and face f is drawn while bit c of clusterVisible is set
+// and its face-test key (DsiDrawTable) is below faceThr[f]. Worked out once a
+// draw, for the dynamic light's recolour (the clusters in view) and the draw.
+struct DsiGroupView
+{
+	unsigned clusterVisible;
+	const std::int32_t* faceThr;
+};
+// The face test off: a threshold no int16 key fails, for every face.
+const std::int32_t kDsiFaceThrOff[DsiGroups::kFaceCount] = {
+	INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX};
+// Nothing culled: every group is drawn.
+const DsiGroupView kDsiAllGroupsDrawn = {0xFFu, kDsiFaceThrOff};
+
+#if defined(DSI_EMU_TEST)
+namespace
+{
+// Emulator test builds: after a recolour, every group of the clusters in
+// view is walked again on a copy with every COLOR rewritten from its own
+// light cell (dsiDynWalkRange(), the C walk) and compared: what can be drawn
+// must be what recolouring every cluster each time would have left in it.
+std::uint32_t g_dsiEmuStaleCopy[1024];
+
+void dsiEmuCheckColoursInView(const std::uint32_t* words, std::uint32_t count, const std::uint32_t* t,
+	unsigned clusterVisible, const DsiDynWalk& w)
+{
+	const int n = DsiDrawTable::count(t);
+	const std::uint32_t* e = DsiDrawTable::entries(t);
+	std::uint32_t begin = 0;
+	for (int k = 0; k < n; ++k, e += 2)
+	{
+		const std::uint32_t end = e[0] & 0xFFFFFFu;
+		const unsigned cluster = (e[0] >> 24) % DsiCompiledGroups::kClusterCount;
+		if (((clusterVisible >> cluster) & 1u) != 0u && end <= count && end > begin)
+		{
+			const std::uint32_t len = end - begin;
+			if (len > sizeof(g_dsiEmuStaleCopy) / sizeof(g_dsiEmuStaleCopy[0]))
+				++g_dsiEmuStaleTooBig;
+			else
+			{
+				std::memcpy(g_dsiEmuStaleCopy, words + begin, len * sizeof(std::uint32_t));
+				dsiDynWalkRange(g_dsiEmuStaleCopy, 0, len, w, true);
+				++g_dsiEmuStaleChecks;
+				g_dsiEmuStaleCheckWords += len;
+				for (std::uint32_t i = 0; i < len; ++i)
+				{
+					if (g_dsiEmuStaleCopy[i] != words[begin + i])
+					{
+						if (++g_dsiEmuStaleMismatches <= 8u)
+							MC_LOG_INFO("dsi.perf", "relight colour MISMATCH in view, group %08x word %u: %08x, whole walk %08x",
+								(unsigned)e[0], (unsigned)(begin + i), (unsigned)words[begin + i], (unsigned)g_dsiEmuStaleCopy[i]);
+						break;
+					}
+				}
+			}
+		}
+		begin = end;
+	}
+}
+}
+#endif
+
+// The daylight moved (mesh.dsiLightGen) or the dynamic light the mesh should
+// carry did (dynKey against mesh.dsiDynKey), or a cluster left out of date by
+// an earlier call is in view now: the COLOR words recoloured in place.
+// Returns the words walked (the draw's pacing).
+//
+// In a grouped mesh only the clusters in view this frame (clusterVisible,
+// the draw's own frustum answers) are recoloured; one outside it that needed
+// it is marked (mesh.dsiDynStaleClusters) and recoloured whole -- every COLOR
+// from its own light cell, whatever light it carried -- the first time it is
+// in view again. What can be drawn always holds what recolouring every
+// cluster each time would have left in it. Emulator, 16.78 MHz, a torch
+// carried back and forth (a block every 14 frames): 970 words a frame
+// instead of 1640, 1.75 ms instead of 2.81. Only the frustum counts: groups
+// culled for facing away were tried too, and lost -- each step of the eye
+// turned some back to it (recoloured a second time), and a mesh holding one
+// still facing away came back every frame for nothing.
+std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t dynKey, unsigned clusterVisible)
 {
 	const bool daylightMoved = mesh.dsiLightGen != g_lightmapGeneration;
 	// The drawn group table; none for an undivided mesh (or an aborted one,
@@ -5287,13 +5400,14 @@ std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t 
 	if (dynKey == 0 && (daylightMoved || t == nullptr || mesh.dsiDynLitClusters == 0xFFu))
 	{
 		// No light here any more (or the daylight moved too): the plain
-		// recolour, which also takes back what the light had lit.
+		// recolour, which also takes back what the light had lit, whole.
 		const std::uint32_t walked = dsiRelightCompiledMesh(mesh);
 		mesh.dsiDynKey = 0;
 		mesh.dsiDynLitClusters = 0;
+		mesh.dsiDynStaleClusters = 0;
 		return walked;
 	}
-	++g_dsiCompiledWriteSerial;
+	const bool moved = daylightMoved || mesh.dsiDynKey != dynKey;
 	mesh.dsiLightGen = g_lightmapGeneration;
 	mesh.dsiDynKey = dynKey;
 	if (g_lightmapSide != 16)
@@ -5306,41 +5420,58 @@ std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t 
 	w.table = g_lightmapColors.data();
 	std::uint32_t* const words = mesh.compiledCommands.data();
 	const std::uint32_t count = static_cast<std::uint32_t>(mesh.compiledCommands.size());
-	if (daylightMoved || t == nullptr)
+	if (t == nullptr)
 	{
+		// Undivided: all of it, every time.
+		++g_dsiCompiledWriteSerial;
 		mesh.dsiDynLitClusters = 0xFFu;
 		return dsiDynWalkRangeFast(words, 0, count, w, true);
 	}
-	// Only the light moved: the clusters it reaches now, and those it had lit.
-	const std::uint8_t reach = dynKey != 0 ? dsiDynClustersInReach(t, w) : 0;
-	const std::uint8_t litBefore = mesh.dsiDynLitClusters;
-	const std::uint8_t todo = static_cast<std::uint8_t>(reach | litBefore);
-	mesh.dsiDynLitClusters = reach;
-	if (todo == 0u)
-		return 0;
-	// The decoded walk, built on the first visit (one ordinary walk) and
-	// reused while the light moves. Its result per site is the walk's.
-#if defined(DSI_NTR_BUILD)
-	// Plain DS: the decoding walk (per-face colours, few words a quad).
+	// What has to be recoloured: once the daylight moved, every cluster, all
+	// of its words; once only the light did, the clusters it reaches now and
+	// those it had lit (theirs all of their words, the others only where the
+	// light now beats their own); and the marked clusters, all of their words.
+	const unsigned staleBefore = mesh.dsiDynStaleClusters;
+	unsigned todo = staleBefore, rewrite = staleBefore;
+	if (moved)
 	{
-		const int n = DsiDrawTable::count(t);
-		const std::uint32_t* e = DsiDrawTable::entries(t);
-		std::uint32_t walked = 0;
-		std::uint32_t begin = 0;
-		for (int k = 0; k < n; ++k)
-		{
-			const std::uint32_t end = e[2 * k] & 0xFFFFFFu;
-			const unsigned cluster = (e[2 * k] >> 24) % DsiCompiledGroups::kClusterCount;
-			if (end <= count && ((todo >> cluster) & 1u))
-				walked += dsiDynWalkRangeFast(words, begin, end, w, ((litBefore >> cluster) & 1u) != 0u);
-			begin = end;
-		}
-		return walked;
+		const std::uint8_t reach = dynKey != 0 ? dsiDynClustersInReach(t, w) : 0;
+		const unsigned litBefore = daylightMoved ? 0xFFu : mesh.dsiDynLitClusters;
+		todo |= reach | litBefore;
+		rewrite |= litBefore;
+		mesh.dsiDynLitClusters = reach;
 	}
-#else
-	// The sites' index: per kept group its first site, then the total.
+	const unsigned now = todo & clusterVisible;
+	mesh.dsiDynStaleClusters = static_cast<std::uint8_t>(todo & ~clusterVisible);
+#if defined(DSI_EMU_TEST)
+	const unsigned newlyMarked = mesh.dsiDynStaleClusters & ~staleBefore, caughtUp = staleBefore & now;
+#endif
+	if (now == 0u)
+		return 0;
 	const int n = DsiDrawTable::count(t);
 	const std::uint32_t* e = DsiDrawTable::entries(t);
+	std::uint32_t walked = 0;
+	std::uint32_t begin = 0;
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: the decoding walk (per-face colours, few words a quad).
+	for (int k = 0; k < n; ++k)
+	{
+		const std::uint32_t end = e[2 * k] & 0xFFFFFFu;
+		const unsigned cluster = (e[2 * k] >> 24) % DsiCompiledGroups::kClusterCount;
+#if defined(DSI_EMU_TEST)
+		if (((newlyMarked >> cluster) & 1u) != 0u)
+			g_dsiEmuStaleMarkedWords += end - begin;
+		if (((caughtUp >> cluster) & 1u) != 0u)
+			g_dsiEmuStaleCaughtUpWords += end - begin;
+#endif
+		if (end <= count && ((now >> cluster) & 1u))
+			walked += dsiDynWalkRangeFast(words, begin, end, w, ((rewrite >> cluster) & 1u) != 0u);
+		begin = end;
+	}
+#else
+	// The decoded walk, built on the first visit (one ordinary walk) and
+	// reused while the light moves. Its result per site is the walk's.
+	// The sites' index: per kept group its first site, then the total.
 	const std::uint32_t kHead = static_cast<std::uint32_t>(n) + 1u;
 	if (mesh.dsiDynSites.empty())
 	{
@@ -5360,24 +5491,39 @@ std::uint32_t dsiRelightCompiledMeshDyn(RenderCapturedMesh& mesh, std::uint32_t 
 	}
 	const std::uint32_t* head = mesh.dsiDynSites.data();
 	const std::uint32_t* sites = head + kHead;
-	std::uint32_t walked = 0;
-	std::uint32_t begin = 0;
 	for (int k = 0; k < n; ++k)
 	{
 		const std::uint32_t end = e[2 * k] & 0xFFFFFFu;
 		const unsigned cluster = (e[2 * k] >> 24) % DsiCompiledGroups::kClusterCount;
-		if (end <= count && ((todo >> cluster) & 1u))
+#if defined(DSI_EMU_TEST)
+		if (((newlyMarked >> cluster) & 1u) != 0u)
+			g_dsiEmuStaleMarkedWords += end - begin;
+		if (((caughtUp >> cluster) & 1u) != 0u)
+			g_dsiEmuStaleCaughtUpWords += end - begin;
+#endif
+		if (end <= count && ((now >> cluster) & 1u))
 		{
-			dsiDynWalkSites(words, sites, head[k], head[k + 1], w, ((litBefore >> cluster) & 1u) != 0u);
+			dsiDynWalkSites(words, sites, head[k], head[k + 1], w, ((rewrite >> cluster) & 1u) != 0u);
 			walked += end - begin; // what the decoding walk counted: the same pacing per frame
 		}
 		begin = end;
 	}
-	// The light has left this mesh: its sites go until it comes back.
-	if (dynKey == 0)
-		dsiDropDynSites(mesh);
-	return walked;
 #endif
+	if (walked != 0)
+		++g_dsiCompiledWriteSerial;
+#if defined(DSI_EMU_TEST)
+	g_dsiEmuStaleMarked += static_cast<std::uint32_t>(__builtin_popcount(newlyMarked));
+	g_dsiEmuStaleCaughtUp += static_cast<std::uint32_t>(__builtin_popcount(caughtUp));
+	if (g_dsiEmuStaleCalls < 3000u && ((++g_dsiEmuStaleCalls) & 1u) == 0u)
+		dsiEmuCheckColoursInView(words, count, t, clusterVisible, w);
+#endif
+#if !defined(DSI_NTR_BUILD)
+	// The light has left this mesh and no cluster still carries it: its sites
+	// go until it comes back.
+	if (dynKey == 0 && mesh.dsiDynStaleClusters == 0u)
+		dsiDropDynSites(mesh);
+#endif
+	return walked;
 }
 
 std::uint32_t dsiCompiledVertexColorUncached(const RenderCapturedMesh& mesh, const std::uint8_t* vertex)
@@ -6064,6 +6210,7 @@ void dsiSealDrawTable(RenderCapturedMesh& mesh)
 	out[25] = used | static_cast<std::uint32_t>(part1First) << 8;
 	mesh.dsiTable.swap(draw); // the compile-time table goes with draw
 	mesh.dsiTableDrawn = true;
+	mesh.dsiDynStaleClusters = 0; // no cluster marked yet
 }
 
 bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stage, int& cursor, bool cullable)
@@ -6210,6 +6357,21 @@ bool dsiCompileCompactStep(RenderCapturedMesh& mesh, int vertexBudget, int& stag
 void dsiSetDynamicLight(bool compilePerCorner, bool active, int x, int y, int z, int level)
 {
 	g_dsiDynLightCompile = compilePerCorner;
+#if defined(DSI_EMU_TEST)
+	{
+		const std::int32_t now[4] = {x, y, z, (!active || level <= 0) ? 0 : level};
+		if (now[0] != g_dsiEmuDynLast[0][0] || now[1] != g_dsiEmuDynLast[0][1] || now[2] != g_dsiEmuDynLast[0][2] ||
+			now[3] != g_dsiEmuDynLast[0][3])
+		{
+			++g_dsiEmuDynKeyChanges;
+			for (int i = 0; i < 4; ++i)
+			{
+				g_dsiEmuDynLast[1][i] = g_dsiEmuDynLast[0][i];
+				g_dsiEmuDynLast[0][i] = now[i];
+			}
+		}
+	}
+#endif
 	if (!active || level <= 0)
 	{
 		g_dsiDynLightKey = 0;
@@ -7762,27 +7924,12 @@ asm(
 	".popsection\n");
 #undef DSI_GS_SECTION
 
-// Replays a grouped mesh (DsiCompiledGroups): every group whose cluster is
-// outside the armed frustum, or whose faces all point away from the armed
-// eye, is skipped before its DMA; contiguous kept groups go as one burst.
-// Part 0 (atlas quads) first, then part 1 (per-tile quads, which carry their
-// own TEX_FORMAT switches), after which the atlas binding is re-issued
-// directly (dsiReissueBoundTexture()) -- renderBindTexture()'s dedup still
-// believes the atlas is bound.
-// Returns the number of quads sent.
-int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burst)
+// The draw's cull answers for a grouped mesh this frame (DsiGroupView): read
+// by the dynamic light's recolour first, then by the draw.
+void dsiGroupViewFor(const std::uint32_t* table, DsiGroupView& view)
 {
-	// An aborted compile keeps only its compile-time table (and no words).
-	const std::uint32_t* const table = dsiDrawnTable(mesh);
-	if (table == nullptr)
-		return 0;
-	const std::uint32_t* const words = mesh.compiledCommands.data();
 	const std::uint32_t tableFlags = DsiDrawTable::flags(table);
 	const bool cull = (tableFlags & DsiDrawTable::kCullable) != 0u && g_sectionCullActive;
-	const int groupCount = DsiDrawTable::count(table);
-	const int part1First = DsiDrawTable::part1First(table);
-	const std::uint32_t* const entry = DsiDrawTable::entries(table);
-
 	// Frustum tests only for the clusters a kept group is in: bit c set =
 	// cluster c may be drawn.
 	unsigned clusterVisible = 0xFFu;
@@ -7817,6 +7964,35 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 		}
 #endif
 	}
+	view.clusterVisible = clusterVisible;
+	// The back-face test as one signed compare per group (DsiSectionCull::
+	// faceThr): a group is kept while its key (DsiDrawTable) < faceThr[face].
+	// With the test off every face gets a threshold no int16 key can fail.
+	view.faceThr = cull && g_sectionCull.faceCull ? g_sectionCull.faceThr : kDsiFaceThrOff;
+}
+
+// Replays a grouped mesh (DsiCompiledGroups): every group whose cluster is
+// outside the armed frustum, or whose faces all point away from the armed
+// eye (view, dsiGroupViewFor()), is skipped before its DMA; contiguous kept
+// groups go as one burst.
+// Part 0 (atlas quads) first, then part 1 (per-tile quads, which carry their
+// own TEX_FORMAT switches), after which the atlas binding is re-issued
+// directly (dsiReissueBoundTexture()) -- renderBindTexture()'s dedup still
+// believes the atlas is bound.
+// Returns the number of quads sent.
+int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burst, const DsiGroupView& view)
+{
+	// An aborted compile keeps only its compile-time table (and no words).
+	const std::uint32_t* const table = dsiDrawnTable(mesh);
+	if (table == nullptr)
+		return 0;
+	const std::uint32_t* const words = mesh.compiledCommands.data();
+	const std::uint32_t tableFlags = DsiDrawTable::flags(table);
+	const bool cull = (tableFlags & DsiDrawTable::kCullable) != 0u && g_sectionCullActive;
+	const int groupCount = DsiDrawTable::count(table);
+	const int part1First = DsiDrawTable::part1First(table);
+	const std::uint32_t* const entry = DsiDrawTable::entries(table);
+	const unsigned clusterVisible = view.clusterVisible;
 
 	int sentQuads = 0;
 	bool twoSidedOn = false;
@@ -7830,12 +8006,8 @@ int dsiDrawCompiledGroups(const RenderCapturedMesh& mesh, DsiGxBurstWriter& burs
 	const bool guardActive = g_dsiTerrainGuardActive;
 	const int guardPolyLimit = g_dsiTerrainGuardPolyLimit, guardVertLimit = g_dsiTerrainGuardVertLimit;
 	int guardSent = g_dsiTerrainSentQuads;
-	// The back-face test as one signed compare per group (DsiSectionCull::
-	// faceThr): a group is kept while its key (DsiDrawTable) < faceThr[face].
-	// With the test off every face gets a threshold no int16 key can fail.
-	static const std::int32_t kFaceThrOff[DsiGroups::kFaceCount] = {
-		INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX};
-	const std::int32_t* const faceThr = cull && g_sectionCull.faceCull ? g_sectionCull.faceThr : kFaceThrOff;
+	// The back-face thresholds (dsiGroupViewFor()).
+	const std::int32_t* const faceThr = view.faceThr;
 	// The same thresholds for the ARM scan, which compares key << 16 (the
 	// key's word shifted, the estimate falling out): thr << 16, or past the
 	// int16 range a value every key << 16 is below (INT32_MAX) or not below
@@ -8377,17 +8549,45 @@ __attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& me
 
 	const bool ownMatrix = dsiBeginMeshMatrix();
 
+	// A grouped mesh's cull answers (dsiGroupViewFor()), for its recolour and its draw.
+	DsiGroupView view = kDsiAllGroupsDrawn;
 	if (!mesh.compiledCommands.empty())
 	{
 		// The daylight moved since this mesh was compiled, or the dynamic
-		// light it should carry changed: recolour it (a bounded number of
-		// words a frame; the rest catch up over the next frames).
+		// light it should carry changed, or a cluster left out of date while
+		// outside the view is in view again: recolour it (a bounded number of
+		// words a frame; the rest catch up over the next frames). In a
+		// grouped mesh only the clusters in view.
 		const std::uint32_t dynKey = dsiDynKeyForDraw();
-		if ((mesh.dsiLightGen != g_lightmapGeneration || mesh.dsiDynKey != dynKey) &&
+		const std::uint32_t* const groupTable = dsiDrawnTable(mesh);
+		if (groupTable != nullptr)
+			dsiGroupViewFor(groupTable, view);
+		if ((mesh.dsiLightGen != g_lightmapGeneration || mesh.dsiDynKey != dynKey ||
+				(mesh.dsiDynStaleClusters & view.clusterVisible) != 0u) &&
 			g_dsiRelightWordsThisFrame < kDsiRelightWordsPerFrame)
 		{
+#if defined(DSI_EMU_TEST)
+			++g_dsiEmuRelitMeshes;
+			if (dynKey == 0)
+				++g_dsiEmuRelitToZero;
+			if (mesh.dsiLightGen != g_lightmapGeneration)
+				++g_dsiEmuRelitDaylight;
+			for (std::uint32_t i = 0; i < g_dsiEmuRelitThisFrameCount; ++i)
+				if (g_dsiEmuRelitThisFrame[i] == &mesh)
+				{
+					++g_dsiEmuRelitTwice;
+					break;
+				}
+			if (g_dsiEmuRelitThisFrameCount < 64)
+				g_dsiEmuRelitThisFrame[g_dsiEmuRelitThisFrameCount++] = &mesh;
 			const std::uint64_t relightStartUs = PlatformCompat::getMonotonicMicros();
-			g_dsiRelightWordsThisFrame += dsiRelightCompiledMeshDyn(const_cast<RenderCapturedMesh&>(mesh), dynKey);
+			g_dsiRelightWordsThisFrame += dsiRelightCompiledMeshDyn(const_cast<RenderCapturedMesh&>(mesh), dynKey,
+				g_emuRelightEager != 0 ? 0xFFu : view.clusterVisible);
+#else
+			const std::uint64_t relightStartUs = PlatformCompat::getMonotonicMicros();
+			g_dsiRelightWordsThisFrame +=
+				dsiRelightCompiledMeshDyn(const_cast<RenderCapturedMesh&>(mesh), dynKey, view.clusterVisible);
+#endif
 			g_dsiRelightUsWindow += static_cast<std::uint32_t>(PlatformCompat::getMonotonicMicros() - relightStartUs);
 		}
 	}
@@ -8414,7 +8614,7 @@ __attribute__((noinline)) bool drawCapturedMeshFast(const RenderCapturedMesh& me
 			burst.send(mesh.compiledCommands.data(), static_cast<std::uint32_t>(mesh.compiledCommands.size()));
 		}
 		else
-			sentVertices = 4 * dsiDrawCompiledGroups(mesh, burst);
+			sentVertices = 4 * dsiDrawCompiledGroups(mesh, burst, view);
 		burst.end();
 		if (ownMatrix)
 			glPopMatrix(1);
@@ -8696,6 +8896,9 @@ void renderSetMultiTextureCoord(int textureUnit, float u, float v)
 void renderSetLightmapColors(const std::uint32_t* colors, int count)
 {
 	++g_lightmapGeneration;
+#if defined(DSI_EMU_TEST)
+	++g_dsiEmuGenChanges;
+#endif
 	if (!colors || count <= 0)
 	{
 		g_lightmapColors.clear();
@@ -9578,6 +9781,9 @@ void renderSubmitFrame()
 	if (g_dsiRelightWordsThisFrame >= kDsiRelightWordsPerFrame)
 		++g_dsiRelightCappedFrames;
 	g_dsiRelightWordsThisFrame = 0;
+#if defined(DSI_EMU_TEST)
+	g_dsiEmuRelitThisFrameCount = 0;
+#endif
 }
 
 // ASSUMED (real-hardware report: in-world sky renders solid black instead of
@@ -10173,6 +10379,6 @@ void dsiLabMakeTextureResident(int id, int width, int height)
 // recolour of one mesh, with the current light.
 std::uint32_t dsiLabRelightDyn(RenderCapturedMesh& mesh)
 {
-	return dsiRelightCompiledMeshDyn(mesh, g_dsiDynLightKey);
+	return dsiRelightCompiledMeshDyn(mesh, g_dsiDynLightKey, 0xFFu);
 }
 #endif

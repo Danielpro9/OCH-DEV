@@ -429,6 +429,11 @@ struct RenderCapturedMesh
     // DsiGreedyMesh.cpp). Only ever set for the fast pre-converted terrain
     // stream, whose writer zero-fills that word for every other quad.
     bool tileTagged = false;
+    // Clusters (DsiCompiledGroups) whose colours were left out of date: a
+    // recolour came while the cluster was outside the view, so it is
+    // recoloured whole the next time it is in view (RenderAPI_DSI.cpp,
+    // dsiRelightCompiledMeshDyn()). Always 0 for an undivided mesh.
+    std::uint8_t dsiDynStaleClusters = 0;
 
     // The lightmap generation (RenderAPI_DSI.cpp's g_lightmapGeneration) the
     // COLOR words of compiledCommands were worked out against. When the
@@ -512,6 +517,7 @@ struct RenderCapturedMesh
         dsiTableDrawn = false;
         compiledAlpha31 = 31;
         tileTagged = false;
+        dsiDynStaleClusters = 0;
         RenderWordVector().swap(compileRecords);
         std::vector<std::uint16_t>().swap(compileQuadMeta);
         compileRecordPos = 0;
