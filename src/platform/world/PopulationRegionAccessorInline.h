@@ -50,3 +50,15 @@ inline int_t PopulationRegionAccessor::plainBlockIdAt(int_t x, int_t y, int_t z)
     // went that way: structure pieces, trees, springs).
     return section->getExtBlockID(static_cast<int_t>(relativeX & 15u), y & 15, static_cast<int_t>(relativeZ & 15u));
 }
+
+__attribute__((always_inline)) inline int_t PopulationRegionAccessor::blockIdAtInline(int_t x, int_t y, int_t z) const
+{
+    const unsigned relativeX = static_cast<unsigned>(x) - static_cast<unsigned>(baseBlockX);
+    const unsigned relativeZ = static_cast<unsigned>(z) - static_cast<unsigned>(baseBlockZ);
+    if (!active || (relativeX | relativeZ) >= 32u || static_cast<unsigned>(y) >= static_cast<unsigned>(WorldHeight::HEIGHT))
+        return -1;
+    const ExtendedBlockStorage *const section = sections[(relativeZ >> 4) * 2 + (relativeX >> 4)][y >> 4];
+    if (section == nullptr)
+        return -1;
+    return section->idAtIndexInline((y & 15) << 8 | static_cast<int_t>(relativeZ & 15u) << 4 | static_cast<int_t>(relativeX & 15u));
+}

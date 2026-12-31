@@ -344,6 +344,54 @@ void ChunkProviderHell::replaceHellNoise(int_t i, int_t j, int_t which, int_t ha
 #endif
 }
 
+#if PLATFORM_DSI && PLATFORM_FLOAT_TERRAIN_NOISE
+namespace
+{
+// A column's edge bedrock, with its draws in the per-block loop's order: y =
+// 127 down to 123, then 4 down to 0, each bedrock where y >= 127 - nextInt(5)
+// or, that failing, y <= nextInt(5). Bit y (0..4) or y & 31 (123..127) set
+// where it is. The draws go through a local copy of the generator, written
+// back once: a member's seed was stored and reloaded around each of them.
+__attribute__((always_inline)) inline std::uint32_t hellBedrockLayersInline(Random &random)
+{
+	Random r = random;
+	std::uint32_t layers = 0;
+	// A nextInt(5) rejects a draw u when u - u % 5 + 4 overflows, u >=
+	// 2^31 - 3, and draws again.
+	const auto accepted = [&r]() __attribute__((always_inline)) -> std::uint32_t {
+		std::uint32_t u;
+		while ((u = static_cast<std::uint32_t>(r.nextInline(31))) >= 0x7ffffffdu)
+		{
+		}
+		return u;
+	};
+	// Its value, u % 5, as a multiply: 0xCCCCCCCD is 2^34 / 5 rounded up,
+	// exact for any 32-bit u. The DS build (-Os) made the % a library
+	// division, ~100 instructions a draw (2M of a 8-chunk row walk).
+	const auto value = [](std::uint32_t u) __attribute__((always_inline)) -> std::uint32_t {
+		return u - static_cast<std::uint32_t>((static_cast<std::uint64_t>(u) * 0xCCCCCCCDu) >> 34) * 5u;
+	};
+	// The second draw (y <= r) never holds for these.
+	for (int_t y = 127; y >= 123; --y)
+	{
+		if (value(accepted()) >= static_cast<std::uint32_t>(127 - y))
+			layers |= 1u << (y & 31);
+		else
+			accepted();
+	}
+	// The first test never holds here; the second draw decides.
+	for (int_t y = 4; y >= 0; --y)
+	{
+		accepted();
+		if (static_cast<std::uint32_t>(y) <= value(accepted()))
+			layers |= 1u << y;
+	}
+	random = r;
+	return layers;
+}
+}
+#endif
+
 // The block-replacement sweep over rows rowBegin..rowEnd-1 (of 16). Consumes
 // hellRNG in the stock order, so the rows must be done in order.
 DSI_HELL_ARM
@@ -374,14 +422,50 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 			const bool flag = DsiSurface::noiseAbove(hellRNG, static_cast<float>(field_4162_p[surfaceIndex]), 0);
 			const bool flag1 = DsiSurface::noiseAbove(hellRNG, static_cast<float>(field_4161_q[surfaceIndex]), 0);
 			const int_t i1 = DsiSurface::surfaceDepth(hellRNG, static_cast<float>(field_4160_r[surfaceIndex]));
+			byte_t *const column = abyte0 + (l * 16 + k) * 128;
+			// The layers a bedrock draw can reach, the column's ~17 draws all
+			// made here, in their order (nothing else draws from hellRNG until
+			// the next column).
+			const std::uint32_t bedrockLayers = hellBedrockLayersInline(hellRNG);
+			// Bedrock first: the walk below reads no edge layer that is
+			// bedrock, and those layers never touch its state (j1).
+			for (std::uint32_t bits = bedrockLayers; bits != 0u; bits &= bits - 1u)
+			{
+				const int_t b = __builtin_ctz(bits);
+				column[b < 5 ? b : b + 96] = bedrock;
+			}
+
+			// With a depth (i1 > 0) the surface blocks byte1 and byte2 are rock
+			// -- every write a no-op -- until the first surface between 60 and
+			// 65 (a rock block under an opening: from 32 up there is only air
+			// and rock, so one with air right above it). Without soul sand
+			// (flag) byte2 stays rock for good: only such a surface at 63..65
+			// changes, to gravel (flag1). With soul sand the walk starts at the
+			// first such surface; without one nothing changes.
+			int_t walkFrom = 122;
+			if (i1 > 0)
+			{
+				if (!flag)
+				{
+					if (flag1)
+						for (int_t y = 65; y >= 63; --y)
+							if (column[y] == rock && column[y + 1] == 0)
+								column[y] = gravel;
+					continue;
+				}
+				walkFrom = 65;
+				while (walkFrom >= 60 && (column[walkFrom] != rock || column[walkFrom + 1] != 0))
+					--walkFrom;
+				if (walkFrom < 60)
+					continue;
+			}
+
 			int_t j1 = -1;
 			byte_t byte1 = rock;
 			byte_t byte2 = rock;
-			byte_t *column = abyte0 + (l * 16 + k) * 128;
-
 			// A rock block that is the first under an opening (j1 == -1) or
 			// one of the j1 under it.
-			const auto surface = [&](int_t k1) {
+			const auto surface = [&](int_t k1) __attribute__((always_inline)) {
 				if (j1 == -1)
 				{
 					if (i1 <= 0)
@@ -407,32 +491,10 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 					column[k1] = byte2;
 				}
 			};
-			// The layers a bedrock draw can reach, as the per-block loop.
-#if defined(DSI_NTR_BUILD)
-			// DS: the column's ~17 bedrock draws all made here, in their
-			// order (nothing else draws from hellRNG until the next column),
-			// in ARM: inline in this Thumb code, each was a library division
-			// (no long multiply for the modulo by 5), 12% of the Nether's
-			// generation.
-			const std::uint32_t bedrockLayers = hellRNG.netherBedrockLayers();
-			const auto isBedrock = [&](int_t k1) { return ((bedrockLayers >> (k1 & 31)) & 1u) != 0u; };
-#else
-			// DSi (ARM here): the draws inline, through a local copy of the
-			// generator written back after the column: a member's seed was
-			// stored and reloaded around every block store (a byte store may
-			// alias it), ~4 instructions of each of the ~17 draws a column.
-			Random edgeRandom = hellRNG;
-			const auto isBedrock = [&](int_t k1)
-			{
-				return k1 >= 127 - edgeRandom.nextInt5Inline() || k1 <= edgeRandom.nextInt5Inline();
-			};
-#endif
-			const auto edge = [&](int_t k1) {
-				if (isBedrock(k1))
-				{
-					column[k1] = bedrock;
+			// An edge layer that is not bedrock, as the per-block loop.
+			const auto edge = [&](int_t k1) __attribute__((always_inline)) {
+				if (((bedrockLayers >> (k1 & 31)) & 1u) != 0u)
 					return;
-				}
 				const byte_t id = column[k1];
 				if (id == 0)
 					j1 = -1;
@@ -440,9 +502,12 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 					surface(k1);
 			};
 
-			for (int_t k1 = 127; k1 >= 123; k1--)
-				edge(k1);
-			int_t k1 = 122;
+			// The top layers matter only without a depth (their first rock
+			// turns to air); with one, the walk starts at its surface.
+			if (i1 <= 0)
+				for (int_t k1 = 127; k1 >= 123; k1--)
+					edge(k1);
+			int_t k1 = walkFrom;
 			while (k1 >= 5)
 			{
 				const byte_t id = column[k1];
@@ -467,9 +532,6 @@ void ChunkProviderHell::replaceHellColumns(int_t i, int_t j, byte_t *abyte0, int
 			}
 			for (k1 = 4; k1 >= 0; k1--)
 				edge(k1);
-#if !defined(DSI_NTR_BUILD)
-			hellRNG = edgeRandom;
-#endif
 		}
 	}
 #else
@@ -1215,7 +1277,13 @@ bool ChunkProviderHell::populateStep(IChunkProvider *ichunkprovider, int_t i, in
 	// Another chunk asked for while one is part-way: do it whole, keep ours.
 	if (popTask.active && (popTask.x != i || popTask.z != j))
 	{
+		const std::uint64_t dsiWholeStartUs = PlatformCompat::getMonotonicMicros();
 		populate(ichunkprovider, i, j);
+		// Logged as the stage lines below are: this one is not sliced.
+		const std::uint64_t dsiWholeUs = PlatformCompat::getMonotonicMicros() - dsiWholeStartUs;
+		if (dsiWholeUs >= 8000u)
+			MC_LOG_INFO("dsi", "hell populate whole at %d,%d (%d,%d part-way, stage %d) took %lluus\n", (int)i, (int)j,
+				(int)popTask.x, (int)popTask.z, (int)popTask.stage, (unsigned long long)dsiWholeUs);
 		return true;
 	}
 	if (!popTask.active)

@@ -4,6 +4,7 @@
 #include "Block.h"
 #include "BlockFire.h"
 #include "World.h"
+#include "platform/world/PopulationBlockRead.h"
 
 bool WorldGenFire::generate(World *world, Random &random, int_t i, int_t j, int_t k)
 {
@@ -12,7 +13,9 @@ bool WorldGenFire::generate(World *world, Random &random, int_t i, int_t j, int_
 		int_t i1 = random.nextIntOffset(i, 8);
 		int_t j1 = random.nextIntOffset(j, 4);
 		int_t k1 = random.nextIntOffset(k, 8);
-		if (world->isAirBlock(i1, j1, k1) && world->getBlockId(i1, JavaArithmetic::intSub(j1, 1), k1) == Block::netherrack->blockID)
+		// isAirBlock() is getBlockId() == 0 (World, and no subclass changes either).
+		if (dsiPopulationBlockId(world, i1, j1, k1) == 0 &&
+			dsiPopulationBlockId(world, i1, JavaArithmetic::intSub(j1, 1), k1) == Block::netherrack->blockID)
 			world->setBlockWithNotify(i1, j1, k1, Block::fire->blockID);
 	}
 	return true;

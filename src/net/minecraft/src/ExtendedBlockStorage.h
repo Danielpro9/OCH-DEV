@@ -123,6 +123,27 @@ public:
 	{
 		return getExtBlockID(index & 15, index >> 8, (index >> 4) & 15);
 	}
+	// idAtIndex() decoded in the caller, for the flood fills' reads of
+	// thousands of cells of a few sections: there getExtBlockID() was a
+	// call, and on the DS a second one to packedIdAtHot().
+	__attribute__((always_inline)) int_t idAtIndexInline(int_t index) const
+	{
+#if defined(DSI_NTR_BUILD)
+		if (packLog >= 0)
+		{
+			// packedSlotAt(), which -Os keeps out of line.
+			const unsigned i = (unsigned)index;
+			unsigned slot = ((unsigned)packedRead[i >> packDiv] >> ((i & packCellMask) << packShift)) & packValMask;
+			if (packHigh != nullptr)
+				slot |= (((unsigned)packHigh[i >> 3] >> (i & 7u)) & 1u) << 2;
+			return idPalette[slot];
+		}
+#endif
+		int_t blockId = blockLSBArray[(size_t)index] & 0xff;
+		if (blockMSBArray != nullptr)
+			blockId |= blockMSBArray->get(index & 15, index >> 8, (index >> 4) & 15) << 8;
+		return normalizeStoredBlockId(blockId);
+	}
 	// Whether every id in the section has table[id] set: the 4096 bytes of a
 	// plain section, or just the palette of a packed one (a palette may hold an
 	// id no cell uses any more, which can only make this answer false).
@@ -148,6 +169,15 @@ public:
 	bool packIds();
 	static unsigned s_packFailures; // sections packIds() self-check refused (memdiag idPackFail)
 	bool isPacked() const { return packLog >= 0; }
+	// Whether a packed section's palette holds an id with table[id] > 0 (an id
+	// no cell uses any more can only make this true).
+	bool paletteHasPositive(const int_t table[256]) const
+	{
+		for (unsigned k = 0; k < idPaletteSize; ++k)
+			if (table[idPalette[k]] > 0)
+				return true;
+		return false;
+	}
 	// Bytes the packed ids hold (0 if not packed, or one id).
 	size_t packedIdBytes() const
 	{

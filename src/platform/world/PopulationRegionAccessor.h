@@ -25,6 +25,10 @@ public:
     // The same, only for a cell of a section already looked up (its id, plain
     // or packed); -1 for any other (ask tryGetBlockId()). While active.
     inline int_t plainBlockIdAt(int_t x, int_t y, int_t z) const;
+    // plainBlockIdAt() decoded in the caller (always inline): for a
+    // generator's thousands of reads of a few sections. Also -1 while
+    // unbound.
+    inline int_t blockIdAtInline(int_t x, int_t y, int_t z) const;
 
 private:
     int_t blockIndex(int_t x, int_t y, int_t z, int_t &chunkIndex,

@@ -275,7 +275,11 @@ bool Teleporter::createPortal(World *world, Entity *entity)
 				{
 					if (!world->isAirBlock(j2, l4, k3))
 						continue;
-					for (; world->isAirBlock(j2, l4 - 1, k3); l4--) {}
+					// Down to the floor of the air, as the first pass (and Java):
+					// unbounded, a column read as air to the bottom -- a chunk
+					// not loaded yet -- went on below 0 for ever (isAirBlock()
+					// is true there), a freeze entering the Nether.
+					for (; l4 > 0 && world->isAirBlock(j2, l4 - 1, k3); l4--) {}
 					bool broke1 = false;
 					for (int_t l5 = l1; l5 < l1 + 2 && !broke1; l5++)
 					{

@@ -2,7 +2,7 @@
 // Emulator test builds only (DSI_EMU_TEST): inclusive time of a scope, by
 // name, logged with the entity tick lines (World.cpp) every 200 world ticks.
 // Everywhere else DSI_EMU_SCOPE() is nothing.
-#if defined(DSI_EMU_TEST)
+#if defined(DSI_EMU_TEST) && !defined(DSI_EMU_NO_SCOPES)
 #include <cstdint>
 #include "platform/PlatformCompat.h"
 struct DsiEmuScopeSlot
@@ -46,6 +46,8 @@ extern "C" void dsiEmuCountCall(unsigned kind, unsigned long site, unsigned flag
 #define DSI_EMU_COUNT_CALL(kind, flag) ((void)0)
 #endif
 #else
+// DSI_EMU_NO_SCOPES (emulator profiling builds): no scope timers -- each one
+// reads the clock twice, ~10% of a 16.78 MHz frame in a sampled run.
 #define DSI_EMU_SCOPE(name) ((void)0)
 #define DSI_EMU_COUNT_CALL(kind, flag) ((void)0)
 #endif

@@ -9,6 +9,8 @@
 #include "IBlockAccess.h"
 #include "Material.h"
 #include "World.h"
+#include "Chunk.h"
+#include "ExtendedBlockStorage.h"
 #include "WorldProviderEnd.h"
 #include "java/Random.h"
 #include "BlockLeaves.h"
@@ -75,6 +77,61 @@ int_t BlockFire::tickRate()
 {
 	return 30;
 }
+
+#if PLATFORM_DSI
+namespace
+{
+// Whether a cell of the box [x0, x0 + 4] x [y0, y0 + 7] x [z0, z0 + 4] holds an
+// id with table[id] > 0, read from its chunks' sections: on the plain DS a
+// packed section's palette first (the Nether's hold none), then the box's own
+// cells. Also true when a chunk of the box is not loaded, or reads go to a
+// decoration buffer: the caller then reads cell by cell, as before. Cells
+// above and below the world read air (0), as World::getBlockId() has them.
+bool dsiBoxMayHold(World *world, int_t x0, int_t y0, int_t z0, const int_t *table)
+{
+	if (world->isChunkLocalDecorationActive())
+		return true;
+	const int_t ya = y0 < 0 ? 0 : y0;
+	const int_t yb = y0 + 7 < WorldHeight::HEIGHT ? y0 + 7 : WorldHeight::HEIGHT - 1;
+	for (int_t cx = x0 >> 4; cx <= (x0 + 4) >> 4; ++cx)
+	{
+		const int_t xa = (x0 > cx * 16 ? x0 : cx * 16) & 15;
+		const int_t xb = (x0 + 4 < cx * 16 + 15 ? x0 + 4 : cx * 16 + 15) & 15;
+		for (int_t cz = z0 >> 4; cz <= (z0 + 4) >> 4; ++cz)
+		{
+			// The chunk World::getBlockId() reads there (the bounded world's
+			// blank one outside its window), never loaded or made here.
+			Chunk *const chunk = world->getChunkIfExists(cx, cz);
+			if (chunk == nullptr)
+				return true;
+			const int_t za = (z0 > cz * 16 ? z0 : cz * 16) & 15;
+			const int_t zb = (z0 + 4 < cz * 16 + 15 ? z0 + 4 : cz * 16 + 15) & 15;
+			for (int_t y = ya; y <= yb; y = (y | 15) + 1)
+			{
+				const ExtendedBlockStorage *const section = chunk->sectionAt(y >> 4);
+				if (section == nullptr)
+					continue;
+#if defined(DSI_NTR_BUILD)
+				if (section->isPacked() && !section->paletteHasPositive(table))
+					continue;
+#endif
+				const int_t ye = (y | 15) < yb ? (y | 15) : yb;
+				for (int_t x = xa; x <= xb; ++x)
+					for (int_t z = za; z <= zb; ++z)
+						for (int_t yy = y; yy <= ye; ++yy)
+						{
+							// (An id past the table: left to the loop, as before.)
+							const int_t id = section->getExtBlockID(x, yy & 15, z);
+							if (static_cast<unsigned>(id) >= 256u || table[id] > 0)
+								return true;
+						}
+			}
+		}
+	}
+	return false;
+}
+}
+#endif
 
 void BlockFire::updateTick(World *world, int_t i, int_t j, int_t k, Random &random)
 {
@@ -144,6 +201,11 @@ void BlockFire::updateTick(World *world, int_t i, int_t j, int_t k, Random &rand
 
 		DSI_EMU_SCOPE("fire:spread");
 #if PLATFORM_DSI
+		// Nothing in the box that encourages fire: no cell's chance below is
+		// above 0, so the loop would neither draw nor set anything. Netherrack's
+		// eternal fires (the Nether's) burn among blocks that never do.
+		if (!dsiBoxMayHold(world, i - 2, j - 2, k - 2, chanceToEncourageFire))
+			return;
 		// The loop below reads the 5x5x8 box around this cell: per cell an
 		// air test and, for air, its six neighbours' burn chances -- up to 371
 		// reads of at most 144 cells. Each is read once here. A read has no

@@ -203,6 +203,16 @@ public:
 	void suspendChunkLocalDecoration() { chunkLocalDecoration.suspend(); }
 	void resumeChunkLocalDecoration() { chunkLocalDecoration.resume(); }
 	bool isChunkLocalDecorationActive() const { return chunkLocalDecoration.isActive(); }
+#if PLATFORM_DSI && PLATFORM_POPULATION_BLOCK_WRITER
+	// getBlockId() of a cell of a population pass's 2x2 chunks whose section
+	// the pass has looked up, decoded in the caller (World.cpp's getBlockId()
+	// answers it from the same section); -1 for any other read: ask
+	// getBlockId(). Include platform/world/PopulationRegionAccessorInline.h.
+	__attribute__((always_inline)) int_t dsiPopulationBlockIdInline(int_t x, int_t y, int_t z) const
+	{
+		return chunkLocalDecoration.isActive() ? -1 : populationRegionAccessor.blockIdAtInline(x, y, z);
+	}
+#endif
 	// The bound target itself, or nullptr when none is -- see
 	// ChunkLocalDecorationTarget::rawWindow().
 	// See ChunkLocalDecorationTarget::metadataColumns() (valid after the binding ends).

@@ -4283,6 +4283,7 @@ void dsiEmuEntityTickCharge(const char *name, std::uint64_t us)
     }
 }
 }
+#if !defined(DSI_EMU_NO_SCOPES)
 DsiEmuScopeSlot g_dsiEmuScopes[96];
 DsiEmuScopeSlot *dsiEmuScopeSlot(const char *name)
 {
@@ -4314,6 +4315,9 @@ void dsiEmuScopeReport(unsigned ticks)
         slot.maxUs = 0;
     }
 }
+#else
+void dsiEmuScopeReport(unsigned) {}
+#endif
 namespace
 {
 void dsiEmuEntityTickReport()
@@ -6303,6 +6307,65 @@ void World::saveWorldIndirectly(IProgressUpdate* progressUpdate)
     ThreadedFileIOBase::threadedIOInstance.waitForFinish();
 }
 
+#if PLATFORM_DSI
+namespace
+{
+// Whether a block-light job over the box can change nothing: every cell of
+// the box and of the ring of cells around it at block light 0 (no chunk or
+// no section there, or a section whose block light is uniformly 0) and no
+// block of the box giving light. Each cell's update would then set it to
+// what it is -- its own light (none) or a neighbour's less its opacity (no
+// neighbour lit). Any other form of a section answers false.
+bool dsiBlockLightJobIsDark(World *world, int_t minX, int_t minY, int_t minZ, int_t maxX, int_t maxY, int_t maxZ)
+{
+    const int_t ringMinY = minY > 0 ? minY - 1 : 0;
+    const int_t ringMaxY = maxY < WorldHeight::HEIGHT - 1 ? maxY + 1 : maxY;
+    const int_t cx0 = JavaArithmetic::intShr(minX - 1, 4), cx1 = JavaArithmetic::intShr(maxX + 1, 4);
+    const int_t cz0 = JavaArithmetic::intShr(minZ - 1, 4), cz1 = JavaArithmetic::intShr(maxZ + 1, 4);
+    for (int_t cx = cx0; cx <= cx1; ++cx)
+        for (int_t cz = cz0; cz <= cz1; ++cz)
+        {
+            Chunk *const chunk = world->getChunkIfExists(cx, cz);
+            if (chunk == nullptr || chunk->isEmptyChunk())
+                continue;
+            ExtendedBlockStorage *const *const storage = chunk->getBlockStorageArray();
+            // This chunk's part of the box itself, for its blocks.
+            const int_t bx0 = minX > cx * 16 ? minX : cx * 16, bx1 = maxX < cx * 16 + 15 ? maxX : cx * 16 + 15;
+            const int_t bz0 = minZ > cz * 16 ? minZ : cz * 16, bz1 = maxZ < cz * 16 + 15 ? maxZ : cz * 16 + 15;
+            for (int_t s = ringMinY >> 4; s <= (ringMaxY >> 4); ++s)
+            {
+                const ExtendedBlockStorage *const section = storage[s];
+                if (section == nullptr)
+                    continue;
+                const NibbleArray &light = section->blocklightNibbles();
+                if (!light.data.empty() || !light.twoBits.empty() || light.uniformValue() != 0)
+                    return false;
+                const int_t y0 = minY > s * 16 ? minY : s * 16, y1 = maxY < s * 16 + 15 ? maxY : s * 16 + 15;
+                if (bx0 > bx1 || bz0 > bz1 || y0 > y1)
+                    continue;
+#if defined(DSI_NTR_BUILD)
+                if (section->isPacked())
+                {
+                    if (section->paletteHasPositive(Block::lightValue))
+                        return false;
+                    continue;
+                }
+#endif
+                for (int_t y = y0; y <= y1; ++y)
+                    for (int_t z = bz0; z <= bz1; ++z)
+                        for (int_t x = bx0; x <= bx1; ++x)
+                        {
+                            const int_t id = section->idAtIndexInline((y & 15) << 8 | (z & 15) << 4 | (x & 15));
+                            if (id > 0 && id < Block::BLOCK_REGISTRY_SIZE && Block::lightValue[id] > 0)
+                                return false;
+                        }
+            }
+        }
+    return true;
+}
+}
+#endif
+
 bool World::updatingLighting()
 {
     if (lightingUpdatesCounter >= 50)
@@ -6459,14 +6522,21 @@ bool World::updatingLighting()
                     // of them -- 82M instructions against 37M for the same
                     // light after 12 lava springs and 5 glowstone clusters in
                     // an ARM-emulated run.
-                    for (int_t jx = metadataChunkBlock.minX; jx <= metadataChunkBlock.maxX; ++jx)
-                        for (int_t jz = metadataChunkBlock.minZ; jz <= metadataChunkBlock.maxZ; ++jz)
-                            for (int_t jy = jobMinY; jy <= jobMaxY; ++jy)
-                            {
-                                dsiLightBatchCells.push_back(jx);
-                                dsiLightBatchCells.push_back(jy);
-                                dsiLightBatchCells.push_back(jz);
-                            }
+                    //
+                    // A box in the dark with nothing in it giving light (the
+                    // pieces of a fortress) is left out: every cell's update
+                    // would set it to what it is (~550 instructions a cell on
+                    // the DS, for thousands of cells a fortress chunk).
+                    if (!dsiBlockLightJobIsDark(this, metadataChunkBlock.minX, jobMinY, metadataChunkBlock.minZ,
+                            metadataChunkBlock.maxX, jobMaxY, metadataChunkBlock.maxZ))
+                        for (int_t jx = metadataChunkBlock.minX; jx <= metadataChunkBlock.maxX; ++jx)
+                            for (int_t jz = metadataChunkBlock.minZ; jz <= metadataChunkBlock.maxZ; ++jz)
+                                for (int_t jy = jobMinY; jy <= jobMaxY; ++jy)
+                                {
+                                    dsiLightBatchCells.push_back(jx);
+                                    dsiLightBatchCells.push_back(jy);
+                                    dsiLightBatchCells.push_back(jz);
+                                }
                     if (dsiLightBatchCells.size() >= 3u * 256u && dsiAdvanceBlockLight(true))
                     {
                         lightingUpdatesCounter--;
@@ -6794,28 +6864,34 @@ struct DsiFloodWindow
         if ((n = lightAt(bx, by, bz + 1) - opacity) > result) result = n;
         return result;
     }
-    // targetAt() for a cell whose six neighbours share its section, read
-    // straight from the section's id bytes and its light bytes (held, or the
-    // one value of a uniform array); targetAt() itself otherwise. Its early
-    // returns only stop once nothing can change the result, so the answer is
+    // A light array's nibble `index`, as NibbleArray::get() reads it, for an
+    // array that holds its bytes or is uniform; -1 for a two-value one.
+    static DSI_FLOOD_INLINE int_t heldOrUniformAt(const NibbleArray &nibbles, int_t index)
+    {
+        if (!nibbles.data.empty())
+            return (nibbles.data[(size_t)(index >> 1)] >> ((index & 1) << 2)) & 15;
+        return nibbles.twoBits.empty() ? nibbles.uniformValue() : -1;
+    }
+    // targetAt() of a cell, read straight from its section's ids (plain or
+    // packed) and light (held bytes, or the one value of a uniform array),
+    // its neighbours in other sections through lightAt(); targetAt() itself
+    // where the section has no such views. targetAt()'s early returns only
+    // stop once nothing can change the result, so the answer is
     // max(own, max over neighbours of their light - opacity), as here.
     __attribute__((noinline)) int_t targetAtDirect(int_t bx, int_t by, int_t bz) const
     {
-        const int_t lx = bx & 15, ly = by & 15, lz = bz & 15;
         const int_t c = column(bx, bz);
-        if (c < 0 || static_cast<unsigned>(lx - 1) >= 14u || static_cast<unsigned>(ly - 1) >= 14u ||
-            static_cast<unsigned>(lz - 1) >= 14u || by < 0 || by >= WorldHeight::HEIGHT)
+        if (c < 0 || by < 0 || by >= WorldHeight::HEIGHT)
             return targetAt(bx, by, bz);
         const ExtendedBlockStorage *section = sections[c * kSections + (by >> 4)];
-        const byte_t *ids = section != nullptr ? section->plainBlockIds() : nullptr;
-        if (ids == nullptr)
+        if (section == nullptr)
             return targetAt(bx, by, bz);
         const NibbleArray &nibbles = sky ? section->skylightNibbles() : section->blocklightNibbles();
-        const byte_t *lights = section->heldLightBytes(sky);
-        if (lights == nullptr && !nibbles.isUniform())
+        if (nibbles.data.empty() && !nibbles.twoBits.empty())
             return targetAt(bx, by, bz);
+        const int_t lx = bx & 15, ly = by & 15, lz = bz & 15;
         const int_t index = ly << 8 | lz << 4 | lx;
-        const int_t id = static_cast<unsigned char>(ids[index]);
+        const int_t id = section->idAtIndexInline(index);
         const int_t opacity = opacityOf(id);
         int_t result;
         if (sky)
@@ -6828,25 +6904,19 @@ struct DsiFloodWindow
         {
             result = (id > 0 && id < Block::BLOCK_REGISTRY_SIZE) ? Block::lightValue[id] : 0;
         }
-        int_t brightest;
-        if (lights == nullptr)
+        const byte_t *const lights = nibbles.data.empty() ? nullptr : nibbles.data.data();
+        const int_t uniform = nibbles.uniformValue();
+        auto at = [lights, uniform](int_t i) __attribute__((always_inline)) -> int_t
         {
-            brightest = nibbles.uniformValue();
-        }
-        else
-        {
-            auto at = [lights](int_t i) __attribute__((always_inline)) -> int_t
-            {
-                return (lights[i >> 1] >> ((i & 1) << 2)) & 15;
-            };
-            brightest = at(index - 1);
-            int_t n;
-            if ((n = at(index + 1)) > brightest) brightest = n;
-            if ((n = at(index - 256)) > brightest) brightest = n;
-            if ((n = at(index + 256)) > brightest) brightest = n;
-            if ((n = at(index - 16)) > brightest) brightest = n;
-            if ((n = at(index + 16)) > brightest) brightest = n;
-        }
+            return lights != nullptr ? (lights[i >> 1] >> ((i & 1) << 2)) & 15 : uniform;
+        };
+        int_t brightest = lx != 0 ? at(index - 1) : lightAt(bx - 1, by, bz);
+        int_t n;
+        if ((n = lx != 15 ? at(index + 1) : lightAt(bx + 1, by, bz)) > brightest) brightest = n;
+        if ((n = ly != 0 ? at(index - 256) : lightAt(bx, by - 1, bz)) > brightest) brightest = n;
+        if ((n = ly != 15 ? at(index + 256) : lightAt(bx, by + 1, bz)) > brightest) brightest = n;
+        if ((n = lz != 0 ? at(index - 16) : lightAt(bx, by, bz - 1)) > brightest) brightest = n;
+        if ((n = lz != 15 ? at(index + 16) : lightAt(bx, by, bz + 1)) > brightest) brightest = n;
         return brightest - opacity > result ? brightest - opacity : result;
     }
     // lightAt() of the same cell, from the same views.
@@ -6860,12 +6930,12 @@ struct DsiFloodWindow
         const ExtendedBlockStorage *section = sections[c * kSections + (by >> 4)];
         if (section == nullptr)
             return defaultLight;
-        const byte_t *lights = section->heldLightBytes(sky);
-        if (lights == nullptr)
-            return sky ? section->getExtSkylightValue(bx & 15, by & 15, bz & 15)
-                       : section->getExtBlocklightValue(bx & 15, by & 15, bz & 15);
         const int_t index = (by & 15) << 8 | (bz & 15) << 4 | (bx & 15);
-        return (lights[index >> 1] >> ((index & 1) << 2)) & 15;
+        const int_t light = heldOrUniformAt(sky ? section->skylightNibbles() : section->blocklightNibbles(), index);
+        if (light >= 0)
+            return light;
+        return sky ? section->getExtSkylightValue(bx & 15, by & 15, bz & 15)
+                   : section->getExtBlocklightValue(bx & 15, by & 15, bz & 15);
     }
 };
 }
@@ -6878,20 +6948,50 @@ int_t World::dsiStitchBlockLight(Chunk *a, Chunk *b)
     const int_t baseAX = a->xPosition * 16, baseAZ = a->zPosition * 16;
     const int_t baseBX = b->xPosition * 16, baseBZ = b->zPosition * 16;
     int_t floods = 0;
+    // A side's block light along the border: its bytes, or one value (a
+    // missing section: 0; a uniform array: its value), or -1 for a form
+    // read cell by cell (block light is never two-valued).
+    struct Side
+    {
+        const ExtendedBlockStorage *section;
+        const byte_t *bytes;
+        int_t uniform;
+        explicit Side(const ExtendedBlockStorage *s)
+            : section(s), bytes(s != nullptr ? s->heldLightBytes(false) : nullptr),
+              uniform(s == nullptr ? 0 : bytes != nullptr ? -1
+                  : s->blocklightNibbles().isUniform() ? s->blocklightNibbles().uniformValue() : -1)
+        {
+        }
+        __attribute__((always_inline)) int_t light(int_t x, int_t y, int_t z) const
+        {
+            if (bytes != nullptr)
+            {
+                const int_t index = y << 8 | z << 4 | x;
+                return (bytes[index >> 1] >> ((index & 1) << 2)) & 15;
+            }
+            return uniform >= 0 ? uniform : section->getExtBlocklightValue(x, y, z);
+        }
+    };
     for (int_t s = 0; s < WorldHeight::SECTION_COUNT; ++s)
     {
+        const Side sideA(a->getBlockStorageArray()[s]);
+        const Side sideB(b->getBlockStorageArray()[s]);
+        const ExtendedBlockStorage *const sectionA = sideA.section;
+        const ExtendedBlockStorage *const sectionB = sideB.section;
+        if (sectionA == nullptr && sectionB == nullptr)
+            continue;
+        // One value on both sides, equal or one apart: so is every pair.
+        if (sideA.uniform >= 0 && sideB.uniform >= 0 && sideA.uniform - sideB.uniform >= -1 &&
+            sideA.uniform - sideB.uniform <= 1)
+            continue;
         for (int_t y = 0; y < 16; ++y)
         {
-            const ExtendedBlockStorage *sectionA = a->getBlockStorageArray()[s];
-            const ExtendedBlockStorage *sectionB = b->getBlockStorageArray()[s];
-            if (sectionA == nullptr && sectionB == nullptr)
-                break;
             for (int_t t = 0; t < 16; ++t)
             {
                 const int_t ax = east ? 15 : t, az = east ? t : 15;
                 const int_t bx = east ? 0 : t, bz = east ? t : 0;
-                const int_t lightA = sectionA != nullptr ? sectionA->getExtBlocklightValue(ax, y, az) : 0;
-                const int_t lightB = sectionB != nullptr ? sectionB->getExtBlocklightValue(bx, y, bz) : 0;
+                const int_t lightA = sideA.light(ax, y, az);
+                const int_t lightB = sideB.light(bx, y, bz);
                 const int_t difference = lightA - lightB;
                 // Equal, or one apart: what a neighbour gives at best.
                 if (difference >= -1 && difference <= 1)
@@ -6899,7 +6999,7 @@ int_t World::dsiStitchBlockLight(Chunk *a, Chunk *b)
                 const bool darkerIsB = difference > 0;
                 const ExtendedBlockStorage *darkSection = darkerIsB ? sectionB : sectionA;
                 const int_t darkId = darkSection != nullptr
-                    ? darkSection->getExtBlockID(darkerIsB ? bx : ax, y, darkerIsB ? bz : az) : 0;
+                    ? darkSection->idAtIndexInline(y << 8 | (darkerIsB ? bz : az) << 4 | (darkerIsB ? bx : ax)) : 0;
                 int_t opacity = (darkId > 0 && darkId < Block::BLOCK_REGISTRY_SIZE) ? Block::lightOpacity[darkId] : 0;
                 if (opacity < 1)
                     opacity = 1;
@@ -7440,6 +7540,27 @@ struct DsiLightFillSteps
     {
         if (!w.setLight(EnumSkyBlock::Block, bx, by, bz, level))
             return;
+        noteRaise(bx, by, bz, level);
+    }
+    // The section of the cell drain() spreads from, while its block light
+    // holds its bytes: raiseHeld()'s target.
+    Chunk *curChunk = nullptr;
+    ExtendedBlockStorage *curSection = nullptr;
+    byte_t *curBytes = nullptr;
+    // raise() of cell `n` of the current section, whose ring entry (without
+    // its level) is `entry`: what setLight() does there, the nibble written
+    // in place.
+    DSI_FLOOD_INLINE void raiseHeld(int_t n, unsigned entry, int_t level)
+    {
+        curChunk->isModified = true;
+        byte_t &b = curBytes[n >> 1];
+        b = (n & 1) != 0 ? (byte_t)((b & 0xf) | level << 4) : (byte_t)((b & 0xf0) | level);
+        curSection->dsiNoteLightWrite();
+        noteRaise(static_cast<int_t>(entry & 127u) + w.baseX, static_cast<int_t>((entry >> 14) & 255u),
+            static_cast<int_t>((entry >> 7) & 127u) + w.baseZ, level);
+    }
+    DSI_FLOOD_INLINE void noteRaise(int_t bx, int_t by, int_t bz, int_t level)
+    {
         if (fill.changed++ == 0)
         {
             fill.minX = fill.maxX = bx;
@@ -7485,29 +7606,213 @@ struct DsiLightFillSteps
                 raise(nx, ny, nz, candidate);
         }
     }
+    // spread() for one neighbour, through the window: the light first, as
+    // spreadHeld() does, the id only when it can be raised.
+    __attribute__((noinline)) void spreadOne(int_t nx, int_t ny, int_t nz, int_t level)
+    {
+        if (ny < 0 || ny >= WorldHeight::HEIGHT)
+            return;
+        const int_t c = w.column(nx, nz);
+        if (c < 0)
+            return; // nothing to read or raise there (setLight() refuses it)
+        const ExtendedBlockStorage *const section = w.sections[c * DsiFloodWindow::kSections + (ny >> 4)];
+        int_t light;
+        int_t id;
+        if (section == nullptr)
+        {
+            light = w.defaultLight;
+            id = 0;
+            if (light >= level - 1)
+                return;
+        }
+        else
+        {
+            const int_t index = (ny & 15) << 8 | (nz & 15) << 4 | (nx & 15);
+            light = DsiFloodWindow::heldOrUniformAt(section->blocklightNibbles(), index);
+            if (light < 0)
+                light = section->getExtBlocklightValue(nx & 15, ny & 15, nz & 15);
+            if (light >= level - 1)
+                return;
+            id = section->idAtIndexInline(index);
+        }
+        const int_t candidate = level - DsiFloodWindow::opacityOf(id);
+        if (candidate > light)
+            raise(nx, ny, nz, candidate);
+    }
+    // spreadOne() of the neighbour of the cell of ring entry `packed` on
+    // `side` (spread()'s numbering).
+    __attribute__((noinline)) void spreadAcross(unsigned packed, int_t side, int_t level)
+    {
+        int_t nx = static_cast<int_t>(packed & 127u) + w.baseX;
+        int_t nz = static_cast<int_t>((packed >> 7) & 127u) + w.baseZ;
+        int_t ny = static_cast<int_t>((packed >> 14) & 255u);
+        switch (side)
+        {
+            case 0: --nx; break;
+            case 1: ++nx; break;
+            case 2: --ny; break;
+            case 3: ++ny; break;
+            case 4: --nz; break;
+            default: ++nz; break;
+        }
+        spreadOne(nx, ny, nz, level);
+    }
     // Empties the ring, or stops at the deadline (0 = none). True when empty.
+    //
+    // A cell spreads (spread(): each neighbour in turn, the same raises in
+    // the same order) while its light is still the level it was listed with
+    // -- raised further since, that raise listed it again. Its section is
+    // looked up again only when it differs from the last cell's (the ring
+    // entry's bits of x >> 4, z >> 4 and y >> 4). While that section's light
+    // holds its bytes, a neighbour inside it is read there: the light nibble
+    // first -- one at level - 1 or more cannot be raised whatever the block
+    // is, every opacity being at least 1 -- and the id only for the others.
+    // In a uniform array the cell's neighbours inside the section have its
+    // level: none can be raised. The others go through the window.
     bool drain(std::uint64_t deadlineUs)
     {
-        unsigned sinceClock = 0;
-        while (fill.head != fill.tail)
+        constexpr unsigned kSectionBits = (7u << 4) | (7u << 11) | (15u << 18);
+        World::DsiLightFill &f = fill;
+        const int_t *const ringData = ring;
+        const unsigned mask = ringMask;
+        unsigned untilClock = 32;
+        unsigned cachedKey = ~0u;
+        for (;;)
         {
-            if (deadlineUs != 0 && ++sinceClock >= 32u)
+            const unsigned head = f.head;
+            if (head == f.tail)
+                return true;
+            if (--untilClock == 0)
             {
-                sinceClock = 0;
-                if (PlatformCompat::getMonotonicMicros() >= deadlineUs)
+                untilClock = 32;
+                if (deadlineUs != 0 && PlatformCompat::getMonotonicMicros() >= deadlineUs)
                     return false;
             }
-            const int_t packed = ring[fill.head++ & ringMask];
-            const int_t px = (packed & 127) + w.baseX;
-            const int_t pz = ((packed >> 7) & 127) + w.baseZ;
-            const int_t py = (packed >> 14) & 255;
-            const int_t level = (packed >> 22) & 15;
-            // Raised further since it was listed (that raise listed it again),
-            // or changed by another update while the fill waited.
-            if (level > 1 && w.lightAt(px, py, pz) == level)
-                spread(px, py, pz, level);
+            const unsigned packed = static_cast<unsigned>(ringData[head & mask]);
+            f.head = head + 1;
+            if ((packed & (14u << 22)) == 0)
+                continue; // level 0 or 1
+            if ((packed & kSectionBits) != cachedKey)
+            {
+                const int_t c = w.column(static_cast<int_t>(packed & 127u) + w.baseX,
+                    static_cast<int_t>((packed >> 7) & 127u) + w.baseZ);
+                curSection = c >= 0 ? w.sections[c * DsiFloodWindow::kSections + ((packed >> 18) & 15u)] : nullptr;
+                curChunk = c >= 0 ? w.chunks[c] : nullptr;
+                // A missing section is not kept: a raise can create it.
+                cachedKey = curSection != nullptr ? (packed & kSectionBits) : ~0u;
+            }
+            ExtendedBlockStorage *const section = curSection;
+            const int_t level = static_cast<int_t>((packed >> 22) & 15u);
+            if (section == nullptr)
+            {
+                spreadThroughWindow(packed, level);
+                continue;
+            }
+            const NibbleArray &light = section->blocklightNibbles();
+            if (light.data.empty())
+            {
+                if (!light.twoBits.empty())
+                    spreadThroughWindow(packed, level); // two-value (never block light)
+                else if (light.uniformValue() == level)
+                    spreadAcrossFaces(packed, level);
+                continue;
+            }
+            const int_t index = static_cast<int_t>(((packed >> 6) & 0xf00u) | ((packed >> 3) & 0xf0u) | (packed & 0xfu));
+            byte_t *const bytes = const_cast<byte_t *>(light.data.data());
+            if (static_cast<int_t>((static_cast<unsigned>(static_cast<unsigned char>(bytes[index >> 1])) >> ((index & 1) << 2)) & 15u) != level)
+                continue;
+            curBytes = bytes;
+            spreadHeld(packed, index, level);
         }
-        return true;
+    }
+    // The cell of ring entry `packed` spreads through the window's reads, if
+    // its light is still `level`.
+    __attribute__((noinline)) void spreadThroughWindow(unsigned packed, int_t level)
+    {
+        const int_t px = static_cast<int_t>(packed & 127u) + w.baseX;
+        const int_t pz = static_cast<int_t>((packed >> 7) & 127u) + w.baseZ;
+        const int_t py = static_cast<int_t>((packed >> 14) & 255u);
+        if (w.lightAt(px, py, pz) == level)
+            spread(px, py, pz, level);
+    }
+    // A neighbour inside the current section at `light`, below level - 1:
+    // raised to level less its opacity if that is more (cell `n`, ring entry
+    // `entry` without its level).
+    __attribute__((noinline)) void raiseHeldIfBrighter(int_t n, unsigned entry, int_t level, int_t light)
+    {
+        const int_t candidate = level - DsiFloodWindow::opacityOf(curSection->idAtIndexInline(n));
+        if (candidate > light)
+            raiseHeld(n, entry, candidate);
+    }
+    // The six neighbours of the current section's cell (`packed`, `index`),
+    // in spread()'s order: inside the section a neighbour's light nibble is
+    // read first -- one at level - 1 or more cannot be raised whatever its
+    // block, every opacity being at least 1.
+    __attribute__((noinline)) void spreadHeld(unsigned packed, int_t index, int_t level)
+    {
+        // The cell's byte, and the shift of its nibble: the same for the
+        // neighbours along y and z (an even step of the index).
+        const unsigned char *const p = reinterpret_cast<const unsigned char *>(curBytes) + (index >> 1);
+        const unsigned shift = static_cast<unsigned>(index & 1) << 2;
+        const int_t floor = level - 1;
+        const unsigned entry = packed & 0x3fffffu;
+        int_t light;
+        // -x, +x: the other nibble of the same byte, or the next byte's.
+        if ((index & 0x00f) != 0x000)
+        {
+            light = (index & 1) != 0 ? (p[0] & 15) : (p[-1] >> 4);
+            if (light < floor)
+                raiseHeldIfBrighter(index - 1, entry - 1u, level, light);
+        }
+        else
+            spreadAcross(packed, 0, level);
+        if ((index & 0x00f) != 0x00f)
+        {
+            light = (index & 1) != 0 ? (p[1] & 15) : (p[0] >> 4);
+            if (light < floor)
+                raiseHeldIfBrighter(index + 1, entry + 1u, level, light);
+        }
+        else
+            spreadAcross(packed, 1, level);
+        if ((index & 0xf00) != 0x000)
+        {
+            if ((light = (p[-128] >> shift) & 15) < floor)
+                raiseHeldIfBrighter(index - 256, entry - (1u << 14), level, light);
+        }
+        else
+            spreadAcross(packed, 2, level);
+        if ((index & 0xf00) != 0xf00)
+        {
+            if ((light = (p[128] >> shift) & 15) < floor)
+                raiseHeldIfBrighter(index + 256, entry + (1u << 14), level, light);
+        }
+        else
+            spreadAcross(packed, 3, level);
+        if ((index & 0x0f0) != 0x000)
+        {
+            if ((light = (p[-8] >> shift) & 15) < floor)
+                raiseHeldIfBrighter(index - 16, entry - (1u << 7), level, light);
+        }
+        else
+            spreadAcross(packed, 4, level);
+        if ((index & 0x0f0) != 0x0f0)
+        {
+            if ((light = (p[8] >> shift) & 15) < floor)
+                raiseHeldIfBrighter(index + 16, entry + (1u << 7), level, light);
+        }
+        else
+            spreadAcross(packed, 5, level);
+    }
+    // The neighbours across the faces of the cell's section only, in
+    // spread()'s order.
+    __attribute__((noinline)) void spreadAcrossFaces(unsigned packed, int_t level)
+    {
+        if ((packed & 15u) == 0) spreadAcross(packed, 0, level);
+        if ((packed & 15u) == 15) spreadAcross(packed, 1, level);
+        if ((packed & (15u << 14)) == 0) spreadAcross(packed, 2, level);
+        if ((packed & (15u << 14)) == (15u << 14)) spreadAcross(packed, 3, level);
+        if ((packed & (15u << 7)) == 0) spreadAcross(packed, 4, level);
+        if ((packed & (15u << 7)) == (15u << 7)) spreadAcross(packed, 5, level);
     }
 };
 }
