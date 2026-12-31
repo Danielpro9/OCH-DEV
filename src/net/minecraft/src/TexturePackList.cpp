@@ -18,6 +18,7 @@
 #endif
 #include "Minecraft.h"
 #include "GameSettings.h"
+#include "StringTranslate.h"
 #include "java/String.h"
 
 #if !defined(PS2_PLATFORM) && !defined(WII_PLATFORM) && !defined(DSI_PLATFORM)
@@ -65,6 +66,19 @@ TexturePackList::~TexturePackList()
 
 bool TexturePackList::setTexturePack(TexturePackBase *texturepackbase)
 {
+#if defined(DSI_NTR_BUILD)
+	// Plain DS: switching packs while the game runs reloads every texture and
+	// the colour maps (256 KB each) on a heap that has no room for them
+	// (emulator: operator new failing, then terminate(), from the menu as well
+	// as in a world). The choice is only saved; the pack is read at the next
+	// start, through the same size and colour reduction as the default one.
+	if (texturepackbase == nullptr || mc == nullptr || mc->gameSettings == nullptr ||
+		mc->gameSettings->skin == std::string(texturepackbase->texturePackFileName))
+		return false;
+	mc->gameSettings->skin = texturepackbase->texturePackFileName;
+	mc->gameSettings->saveOptions();
+	return true;
+#endif
 	if (texturepackbase == selectedTexturePack)
 	{
 		return false;
@@ -228,4 +242,29 @@ const std::vector<TexturePackBase*> &TexturePackList::getAvailableTexturePacks()
 TexturePackBase *TexturePackList::getSelectedTexturePack() const
 {
 	return selectedTexturePack;
+}
+
+bool TexturePackList::isChosenTexturePack(const TexturePackBase *texturepackbase) const
+{
+	if (texturepackbase == nullptr)
+		return false;
+#if defined(DSI_NTR_BUILD)
+	if (mc != nullptr && mc->gameSettings != nullptr)
+		return mc->gameSettings->skin == std::string(texturepackbase->texturePackFileName);
+#endif
+	return texturepackbase == selectedTexturePack;
+}
+
+const char *TexturePackList::restartToApplyText()
+{
+	// A few hundred bytes of text, so a handful of languages (by the first
+	// two letters of the language code); English for the rest.
+	const std::string &lang = StringTranslate::getInstance()->getCurrentLanguage();
+	const std::string code = lang.substr(0, 2);
+	if (code == "es") return "Reinicia el juego para aplicar el texture pack.";
+	if (code == "pt") return "Reinicie o jogo para aplicar o pacote de texturas.";
+	if (code == "fr") return "Relance le jeu pour appliquer le pack de textures.";
+	if (code == "it") return "Riavvia il gioco per applicare il texture pack.";
+	if (code == "de") return "Starte das Spiel neu, um das Texturenpaket anzuwenden.";
+	return "Restart the game to apply the texture pack.";
 }

@@ -47,9 +47,8 @@ void LegacyTexturePackOptions::initGui()
     {
         mc->texturePackList->updateAvailableTexturePacks();
         const auto &packs = mc->texturePackList->getAvailableTexturePacks();
-        TexturePackBase *selected = mc->texturePackList->getSelectedTexturePack();
         for (std::size_t index = 0; index < packs.size(); ++index)
-            if (packs[index] == selected)
+            if (mc->texturePackList->isChosenTexturePack(packs[index]))
                 currentPage = static_cast<int_t>(index) / visibleRows;
     }
     currentPage = std::max<int_t>(0, std::min<int_t>(currentPage, pageCount() - 1));
@@ -67,7 +66,6 @@ void LegacyTexturePackOptions::rebuildButtons()
     if (mc != nullptr && mc->texturePackList != nullptr)
     {
         const auto &packs = mc->texturePackList->getAvailableTexturePacks();
-        TexturePackBase *selected = mc->texturePackList->getSelectedTexturePack();
         for (int_t row = 0; row < visibleRows; ++row)
         {
             const std::size_t index = static_cast<std::size_t>(currentPage * visibleRows + row);
@@ -76,7 +74,7 @@ void LegacyTexturePackOptions::rebuildButtons()
             std::string label = packs[index]->texturePackFileName;
             if (label.empty())
                 label = "Default";
-            if (packs[index] == selected)
+            if (mc->texturePackList->isChosenTexturePack(packs[index]))
                 label = "> " + label;
             if (fontRenderer != nullptr)
                 label = fontRenderer->trimStringToWidth(label, w - 8);
@@ -108,6 +106,7 @@ void LegacyTexturePackOptions::actionPerformed(GuiButton *button)
         if (index < packs.size() && mc->texturePackList->setTexturePack(packs[index]))
         {
             MC_LOG_INFO("game", "texture pack: '%s'\n", std::string(packs[index]->texturePackFileName).c_str());
+#if !defined(DSI_NTR_BUILD) // plain DS: saved for the next start (TexturePackList::setTexturePack())
             if (mc->renderEngine != nullptr)
             {
                 // Every named texture is dropped; each comes back from the new
@@ -120,6 +119,7 @@ void LegacyTexturePackOptions::actionPerformed(GuiButton *button)
             // Section meshes were built against the old atlas.
             if (mc->theWorld != nullptr && mc->renderGlobal != nullptr)
                 mc->renderGlobal->loadRenderers();
+#endif
         }
         rebuildButtons();
         return;
@@ -149,4 +149,8 @@ void LegacyTexturePackOptions::drawScreen(int_t mouseX, int_t mouseY, float_t pa
     drawLegacyBackground(partialTick);
     updateLegacyPointerHover(mouseX, mouseY);
     GuiScreen::drawScreen(mouseX, mouseY, partialTick);
+#if defined(DSI_NTR_BUILD)
+    if (fontRenderer != nullptr)
+        drawCenteredString(fontRenderer, TexturePackList::restartToApplyText(), width / 2, 4, 0xffff55);
+#endif
 }

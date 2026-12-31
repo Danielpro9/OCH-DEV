@@ -20,6 +20,13 @@ public:
 	void updateAvailableTexturePacks();
 	const std::vector<TexturePackBase*> &getAvailableTexturePacks() const;
 	TexturePackBase *getSelectedTexturePack() const;
+	// The pack the menus show as chosen: on the plain DS (DSI_NTR_BUILD) the
+	// one saved for the next start (setTexturePack() only saves it there),
+	// elsewhere the one in use.
+	bool isChosenTexturePack(const TexturePackBase *texturepackbase) const;
+	// The plain DS's "restart the game to apply" line, in the game's language
+	// when it has one (English otherwise).
+	static const char *restartToApplyText();
 
 private:
 	std::vector<TexturePackBase*> availableTexturePacks;

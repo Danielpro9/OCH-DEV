@@ -47,7 +47,9 @@ void GuiTexturePacks::actionPerformed(GuiButton *guibutton)
 	}
 	else if (guibutton->id == 6)
 	{
+#if !defined(DSI_NTR_BUILD) // plain DS: the pack is applied at the next start
 		mc->refreshResources();
+#endif
 		mc->displayGuiScreen(guiScreen);
 	}
 	else
@@ -77,6 +79,9 @@ void GuiTexturePacks::drawScreen(int_t i, int_t j, float_t f)
 	StringTranslate *stringtranslate = StringTranslate::getInstance();
 	drawCenteredString(fontRenderer, stringtranslate->translateKey("texturePack.title"),      width / 2,      16,            0xffffff);
 	drawCenteredString(fontRenderer, stringtranslate->translateKey("texturePack.folderInfo"), width / 2 - 77, height - 26,   0x808080);
+#if defined(DSI_NTR_BUILD)
+	drawCenteredString(fontRenderer, TexturePackList::restartToApplyText(), width / 2, 4, 0xffff55);
+#endif
 	GuiScreen::drawScreen(i, j, f);
 }
 

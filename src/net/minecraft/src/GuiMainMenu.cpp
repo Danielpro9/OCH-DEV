@@ -445,9 +445,8 @@ DSI_MENU_CODE void GuiMainMenu::initGui()
 #if (!defined(DSI_NTR_BUILD) || defined(DSI_NTR_NET))
     controlList.push_back(multiplayerButton = new GuiButton(2, width / 2 - 100, y + stride, tr->translateKey("menu.multiplayer")));
 #endif
-#if !defined(DSI_NTR_BUILD) // no texture packs on the plain DS (4 MB)
+    // The plain DS applies a pack at the next start (TexturePackList::setTexturePack()).
     controlList.push_back(new GuiButton(3, width / 2 - 100, y + stride * 2, tr->translateKey("menu.mods")));
-#endif
 
     if (mc->hideQuitButton)
     {
@@ -1046,7 +1045,6 @@ DSI_MENU_CODE void GuiMainMenu::actionPerformed(GuiButton *button)
 #else
     if (button->id == 2) mc->displayGuiScreen(new GuiMultiplayer(this));
 #endif
-#if !defined(DSI_NTR_BUILD)
     if (button->id == 3)
     {
         if (mc->gameSettings != nullptr && mc->gameSettings->legacyUI)
@@ -1054,7 +1052,6 @@ DSI_MENU_CODE void GuiMainMenu::actionPerformed(GuiButton *button)
         else
             mc->displayGuiScreen(new GuiTexturePacks(this));
     }
-#endif
     if (button->id == 4) mc->shutdown();
 }
 

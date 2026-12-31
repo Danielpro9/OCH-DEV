@@ -208,12 +208,12 @@ ifeq ($(NTR_COMPAT),1)
 ifeq ($(NTR_NET),1)
 DEFINES		+= -DDSI_NTR_NET=1
 SOURCES_CPP	:= $(shell echo "$(SOURCES_CPP)" | tr ' ' '\n' \
-		     | grep -Ev '(^|/)(GuiAchievements|GuiStats|GuiSlotStats[A-Za-z]*|SorterStats[A-Za-z]*|GuiTexturePacks|GuiTexturePackSlot|LegacyTexturePackOptions|RenderFish|ItemFishingRod)\.cpp$$')
+		     | grep -Ev '(^|/)(GuiAchievements|GuiStats|GuiSlotStats[A-Za-z]*|SorterStats[A-Za-z]*|RenderFish|ItemFishingRod)\.cpp$$')
 else
 SOURCES_CPP	:= $(shell echo "$(SOURCES_CPP)" | tr ' ' '\n' \
 		     | grep -Ev '^(\./)?net/(Dsi|GuiDsi)' \
 		     | grep -Ev '(^|/)(Packet[A-Za-z0-9]*|NetClientHandler|NetworkManager|NetHandler|NetLoginHandler|NetServerHandler|NetworkListenThread|NetworkMasterThread|NetworkReaderThread|NetworkWriterThread|NetworkWriterThread|NetworkReaderThread|NetworkMasterThread|NetworkListenThread|MemoryConnection|TcpConnection|ThreadLoginVerifier|ThreadConnectToServer|ThreadedConnection|PendingConnection|WorldClient|PlayerControllerMP|EntityClientPlayerMP|EntityOtherPlayerMP|GuiMultiplayer|GuiConnecting|GuiConnectFailed|GuiDisconnected|ServerData|ServerList|ThreadPollServers|ThreadPollServer)\.cpp$$' \
-		     | grep -Ev '(^|/)(GuiAchievements|GuiStats|GuiSlotStats[A-Za-z]*|SorterStats[A-Za-z]*|GuiTexturePacks|GuiTexturePackSlot|LegacyTexturePackOptions|EntityFish|RenderFish|ItemFishingRod)\.cpp$$')
+		     | grep -Ev '(^|/)(GuiAchievements|GuiStats|GuiSlotStats[A-Za-z]*|SorterStats[A-Za-z]*|EntityFish|RenderFish|ItemFishingRod)\.cpp$$')
 endif
 
 # Exceptions: the unwind tables and cleanup paths of C++ code that never

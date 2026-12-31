@@ -26,13 +26,15 @@ void GuiTexturePackSlot::elementClicked(int_t i, bool flag)
 {
 	const auto &list = parentTexturePackGui->mc->texturePackList->getAvailableTexturePacks();
 	parentTexturePackGui->mc->texturePackList->setTexturePack((TexturePackBase *)list[i]);
+#if !defined(DSI_NTR_BUILD) // plain DS: the pack is applied at the next start
 	parentTexturePackGui->mc->refreshResources();
+#endif
 }
 
 bool GuiTexturePackSlot::isSelected(int_t i)
 {
 	const auto &list = parentTexturePackGui->mc->texturePackList->getAvailableTexturePacks();
-	return parentTexturePackGui->mc->texturePackList->getSelectedTexturePack() == list[i];
+	return parentTexturePackGui->mc->texturePackList->isChosenTexturePack(list[i]);
 }
 
 int_t GuiTexturePackSlot::getContentHeight()

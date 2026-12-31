@@ -49,9 +49,8 @@
 #include "dsi/net/GuiDsiLan.h"
 #include "net/minecraft/src/GuiMultiplayer.h"
 #endif
-#if !defined(DSI_NTR_BUILD)
 #include "net/minecraft/src/GuiTexturePacks.h"
-#endif
+#include "net/minecraft/src/legacy/LegacyTexturePackOptions.h"
 
 extern "C" {
 // The autopilot's (DsiEmuAutopilot.cpp): the tour parks it (stage 9: no world
@@ -136,9 +135,8 @@ GuiScreen *tourScreen(Minecraft *mc, int n)
 	case 13: return new LegacyLanguageOptions(new GuiMainMenu(), gs);
 	case 14: return new LegacyPlayGameScreen(new GuiMainMenu());
 	case 15: return new LegacyCreateWorldScreen(new GuiMainMenu());
-#if !defined(DSI_NTR_BUILD)
 	case 8: return new GuiTexturePacks(new GuiMainMenu());
-#endif
+	case 16: return new LegacyTexturePackOptions(new GuiMainMenu(), gs);
 #if !defined(NO_NETWORK)
 	case 9: return new GuiDsiMultiplayerChoice(new GuiMainMenu());
 	case 10: return new GuiMultiplayer(new GuiMainMenu());
