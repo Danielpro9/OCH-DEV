@@ -168,7 +168,9 @@ struct Canvas
 	Box lastOverlay = {0, 0, 0, 0};
 	bool incomplete = false;
 
-	std::uint8_t base[kH][kW];
+	// Word aligned: uploadPending() copies whole rows to VRAM a word at a time
+	// (an unaligned word load on the ARM9 comes back rotated).
+	alignas(4) std::uint8_t base[kH][kW];
 #if DSI_CANVAS_ONE_BITMAP
 	// Plain DS: no second 48 KB bitmap. The overlay is drawn over `base`
 	// itself and taken off again by redrawing the base commands inside the
@@ -177,7 +179,7 @@ struct Canvas
 	// out of memory opening an inventory (logs be14837b, 5a24b19a).
 	std::uint8_t (&display)[kH][kW] = base;
 #else
-	std::uint8_t display[kH][kW];
+	alignas(4) std::uint8_t display[kH][kW];
 #endif
 #if defined(DSI_NTR_BUILD)
 	// 15-bit colour -> palette index, as a hash (linear probing): a screen
@@ -200,6 +202,15 @@ struct Canvas
 	int overlayColourCount = 0;
 	bool inOverlay = false;
 	bool palDirty = true;
+	// Rows the last repaints changed, not yet in VRAM: written with the palette
+	// right after the vblank (dsiBottomCanvasAfterSwap()), never while the
+	// screen scans out. The palette is rebuilt on every base repaint, so rows
+	// still holding the previous picture showed through the new palette until
+	// they were rewritten: buttons speckled, text in other colours, for a
+	// frame, whenever the screen changed (V103 photo and video: the pause menu
+	// as "Saving level.." comes and goes).
+	Box pending = {0, 0, 0, 0};
+	bool uploadPending = false;
 
 	// Eight, not four: a menu on this screen (panorama, gui.png and the legacy button,
 	// slider and tick-box sprites) uses more distinct sheets than four, and with four
@@ -212,6 +223,12 @@ struct Canvas
 };
 
 Canvas *g_c = nullptr;
+}
+#if defined(DSI_EMU_TEST)
+extern "C" { volatile int g_emuCanvasImmediate = 0; }
+#endif
+namespace
+{
 
 constexpr std::uint16_t kBackdrop = static_cast<std::uint16_t>(RGB15(2, 2, 3));
 
@@ -1158,6 +1175,47 @@ void showHardware(Canvas &c)
 	c.shown = true;
 }
 
+#ifndef DSI_CANVAS_TEST
+// The pending rows (whole rows: the bitmap is 256 bytes a row, as the canvas
+// keeps it) and the palette, in one go. Called right after the vblank: about
+// 48 KB at most, in words, well inside the 70 blank lines.
+void uploadPending(Canvas &c)
+{
+	if (!c.uploadPending)
+		return;
+#if defined(DSI_EMU_TEST)
+	const int startLine = REG_VCOUNT;
+#endif
+	c.uploadPending = false;
+	uploadPalette(c);
+	const Box box = c.pending;
+	c.pending = Box{0, 0, 0, 0};
+	if (!box.empty())
+	{
+		const std::uint32_t *src = reinterpret_cast<const std::uint32_t *>(&c.display[box.y0][0]);
+		volatile std::uint32_t *dst = reinterpret_cast<volatile std::uint32_t *>(bitmapVram() + box.y0 * (kW / 2));
+		for (int n = (box.y1 - box.y0) * (kW / 4); n > 0; n -= 4, src += 4, dst += 4)
+		{
+			dst[0] = src[0];
+			dst[1] = src[1];
+			dst[2] = src[2];
+			dst[3] = src[3];
+		}
+	}
+	showHardware(c);
+#if defined(DSI_EMU_TEST)
+	// Emulator check: the copy must end inside the vertical blank (lines 192-262).
+	static int emuReports = 0;
+	const int lineStart = startLine, lineEnd = REG_VCOUNT;
+	if (emuReports < 8)
+	{
+		++emuReports;
+		MC_LOG_INFO("emu", "canvas upload rows %d-%d lines %d..%d", box.y0, box.y1, lineStart, lineEnd);
+	}
+#endif
+}
+#endif
+
 void release()
 {
 	if (g_c == nullptr)
@@ -1178,6 +1236,8 @@ void release()
 	g_c->lastHash[1] = 1;
 	g_c->forceBase = true;
 	g_c->palDirty = true;
+	g_c->uploadPending = false; // the hotbar has this VRAM now
+	g_c->pending = Box{0, 0, 0, 0};
 	dsiBottomHotbarReset();
 	return;
 #endif
@@ -1656,9 +1716,23 @@ void dsiBottomCanvasEnd()
 	// Icons built while an atlas was missing are empty; do not keep them.
 	if (c.incomplete)
 		c.icons.clear();
+#if defined(DSI_EMU_TEST)
+	if (g_emuCanvasImmediate)
+	{
+		uploadPalette(c);
+		uploadRect(c, dirty);
+		showHardware(c);
+		return;
+	}
+#endif
+#ifdef DSI_CANVAS_TEST
 	uploadPalette(c);
 	uploadRect(c, dirty);
 	showHardware(c);
+#else
+	c.pending = unionBox(c.pending, dirty);
+	c.uploadPending = true;
+#endif
 }
 
 #ifndef DSI_CANVAS_TEST
@@ -1738,6 +1812,8 @@ __attribute__((noinline)) void showBackdrop()
 void dsiBottomCanvasAfterSwap()
 {
 #ifndef DSI_CANVAS_TEST
+	if (g_c != nullptr)
+		uploadPending(*g_c);
 	if ((REG_DISPCNT_SUB & (DISPLAY_BG0_ACTIVE | DISPLAY_BG1_ACTIVE | DISPLAY_BG2_ACTIVE | DISPLAY_BG3_ACTIVE |
 		DISPLAY_SPR_ACTIVE)) == 0)
 		showBackdrop();
