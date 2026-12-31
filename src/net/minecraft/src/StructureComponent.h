@@ -55,7 +55,11 @@ protected:
 	void fillWithBlocks(World *world, const StructureBoundingBox &chunkBounds,
 	                    int_t minX, int_t minY, int_t minZ,
 	                    int_t maxX, int_t maxY, int_t maxZ,
-	                    int_t boundaryBlockId, int_t insideBlockId, bool onlyReplaceNonAir) const;
+	                    int_t boundaryBlockId, int_t insideBlockId, int_t replace) const;
+	// fillWithBlocks()'s replace: every cell (false), only the cells that are
+	// not air (true), or only the air cells, as
+	// "if (getBlockIdAtCurrentPosition() == 0) placeBlockAtCurrentPosition()".
+	enum { kFillAll = 0, kFillNonAir = 1, kFillAir = 2 };
 	void fillWithRandomizedBlocks(World *world, const StructureBoundingBox &chunkBounds,
 	                              int_t minX, int_t minY, int_t minZ,
 	                              int_t maxX, int_t maxY, int_t maxZ,

@@ -224,14 +224,8 @@ bool ComponentMineshaftCorridor::addComponentParts(
 		}
 	}
 
-	for (int_t x = 0; x <= 2; ++x)
-	{
-		for (int_t z = 0; z <= maxLocalZ; ++z)
-		{
-			if (getBlockIdAtCurrentPosition(world, x, -1, z, chunkBounds) == 0)
-				placeBlockAtCurrentPosition(world, Block::planks->blockID, 0, x, -1, z, chunkBounds);
-		}
-	}
+	// Planks under every air cell of the floor (x outer, z inner, as Java).
+	fillWithBlocks(world, chunkBounds, 0, -1, 0, 2, -1, maxLocalZ, Block::planks->blockID, Block::planks->blockID, kFillAir);
 
 	if (hasRails)
 	{

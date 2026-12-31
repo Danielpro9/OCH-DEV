@@ -1676,18 +1676,6 @@ void World::endPopulationFastPath()
 #endif
 }
 
-bool World::isPopulationFastPathChunk(const Chunk *chunk) const
-{
-    if (!populationFastPathActive || chunk == nullptr)
-        return false;
-    for (int_t index = 0; index < 4; ++index)
-    {
-        if (populationFastChunks[index] == chunk)
-            return true;
-    }
-    return false;
-}
-
 int_t World::getBlockIdForPopulation(int_t x, int_t y, int_t z)
 {
     return getBlockId(x, y, z);

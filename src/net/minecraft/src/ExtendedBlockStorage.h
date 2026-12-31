@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -149,6 +150,11 @@ public:
 	// id no cell uses any more, which can only make this answer false).
 	bool allIdsIn(const bool table[256]) const;
 	void setExtBlockID(int_t x, int_t y, int_t z, int_t blockId);
+	// setExtBlockID() for a caller that has just read the cell:
+	// oldBlockId must be getExtBlockID(x, y, z). The read inside the
+	// setter was a second packed decode of the same cell for every block a
+	// structure or a player places.
+	void setExtBlockIDFrom(int_t x, int_t y, int_t z, int_t blockId, int_t oldBlockId);
 #if defined(DSI_PLATFORM)
 	// Whether a write of newId over oldId (neither of them air) leaves the
 	// counts of blocks and of randomly ticking blocks as they are.
@@ -393,8 +399,33 @@ private:
 	// blockLSBArray is then empty. UNSIGNED: byte_t is int8_t and >> on it
 	// goes negative.
 	std::unique_ptr<ubyte_t[]> packedIds;
-	ubyte_t idPalette[16] = {};
+	// Word-aligned (it already was) for paletteSlotOf()'s word reads.
+	alignas(4) ubyte_t idPalette[16] = {};
 	ubyte_t idPaletteSize = 0;
+	// The first slot below idPaletteSize holding id, else idPaletteSize: four
+	// palette bytes a step (a zero byte of palette ^ id is a match; the
+	// lowest byte the test flags is always a true zero) instead of one.
+	unsigned paletteSlotOf(unsigned id) const
+	{
+		// Word loads of the (aligned) palette; may_alias keeps them legal
+		// reads of the byte array. A memcpy() per word was a library call
+		// with a byte loop on the DS.
+		typedef std::uint32_t __attribute__((may_alias, aligned(4))) PaletteWord;
+		const PaletteWord *const words = reinterpret_cast<const PaletteWord *>(idPalette);
+		const unsigned n = idPaletteSize;
+		const std::uint32_t pattern = id * 0x01010101u;
+		for (unsigned w = 0; w * 4u < n; ++w)
+		{
+			const std::uint32_t v = words[w] ^ pattern;
+			const std::uint32_t zero = (v - 0x01010101u) & ~v & 0x80808080u;
+			if (zero != 0u)
+			{
+				const unsigned slot = w * 4u + ((unsigned)__builtin_ctz(zero) >> 3);
+				return slot < n ? slot : n;
+			}
+		}
+		return n;
+	}
 	// -1 plain; 0, 1, 2: log2 of the bits a cell (1, 2, 4); 3: one id, no cells;
 	// 4: three bits a cell (5-8 ids, the commonest sections) as two planes --
 	// the low two bits laid out as packLog 1 (1 KB), then the third bit as

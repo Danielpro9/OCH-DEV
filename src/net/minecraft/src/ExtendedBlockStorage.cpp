@@ -742,9 +742,13 @@ const std::vector<byte_t> &ExtendedBlockStorage::readBlockIds() const
 
 void ExtendedBlockStorage::setExtBlockID(int_t x, int_t y, int_t z, int_t blockId)
 {
+	setExtBlockIDFrom(x, y, z, blockId, getExtBlockID(x, y, z));
+}
+
+void ExtendedBlockStorage::setExtBlockIDFrom(int_t x, int_t y, int_t z, int_t blockId, int_t oldBlockId)
+{
 	dsiNoteWrite(x, y, z);
 	blockId = normalizeStoredBlockId(blockId);
-	int_t oldBlockId = getExtBlockID(x, y, z);
 
 	if (oldBlockId == 0 && blockId != 0)
 	{
@@ -775,9 +779,7 @@ void ExtendedBlockStorage::setExtBlockID(int_t x, int_t y, int_t z, int_t blockI
 		// room, widening the cells when the new slot does not fit them.
 		if (blockId <= 255)
 		{
-			unsigned slot = 0;
-			while (slot < idPaletteSize && idPalette[slot] != (ubyte_t)blockId)
-				++slot;
+			unsigned slot = paletteSlotOf((unsigned)blockId);
 			bool fits = slot < idPaletteSize;
 			if (!fits && idPaletteSize < 16)
 			{

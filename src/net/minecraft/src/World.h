@@ -169,7 +169,14 @@ public:
 	// step is in progress, so Chunk::setBlockIDWithMetadata knows it is safe to
 	// defer generateSkylightMap() to endPopulationFastPath() instead of
 	// rescanning the whole column immediately -- see skylightRegenPending.
-	bool isPopulationFastPathChunk(const Chunk *chunk) const;
+	bool isPopulationFastPathChunk(const Chunk *chunk) const
+	{
+		// Four compares in line: the loop behind a call was ~20 instructions
+		// of every block a structure piece writes.
+		return populationFastPathActive && chunk != nullptr &&
+			(populationFastChunks[0] == chunk || populationFastChunks[1] == chunk ||
+			 populationFastChunks[2] == chunk || populationFastChunks[3] == chunk);
+	}
 	int_t getBlockIdForPopulation(int_t x, int_t y, int_t z);
 	Chunk *getChunkForPopulation(int_t x, int_t y, int_t z);
 	bool setBlockAndMetadataForPopulation(int_t x, int_t y, int_t z, int_t blockId, int_t metadata);

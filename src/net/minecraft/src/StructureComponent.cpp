@@ -583,6 +583,86 @@ inline bool insideY(const StructureBoundingBox &b, int_t y)
 {
 	return y >= b.minY && y <= b.maxY;
 }
+
+// Where a fill's cells are, without PieceFrame's per-cell mode switch: a
+// cell's world column is (rowX(x) + stepXz * z, rowZ(x) + stepZz * z), the
+// steps 0, 1 or -1, in the same wrapping arithmetic as the frame's adds. The
+// piece's x runs forward along one world axis (base bx) and its z along the
+// other (base bz, backward in modes 1 and 2), so the cells inside chunkBounds
+// are the rectangle [xa, xb] x [za, zb] of the piece's own coordinates. That
+// holds when the ten values involved are within 2^29 of zero (no add can
+// wrap); otherwise check is set, the ranges are the fill's own and every
+// cell is tested as before. Either way the cells come in the same order.
+#if defined(DSI_NTR_BUILD)
+#define PIECE_CLIP_SMALL // the DS build is -Os already
+#else
+#define PIECE_CLIP_SMALL __attribute__((optimize("Os")))
+#endif
+struct PieceClip
+{
+	bool check;
+	int_t xa, xb, za, zb;
+	std::uint32_t baseX, baseZ;
+	int_t stepXx, stepXz, stepZx, stepZz;
+
+	std::uint32_t rowX(int_t x) const { return baseX + static_cast<std::uint32_t>(stepXx) * static_cast<std::uint32_t>(x); }
+	std::uint32_t rowZ(int_t x) const { return baseZ + static_cast<std::uint32_t>(stepZx) * static_cast<std::uint32_t>(x); }
+
+	// Out of line, once for the three fills, and without a branch per mode
+	// (code the DS keeps in RAM); for size on the DSi too, as a fill calls it
+	// once.
+	__attribute__((noinline)) PIECE_CLIP_SMALL PieceClip(const PieceFrame &f, const StructureBoundingBox &cb, int_t minX, int_t maxX,
+		int_t minZ, int_t maxZ)
+		: xa(minX), xb(maxX), za(minZ), zb(maxZ)
+	{
+		// Mode 0: X = minX + x, Z = minZ + z. 1: X = maxX - z, Z = minZ + x.
+		// 2: X = minX + x, Z = maxZ - z. 3: X = minX + z, Z = minZ + x.
+		// Anything else: X = x, Z = z. Per mode, a nibble picks bx and bz
+		// from the frame's values below; bits pick swap (x runs along world
+		// Z) and back (z runs backward).
+		const int_t mode = f.box ? f.mode : -1;
+		const unsigned m = static_cast<unsigned>(mode) <= 3u ? static_cast<unsigned>(mode) : 4u;
+		const int_t v[6] = {f.minX, f.maxX, f.minZ, f.maxZ, 0, 0};
+		const int_t bx = v[(0x42020u >> (m * 4)) & 15u];
+		const int_t bz = v[(0x40312u >> (m * 4)) & 15u];
+		const bool swap = ((0x0Au >> m) & 1u) != 0;
+		const bool back = ((0x06u >> m) & 1u) != 0;
+		const int_t sz = back ? -1 : 1;
+		baseX = static_cast<std::uint32_t>(swap ? bz : bx);
+		baseZ = static_cast<std::uint32_t>(swap ? bx : bz);
+		stepXx = swap ? 0 : 1;
+		stepXz = swap ? sz : 0;
+		stepZx = swap ? 1 : 0;
+		stepZz = swap ? 0 : sz;
+		const unsigned k = 1u << 29;
+		check = (((unsigned)bx + k) | ((unsigned)bz + k) | ((unsigned)cb.minX + k) | ((unsigned)cb.maxX + k) |
+			((unsigned)cb.minZ + k) | ((unsigned)cb.maxZ + k) | ((unsigned)minX + k) | ((unsigned)maxX + k) |
+			((unsigned)minZ + k) | ((unsigned)maxZ + k)) >= 2u * k;
+		if (check)
+			return;
+		const int_t loA = swap ? cb.minZ : cb.minX, hiA = swap ? cb.maxZ : cb.maxX; // x's world axis
+		const int_t loB = swap ? cb.minX : cb.minZ, hiB = swap ? cb.maxX : cb.maxZ; // z's world axis
+		xa = std::max(xa, loA - bx);
+		xb = std::min(xb, hiA - bx);
+		za = std::max(za, back ? bz - hiB : loB - bz);
+		zb = std::min(zb, back ? bz - loB : hiB - bz);
+	}
+};
+
+// roll > chance for the roll nextFloat() would return, from the next(24)
+// it is made of: that float is n * 2^-24 exactly and chance * 2^24 is exact
+// too (a power-of-two scale), so for the integer n the test is
+// n > floor(chance * 2^24), one integer compare a cell instead of an
+// int-to-float conversion and a soft-float compare.
+inline int_t rollSkipThreshold(float chance)
+{
+	const float scaled = chance * 16777216.0f;
+	if (!(scaled < 16777216.0f))
+		return 16777216; // never above (NaN included: no roll is above it)
+	if (scaled < 0.0f)
+		return -1; // always above
+	return static_cast<int_t>(scaled);
+}
 }
 
 void StructureComponent::placeBlockAtCurrentPosition(
@@ -612,29 +692,34 @@ void StructureComponent::fillWithBlocks(
 	World *world, const StructureBoundingBox &chunkBounds,
 	int_t minX, int_t minY, int_t minZ,
 	int_t maxX, int_t maxY, int_t maxZ,
-	int_t boundaryBlockId, int_t insideBlockId, bool onlyReplaceNonAir) const
+	int_t boundaryBlockId, int_t insideBlockId, int_t replace) const
 {
 	// A cell outside chunkBounds reads as air and is not written: only the
-	// cells inside do anything, in the same order. A piece reaching into the
-	// next chunk had most of its cells go through the frame transform and
-	// the bounds test twice for nothing (~60% of a mineshaft's, lab).
+	// cells inside do anything, in the same order. PieceClip gives them
+	// without the frame's transform and the bounds test of every cell of the
+	// fill: those were ~45% of a mineshaft corridor's fills and ~60
+	// instructions a cell outside (lab).
 	const PieceFrame frame(boundingBox, coordBaseMode);
+	const PieceClip clip(frame, chunkBounds, minX, maxX, minZ, maxZ);
 	for (int_t y = minY; y <= maxY; ++y)
 	{
 		const int_t worldY = frame.worldY(y);
 		if (!insideY(chunkBounds, worldY))
 			continue;
-		for (int_t x = minX; x <= maxX; ++x)
+		const bool layerBoundary = y == minY || y == maxY;
+		for (int_t x = clip.xa; x <= clip.xb; ++x)
 		{
-			for (int_t z = minZ; z <= maxZ; ++z)
+			const bool rowBoundary = layerBoundary || x == minX || x == maxX;
+			std::uint32_t wx = clip.rowX(x) + static_cast<std::uint32_t>(clip.stepXz) * static_cast<std::uint32_t>(clip.za);
+			std::uint32_t wz = clip.rowZ(x) + static_cast<std::uint32_t>(clip.stepZz) * static_cast<std::uint32_t>(clip.za);
+			for (int_t z = clip.za; z <= clip.zb; ++z, wx += clip.stepXz, wz += clip.stepZz)
 			{
-				const int_t worldX = frame.worldX(x, z);
-				const int_t worldZ = frame.worldZ(x, z);
-				if (!insideXZ(chunkBounds, worldX, worldZ))
+				const int_t worldX = static_cast<int_t>(wx), worldZ = static_cast<int_t>(wz);
+				if (clip.check && !insideXZ(chunkBounds, worldX, worldZ))
 					continue;
-				if (onlyReplaceNonAir && world->getBlockId(worldX, worldY, worldZ) == 0)
+				if (replace != kFillAll && (world->getBlockId(worldX, worldY, worldZ) == 0) == (replace == kFillNonAir))
 					continue;
-				const bool boundary = y == minY || y == maxY || x == minX || x == maxX || z == minZ || z == maxZ;
+				const bool boundary = rowBoundary || z == minZ || z == maxZ;
 				world->setBlockAndMetadata(worldX, worldY, worldZ, boundary ? boundaryBlockId : insideBlockId, 0);
 			}
 		}
@@ -685,26 +770,36 @@ void StructureComponent::randomlyFillWithBlocks(
 	int_t boundaryBlockId, int_t insideBlockId, bool onlyReplaceNonAir) const
 {
 	// Every cell still draws its float (the sequence stays the same); a cell
-	// outside chunkBounds then does nothing, as before.
+	// outside chunkBounds then does nothing, as before. The draw is next(24),
+	// the float's own integer, compared with rollSkipThreshold(), and the
+	// cells outside are known from the clip without their transform: the
+	// int-to-float conversion, the soft-float compare and the frame's mode
+	// switch were most of the ~90 instructions a cell (lab).
 	const PieceFrame frame(boundingBox, coordBaseMode);
+	const PieceClip clip(frame, chunkBounds, minX, maxX, minZ, maxZ);
+	const int_t skipAbove = rollSkipThreshold(chance);
 	for (int_t y = minY; y <= maxY; ++y)
 	{
 		const int_t worldY = frame.worldY(y);
 		const bool layerInside = insideY(chunkBounds, worldY);
+		const bool layerBoundary = y == minY || y == maxY;
 		for (int_t x = minX; x <= maxX; ++x)
 		{
+			const bool rowInside = layerInside && x >= clip.xa && x <= clip.xb;
+			const bool rowBoundary = layerBoundary || x == minX || x == maxX;
+			const std::uint32_t rowX = clip.rowX(x), rowZ = clip.rowZ(x);
 			for (int_t z = minZ; z <= maxZ; ++z)
 			{
-				const float roll = random.nextFloat();
-				if (!layerInside)
+				const int_t roll = random.next(24);
+				if (!rowInside || z < clip.za || z > clip.zb || roll > skipAbove)
 					continue;
-				const int_t worldX = frame.worldX(x, z);
-				const int_t worldZ = frame.worldZ(x, z);
-				if (!insideXZ(chunkBounds, worldX, worldZ))
+				const int_t worldX = static_cast<int_t>(rowX + static_cast<std::uint32_t>(clip.stepXz) * static_cast<std::uint32_t>(z));
+				const int_t worldZ = static_cast<int_t>(rowZ + static_cast<std::uint32_t>(clip.stepZz) * static_cast<std::uint32_t>(z));
+				if (clip.check && !insideXZ(chunkBounds, worldX, worldZ))
 					continue;
-				if (roll > chance || (onlyReplaceNonAir && world->getBlockId(worldX, worldY, worldZ) == 0))
+				if (onlyReplaceNonAir && world->getBlockId(worldX, worldY, worldZ) == 0)
 					continue;
-				const bool boundary = y == minY || y == maxY || x == minX || x == maxX || z == minZ || z == maxZ;
+				const bool boundary = rowBoundary || z == minZ || z == maxZ;
 				world->setBlockAndMetadata(worldX, worldY, worldZ, boundary ? boundaryBlockId : insideBlockId, 0);
 			}
 		}

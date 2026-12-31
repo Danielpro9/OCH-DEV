@@ -1599,19 +1599,51 @@ bool Chunk::setBlockIDWithMetadata(int_t i, int_t j, int_t k, int_t l, int_t i1)
 		createdAboveHeight = j >= oldHeight;
 	}
 
-	section->setExtBlockID(i, j & 15, k, l);
+	// oldId is the cell's id: read above from this section, or 0 in the one
+	// ensureBlockStorage() just made (all air).
+	section->setExtBlockIDFrom(i, j & 15, k, l, oldId);
 	const int_t worldX = JavaArithmetic::intAdd(JavaArithmetic::intMul(xPosition, 16), i);
 	const int_t worldZ = JavaArithmetic::intAdd(JavaArithmetic::intMul(zPosition, 16), k);
 
+	// Whether anything ran that could have written the cell since the write
+	// just above: when nothing did, the re-read below can only find l (an id
+	// validBlockId() accepted is stored as it is), so it is skipped. Block's
+	// own onBlockRemoval() is empty: stone, dirt, air and most blocks a
+	// structure or a player replaces did a virtual call to it and the
+	// re-read, ~40 instructions a block.
+	bool cellMayHaveChanged = false;
 	if (oldId != 0 && validBlockId(oldId) && Block::blocksList[oldId] != nullptr)
 	{
+		Block *const oldBlock = Block::blocksList[oldId];
 		if (worldObj != nullptr && !worldObj->multiplayerWorld)
-			Block::blocksList[oldId]->onBlockRemoval(worldObj, worldX, j, worldZ);
+		{
+#if defined(__GNUC__) && !defined(__clang__)
+			// GCC's bound pointer-to-member extraction: the function the
+			// virtual call would run, compared with Block's own (the same
+			// address only for the same, empty, code).
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpmf-conversions"
+			typedef void (*RemovalHook)(Block *, World *, int_t, int_t, int_t);
+			const bool emptyHook = (RemovalHook)(oldBlock->*(&Block::onBlockRemoval)) ==
+				(RemovalHook)(&Block::onBlockRemoval);
+#pragma GCC diagnostic pop
+#else
+			const bool emptyHook = false;
+#endif
+			if (!emptyHook)
+			{
+				oldBlock->onBlockRemoval(worldObj, worldX, j, worldZ);
+				cellMayHaveChanged = true;
+			}
+		}
 		else if (oldId != l && Block::isBlockContainer[oldId] && worldObj != nullptr)
+		{
 			worldObj->removeBlockTileEntity(worldX, j, worldZ);
+			cellMayHaveChanged = true;
+		}
 	}
 
-	if (section->getExtBlockID(i, j & 15, k) != l)
+	if (cellMayHaveChanged && section->getExtBlockID(i, j & 15, k) != l)
 		return false;
 
 	section->setExtBlockMetadata(i, j & 15, k, i1);
@@ -1719,7 +1751,8 @@ bool Chunk::setVegetationBlockIDWithMetadataForPopulation(int_t i, int_t j, int_
 
 	const int_t columnIndex = localColumnIndex(i, k);
 	precipitationHeightMap[columnIndex] = -999;
-	section->setExtBlockID(i, j & 15, k, blockId);
+	// The cell is air (safeOldBlock), in this section or a new one.
+	section->setExtBlockIDFrom(i, j & 15, k, blockId, 0);
 	section->setExtBlockMetadata(i, j & 15, k, metadata);
 
 	const bool changesLight = Block::lightOpacity[oldId] != Block::lightOpacity[blockId] ||
@@ -1771,7 +1804,7 @@ bool Chunk::replaceBlockIDForPopulation(int_t i, int_t j, int_t k,
 	ExtendedBlockStorage *section = storageArrays[j >> 4];
 	if (section == nullptr || section->getExtBlockID(i, j & 15, k) != expectedId)
 		return false;
-	section->setExtBlockID(i, j & 15, k, newId);
+	section->setExtBlockIDFrom(i, j & 15, k, newId, expectedId);
 	section->setExtBlockMetadata(i, j & 15, k, 0);
 	++blockSectionRevision[j >> 4];
 #if PLATFORM_DSI
