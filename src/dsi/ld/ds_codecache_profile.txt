@@ -1639,6 +1639,7 @@
 6 .text._ZN9DsiBreeze6octaveEmlli
 6 .text._ZN9DsiBreeze8classifyERKNS_7ClimateE
 2 .text._ZN9DsiBreeze8splitMixERy
+6 .text._ZN9DsiBreeze9planChunkERKNS_4KeysEllRNS_9ChunkPlanE
 8 .text._ZN9EntityCow12dropFewItemsEbi
 24 .text._ZN9EntityCowC1EP5World
 10 .text._ZN9EntityCowC2EP5World

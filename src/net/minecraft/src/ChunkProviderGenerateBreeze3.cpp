@@ -27,6 +27,7 @@
 #include "MapGenVillage.h"
 #include "NibbleArray.h"
 #include "StructureBoundingBox.h"
+#include "StructureMineshaftStart.h"
 #include "World.h"
 #include "WorldChunkManager.h"
 #include "WorldGenProfile.h"
@@ -1303,7 +1304,9 @@ DSI_BREEZE_ARM void ChunkProviderGenerate::breezeV3Decorate(int_t chunkX, int_t 
 // The sources within 8 chunks, as the classic sweep, but which of them start a
 // structure is a hash of the source, not a Random seeded and drawn for each one
 // of the 17x17 (three generators, ~1300 instructions a new source): a
-// mineshaft at 1 source in 100, fewer within 80 chunks of the origin, as Java;
+// mineshaft at 1 source in 100, Java's rate (Java has fewer within 80 chunks
+// of the origin; Breeze not, user request: the mines were hard to find), each
+// with a tunnel up to the surface where one fits (ComponentMineshaftEntrance);
 // a village at one chunk of each 32x32 region, where its biomes allow it; the
 // three strongholds where their search put them. Each start is made once, on a
 // Random seeded from its source, and made again if it was let go and its
@@ -1319,6 +1322,63 @@ inline long_t startSeed(std::uint32_t key, std::int32_t x, std::int32_t z)
 	const std::uint32_t a = seedAt(key, x, z), b = mix(a ^ 0x2545F491u);
 	return static_cast<long_t>(static_cast<std::uint64_t>(a) << 32 | b);
 }
+
+// The mineshafts' surface (ComponentMineshaftEntrance): breezeV3Terrain()'s
+// column height -- the plan's lattice heights blended along x, then along z,
+// the same integers -- from the plans of the last 4 chunks asked about (a
+// tunnel's columns cross 4 or 5 chunks, in order; a row across it stays in
+// one chunk: the room and its walls lie 1..15 blocks into theirs).
+class BreezeMineSurface final : public MineSurface
+{
+public:
+	explicit BreezeMineSurface(const DsiBreeze::Keys &k) : keys(k) {}
+
+	void tops(int_t x, int_t z, int_t dx, int_t dz, int_t n, int_t *out) override
+	{
+		const Plan *p = nullptr;
+		for (int_t k = 0; k < n; ++k, x += dx, z += dz)
+		{
+			const std::int32_t cx = x >> 4, cz = z >> 4;
+			if (p == nullptr || p->cx != cx || p->cz != cz)
+				p = &planOf(cx, cz);
+			const int lx = x & 15, lz = z & 15, a = lx >> 2, fx = lx & 3, c = lz >> 2, fz = lz & 3;
+			const std::int32_t row0 = p->height[a][c] * (4 - fx) + p->height[a + 1][c] * fx;
+			const std::int32_t row1 = p->height[a][c + 1] * (4 - fx) + p->height[a + 1][c + 1] * fx;
+			out[k] = static_cast<int_t>(static_cast<std::uint32_t>(row0 * (4 - fz) + row1 * fz) >> 20);
+		}
+	}
+
+private:
+	static constexpr unsigned kPlans = 4;
+	struct Plan
+	{
+		std::int32_t cx = 0, cz = 0;
+		bool valid = false;
+		std::int32_t height[5][5];
+	};
+	const Plan &planOf(std::int32_t cx, std::int32_t cz)
+	{
+		Plan *p = plans;
+		while (p != plans + kPlans && !(p->valid && p->cx == cx && p->cz == cz))
+			++p;
+		if (p == plans + kPlans)
+		{
+			p = plans + next;
+			next = (next + 1) & (kPlans - 1);
+			DsiBreeze::ChunkPlan plan;
+			DsiBreeze::planChunk(keys, cx, cz, plan);
+			std::memcpy(p->height, plan.height, sizeof p->height);
+			p->cx = cx;
+			p->cz = cz;
+			p->valid = true;
+		}
+		return *p;
+	}
+
+	const DsiBreeze::Keys &keys;
+	Plan plans[kPlans];
+	unsigned next = 0;
+};
 } // namespace
 
 DSI_BREEZE_ARM bool ChunkProviderGenerate::breezeV3Structures(int_t chunkX, int_t chunkZ, bool sliced)
@@ -1348,6 +1408,8 @@ DSI_BREEZE_ARM bool ChunkProviderGenerate::breezeV3Structures(int_t chunkX, int_
 	if (mineshaftGenerator != nullptr)
 	{
 		const std::uint32_t key = mineKey(keys);
+		BreezeMineSurface surface(keys);
+		mineshaftGenerator->surface = &surface;
 		for (std::int32_t rz = floorShift(minZ, 4); rz <= floorShift(maxZ, 4); ++rz)
 			for (std::int32_t rx = floorShift(minX, 4); rx <= floorShift(maxX, 4); ++rx)
 			{
@@ -1370,10 +1432,6 @@ DSI_BREEZE_ARM bool ChunkProviderGenerate::breezeV3Structures(int_t chunkX, int_
 							const std::uint32_t h = mix(row ^ xTerm);
 							if ((h >> 16) >= 656u) // 1 in 100
 								continue;
-							const std::int32_t sx = rx * 16 + x, sz = rz * 16 + z;
-							const std::int32_t ax = sx < 0 ? -sx : sx, az = sz < 0 ? -sz : sz;
-							if (static_cast<std::int32_t>(((h & 0xFFFFu) * 80u) >> 16) >= (ax > az ? ax : az))
-								continue;
 							if (region.count < sizeof(region.at))
 								region.at[region.count++] = static_cast<std::uint8_t>(z << 4 | x);
 						}
@@ -1386,6 +1444,7 @@ DSI_BREEZE_ARM bool ChunkProviderGenerate::breezeV3Structures(int_t chunkX, int_
 						mineshaftGenerator->ensureStartAt(worldObj, sx, sz, startSeed(seedKey, sx, sz));
 				}
 			}
+		mineshaftGenerator->surface = nullptr;
 	}
 
 	if (villageGenerator != nullptr)

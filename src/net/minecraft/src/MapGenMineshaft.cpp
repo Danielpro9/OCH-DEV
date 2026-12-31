@@ -14,5 +14,5 @@ bool MapGenMineshaft::canSpawnStructureAtCoords(int_t chunkX, int_t chunkZ)
 
 StructureStart *MapGenMineshaft::getStructureStart(int_t chunkX, int_t chunkZ)
 {
-	return new StructureMineshaftStart(worldObj, rand, chunkX, chunkZ);
+	return new StructureMineshaftStart(worldObj, rand, chunkX, chunkZ, surface);
 }
