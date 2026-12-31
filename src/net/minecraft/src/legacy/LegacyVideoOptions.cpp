@@ -35,6 +35,7 @@ enum LegacyVideoButtonId
     BUTTON_MINIMAP = 310,
     BUTTON_UNLOCK_60 = 311,
     BUTTON_DYNAMIC_LIGHTS = 312,
+    BUTTON_SHADERS = 313,
     BUTTON_DONE = 399
 };
 
@@ -65,8 +66,17 @@ void LegacyVideoOptions::initGui()
     const int_t h = legacyLayout.rowHeight;
     int_t row = 0;
 
+#if PLATFORM_DSI
+    // Fancy Graphics and Shaders share a row.
+    graphicsCheckbox = new LegacyOptionCheckbox(BUTTON_GRAPHICS, x, legacyLayout.rowY(row), w / 2 - 2, h,
+        "Fancy Graphics", settings->fancyGraphics);
+    shadersCheckbox = new LegacyOptionCheckbox(BUTTON_SHADERS, x + w / 2 + 2, legacyLayout.rowY(row++),
+        w - (w / 2 + 2), h, "Shaders", settings->shaders);
+    controlList.push_back(shadersCheckbox);
+#else
     graphicsCheckbox = new LegacyOptionCheckbox(BUTTON_GRAPHICS, x, legacyLayout.rowY(row++), w, h,
         "Fancy Graphics", settings->fancyGraphics);
+#endif
     smoothLightingCheckbox = new LegacyOptionCheckbox(BUTTON_SMOOTH_LIGHTING, x, legacyLayout.rowY(row++), w, h,
         "Smooth Lighting", legacySmoothLightingChecked(settings->ofAoLevel));
 #if PLATFORM_DSI
@@ -161,6 +171,8 @@ void LegacyVideoOptions::syncCheckboxes()
         minimapCheckbox->setChecked(dsiGetMinimap());
     if (dynamicLightsCheckbox != nullptr)
         dynamicLightsCheckbox->setChecked(settings->dynamicLights);
+    if (shadersCheckbox != nullptr)
+        shadersCheckbox->setChecked(settings->shaders);
     if (unlock60Checkbox != nullptr)
     {
         unlock60Checkbox->setChecked(dsiFrameUnlock60Preference() && !dsiJavaTerrain());
@@ -197,6 +209,14 @@ void LegacyVideoOptions::actionPerformed(GuiButton *button)
         // (the light grades across a merged face): built again.
         if (mc != nullptr && mc->renderGlobal != nullptr)
             mc->renderGlobal->markAllRenderersDirty();
+        syncCheckboxes();
+        return;
+    case BUTTON_SHADERS:
+        // Applies at once: the light table is rebuilt at the next frame (the
+        // meshes are recoloured in place) and the wind and the sun glare
+        // follow the setting.
+        settings->shaders = !settings->shaders;
+        settings->saveOptions();
         syncCheckboxes();
         return;
 #endif

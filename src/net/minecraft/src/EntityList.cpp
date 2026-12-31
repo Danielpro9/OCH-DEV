@@ -59,6 +59,21 @@ std::map<std::type_index, int_t> EntityList::classToIDMapping;
 std::map<int_t, EntityEggInfo> EntityList::entityEggs;
 JavaHashSet<int_t, EntityEggIdHash, EntityEggIdEqual> EntityList::entityEggOrder;
 
+DSI_BOOT_CODE void EntityList::addFactory(const jstring &s, int_t i, Entity *(*factory)(World *),
+                                         const std::type_info &type)
+{
+    stringToClassMapping[s] = factory;
+    classToStringMapping[std::type_index(type)] = s;
+    IDtoClassMapping[i] = factory;
+    classToIDMapping[std::type_index(type)] = i;
+}
+
+DSI_BOOT_CODE void EntityList::addEgg(int_t i, int_t primaryColor, int_t secondaryColor)
+{
+    entityEggs.insert_or_assign(i, EntityEggInfo(i, primaryColor, secondaryColor));
+    entityEggOrder.add(i);
+}
+
 Entity *EntityList::createEntityInWorld(jstring s, World *world)
 {
     Entity *entity = nullptr;

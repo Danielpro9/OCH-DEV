@@ -1120,6 +1120,13 @@ inline __attribute__((always_inline)) Chunk *dsiCachedChunk(World *world, IChunk
     return direct != nullptr ? direct->cachedChunk(cx, cz) : nullptr;
 }
 }
+
+Chunk *World::dsiLoadedChunk(int_t cx, int_t cz)
+{
+    if (Chunk *chunk = dsiCachedChunk(this, chunkProvider, dsiDirectProvider, dsiDirectProviderOf, cx, cz))
+        return chunk;
+    return chunkExists(cx, cz) ? getChunkFromChunkCoords(cx, cz) : nullptr;
+}
 #endif
 
 #if PLATFORM_DSI

@@ -748,6 +748,12 @@ public:
 #endif
 	bool isNewWorld;
 	WorldProvider *worldProvider;
+#if PLATFORM_DSI
+	// The chunk at chunk coordinates (cx, cz) if it is loaded, else null:
+	// never loads or makes one. The provider's lookup caches first (no hash
+	// lookup when they hold it), then chunkExists().
+	Chunk *dsiLoadedChunk(int_t cx, int_t cz);
+#endif
 
 protected:
 	std::vector<IWorldAccess *> worldAccesses;

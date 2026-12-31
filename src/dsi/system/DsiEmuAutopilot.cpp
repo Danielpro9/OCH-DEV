@@ -116,6 +116,20 @@ volatile int g_emuShowRam = 0;
 volatile int g_emuShowDebug = 0;
 // 1: the F3 menu's Advanced FPS counter is on from the first frame of play.
 volatile int g_emuAdvancedFps = 0;
+// >= 0: the world's time of day is held at this value through the flight (a
+// fixed sun and light table, for the Shaders shots); -1: it runs as usual.
+volatile int g_emuWorldTime = -1;
+// The flight's view, in degrees (yaw -76: towards +x, a little +z; pitch 15:
+// a little down).
+volatile int g_emuYaw = -76;
+volatile int g_emuPitch = 15;
+// > 0: g_emuShotCount top-screen shots in play, the first at play frame
+// g_emuShotFirst and then every this many frames: each is captured into
+// VRAM D and dsiEmuShotReady(200 + n) runs 3 frames later, for the debugger
+// to dump it.
+volatile int g_emuShotEvery = 0;
+volatile int g_emuShotFirst = 0;
+volatile int g_emuShotCount = 0;
 // > 0: the F3 menu (LegacyDebugOptions) opens at this play frame, its top
 // screen is captured 90 frames later (g_emuShot 4) and it closes at 120.
 volatile int g_emuF3MenuAt = 0;
@@ -349,6 +363,22 @@ void dsiEmuAutopilotFrame()
 			mc->renderEngine->dsiLogResidentTextures("play again");
 			g_vramStep = 5;
 		}
+		if (g_emuShotEvery > 0 && g_emuShotCount > 0 && g_playFrames >= g_emuShotFirst)
+		{
+			const int k = g_playFrames - g_emuShotFirst;
+			if (k % g_emuShotEvery == 0)
+			{
+				vramSetBankD(VRAM_D_LCD);
+				REG_DISPCAPCNT = DCAP_ENABLE | DCAP_MODE(DCAP_MODE_A) | DCAP_SRC_A(DCAP_SRC_A_COMPOSITED) |
+					DCAP_SIZE(3) | DCAP_BANK(3);
+			}
+			else if (k % g_emuShotEvery == 3)
+			{
+				MC_LOG_INFO("emu", "autopilot: shot %d at play frame %d", 200 + k / g_emuShotEvery, g_playFrames);
+				dsiEmuShotReady(200 + k / g_emuShotEvery);
+				--g_emuShotCount;
+			}
+		}
 		if (g_emuCrashAt > 0 && g_playFrames == g_emuCrashAt)
 		{
 			MC_LOG_INFO("emu", "deliberate crash at play frame %d", g_playFrames);
@@ -382,6 +412,8 @@ void dsiEmuAutopilotFrame()
 			}
 			double ny = p->posY;
 			World *w = mc->theWorld;
+			if (g_emuWorldTime >= 0 && w != nullptr)
+				w->setWorldTime(g_emuWorldTime);
 			if (hovering && g_emuHoverY != 0)
 				ny = g_emuHoverY;
 			else if (w != nullptr && w->blockExists((int)nx, 64, (int)nz))
@@ -407,9 +439,9 @@ void dsiEmuAutopilotFrame()
 			if (!dsiEmuScenarioOwnsCamera(mc))
 			{
 				p->setPosition(nx, ny, nz);
-				p->rotationYaw = p->prevRotationYaw =
-					-76.0f + (g_emuSpin != 0 ? static_cast<float>((g_playFrames * g_emuSpin) % 5760) / 16.0f : 0.0f);
-				p->rotationPitch = p->prevRotationPitch = 15.0f;
+				p->rotationYaw = p->prevRotationYaw = static_cast<float>(g_emuYaw) +
+					(g_emuSpin != 0 ? static_cast<float>((g_playFrames * g_emuSpin) % 5760) / 16.0f : 0.0f);
+				p->rotationPitch = p->prevRotationPitch = static_cast<float>(g_emuPitch);
 				p->motionX = p->motionY = p->motionZ = 0.0;
 				p->fallDistance = 0.0f;
 			}

@@ -10,6 +10,9 @@
 #define DSI_PHASE(p) ((void)0)
 #endif
 #include "EntityRenderer.h"
+#if defined(DSI_PLATFORM)
+#include "dsi/render/DsiShaders.h"
+#endif
 #include "Minecraft.h"
 #include "ItemRenderer.h"
 #include "EntityLiving.h"
@@ -621,6 +624,67 @@ void EntityRenderer::updateTorchFlicker()
     lightmapUpdateNeeded = true;
 }
 
+#if defined(DSI_PLATFORM)
+namespace
+{
+// Shaders option: one colour channel of the light table's two halves, by
+// light level -- sky light in the hour's colour (day, gold near the horizon,
+// night) and cooler where it no longer sees the open sky, torch light warm.
+// The constants come in as arguments: no tables in RAM.
+DSI_SHADER_CODE void dsiShaderTone(float sky[16][3], float torch[16][3], int c, const float *brightness,
+	bool lightning, bool hasSky, float daylight, float day, float sunset,
+	float dayColour, float goldColour, float nightColour, float shadeColour, float torchColour)
+{
+	const float lit = dayColour + (goldColour - dayColour) * sunset;
+	const float sun = lightning ? 1.0f : nightColour + (lit - nightColour) * day;
+	for (int level = 0; level < 16; ++level)
+	{
+		// 1 under the open sky, 0 seven levels in: how much of the cool shade applies.
+		const float open = std::max(0.0f, std::min(1.0f, (level - 8) / 7.0f));
+		const float shade = lightning ? 0.0f : (1.0f - open * open) * day;
+		sky[level][c] = hasSky ? brightness[level] * sun * (1.0f + (shadeColour - 1.0f) * shade)
+		                       : brightness[level] * (daylight * 0.95f + 0.05f);
+		torch[level][c] = brightness[level] * torchColour;
+	}
+}
+
+// Shaders option: the light table of a shader pack, applied. The gold of
+// sunrise and sunset comes from how near the horizon the sun is, taken when
+// the daylight steps (the caller's memo), so the meshes are recoloured
+// exactly as often as without shaders. Same brightness curve and floor as
+// the plain table.
+DSI_SHADER_CODE void dsiShaderLightmap(World *world, float daylight, float gamma, std::vector<int_t> &out)
+{
+    const float sunHeight = MathHelper::cos(world->getCelestialAngle(1.0f) * 6.2831853f);
+    float low = 1.0f - std::fabs(sunHeight - 0.08f) / 0.36f;
+    low = low < 0.0f ? 0.0f : low;
+    const float sunset = low * low * (3.0f - 2.0f * low) * (1.0f - world->getRainStrength(1.0f));
+    const float *brightness = world->worldProvider->lightBrightnessTable;
+    const bool lightning = world->field_27172_i > 0;
+    const bool hasSky = !world->worldProvider->hasNoSky;
+    const float day = std::max(0.0f, std::min(1.0f, (daylight - 0.2f) / 0.8f));
+    float sky[16][3], torch[16][3];
+    //                                                                       day    gold   night  shade  torch
+    dsiShaderTone(sky, torch, 0, brightness, lightning, hasSky, daylight, day, sunset, 1.04f, 1.08f, 0.12f, 0.82f, 1.35f);
+    dsiShaderTone(sky, torch, 1, brightness, lightning, hasSky, daylight, day, sunset, 1.00f, 0.78f, 0.15f, 0.90f, 0.89f);
+    dsiShaderTone(sky, torch, 2, brightness, lightning, hasSky, daylight, day, sunset, 0.88f, 0.54f, 0.30f, 1.08f, 0.51f);
+    for (int_t i = 0; i < 256; ++i)
+    {
+        uint_t rgb[3];
+        for (int c = 0; c < 3; ++c)
+        {
+            float v = std::min(1.0f, (sky[i >> 4][c] + torch[i & 15][c]) * 0.96f + 0.03f);
+            const float inv = 1.0f - v;
+            v = v * (1.0f - gamma) + (1.0f - inv * inv * inv * inv) * gamma;
+            rgb[c] = static_cast<uint_t>(std::min(1.0f, v * 0.96f + 0.03f) * 255.0f);
+        }
+        out[i] = static_cast<int_t>(0xff000000u | rgb[0] << 16 | rgb[1] << 8 | rgb[2]);
+    }
+    renderSetLightmapColors(reinterpret_cast<const std::uint32_t*>(out.data()), static_cast<int>(out.size()));
+}
+} // namespace
+#endif
+
 void EntityRenderer::updateLightmap()
 {
     World *world = mc != nullptr ? mc->theWorld : nullptr;
@@ -649,6 +713,8 @@ void EntityRenderer::updateLightmap()
     // recolours, each a still-small change in brightness.
     const float daylight = static_cast<float>(static_cast<int>(world->func_35464_b(1.0f) * 8.0f + 0.5f)) / 8.0f;
     const float dsiTorchFlicker = 0.0f;
+    // Shaders: the End keeps its own colours.
+    const bool shaders = mc->gameSettings->shaders && world->worldProvider->worldType != 1;
     {
         static const void *s_world = nullptr;
         static const void *s_provider = nullptr;
@@ -657,13 +723,14 @@ void EntityRenderer::updateLightmap()
         static bool s_lightning = false;
         static int s_lighting = -1;
         const bool lightning = world->field_27172_i > 0;
-        const int lighting = dsiGetLighting() ? 1 : 0;
+        // Bit 1: the Shaders option's table.
+        const int lighting = (dsiGetLighting() ? 1 : 0) | (shaders ? 2 : 0);
         const float gammaSetting = mc->gameSettings->ofBrightness;
         if (s_world == world && s_provider == world->worldProvider && s_daylight == daylight &&
             s_gamma == gammaSetting && s_lightning == lightning && s_lighting == lighting)
             return;
         s_lighting = lighting;
-        if (!lighting)
+        if (!(lighting & 1))
         {
             s_world = world;
             s_provider = world->worldProvider;
@@ -678,6 +745,11 @@ void EntityRenderer::updateLightmap()
         s_daylight = daylight;
         s_gamma = gammaSetting;
         s_lightning = lightning;
+    }
+    if (shaders)
+    {
+        dsiShaderLightmap(world, daylight, mc->gameSettings->ofBrightness, lightmapColors);
+        return;
     }
 #else
     const float daylight = world->func_35464_b(1.0f);
@@ -879,6 +951,12 @@ void EntityRenderer::updateRenderer()
         targetFovMultiplier = player->getFOVMultiplier();
     fovModifierHandPrev = fovModifierHand;
     fovModifierHand += (targetFovMultiplier - fovModifierHand) * 0.5f;
+#if defined(DSI_PLATFORM)
+    // Shaders option: wind in the plants and leaves (and the tiles put back
+    // once it is turned off).
+    if (mc->gameSettings->shaders || g_dsiShaderWindOn)
+        dsiShaderWindTick(mc);
+#endif
 
     // Interpolacion de niebla
     fogColor2 = fogColor1;
@@ -1756,6 +1834,10 @@ void EntityRenderer::updateCameraAndRender(float partialTicks)
     // Look, off in the menus.
     renderSetLegacyPresentationGamma(mc->theWorld != nullptr && mc->gameSettings != nullptr &&
                                      mc->gameSettings->legacyLook);
+    // The Shaders option's sun glare, set while the sky is drawn: none
+    // without it.
+    if (g_dsiShaderGlareOn)
+        dsiShaderGlareFrame();
     if (mc->theWorld != nullptr)
     {
         // Geometry the terrain leaves for what is drawn after it: hand and
@@ -2206,6 +2288,15 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
             platformProfileRenderPhaseEnd(cycSky, PlatformRenderPhase::Sky);
 #endif
         }
+#if defined(DSI_PLATFORM)
+        // Shaders option: the sun and the moon, and the glare (the sky above
+        // is never drawn here: this clear colour is the sky).
+        if (mc->gameSettings->shaders)
+        {
+            DSI_PHASE(kDsiPhSky);
+            dsiShaderSky(mc, this, partialTicks);
+        }
+#endif
         
         renderEnable(RenderCapability::Fog);
         setupFog(1, partialTicks);
@@ -3118,7 +3209,12 @@ void EntityRenderer::updateFogColor(float partialTicks)
     fogColorGreen = (float)fogColor->yCoord;
     fogColorBlue = (float)fogColor->zCoord;
 
+#if defined(DSI_PLATFORM)
+    // Shaders option: the sky takes the sunrise's colour when facing it.
+    if (mc->gameSettings->renderDistance < 2 || mc->gameSettings->shaders)
+#else
     if (mc->gameSettings->renderDistance < 2)
+#endif
     {
         Vec3D *sunDirection = MathHelper::sin(world->getCelestialAngleRadians(partialTicks)) > 0.0f
             ? Vec3D::createVector(-1.0, 0.0, 0.0)
@@ -3171,6 +3267,9 @@ void EntityRenderer::updateFogColor(float partialTicks)
     {
         viewpointMaterial = Block::blocksList[viewpointBlockId]->blockMaterial;
     }
+#if defined(DSI_PLATFORM)
+    dsiViewInFluid = viewpointMaterial == Material::water || viewpointMaterial == Material::lava;
+#endif
 
     if (cloudFog)
     {

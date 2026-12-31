@@ -1,6 +1,7 @@
 ﻿#include "TileEntity.h"
 
 #include "platform/Log.h"
+#include "platform/BootCode.h"
 #include <iostream>
 #include <stdexcept>
 #include <typeinfo>
@@ -23,6 +24,15 @@
 
 std::map<std::string, std::function<TileEntity *()>> TileEntity::nameToClassMap;
 std::map<std::string, std::string>                   TileEntity::classToNameMap;
+
+// Runs only from the registrations below, before main(): start-up code.
+DSI_BOOT_CODE void TileEntity::addFactory(const std::string &name, TileEntity *(*factory)(), const char *className)
+{
+	if (nameToClassMap.find(name) != nameToClassMap.end())
+		MC_THROW(std::invalid_argument("Duplicate id: " + name));
+	nameToClassMap[name] = factory;
+	classToNameMap[className] = name;
+}
 
 // Java: static { addMapping(...); } block at the bottom of TileEntity.
 // Registered the first time any TileEntity machinery is touched.

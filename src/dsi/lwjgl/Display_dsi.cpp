@@ -31,6 +31,8 @@ void dsiCheckMatrixStacks();
 #if !defined(DSI_NTR_BUILD)
 void dsiFlushVramPatches();
 #endif
+void dsiFlushSwayTiles();
+extern bool g_dsiSwayPending;
 #include "platform/PlatformConfig.h"
 
 #include "lwjgl/Display.h"
@@ -206,6 +208,8 @@ void swapBuffers()
 #if !defined(DSI_NTR_BUILD)
 	::dsiFlushVramPatches();
 #endif
+	if (g_dsiSwayPending) // Shaders option: wind in the terrain tiles
+		::dsiFlushSwayTiles();
 #if PLATFORM_PROFILE_RENDER_PHASES
 	platformProfileRenderPhaseEnd(cycSwap, PlatformRenderPhase::SwapWait);
 #endif

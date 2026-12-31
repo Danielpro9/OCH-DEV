@@ -25,14 +25,14 @@ public:
 	// initializer at the bottom of TileEntity.cpp can register concrete types.
 	// Templated so we can key classToNameMap by the concrete type's typeid,
 	// which is what writeToNBT looks up at runtime.
+	// Each class brings only its factory, a plain function: addFactory() fills the
+	// maps, once for all of them.
 	template <typename T>
 	static void addMapping(const std::string &name)
 	{
-		if (nameToClassMap.find(name) != nameToClassMap.end())
-			MC_THROW(std::invalid_argument("Duplicate id: " + name));
-		nameToClassMap[name] = []() -> TileEntity * { return new T(); };
-		classToNameMap[typeid(T).name()] = name;
+		addFactory(name, []() -> TileEntity * { return new T(); }, typeid(T).name());
 	}
+	static void addFactory(const std::string &name, TileEntity *(*factory)(), const char *className);
 
 	virtual void readFromNBT(NBTTagCompound *nbttagcompound);
 	virtual void writeToNBT(NBTTagCompound *nbttagcompound);

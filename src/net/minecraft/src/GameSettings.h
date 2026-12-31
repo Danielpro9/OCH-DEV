@@ -140,6 +140,10 @@ public:
 	// the player's hand lights the terrain around them. DSi/DS: the compiled
 	// meshes near the player are recoloured in place (no relight, no rebuild).
 	bool dynamicLights;
+	// Shaders (Video settings, off by default): warm torch light, coloured
+	// sunrise/sunset and night in the light table, a glow and glare around
+	// the sun, and wind in grass, flowers and leaves. DS/DSi only.
+	bool shaders;
 	// Climb one-block steps by walking into them (EntityPlayerSP::
 	// queueAutoJump, from OptiCraft Heritage). On by default (user request);
 	// OptiCraft Options and Controls both toggle it. Saved as "autoJumpOn":

@@ -163,6 +163,13 @@ private:
     float fogColorRed;
     float fogColorGreen;
     float fogColorBlue;
+#if defined(DSI_PLATFORM)
+    // Shaders option (dsi/render/DsiShaders.cpp): reads the sky colour and the
+    // far plane.
+    friend void dsiShaderSky(Minecraft *mc, const EntityRenderer *renderer, float partialTicks);
+    // The camera is in water or lava: no sun or moon (updateFogColor()).
+    bool dsiViewInFluid = false;
+#endif
     float fogColor2;  // Valor anterior de niebla
     float fogColor1;  // Valor actual de niebla
     // fogDistanceFactor depends only on gameSettings->renderDistance, which

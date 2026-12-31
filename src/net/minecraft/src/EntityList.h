@@ -38,26 +38,26 @@ public:
     static const EntityEggInfo *getEggInfo(int_t id);
     static std::vector<int_t> getEntityEggIDs();
 
-    // Java addMapping(Class, String, int) -> C++ template; factory replaces reflection
+    // Java addMapping(Class, String, int) -> C++ template; factory replaces reflection.
+    // Each class brings only its factory, a plain function: the maps are filled by
+    // addFactory(), once for all of them, and one std::function handler calls them
+    // all (a class's own handler and map code were ~0.8 KB on the DSi).
     template<typename T>
     static void addMapping(jstring s, int_t i)
     {
-        auto factory = [](World *w) -> Entity * { return new T(w); };
-        stringToClassMapping[s] = factory;
-        classToStringMapping[std::type_index(typeid(T))] = s;
-        IDtoClassMapping[i] = factory;
-        classToIDMapping[std::type_index(typeid(T))] = i;
+        addFactory(s, i, [](World *w) -> Entity * { return new T(w); }, typeid(T));
     }
 
     template<typename T>
     static void addMapping(jstring s, int_t i, int_t primaryColor, int_t secondaryColor)
 	{
 		addMapping<T>(s, i);
-		entityEggs.insert_or_assign(i, EntityEggInfo(i, primaryColor, secondaryColor));
-		entityEggOrder.add(i);
+		addEgg(i, primaryColor, secondaryColor);
 	}
 
 private:
+    static void addFactory(const jstring &s, int_t i, Entity *(*factory)(World *), const std::type_info &type);
+    static void addEgg(int_t i, int_t primaryColor, int_t secondaryColor);
     static std::map<int_t, EntityEggInfo> entityEggs;
     static JavaHashSet<int_t, EntityEggIdHash, EntityEggIdEqual> entityEggOrder;
     static std::map<jstring, std::function<Entity *(World *)>> stringToClassMapping;

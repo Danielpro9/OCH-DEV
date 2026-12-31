@@ -148,6 +148,7 @@ void GameSettings::setDefaults()
 	legacyLook = legacyLookDefaultEnabled();
 	legacyCrafting = false;
 	dynamicLights = false;
+	shaders = false;
 	alternativeControllerLayout = false;
 	controllerDeadzone = 0.20f;
 	wiiDeflicker = true;

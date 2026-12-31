@@ -700,6 +700,29 @@ void renderTextureImageRgbaInPlace(int width, int height, void *pixels);
 void renderTextureImageBeginRows(int width, int height);
 void renderTextureImageRow(int y, const void *rgbaRow, int width);
 void renderTextureImageEndRows(int width, int height);
+// DS/DSi Shaders option (RenderAPI_DSI.cpp).
+// A disc in the frame (u, v, dir) (world axes, 20.12: frame[0..2] u, [3..5]
+// v, [6..8] dir; dir from the eye to its centre, u and v across it, as long
+// as dir for a disc flat to the line from the eye): the circle round (0, 0,
+// 1) in the u-v plane. Radii in 4.12, tangents of the angle from its centre
+// for such a disc: colour[0] out to radius[0], then colour[1] at radius[1]
+// and colour[2] at radius[2], all opaque; or, with alpha31 < 31, see-through
+// colour[0] out to radius[0] alone, drawn with polygon ID polyId. Colours
+// RGB15. Untextured, unlit, no fog.
+void dsiDrawSkyDisc(const std::int32_t frame[9], const std::int32_t radius[3], const std::uint16_t colour[3],
+	int alpha31, int polyId);
+// The 3D layer brightened towards white by level/16 (sun glare), on top of
+// Legacy Look's own grade. 0 = off.
+void dsiSetSunGlare(int level);
+// Wind: the texels of terrain atlas tile `tile` moved by shift[row] columns
+// (one entry per row, top first; wrap: round the tile, else see-through comes
+// in; 16 entries, word aligned), written after the next swap and only when
+// the shift changed. tile < 0 puts every moved tile back and frees what this
+// keeps.
+void dsiSwayTerrainTile(int atlas, int tile, const signed char *shift, bool wrap);
+void dsiSwayForget(int atlas);
+void dsiFlushSwayTiles();
+extern bool g_dsiSwayPending;
 #endif
 void renderTextureParameters(bool blur, bool mipmaps, bool clamp);
 #if PLATFORM_TEXTURE_QUALITY_CONTROLS

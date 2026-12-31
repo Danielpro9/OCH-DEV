@@ -8,6 +8,7 @@
 #include "dsi/minecraft/DsiCapturedMeshRepack.h"
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/tuning/DsiWorldTuning.h"
+#include "dsi/render/DsiShaders.h"
 
 #include <array>
 #include <nds.h>
@@ -964,7 +965,9 @@ static inline bool dsiHasPixelCopy(const DsiTexture& tex)
 // draw (dsiApplyDrawState()), so it also catches a real texture bound while
 // texturing is off -- renderBindTexture(), an upload, renderTextureParameters()
 // all go through glBindTexture(), which puts a real TEXIMAGE_PARAM back.
-void dsiApplyTextureEnableForDraw()
+// Inline in every draw (dsiApplyDrawState()); the Shaders option's sky discs
+// take their own copy.
+__attribute__((always_inline)) inline void dsiApplyTextureEnableForDraw()
 {
 	if (g_texture2DEnabled == 0)
 	{
@@ -9023,6 +9026,7 @@ void renderDeleteTextures(int count, const int* textures)
 		// a reused name later is not what they show.
 		if (textures[i] > 0 && textures[i] == g_tileCache.atlasName)
 			dsiResetTileCache(true);
+		dsiSwayForget(textures[i]);
 	}
 }
 
@@ -9238,6 +9242,7 @@ void renderTextureSubImageRgba(int level, int x, int y, int width, int height, c
 // compact the CPU copy, keep the tile cache valid.
 static void renderTextureFinishFullLoad(DsiTexture* tex, int width, int height)
 {
+	dsiSwayForget(g_boundTexture); // the wind's moved tiles are gone with the old pixels
 	// A genuine full reload always uploads immediately below, so any pending
 	// deferred patch upload (DsiTexture::pendingUploadFlush) this content
 	// replaces is moot -- clear it rather than leave a stale flag that would
@@ -10327,6 +10332,25 @@ bool renderCopyFramebufferToBoundTexture(int, int, int, int)
 	return false;
 }
 
+namespace
+{
+// BG0 -- the 3D layer -- brightened towards white at scan-out by the main
+// engine's colour special effect: Legacy Look's grade plus the Shaders
+// option's sun glare, in 1/16 steps. 0xFF = not written yet.
+std::uint8_t g_dsiFadeLegacy = 0, g_dsiFadeGlare = 0, g_dsiFadeApplied = 0xFF;
+
+// Inline in the once-a-frame call (renderSetLegacyPresentationGamma()).
+__attribute__((always_inline)) inline void dsiApplyBg0Fade()
+{
+	const unsigned level = std::min(16u, static_cast<unsigned>(g_dsiFadeLegacy) + g_dsiFadeGlare);
+	if (level == g_dsiFadeApplied)
+		return;
+	g_dsiFadeApplied = static_cast<std::uint8_t>(level);
+	REG_BLDCNT = level != 0 ? (BLEND_FADE_WHITE | BLEND_SRC_BG0) : 0;
+	REG_BLDY = level;
+}
+}
+
 void renderSetLegacyPresentationGamma(bool enabled)
 {
 	// Legacy Look's screen-wide grade (Wii: GX copy gamma; PS2: a LUT). On
@@ -10336,22 +10360,359 @@ void renderSetLegacyPresentationGamma(bool enabled)
 	// pow(c, 0.8) curve through the mid-tones (0.5 -> 0.59 vs 0.57) and
 	// the highlights. Before this only the 16 light levels were graded,
 	// which changes nothing in full daylight (user report: no visible
-	// effect).
-	static int s_state = -1;
-	const int state = enabled ? 1 : 0;
-	if (state == s_state)
+	// effect). 2/16 towards white: 3 read too grey (log 55ef4fc6).
+	g_dsiFadeLegacy = enabled ? 2 : 0;
+	dsiApplyBg0Fade();
+}
+
+__attribute__((noinline)) void dsiSetSunGlare(int level)
+{
+	g_dsiFadeGlare = static_cast<std::uint8_t>(level < 0 ? 0 : (level > 14 ? 14 : level));
+	dsiApplyBg0Fade();
+}
+
+// Shaders option: see RenderAPI.h. The disc is a 12-sided polygon drawn as a
+// quad strip across it (the DS draws no fans; 5 quads from 12 vertices) and
+// its rings quad strips, in a frame the GX engine builds from u/v/dir: every
+// vertex is a point of a circle at z = 1, scaled by the matrix. After a
+// strip's first vertex each is one FIFO word (VTX_XY keeps z).
+DSI_SHADER_CODE void dsiDrawSkyDisc(const std::int32_t frame[9], const std::int32_t radius[3],
+	const std::uint16_t colour[3], int alpha31, int polyId)
+{
+	const bool seeThrough = alpha31 < 31;
+	const int rings = seeThrough ? 1 : 3;
+	// Each ring's twelve points, 30 degrees apart (4.12), from cos 0, 30 and
+	// 60 degrees by symmetry: no sine table call per point.
+	std::int16_t px[3][13], pz[3][13];
+	for (int ring = 0; ring < rings; ++ring)
+	{
+		const std::int32_t r = radius[ring];
+		const std::int32_t c30 = (r * 3547) >> 12; // r cos 30
+		const std::int32_t cs[3][2] = {{r, 0}, {c30, r >> 1}, {r >> 1, c30}};
+		for (int k = 0; k < 3; ++k)
+		{
+			const std::int16_t a = static_cast<std::int16_t>(cs[k][0]), b = static_cast<std::int16_t>(cs[k][1]);
+			px[ring][k] = a;
+			pz[ring][k] = b;
+			px[ring][k + 3] = static_cast<std::int16_t>(-b);
+			pz[ring][k + 3] = a;
+			px[ring][k + 6] = static_cast<std::int16_t>(-a);
+			pz[ring][k + 6] = static_cast<std::int16_t>(-b);
+			px[ring][k + 9] = b;
+			pz[ring][k + 9] = static_cast<std::int16_t>(-a);
+		}
+		px[ring][12] = px[ring][0]; // the last edge closes on the first exactly
+		pz[ring][12] = pz[ring][0];
+	}
+
+	// Untextured; the bound texture comes back at the next draw.
+	const int texture2D = g_texture2DEnabled;
+	g_texture2DEnabled = 0;
+	dsiApplyTextureEnableForDraw();
+	g_texture2DEnabled = texture2D;
+	// Unlit, no fog, both sides; see-through ones with their own polygon ID,
+	// which is what lets them blend over water and glass (same ID: not drawn).
+	glPolyFmt(POLY_ALPHA(seeThrough ? static_cast<u32>(alpha31) : 31u) | POLY_CULL_NONE |
+		(seeThrough ? POLY_ID(static_cast<u32>(polyId)) : 0u));
+	markPolyDirty();
+
+	// The camera's matrix is the position matrix, but the GX may be left in
+	// the projection mode here: ClippingHelperImpl::init() reads both
+	// matrices with glGetFixed(), which switches the mode to read them and
+	// does not switch back (enableLightmap() puts it back before the terrain).
+	renderMatrixMode(RenderMatrixMode::ModelView);
+	renderPushMatrix();
+	m4x3 matrix;
+	for (int i = 0; i < 9; ++i)
+		matrix.m[i] = frame[i];
+	matrix.m[9] = matrix.m[10] = matrix.m[11] = 0;
+	glMultMatrix4x3(&matrix);
+	// Zigzag across: quads (0 1 2 11), (11 2 3 10), ... (8 5 6 7).
+	static const std::uint8_t kAcross[12] = {0, 1, 11, 2, 10, 3, 9, 4, 8, 5, 7, 6};
+	glBegin(GL_QUAD_STRIP);
+	glColor(colour[0]);
+	glVertex3v16(px[0][0], pz[0][0], 4096);
+	for (int k = 1; k < 12; ++k)
+		glVertex2v16(px[0][kAcross[k]], pz[0][kAcross[k]]);
+	for (int ring = 1; ring < rings; ++ring)
+	{
+		// Inner and outer edge in turns: its twelve quads from 26 vertices,
+		// not 48.
+		glBegin(GL_QUAD_STRIP);
+		glColor(colour[ring - 1]);
+		glVertex3v16(px[ring - 1][0], pz[ring - 1][0], 4096);
+		glColor(colour[ring]);
+		glVertex2v16(px[ring][0], pz[ring][0]);
+		for (int k = 1; k <= 12; ++k)
+		{
+			glColor(colour[ring - 1]);
+			glVertex2v16(px[ring - 1][k], pz[ring - 1][k]);
+			glColor(colour[ring]);
+			glVertex2v16(px[ring][k], pz[ring][k]);
+		}
+	}
+	glEnd();
+	renderPopMatrix();
+}
+
+// -----------------------------------------------------------------------------
+// Shaders option: wind in the terrain atlas (see RenderAPI.h). The moved tiles
+// are written into texture VRAM right after the swap (dsiFlushSwayTiles(),
+// Display_dsi.cpp), before the 3D engine reads textures for the next frame,
+// and into the tile texture cut from the same tile for merged faces, if one
+// exists. The DSi keeps the atlas's indices in RAM and reads the first state
+// from there; the DS keeps none, so each tile's is copied once out of VRAM
+// (256 bytes a 16-pixel tile) and freed when the option is turned off.
+// -----------------------------------------------------------------------------
+bool g_dsiSwayPending = false;
+namespace
+{
+constexpr int kSwayMax = 12;
+constexpr int kSwayTileMax = 16;
+constexpr std::size_t kSwayRows = 16; // the caller's shifts are for 16-pixel tiles
+struct DsiSwayState
+{
+	int atlas = 0;
+	int tileSize = 0;
+	int count = 0;
+	bool restoring = false;
+	std::int16_t tile[kSwayMax] = {};
+	bool wrap[kSwayMax] = {};
+	bool pending[kSwayMax] = {};
+	alignas(4) signed char shift[kSwayMax][kSwayRows] = {};
+	// Per texel row, the shift texture VRAM holds (0: as loaded): a row the
+	// wind left where it was is not written again.
+	signed char written[kSwayMax][kSwayTileMax] = {};
+	std::uint8_t* original[kSwayMax] = {};
+};
+DsiSwayState* g_sway = nullptr;
+
+void dsiSwayFree()
+{
+	if (g_sway == nullptr)
 		return;
-	s_state = state;
-	if (enabled)
+	for (int i = 0; i < g_sway->count; ++i)
+		delete[] g_sway->original[i];
+	delete g_sway;
+	g_sway = nullptr;
+	g_dsiSwayPending = false;
+}
+
+// The atlas the tiles are moved in: 8-bit, square, 16 tiles a side.
+bool dsiSwayAtlasUsable(const DsiTexture* tex, int tileSize)
+{
+	return tex != nullptr && tex->allocated && tex->paletted && tex->texelBits == 8 && tex->width == tex->height &&
+		tex->width == tileSize * 16 && glGetTexturePointer(g_sway->atlas) != nullptr;
+}
+}
+
+// A deleted or reloaded atlas holds its tiles as loaded: nothing to put back.
+__attribute__((noinline)) void dsiSwayForget(int name)
+{
+	if (g_sway != nullptr && g_sway->atlas == name)
+		dsiSwayFree();
+}
+
+DSI_SHADER_CODE void dsiSwayTerrainTile(int atlas, int tile, const signed char* shift, bool wrap)
+{
+	if (tile < 0)
 	{
-		REG_BLDCNT = BLEND_FADE_WHITE | BLEND_SRC_BG0;
-		REG_BLDY = 2; // 2/16 towards white: 3 read too grey (log 55ef4fc6)
+		if (g_sway == nullptr)
+			return;
+		g_sway->restoring = true;
+		for (int i = 0; i < g_sway->count; ++i)
+		{
+			std::memset(g_sway->shift[i], 0, sizeof(g_sway->shift[i]));
+			g_sway->pending[i] = true;
+		}
+		g_dsiSwayPending = true;
+		return;
 	}
-	else
+	if (tile > 255 || shift == nullptr)
+		return;
+	if (g_sway != nullptr && g_sway->atlas != atlas)
+		dsiSwayFree();
+	if (g_sway == nullptr)
 	{
-		REG_BLDCNT = 0;
-		REG_BLDY = 0;
+		const DsiTexture* tex = textureSlot(atlas);
+		const int tileSize = tex != nullptr ? tex->width / 16 : 0;
+		if (tileSize <= 0 || tileSize > kSwayTileMax)
+			return;
+		g_sway = new (std::nothrow) DsiSwayState;
+		if (g_sway == nullptr)
+			return;
+		g_sway->atlas = atlas;
+		g_sway->tileSize = tileSize;
 	}
+	g_sway->restoring = false;
+	int i = 0;
+	while (i < g_sway->count && g_sway->tile[i] != tile)
+		++i;
+	if (i == g_sway->count)
+	{
+		if (i == kSwayMax)
+			return;
+		g_sway->tile[i] = static_cast<std::int16_t>(tile);
+		++g_sway->count;
+		g_sway->pending[i] = true;
+	}
+	g_sway->wrap[i] = wrap;
+	// Four words a side (both word aligned): a byte-wise memcmp() call was
+	// ~200 cycles.
+	std::uint32_t now[kSwayRows / 4], was[kSwayRows / 4];
+	std::memcpy(now, __builtin_assume_aligned(shift, 4), sizeof(now));
+	std::memcpy(was, __builtin_assume_aligned(g_sway->shift[i], 4), sizeof(was));
+	if (((now[0] ^ was[0]) | (now[1] ^ was[1]) | (now[2] ^ was[2]) | (now[3] ^ was[3])) != 0)
+	{
+		std::memcpy(__builtin_assume_aligned(g_sway->shift[i], 4), now, sizeof(now));
+		g_sway->pending[i] = true;
+	}
+	g_dsiSwayPending |= g_sway->pending[i];
+}
+
+// One moved texel row into texture VRAM, which takes no byte writes from the
+// ARM9: whole words when the row is word aligned and a multiple of 4 wide (a
+// tile of the atlas or its own texture, 4..16 pixels), else halfwords, with a
+// read-modify-write at an odd edge.
+DSI_SHADER_CODE void dsiSwayWriteRow(std::uint8_t* dst, const std::uint8_t* src, int n)
+{
+	if (((reinterpret_cast<std::uintptr_t>(dst) | static_cast<std::uintptr_t>(n)) & 3u) == 0)
+	{
+		volatile std::uint32_t* out = reinterpret_cast<volatile std::uint32_t*>(dst);
+		for (int x = 0; x < n; x += 4)
+			*out++ = static_cast<std::uint32_t>(src[x]) | static_cast<std::uint32_t>(src[x + 1]) << 8 |
+				static_cast<std::uint32_t>(src[x + 2]) << 16 | static_cast<std::uint32_t>(src[x + 3]) << 24;
+		return;
+	}
+	const int x0 = static_cast<int>(reinterpret_cast<std::uintptr_t>(dst) & 1u);
+	std::uint8_t* const row = dst - x0;
+	for (int x = 0; x < x0 + n; x += 2)
+	{
+		volatile std::uint16_t* hw = reinterpret_cast<volatile std::uint16_t*>(row + x);
+		const bool loIn = x >= x0, hiIn = x + 1 < x0 + n;
+		const std::uint16_t old = loIn && hiIn ? 0 : *hw;
+		const unsigned lo = loIn ? src[x - x0] : (old & 0xffu);
+		const unsigned hi = hiIn ? src[x + 1 - x0] : (old >> 8);
+		*hw = static_cast<std::uint16_t>(lo | (hi << 8));
+	}
+}
+
+DSI_SHADER_CODE void dsiFlushSwayTiles()
+{
+	g_dsiSwayPending = false;
+	if (g_sway == nullptr)
+		return;
+	const int ts = g_sway->tileSize;
+	DsiTexture* tex = textureSlot(g_sway->atlas);
+	if (!dsiSwayAtlasUsable(tex, ts))
+	{
+		dsiSwayFree();
+		return;
+	}
+	std::uint8_t* const atlasBase = static_cast<std::uint8_t*>(glGetTexturePointer(g_sway->atlas));
+	const bool cpuIndices = tex->quantizedCopy && tex->rgba.index.size() == static_cast<std::size_t>(tex->width) * tex->height;
+	// The DS keeps no index image: each tile's first state, once, out of VRAM
+	// (before VRAM is taken from the 3D engine below).
+	if (!cpuIndices)
+	{
+		for (int i = 0; i < g_sway->count; ++i)
+		{
+			if (!g_sway->pending[i] || g_sway->original[i] != nullptr)
+				continue;
+			const int tile = g_sway->tile[i];
+			g_sway->original[i] = new (std::nothrow) std::uint8_t[static_cast<std::size_t>(ts) * ts];
+			if (g_sway->original[i] == nullptr ||
+				!dsiVramIndexRect(g_sway->atlas, tex->width, (tile & 15) * ts, (tile >> 4) * ts, ts, ts, g_sway->original[i]))
+			{
+				delete[] g_sway->original[i];
+				g_sway->original[i] = nullptr;
+				g_sway->pending[i] = false; // tried again at its next change
+			}
+		}
+	}
+	// Which of the 16 profile rows each texel row takes: no division per row
+	// or per texel below (the ARM9 divides in software).
+	std::uint8_t rowOf[kSwayTileMax];
+	for (int y = 0; y < ts; ++y)
+		rowOf[y] = static_cast<std::uint8_t>(y * 16 / ts);
+	// Word aligned, for whole-word VRAM writes.
+	alignas(4) std::uint8_t out[kSwayTileMax];
+	bool wrote = false;
+	for (int i = 0; i < g_sway->count; ++i)
+	{
+		if (!g_sway->pending[i])
+			continue;
+		g_sway->pending[i] = false;
+		const int tile = g_sway->tile[i];
+		const int x0 = (tile & 15) * ts, y0 = (tile >> 4) * ts;
+		const std::uint8_t* first;
+		int stride;
+		if (cpuIndices)
+		{
+			first = &tex->rgba.index[static_cast<std::size_t>(y0) * tex->width + x0];
+			stride = tex->width;
+		}
+		else
+		{
+			first = g_sway->original[i];
+			stride = ts;
+		}
+		// The tile's own texture for merged faces, if it has one: it may
+		// have been cut from the tile as loaded, so it gets every row.
+		std::uint8_t* own = nullptr;
+		if (g_tileCache.atlasName == g_sway->atlas && g_tileCache.tileSize == ts && g_tileCache.state[tile] > 0 &&
+			g_tileCache.paletted[tile] && g_tileCache.name[tile] > 0)
+			own = static_cast<std::uint8_t*>(glGetTexturePointer(g_tileCache.name[tile]));
+		const bool wrap = g_sway->wrap[i];
+		signed char* const written = g_sway->written[i];
+		// A tile at a time out of the 3D engine's hands (and with interrupts
+		// held), as every texture VRAM write here: right after the swap, ~22
+		// scanlines before it reads textures for the next frame.
+		const int ime = enterCriticalSection();
+		const std::uint32_t saved = dsiTexVramUnlock();
+		for (int y = 0; y < ts; ++y)
+		{
+			// Texel x takes the row's texel x - s: round the tile (leaves) or
+			// see-through (index 0) where it comes from outside (plants).
+			int s = g_sway->shift[i][rowOf[y]] * ts / 16;
+			s = s > ts ? ts : (s < -ts ? -ts : s);
+			const bool atlasStale = s != written[y];
+			if (!atlasStale && own == nullptr)
+				continue;
+			const std::uint8_t* row = first + static_cast<std::size_t>(y) * stride;
+			if (s >= 0)
+			{
+				std::memcpy(out + s, row, static_cast<std::size_t>(ts - s));
+				if (wrap)
+					std::memcpy(out, row + ts - s, static_cast<std::size_t>(s));
+				else
+					std::memset(out, 0, static_cast<std::size_t>(s));
+			}
+			else
+			{
+				const int n = -s;
+				std::memcpy(out, row + n, static_cast<std::size_t>(ts - n));
+				if (wrap)
+					std::memcpy(out + ts - n, row, static_cast<std::size_t>(n));
+				else
+					std::memset(out + ts - n, 0, static_cast<std::size_t>(n));
+			}
+			if (atlasStale && atlasBase != nullptr)
+			{
+				dsiSwayWriteRow(atlasBase + static_cast<std::size_t>(y0 + y) * tex->width + x0, out, ts);
+				written[y] = static_cast<signed char>(s);
+			}
+			if (own != nullptr)
+				dsiSwayWriteRow(own + static_cast<std::size_t>(y) * ts, out, ts);
+			wrote = true;
+		}
+		vramRestorePrimaryBanks(saved);
+		leaveCriticalSection(ime);
+	}
+	if (wrote)
+		++g_vramIndexEpoch;
+	if (g_sway->restoring)
+		dsiSwayFree();
 }
 
 // Marks the entity-drawing window for the dmawait log line (dsi/DsiEarlyInit.h).
