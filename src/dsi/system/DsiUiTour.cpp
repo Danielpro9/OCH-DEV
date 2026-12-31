@@ -25,6 +25,9 @@
 #include "net/minecraft/src/MathHelper.h"
 #include "net/minecraft/src/RenderEngine.h"
 #include "net/minecraft/src/World.h"
+#include "net/minecraft/src/TexturePackList.h"
+#include "net/minecraft/src/TexturePackBase.h"
+#include "net/minecraft/src/RenderGlobal.h"
 #include <cmath>
 #include "net/minecraft/src/GuiContainerCreative.h"
 #include "net/minecraft/src/GuiControls.h"
@@ -357,6 +360,25 @@ std::uint32_t tourFrame(Minecraft *mc)
 			mc->renderEngine->dsiLogResidentTextures("play");
 		}
 		break;
+	case 'Y':
+	{
+		// Pick texture pack n of the list, as LegacyTexturePackOptions does.
+		const int n = tourNumber(t.pos);
+		if (mc->texturePackList != nullptr)
+		{
+			const auto &packs = mc->texturePackList->getAvailableTexturePacks();
+			if (n >= 0 && static_cast<std::size_t>(n) < packs.size() && mc->texturePackList->setTexturePack(packs[n]))
+			{
+				MC_LOG_INFO("emu", "tour: texture pack %d '%s'\n", n, std::string(packs[n]->texturePackFileName).c_str());
+				if (mc->renderEngine != nullptr)
+					mc->renderEngine->releaseTexturesWithPrefix(std::string(), std::string());
+				mc->refreshResources();
+				if (mc->theWorld != nullptr && mc->renderGlobal != nullptr)
+					mc->renderGlobal->loadRenderers();
+			}
+		}
+		break;
+	}
 	case 'H':
 		if (mc->gameSettings != nullptr)
 			mc->gameSettings->hideGUI = !mc->gameSettings->hideGUI;
