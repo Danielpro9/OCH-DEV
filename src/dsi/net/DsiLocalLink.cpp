@@ -70,22 +70,35 @@ int s_hostCount = 0;
 // Frames received by the packet handlers, queued here for pumpStream(). The
 // handlers run when Wifi_Update() does (see drainRadio(); in the build with
 // the internet stack, in the wifi library's own thread too).
+//
+// The frames are stored back to back, each behind a 16-bit header (length in
+// bits 0-8, sender in bits 9-11) and padded to an even size; sizes and
+// positions are in 16-bit units. A frame that does not fit before the end of
+// the buffer goes to its start, behind a kRingJump header. The 262-byte slots
+// this replaces held 7 frames of any size on DS; wherever the ring starts, the
+// same 2 KB now holds at least 208 acknowledgements (8 bytes), 40 frames of
+// 47 bytes or 7 full ones (256 bytes).
 #if defined(DSI_NTR_BUILD)
-constexpr int kRingSlots = 8; // ~2 KB: DS RAM is short
+constexpr unsigned kRingUnits = 8 * 131; // 2096 bytes, as the 8 slots: DS RAM is short
 #else
-constexpr int kRingSlots = 64; // ~17 KB; a console busy generating terrain can go half a second between pumps
+constexpr unsigned kRingUnits = 64 * 131; // 16768 bytes, as the 64 slots; a console busy generating terrain can go half a second between pumps
 #endif
-struct RxSlot
+constexpr unsigned kRingLenBits = 9;
+constexpr std::uint16_t kRingJump = 0xFFFF; // no frame has this header (sender < 8)
+static_assert(kRingUnits <= 0xFFFF, "16-bit positions");
+static_assert(DsiLinkStream::kFrameMax + DsiLinkStream::kRadioSlack < (1u << kRingLenBits), "length field");
+static_assert(DsiLocalLink::kMaxPeers <= 8, "sender field");
+
+constexpr unsigned ringRecordUnits(unsigned len)
 {
-    std::uint16_t len;
-    std::uint8_t aid; // sender (host side); 0 on a guest
-    std::uint8_t data[DsiLinkStream::kFrameMax + DsiLinkStream::kRadioSlack + 2];
-};
+    return 1 + (len + 1) / 2;
+}
+
 // Allocated by startHost()/startGuest() and freed by stop(), after the radio
 // is off: the RAM is the game's the rest of the time (it was a static array).
-RxSlot *s_ring = nullptr;
-volatile std::uint8_t s_ringHead = 0; // next slot to write
-volatile std::uint8_t s_ringTail = 0; // next slot to read
+std::uint16_t *s_ring = nullptr;
+volatile std::uint16_t s_ringHead = 0; // position of the next record to write
+volatile std::uint16_t s_ringTail = 0; // position of the next record to read
 
 // Diagnostic counters (the log line in pumpStream()).
 volatile unsigned s_syncCalls = 0;
@@ -132,17 +145,34 @@ void ringPushFromPacket(int aid, int base, int len)
         ++s_rxIrqRejected;
         return;
     }
-    const std::uint8_t next = static_cast<std::uint8_t>((s_ringHead + 1) % kRingSlots);
-    if (next == s_ringTail)
+    // A record never brings the head onto the tail (that would read as empty)
+    // and always ends before the end of the buffer.
+    const unsigned need = ringRecordUnits(static_cast<unsigned>(len));
+    const unsigned tail = s_ringTail;
+    const unsigned head = s_ringHead;
+    unsigned at = head;
+    bool full;
+    if (head < tail)
+        full = head + need >= tail;
+    else if (head + need < kRingUnits)
+        full = false;
+    else
+    {
+        at = 0; // does not fit before the end: from the start, behind a jump
+        full = need >= tail;
+    }
+    if (full)
     {
         ++s_rxIrqRingFull; // the stream layer re-requests whatever was lost
         return;
     }
-    RxSlot &slot = s_ring[s_ringHead];
-    Wifi_RxRawReadPacket(static_cast<u32>(base), static_cast<u32>((len + 1) & ~1), slot.data);
-    slot.len = static_cast<std::uint16_t>(len);
-    slot.aid = static_cast<std::uint8_t>(aid);
-    s_ringHead = next;
+    std::uint16_t *const rec = s_ring + at;
+    Wifi_RxRawReadPacket(static_cast<u32>(base), static_cast<u32>((len + 1) & ~1), rec + 1);
+    rec[0] = static_cast<std::uint16_t>(len | (aid << kRingLenBits));
+    if (at != head)
+        s_ring[head] = kRingJump; // the record went to the start
+    __asm__ volatile("" ::: "memory"); // the record is complete before it is published
+    s_ringHead = static_cast<std::uint16_t>(at + need);
 }
 
 void onFromHost(Wifi_MPPacketType type, int base, int len)
@@ -179,7 +209,7 @@ void resetRing()
 bool allocRing()
 {
     if (s_ring == nullptr)
-        s_ring = new (std::nothrow) RxSlot[kRingSlots];
+        s_ring = new (std::nothrow) std::uint16_t[kRingUnits];
     return s_ring != nullptr;
 }
 
@@ -418,14 +448,21 @@ void pumpStream()
 
     while (s_ring != nullptr && s_ringTail != s_ringHead)
     {
-        const RxSlot &slot = s_ring[s_ringTail];
-        Peer &p = s_peer[slot.aid];
+        const unsigned at = s_ringTail;
+        const unsigned header = s_ring[at];
+        if (header == kRingJump)
+        {
+            s_ringTail = 0;
+            continue;
+        }
+        const unsigned len = header & ((1u << kRingLenBits) - 1);
+        Peer &p = s_peer[header >> kRingLenBits];
         if (p.up)
         {
             p.lastRxMs = now;
-            p.stream.onFrame(slot.data, slot.len);
+            p.stream.onFrame(reinterpret_cast<const std::uint8_t *>(s_ring + at + 1), len);
         }
-        s_ringTail = static_cast<std::uint8_t>((s_ringTail + 1) % kRingSlots);
+        s_ringTail = static_cast<std::uint16_t>(at + ringRecordUnits(len));
     }
 
     for (int i = 0; i < DsiLocalLink::kMaxPeers; ++i)
