@@ -3657,6 +3657,34 @@ void RenderGlobal::dsiUpdateSubmergedView(EntityLiving *viewer)
 }
 #endif
 
+#if defined(DSI_PLATFORM) && defined(DSI_EMU_TEST)
+// Emulator test builds: what the selection passes below find in the queue.
+struct DsiEmuSelectStats
+{
+	unsigned passes, queued, noUpdate, waitChunks, parked, frustum, tickMark, popDefer, candidates;
+	unsigned keyed, settleSoft, settleDecor, settleFirst, settleHidden, selected, reused, early;
+	unsigned selectUs, loopUs, runUs, rounds, attempts, worked;
+};
+DsiEmuSelectStats g_dsiEmuSelect;
+void dsiEmuSelectReport()
+{
+	DsiEmuSelectStats &e = g_dsiEmuSelect;
+	if (e.passes < 128)
+		return;
+	MC_LOG_INFO("dsi.perf", "select passes=%u reused=%u early=%u per pass: queued=%u noUpdate=%u waitChunks=%u parked=%u frustum=%u tickMark=%u popDefer=%u candidates=%u keyed=%u settle soft=%u decor=%u first=%u hidden=%u selected=%u (x100)",
+		e.passes, e.reused, e.early, e.queued * 100 / e.passes, e.noUpdate * 100 / e.passes, e.waitChunks * 100 / e.passes,
+		e.parked * 100 / e.passes, e.frustum * 100 / e.passes, e.tickMark * 100 / e.passes, e.popDefer * 100 / e.passes,
+		e.candidates * 100 / e.passes, e.keyed * 100 / e.passes, e.settleSoft * 100 / e.passes, e.settleDecor * 100 / e.passes,
+		e.settleFirst * 100 / e.passes, e.settleHidden * 100 / e.passes, e.selected * 100 / e.passes);
+	MC_LOG_INFO("dsi.perf", "select us per pass: select=%u loop=%u (of it in build steps %u) rounds=%u attempts=%u worked=%u (x100)",
+		e.selectUs / e.passes, e.loopUs / e.passes, e.runUs / e.passes, e.rounds * 100 / e.passes, e.attempts * 100 / e.passes,
+		e.worked * 100 / e.passes);
+	e = DsiEmuSelectStats{};
+}
+#define DSI_EMU_SELECT(field) (++g_dsiEmuSelect.field)
+#else
+#define DSI_EMU_SELECT(field) ((void)0)
+#endif
 bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 {
 	DSI_EMU_SCOPE("updateRenderers");
@@ -3693,7 +3721,10 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	// is built here, and no candidate list is sorted, unless the scheduler
 	// has left work waiting (dsiSlackMeshStarved()).
 	if (dsiMeshBudgetOverrideUs == 0 && dsiSlackSchedulerServing() && !dsiSlackMeshStarved())
+	{
+		DSI_EMU_SELECT(early);
 		return false;
+	}
 #endif
 
 	int_t requestedUpdateLimit = std::max(1, Config::getUpdatesPerFrame());
@@ -3768,10 +3799,17 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	const DsiViewCutPass dsiViewCut = dsiViewCutPass(worldObj, entityliving->posX, entityliving->posZ);
 	const int_t dsiBand = dsiYBandBlocks();
 #endif
+#if defined(DSI_EMU_TEST)
+	++g_dsiEmuSelect.passes;
+	g_dsiEmuSelect.queued += static_cast<unsigned>(worldRenderersToUpdate.size());
+#endif
 	for (WorldRenderer *candidate : worldRenderersToUpdate)
 	{
 		if (candidate == nullptr || !candidate->needsUpdate)
+		{
+			DSI_EMU_SELECT(noUpdate);
 			continue;
+		}
 #ifdef DSI_PLATFORM
 		// Waiting for a source chunk that is still being generated: its step
 		// returns at once until a chunk is loaded or unloaded (dsiWaitTopology),
@@ -3783,6 +3821,7 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		// nothing it could do.
 		if (!candidate->urgentRebuild && candidate->dsiWaitsForChunks(dsiTopology))
 		{
+			DSI_EMU_SELECT(waitChunks);
 			++dsiParkedCount;
 			continue;
 		}
@@ -3799,6 +3838,7 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			 // being drawn, so stepping down into it finds it ready.
 			 (dsiBand > 0 && dsiYBandDistance(candidate, dsiPlayerFeetY) >= dsiBand + 8)))
 		{
+			DSI_EMU_SELECT(parked);
 			++dsiParkedCount;
 			continue;
 		}
@@ -3808,7 +3848,10 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			continue;
 #else
 		if (flag && !candidate->isInFrustum)
+		{
+			DSI_EMU_SELECT(frustum);
 			continue;
+		}
 #endif
 #if PLATFORM_DSI
 		// Rebuilds asked only by world ticks (grass spreading, leaves, a
@@ -3824,7 +3867,10 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 					dz = candidate->posZPlus - dsiEyeIZ;
 				return dx * dx + dy * dy + dz * dz > 16 * 16;
 			}())
+		{
+			DSI_EMU_SELECT(tickMark);
 			continue;
+		}
 #endif
 #if PLATFORM_DEFER_MESH_DURING_POPULATE
 		if (!candidate->isTerrainBuildInProgress() && candidate->hasPublishedTerrain() &&
@@ -3834,9 +3880,13 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			const int_t chunkX = JavaArithmetic::intShr(candidate->posX, 4);
 			const int_t chunkZ = JavaArithmetic::intShr(candidate->posZ, 4);
 			if (candidate->worldObj->isChunkPopulationPendingForRendering(chunkX, chunkZ))
+			{
+				DSI_EMU_SELECT(popDefer);
 				continue;
+			}
 		}
 #endif
+		DSI_EMU_SELECT(candidates);
 		rendererUpdateCandidates.push_back(candidate);
 	}
 #ifdef DSI_PLATFORM
@@ -3893,6 +3943,7 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	// wait: they are urgent.
 	if (dsiReuseSelection)
 	{
+		DSI_EMU_SELECT(reused);
 		sortedCandidateCount = s_dsiSelCount;
 		dsiParkedCount = s_dsiSelParked;
 	}
@@ -3944,9 +3995,17 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 				settling = sinceLast < (uint64_t)DSI_SOFT_REBUILD_SETTLE_US * scale &&
 				           sinceFirst < (uint64_t)DSI_SOFT_REBUILD_MAX_WAIT_US * scale;
 			}
+#if defined(DSI_EMU_TEST)
+			DSI_EMU_SELECT(keyed);
+			if (settling)
+				DSI_EMU_SELECT(settleSoft);
+#endif
 			if (!settling && showsMesh && !active && !renderer->urgentRebuild &&
 				dsiRebuildAwaitsDecoration(worldObj, renderer, nowUs))
+			{
+				DSI_EMU_SELECT(settleDecor);
 				settling = true;
+			}
 			// A first build two or more chunks out waits for its chunk's
 			// decoration the same way (structures, springs: up to
 			// DSI_REBUILD_DECORATION_WAIT_US), so it is built once, finished,
@@ -3965,7 +4024,10 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 				// inside the loaded area; past the wait it is meshed anyway.
 				if (firstRing >= 1 && dsiRebuildAwaitsDecoration(worldObj, renderer, nowUs,
 						firstRing >= 2 ? DSI_REBUILD_DECORATION_WAIT_US : DSI_FIRST_RING_DECORATION_WAIT_US))
+				{
+					DSI_EMU_SELECT(settleFirst);
 					settling = true;
+				}
 			}
 			// A rebuild of a section the camera's section walk cannot reach
 			// (a cave under built, closed terrain -- the walk follows open
@@ -3976,7 +4038,10 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			// were 50-79% of the meshing time (log 2985a28e).
 			if (!settling && DSI_CPU_SECTION_OCCLUSION && showsMesh && !active && !renderer->urgentRebuild &&
 				!renderer->dsiCpuVisible)
+			{
+				DSI_EMU_SELECT(settleHidden);
 				settling = true;
+			}
 			if (settling)
 				++settlingCount;
 			const int_t dx = renderer->posXPlus - eyeX;
@@ -4032,10 +4097,18 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 		// Settling sections sort last; leave them out of this call entirely.
 		// They stay queued and come back once settled.
 		sortedCandidateCount = std::min(sortedCandidateCount, dsiSortTop - dsiSettlingInTop);
+#if defined(DSI_EMU_TEST)
+		g_dsiEmuSelect.selected += static_cast<unsigned>(sortedCandidateCount);
+		dsiEmuSelectReport();
+#endif
 		// Nor counted as work waiting: the slack goes to generation and the
 		// sections not yet on screen instead.
 		dsiParkedCount += settlingCount;
 	}
+#if defined(DSI_EMU_TEST)
+	const uint64_t dsiEmuSelectEndUs = PlatformCompat::getMonotonicMicros();
+	g_dsiEmuSelect.selectUs += static_cast<unsigned>(dsiEmuSelectEndUs - dsiSelectStartUs);
+#endif
 	{
 		extern std::uint32_t g_dsiMeshSelectUs;
 		g_dsiMeshSelectUs += (std::uint32_t)(PlatformCompat::getMonotonicMicros() - dsiSelectStartUs);
@@ -4280,6 +4353,7 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 	while (!meshBudget.exhausted() && attempted < attemptLimit && madeProgress)
 	{
 		madeProgress = false;
+		DSI_EMU_SELECT(rounds);
 #ifdef DSI_PLATFORM
 		int_t dsiActive = 0;
 		for (std::size_t i = 0; i < sortedCandidateCount; ++i)
@@ -4323,7 +4397,16 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 			}
 
 			attempted++;
+#if defined(DSI_EMU_TEST)
+			++g_dsiEmuSelect.attempts;
+			const uint64_t dsiEmuRun0 = PlatformCompat::getMonotonicMicros();
+#endif
 			const bool worked = meshBudget.run(candidate);
+#if defined(DSI_EMU_TEST)
+			g_dsiEmuSelect.runUs += static_cast<unsigned>(PlatformCompat::getMonotonicMicros() - dsiEmuRun0);
+			if (worked)
+				++g_dsiEmuSelect.worked;
+#endif
 			madeProgress |= worked;
 #ifdef DSI_PLATFORM
 			if (dsiWasActive)
@@ -4346,6 +4429,9 @@ bool RenderGlobal::updateRenderers(EntityLiving *entityliving, bool flag)
 #endif
 	}
 
+#if defined(DSI_EMU_TEST)
+	g_dsiEmuSelect.loopUs += static_cast<unsigned>(PlatformCompat::getMonotonicMicros() - dsiEmuSelectEndUs);
+#endif
 #if PLATFORM_PS2
 	// updateRenderers may leave the single VU0 finalize owner between batches.
 	// Drain micro mode before returning to the render pipeline, where matrix,

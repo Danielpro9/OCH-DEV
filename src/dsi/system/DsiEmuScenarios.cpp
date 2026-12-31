@@ -3,12 +3,18 @@
 //   1  fire: fires set on the trees and tall grass around the hover spot (a
 //      forest/grass fire spreading next to the camera);
 //   2  TNT: a cube of TNT ahead of the camera, one block lit (the chain);
-//   3  the End: the player is sent to the End and hovers near the island.
+//   3  the End: the player is sent to the End and hovers near the island;
+//   4  the Nether: the player is sent to the Nether and hovers in the open
+//      where the portal left it, or flies along +x (g_emuScenarioSize).
 // g_emuScenarioAt: the play frame to stage it at (0: 600 frames after the
 // hover starts, so the window before it is the baseline);
-// g_emuScenarioSize: fires to set (1) or the TNT cube's edge (2).
+// g_emuScenarioSize: fires to set (1), the TNT cube's edge (2), the Nether
+// flight's speed in thousandths of a block a frame (4; 0 hovers).
 #if defined(DSI_EMU_TEST)
 #include "dsi/system/DsiEmuScenarios.h"
+
+#include <cstdint>
+#include <cstring>
 
 #include "client/Minecraft.h"
 #include "net/minecraft/src/Block.h"
@@ -21,7 +27,13 @@
 #include "net/minecraft/src/EntityPlayerSP.h"
 #include "net/minecraft/src/EntityTNTPrimed.h"
 #include "net/minecraft/src/World.h"
+#include "net/minecraft/src/WorldProvider.h"
 #include "platform/Log.h"
+
+// DsiCodeCache.cpp's per-stage module loads and play-time stub misses: the
+// Nether scene counts them from its arrival on (Nether play only).
+extern "C" std::uint16_t g_ccLoads[8][512];
+extern "C" std::uint16_t g_ccStubMisses[4096];
 
 extern "C" {
 volatile int g_emuScenario = 0;
@@ -33,6 +45,30 @@ namespace
 {
 bool g_staged = false;
 int g_endHoverY = 0;
+double g_netherX = 0.0, g_netherZ = 0.0;
+int g_netherY = 0;
+bool g_netherArrived = false;
+int g_netherFrames = 0;
+
+// Two cells of air at (x, y) and (x, y + 1) in a loaded column.
+bool open2(World *w, int x, int y, int z)
+{
+	return y > 1 && y < 126 && w->getBlockId(x, y, z) == 0 && w->getBlockId(x, y + 1, z) == 0;
+}
+
+// The nearest y to `from` (within 48) with two cells of air: the camera's
+// place in the Nether's caves. 0: none.
+int netherOpenY(World *w, int x, int z, int from)
+{
+	for (int d = 0; d <= 48; ++d)
+	{
+		if (open2(w, x, from + d, z))
+			return from + d;
+		if (d != 0 && open2(w, x, from - d, z))
+			return from - d;
+	}
+	return 0;
+}
 
 bool burnable(int id)
 {
@@ -92,6 +128,14 @@ void stageTnt(World *w, int hx, int hz)
 }
 }
 
+// The Nether scene places the camera itself from the portal on: the
+// autopilot's hover point is an Overworld one (it would hold the player
+// there through the portal's loading, and the Nether would load around it).
+bool dsiEmuScenarioOwnsCamera(Minecraft *mc)
+{
+	return g_staged && g_emuScenario == 4 && mc != nullptr && mc->thePlayer != nullptr && mc->thePlayer->dimension == -1;
+}
+
 void dsiEmuScenarioFrame(Minecraft *mc, int playFrame, int hoverAt)
 {
 	if (g_emuScenario == 0 || hoverAt <= 0 || mc == nullptr || mc->theWorld == nullptr || mc->thePlayer == nullptr)
@@ -112,6 +156,74 @@ void dsiEmuScenarioFrame(Minecraft *mc, int playFrame, int hoverAt)
 			MC_LOG_INFO("emu", "scenario end: to the End");
 			mc->usePortal(1);
 		}
+		else if (g_emuScenario == 4)
+		{
+			MC_LOG_INFO("emu", "scenario nether: to the Nether");
+			mc->usePortal(-1);
+		}
+	}
+	// The player and the world after the portal (they may be new objects).
+	if (g_staged && g_emuScenario == 4 && mc->thePlayer != nullptr && mc->theWorld != nullptr &&
+		mc->thePlayer->dimension == -1 && mc->theWorld->worldProvider != nullptr &&
+		mc->theWorld->worldProvider->worldType == -1 && mc->thePlayer->worldObj == mc->theWorld)
+	{
+		EntityPlayerSP *const np = mc->thePlayer;
+		World *const nw = mc->theWorld;
+		np->capabilities.disableDamage = true;
+		// The portal transition's own frames, and a second after: the game
+		// sets the player down at the destination and builds or finds the
+		// portal there (Teleporter) -- the camera is not touched until then.
+		if (!g_netherArrived && ++g_netherFrames < 120)
+		{
+			np->timeInPortal = 0.0f;
+			return;
+		}
+		if (!g_netherArrived)
+		{
+			// Where the portal left the player; the camera goes 3 blocks
+			// along +x, out of the portal, once there is room there.
+			g_netherArrived = true;
+			g_netherX = np->posX;
+			g_netherZ = np->posZ;
+			g_netherY = (int)np->posY;
+			const int y = nw->blockExists((int)g_netherX + 3, 64, (int)g_netherZ)
+				? netherOpenY(nw, (int)g_netherX + 3, (int)g_netherZ, g_netherY) : 0;
+			if (y != 0)
+			{
+				g_netherX += 3.0;
+				g_netherY = y;
+			}
+			MC_LOG_INFO("emu", "scenario nether: arrived at %d %d %d", (int)np->posX, (int)np->posY, (int)np->posZ);
+			std::memset(g_ccLoads[2], 0, sizeof(g_ccLoads[2]));
+			std::memset(g_ccStubMisses, 0, sizeof(g_ccStubMisses));
+		}
+		const int step = g_emuScenarioSize;
+		if (step > 0)
+		{
+			const double nx = g_netherX + step / 1000.0, nz = g_netherZ + step / 4000.0;
+			// Ahead only once the column there is loaded; the camera then
+			// keeps its height while there is room, else the nearest room,
+			// else goes on through the rock at its height (a wall with no
+			// opening within 48 blocks held a flight in place for good).
+			if (nw->blockExists((int)nx, 64, (int)nz))
+			{
+				const int y = open2(nw, (int)nx, g_netherY, (int)nz) ? g_netherY : netherOpenY(nw, (int)nx, (int)nz, g_netherY);
+				g_netherX = nx;
+				g_netherZ = nz;
+				if (y != 0)
+					g_netherY = y;
+			}
+		}
+		np->setPosition(g_netherX, (double)g_netherY + 0.1, g_netherZ);
+		// Not back through the portal it came out of (the count to the trip
+		// starts again each frame).
+		np->timeInPortal = 0.0f;
+		np->motionX = np->motionY = np->motionZ = 0.0;
+		np->fallDistance = 0.0f;
+		np->rotationYaw = np->prevRotationYaw = -76.0f;
+		np->rotationPitch = np->prevRotationPitch = 5.0f;
+		if (playFrame % 600 == 0)
+			MC_LOG_INFO("emu", "scenario nether: at %d %d %d", (int)g_netherX, g_netherY, (int)g_netherZ);
 	}
 	if (g_staged && g_emuScenario == 3 && p->dimension == 1)
 	{

@@ -28,6 +28,8 @@
 #include "net/minecraft/src/PlayerControllerCreative.h"
 #include "net/minecraft/src/PlayerControllerSP.h"
 #include "net/minecraft/src/World.h"
+#include "net/minecraft/src/legacy/LegacyDebugOptions.h"
+#include "dsi/system/DsiUiTour.h"
 #include "net/minecraft/src/WorldGenProfile.h"
 #include "net/minecraft/src/WorldSettings.h"
 #include "net/minecraft/src/WorldType.h"
@@ -112,6 +114,12 @@ volatile int g_emuGuiOpen = 0;
 volatile int g_emuShowRam = 0;
 // 1: the debug screen (F3) is shown from the first frame of play.
 volatile int g_emuShowDebug = 0;
+// 1: the F3 menu's Advanced FPS counter is on from the first frame of play.
+volatile int g_emuAdvancedFps = 0;
+// > 0: the F3 menu (LegacyDebugOptions) opens at this play frame, its top
+// screen is captured 90 frames later (g_emuShot 4) and it closes at 120.
+volatile int g_emuF3MenuAt = 0;
+static int g_f3MenuWait = -1;
 // > 0: a chat line is added every this many play frames, so the chat keeps
 // showing lines (its text-layer session, the RAM counter's line riding on it).
 volatile int g_emuChatEvery = 0;
@@ -232,8 +240,32 @@ void dsiEmuAutopilotFrame()
 			g_vramWait = 0;
 		}
 	}
+	else if (mc != nullptr && mc->theWorld != nullptr && mc->currentScreen != nullptr && g_f3MenuWait >= 0)
+	{
+		if (++g_f3MenuWait == 90)
+			captureTopScreen(mc, 4, "F3 menu shot");
+		// The menu itself is on the bottom screen (the Legacy options split):
+		// the debugger dumps the sub screen here, the capture having landed.
+		if (g_f3MenuWait == 94)
+			dsiEmuShotReady(77);
+		if (g_f3MenuWait >= 120)
+		{
+			MC_LOG_INFO("emu", "autopilot: F3 menu closed");
+			mc->displayGuiScreen(nullptr);
+			g_f3MenuWait = -1;
+			g_emuF3MenuAt = 0;
+		}
+	}
 	else if (mc != nullptr && mc->theWorld != nullptr && mc->thePlayer != nullptr && mc->currentScreen == nullptr)
 	{
+		if (g_emuF3MenuAt > 0 && g_playFrames == g_emuF3MenuAt)
+		{
+			MC_LOG_INFO("emu", "autopilot: F3 menu opened");
+			mc->displayGuiScreen(new LegacyDebugOptions(nullptr, mc->gameSettings));
+			g_f3MenuWait = 0;
+			++g_playFrames;
+			return;
+		}
 		if (g_emuStage == 1)
 		{
 			g_emuStage = 2;
@@ -252,6 +284,11 @@ void dsiEmuAutopilotFrame()
 			{
 				mc->gameSettings->showDebugInfo = true;
 				MC_LOG_INFO("emu", "autopilot: debug screen on");
+			}
+			if (g_emuAdvancedFps && mc->gameSettings != nullptr)
+			{
+				mc->gameSettings->showAdvancedFps = true;
+				MC_LOG_INFO("emu", "autopilot: Advanced FPS on");
 			}
 			if (g_emuHoldTorch && mc->thePlayer->inventory != nullptr && Block::torchWood != nullptr)
 			{
@@ -367,12 +404,15 @@ void dsiEmuAutopilotFrame()
 				g_emuNoSubmergedCull = 1;
 				MC_LOG_INFO("emu", "autopilot: submerged faces no longer culled");
 			}
-			p->setPosition(nx, ny, nz);
-			p->rotationYaw = p->prevRotationYaw =
-				-76.0f + (g_emuSpin != 0 ? static_cast<float>((g_playFrames * g_emuSpin) % 5760) / 16.0f : 0.0f);
-			p->rotationPitch = p->prevRotationPitch = 15.0f;
-			p->motionX = p->motionY = p->motionZ = 0.0;
-			p->fallDistance = 0.0f;
+			if (!dsiEmuScenarioOwnsCamera(mc))
+			{
+				p->setPosition(nx, ny, nz);
+				p->rotationYaw = p->prevRotationYaw =
+					-76.0f + (g_emuSpin != 0 ? static_cast<float>((g_playFrames * g_emuSpin) % 5760) / 16.0f : 0.0f);
+				p->rotationPitch = p->prevRotationPitch = 15.0f;
+				p->motionX = p->motionY = p->motionZ = 0.0;
+				p->fallDistance = 0.0f;
+			}
 			// A staged scene (fire, TNT, the End) at its frame; it may move the
 			// camera (the End).
 			dsiEmuScenarioFrame(mc, g_playFrames, g_emuHoverAt);

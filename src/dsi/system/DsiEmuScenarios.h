@@ -3,4 +3,5 @@
 #if defined(DSI_EMU_TEST)
 class Minecraft;
 void dsiEmuScenarioFrame(Minecraft *mc, int playFrame, int hoverAt);
+bool dsiEmuScenarioOwnsCamera(Minecraft *mc);
 #endif
