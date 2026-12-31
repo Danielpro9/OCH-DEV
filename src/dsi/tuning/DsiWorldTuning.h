@@ -92,12 +92,12 @@ extern "C"
 #endif
 int dsiViewEdgeBlocks(void);
 #if defined(DSI_NTR_BUILD)
-#define DSI_MAX_VIEW_RADIUS                      3 // no-net ROM (user request); the net ROM's only stop is 1
+#define DSI_MAX_VIEW_RADIUS                      3 // both DS ROMs (user request)
 #else
 #define DSI_MAX_VIEW_RADIUS                      3 // DSi: 3 at most (user request: at 4 the GPU ran out of polygons)
 #endif
 #if defined(DSI_NTR_BUILD) && defined(DSI_NTR_NET)
-#define DSI_DEFAULT_VIEW_RADIUS                  1 // net ROM: its only stop
+#define DSI_DEFAULT_VIEW_RADIUS                  1 // net ROM: first boot "1"; a saved options.txt wins
 #elif defined(DSI_NTR_BUILD)
 #define DSI_DEFAULT_VIEW_RADIUS                  2 // first boot "1.5" (user request; with g_dsiViewHalf); a saved options.txt wins
 #else
@@ -105,22 +105,19 @@ int dsiViewEdgeBlocks(void);
 #endif
 // The render distance slider's stops, in blocks: 1, 1.5, 2 and 3 chunks.
 #if defined(DSI_NTR_BUILD)
-// Plain DS: the DSi's stops 1, 1.5 and 2 (user request; the one-chunk "DS"
+// Plain DS: the DSi's stops 1, 1.5, 2 and 3 (user request; the one-chunk "DS"
 // stop left the menu). 8 = one chunk survives only as the out-of-memory
 // fallback. GameSettingsBackend_DSI.cpp.
-#if defined(DSI_NTR_NET)
-// Net ROM: one chunk only (user request: the Wi-Fi stack's RAM).
-#define DSI_VIEW_STOP_COUNT                      1
-static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16};
-#else
-// No-net ROM: up to 3 (user request), like the DSi. It was cut to 1.5 when
-// the heap was 1.8 MB; with the code cache it is 2.8 MB. 1.5 and 2 load the
-// same 5x5 chunks: 2 only draws and meshes the last 8 blocks of them as well.
-// 3 loads 7x7 and is taken only with the RAM for it free, else 2 or 1
-// (dsiNtrRadiusFits()); an out-of-memory later steps down one stop at a time.
+// Up to 3 (user request), like the DSi. It was cut to 1.5 when the heap was
+// 1.8 MB; with the code cache it is 2.6 MB on both DS ROMs (net 2607 KB on
+// hardware, no-net 2625 KB). The net ROM had only "1" (the Wi-Fi stack's RAM
+// at the time); it starts there and now offers the other stops too (user
+// request). 1.5 and 2 load the same 5x5 chunks: 2 only draws and meshes the
+// last 8 blocks of them as well. 3 loads 7x7. A stop is taken only with the
+// RAM for it free, else 2 or 1 (dsiNtrRadiusFits()); an out-of-memory later
+// steps down one stop at a time.
 #define DSI_VIEW_STOP_COUNT                      4
 static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48};
-#endif
 #ifdef __cplusplus
 extern "C"
 #endif

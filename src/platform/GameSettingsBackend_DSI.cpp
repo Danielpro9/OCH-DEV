@@ -170,7 +170,7 @@ int_t platformGameSettingsClampFineRenderDistance(int_t value)
 		return 8; // the one-chunk out-of-memory fallback
 #endif
 #if defined(DSI_NTR_BUILD)
-	// The ROM's highest stop (net: 1 chunk, no-net: 2); a saved larger one
+	// The highest stop (3 chunks); a saved larger one
 	// reads as that.
 	if (value > kDsiViewStops[DSI_VIEW_STOP_COUNT - 1])
 		value = kDsiViewStops[DSI_VIEW_STOP_COUNT - 1];
