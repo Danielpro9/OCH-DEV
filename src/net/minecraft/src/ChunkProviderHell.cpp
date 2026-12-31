@@ -1274,28 +1274,54 @@ void ChunkProviderHell::populate(IChunkProvider *ichunkprovider, int_t i, int_t 
 #if PLATFORM_DSI
 bool ChunkProviderHell::populateStep(IChunkProvider *ichunkprovider, int_t i, int_t j)
 {
-	// Another chunk asked for while one is part-way: do it whole, keep ours.
-	if (popTask.active && (popTask.x != i || popTask.z != j))
+	// A task per chunk part-way. A chunk asked for while another is part-way
+	// (that one set aside outside the window, or this one wanted now) is
+	// stepped too, on the RNG state its whole populate() would have had then;
+	// with a single task it was decorated whole in one call, its lava flowing
+	// with no deadline (up to 988 ms in a Nether flight), and so was every
+	// chunk after it while the part-way one stayed away.
+	HellPopulateTask *task = nullptr, *idle = nullptr, *gone = nullptr;
+	for (HellPopulateTask &t : popTasks)
 	{
-		const std::uint64_t dsiWholeStartUs = PlatformCompat::getMonotonicMicros();
-		populate(ichunkprovider, i, j);
-		// Logged as the stage lines below are: this one is not sliced.
-		const std::uint64_t dsiWholeUs = PlatformCompat::getMonotonicMicros() - dsiWholeStartUs;
-		if (dsiWholeUs >= 8000u)
-			MC_LOG_INFO("dsi", "hell populate whole at %d,%d (%d,%d part-way, stage %d) took %lluus\n", (int)i, (int)j,
-				(int)popTask.x, (int)popTask.z, (int)popTask.stage, (unsigned long long)dsiWholeUs);
-		return true;
+		if (t.active && t.x == i && t.z == j)
+		{
+			task = &t;
+			break;
+		}
+		if (!t.active)
+		{
+			if (idle == nullptr)
+				idle = &t;
+		}
+		else if (gone == nullptr && worldObj->getChunkIfExists(t.x, t.z) == nullptr)
+			gone = &t;
 	}
-	if (!popTask.active)
+	if (task == nullptr)
 	{
-		popTask.active = true;
-		popTask.x = i;
-		popTask.z = j;
-		popTask.stage = 0;
-		popTask.index = 0;
-		popTask.count = 0;
-		popTask.rng = hellRNG;
+		// A task whose chunk has unloaded is let go when one is needed: were
+		// that chunk loaded again, it would be decorated from the start.
+		task = idle != nullptr ? idle : gone;
+		if (task == nullptr)
+		{
+			// Every task is held by a loaded chunk part-way: this one whole.
+			const std::uint64_t dsiWholeStartUs = PlatformCompat::getMonotonicMicros();
+			populate(ichunkprovider, i, j);
+			// Logged as the stage lines below are: this one is not sliced.
+			const std::uint64_t dsiWholeUs = PlatformCompat::getMonotonicMicros() - dsiWholeStartUs;
+			if (dsiWholeUs >= 8000u)
+				MC_LOG_INFO("dsi", "hell populate whole at %d,%d (%d tasks part-way) took %lluus\n", (int)i, (int)j,
+					kPopTasks, (unsigned long long)dsiWholeUs);
+			return true;
+		}
+		task->active = true;
+		task->x = i;
+		task->z = j;
+		task->stage = 0;
+		task->index = 0;
+		task->count = 0;
+		task->rng = hellRNG;
 	}
+	HellPopulateTask &popTask = *task;
 	// Same calls in the same order as populate(), on the RNG state it would
 	// have had: generation steps in between overwrite hellRNG.
 	hellRNG = popTask.rng;

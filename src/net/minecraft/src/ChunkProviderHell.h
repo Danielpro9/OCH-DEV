@@ -154,6 +154,9 @@ private:
 		Random rng;     // hellRNG between steps: the same draws as one populate()
 		HellPopulateTask() : rng(0LL) {}
 	};
-	HellPopulateTask popTask;
+	// One per chunk part-way: a chunk set aside (outside the window) or
+	// waiting on a chunk wanted now keeps its own (populateStep()).
+	static constexpr int kPopTasks = 4;
+	HellPopulateTask popTasks[kPopTasks];
 #endif
 };
