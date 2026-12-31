@@ -488,20 +488,20 @@ bool dsiFrameUnlock60Preference()
 	return g_dsiUnlock60;
 }
 
-#if defined(DSI_FPS_PROBE)
-// Test build (user request): what the CPU could do without the 60 Hz screen.
-// The display swaps once a vblank, so no more than 60 frames a second can be
-// shown; this is the frame rate the frame's CPU work alone would allow.
-static long long g_dsiProbeWorkUs = 0;
-static int g_dsiProbeFrames = 0;
-int dsiProbePotentialFps()
+// The F3 menu's Advanced FPS (user request): what the CPU could do without
+// the 60 Hz screen. The display swaps once a vblank, so no more than 60
+// frames a second can be shown; this is the frame rate the frames' own CPU
+// work would allow (dsiPaceFrameBeforeFlush() adds each frame's), since the
+// last call.
+static long long g_dsiPotentialWorkUs = 0;
+static int g_dsiPotentialFrames = 0;
+int dsiTakePotentialFps()
 {
-	const int fps = g_dsiProbeWorkUs > 0 ? (int)((long long)g_dsiProbeFrames * 1000000LL / g_dsiProbeWorkUs) : 0;
-	g_dsiProbeWorkUs = 0;
-	g_dsiProbeFrames = 0;
+	const int fps = g_dsiPotentialWorkUs > 0 ? (int)((long long)g_dsiPotentialFrames * 1000000LL / g_dsiPotentialWorkUs) : 0;
+	g_dsiPotentialWorkUs = 0;
+	g_dsiPotentialFrames = 0;
 	return fps;
 }
-#endif
 
 extern "C" int dsiFrameLimited30(void)
 {
@@ -524,10 +524,8 @@ void dsiPaceFrameBeforeFlush()
 		// whether a frame can go up on the next vblank.
 		const long long workUs = (long long)(PlatformCompat::getMonotonicMicros() -
 			(g_dsiFrameStartUs != 0 ? g_dsiFrameStartUs : g_dsiLastVBlankUs));
-#if defined(DSI_FPS_PROBE)
-		g_dsiProbeWorkUs += workUs;
-		++g_dsiProbeFrames;
-#endif
+		g_dsiPotentialWorkUs += workUs;
+		++g_dsiPotentialFrames;
 		++g_dsiWorkBuckets[workUs < 8000 ? 0 : workUs < 12000 ? 1 : workUs < kDsiVBlankPeriodUs ? 2 : workUs < 2 * kDsiVBlankPeriodUs ? 3 : 4];
 #if defined(DSI_EMU_TEST)
 		{

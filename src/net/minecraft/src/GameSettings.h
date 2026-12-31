@@ -120,6 +120,10 @@ public:
 	bool showDebugInfo;
 	bool showFps;
 	bool showRam = false; // plain DS: live heap counter (F3 menu); off by default, not saved
+	// DS/DSi F3 menu: the FPS counter as "potential/shown" (the frame rate the
+	// frames' CPU work would allow, then the one on screen); off by default,
+	// not saved.
+	bool showAdvancedFps = false;
 	bool debugKeepInventory;
 	std::string lastServer;
 	std::string language;

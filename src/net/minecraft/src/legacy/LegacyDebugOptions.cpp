@@ -36,6 +36,7 @@ enum LegacyDebugButtonId
     BUTTON_UNLOCK_60 = 706,
     BUTTON_FILL_SEAMS = 707,
     BUTTON_SHOW_RAM = 708,
+    BUTTON_ADVANCED_FPS = 709,
     BUTTON_DONE = 799
 };
 
@@ -93,8 +94,12 @@ void LegacyDebugOptions::initGui()
     // Unlock 60 FPS: here and in Options > Video (LegacyVideoOptions), one
     // setting behind both -- turning it on from either shows the notice
     // (LegacyUnlock60Warning) first. A Java 1.2.5 world stays at 30 FPS.
-    unlock60Checkbox = new LegacyOptionCheckbox(BUTTON_UNLOCK_60, x, legacyLayout.rowY(2), w, h,
+    // The row is shared with Advanced FPS: the FPS counter as "120/60", the
+    // frame rate the CPU work would allow, then the one shown.
+    unlock60Checkbox = new LegacyOptionCheckbox(BUTTON_UNLOCK_60, x, legacyLayout.rowY(2), w / 2 - 2, h,
         "Unlock 60 FPS", dsiFrameUnlock60Preference() && !dsiJavaTerrain());
+    advancedFpsCheckbox = new LegacyOptionCheckbox(BUTTON_ADVANCED_FPS, x + w / 2 + 2, legacyLayout.rowY(2),
+        w - (w / 2 + 2), h, "Advanced FPS", settings->showAdvancedFps);
 #endif
     setDayButton = new LegacyGuiButton(BUTTON_SET_DAY, x, legacyLayout.rowY(3), w, h, "Set Day");
     gameModeButton = new LegacyGuiButton(BUTTON_GAME_MODE, x, legacyLayout.rowY(4), w, h, "");
@@ -120,6 +125,8 @@ void LegacyDebugOptions::initGui()
     controlList.push_back(extendedInfoCheckbox);
     if (unlock60Checkbox != nullptr)
         controlList.push_back(unlock60Checkbox);
+    if (advancedFpsCheckbox != nullptr)
+        controlList.push_back(advancedFpsCheckbox);
     controlList.push_back(setDayButton);
     controlList.push_back(gameModeButton);
     controlList.push_back(keepInventoryCheckbox);
@@ -139,6 +146,8 @@ void LegacyDebugOptions::syncControls()
         showRamCheckbox->setChecked(settings->showRam);
     if (extendedInfoCheckbox != nullptr)
         extendedInfoCheckbox->setChecked(settings->showDebugInfo);
+    if (advancedFpsCheckbox != nullptr)
+        advancedFpsCheckbox->setChecked(settings->showAdvancedFps);
     if (keepInventoryCheckbox != nullptr)
         keepInventoryCheckbox->setChecked(settings->debugKeepInventory);
 #if PLATFORM_DSI
@@ -223,6 +232,10 @@ void LegacyDebugOptions::actionPerformed(GuiButton *button)
         return;
     case BUTTON_SHOW_RAM:
         settings->showRam = !settings->showRam;
+        syncControls();
+        return;
+    case BUTTON_ADVANCED_FPS:
+        settings->showAdvancedFps = !settings->showAdvancedFps;
         syncControls();
         return;
     case BUTTON_EXTENDED_INFO:

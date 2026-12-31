@@ -192,6 +192,11 @@ public:
     StatFileWriter *statFileWriter;
     volatile bool running;
     std::string debug;
+#if PLATFORM_DSI
+    // The FPS overlay's text (Show FPS, Advanced FPS), set once a second
+    // with `debug`.
+    std::string dsiFpsOverlayLine = "0 fps";
+#endif
     // Frame-time split around the buffer swap (lwjgl::Display::update()):
     // gpuUsagePercent is the share of the frame spent waiting on that swap
     // (vsync/present, a stand-in for GPU-bound time on platforms with no real

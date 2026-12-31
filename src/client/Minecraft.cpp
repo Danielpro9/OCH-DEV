@@ -1468,14 +1468,31 @@ void Minecraft::run()
                 {
                     debug = std::to_string(i) + " fps, " +
                             std::to_string(WorldRenderer::chunksUpdated) + " chunk updates";
-#if defined(DSI_FPS_PROBE)
+#if PLATFORM_DSI
                     {
-                        // Test build: the frame rate the frame's own work
-                        // allows (the screen shows at most 60), then the
-                        // frames really shown.
-                        extern int dsiProbePotentialFps();
-                        debug = std::to_string(dsiProbePotentialFps()) + " fps max (" + std::to_string(i) +
-                            " en pantalla), " + std::to_string(WorldRenderer::chunksUpdated) + " chunk updates";
+                        // The frame rate the frames' own CPU work allows (the
+                        // screen shows at most 60), then the frames shown.
+                        extern int dsiTakePotentialFps();
+                        const int potential = dsiTakePotentialFps();
+#if defined(DSI_FPS_PROBE)
+                        // Test build: its own longer line, kept as it was.
+                        const std::string probeLine = std::to_string(potential) + " fps max (" + std::to_string(i) + " en pantalla)";
+                        debug = probeLine + ", " + std::to_string(WorldRenderer::chunksUpdated) + " chunk updates";
+#endif
+                        // Show FPS's line, or Advanced FPS's "potential/shown"
+                        // (F3 menu), made here once a second for
+                        // GuiIngame::renderFpsOverlay().
+                        char fpsLine[24];
+                        if (gameSettings != nullptr && gameSettings->showAdvancedFps)
+                            std::snprintf(fpsLine, sizeof(fpsLine), "%d/%d", potential, (int)i);
+                        else
+                            std::snprintf(fpsLine, sizeof(fpsLine), "%d fps", (int)i);
+#if defined(DSI_FPS_PROBE)
+                        if (gameSettings == nullptr || !gameSettings->showAdvancedFps)
+                            dsiFpsOverlayLine = probeLine;
+                        else
+#endif
+                        dsiFpsOverlayLine.assign(fpsLine);
                     }
 #endif
                     if (cpuGpuFrameNs > 0L)

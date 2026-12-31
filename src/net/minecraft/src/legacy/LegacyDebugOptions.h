@@ -27,6 +27,7 @@ private:
 
     LegacyOptionCheckbox *showFpsCheckbox;
     LegacyOptionCheckbox *showRamCheckbox = nullptr;
+    LegacyOptionCheckbox *advancedFpsCheckbox = nullptr;
     LegacyOptionCheckbox *extendedInfoCheckbox;
     LegacyOptionCheckbox *keepInventoryCheckbox;
     LegacyOptionCheckbox *unlock60Checkbox;

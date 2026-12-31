@@ -460,12 +460,17 @@ void GuiIngame::renderFpsOverlay(FontRenderer *fontRenderer)
 	if (fontRenderer == nullptr || mc == nullptr)
 		return;
 
+#if defined(DSI_PLATFORM)
+	// Made once a second (Minecraft::run()): no string work in the frame.
+	const std::string &fpsLine = mc->dsiFpsOverlayLine;
+#else
 	std::string fpsLine = mc->debug;
 	const std::size_t comma = fpsLine.find(',');
 	if (comma != std::string::npos)
 		fpsLine.resize(comma);
 	if (fpsLine.empty())
 		fpsLine = "0 fps";
+#endif
 
 #ifdef PS2_PLATFORM
 	fontRenderer->drawString(fpsLine, 2, 2, 0xe0e0e0);
@@ -1470,7 +1475,7 @@ void GuiIngame::renderGameOverlay(float_t partialTick, bool showDebug, int_t mou
 #endif
 	}
 
-	if (mc->gameSettings->showFps && !mc->gameSettings->showDebugInfo)
+	if ((mc->gameSettings->showFps || mc->gameSettings->showAdvancedFps) && !mc->gameSettings->showDebugInfo)
 		renderFpsOverlay(fr);
 	if (mc->gameSettings->showDebugInfo)
 		renderDebugOverlay(fr, sw);
