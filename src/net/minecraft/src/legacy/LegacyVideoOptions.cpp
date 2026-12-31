@@ -69,19 +69,9 @@ void LegacyVideoOptions::initGui()
     const int_t h = legacyLayout.rowHeight;
     int_t row = 0;
 
-#if PLATFORM_DSI && !DSI_VIDEO_BETA_OPTIONS
-    // This release (DSI_VIDEO_BETA_OPTIONS 0): Fancy Graphics and Sun/Moon
-    // share a row; no Clouds, no More Options (user request).
-    graphicsCheckbox = new LegacyOptionCheckbox(BUTTON_GRAPHICS, x, legacyLayout.rowY(row), w / 2 - 2, h,
-        "Fancy Graphics", settings->fancyGraphics);
-    sunMoonCheckbox = new LegacyOptionCheckbox(BUTTON_SUN_MOON, x + w / 2 + 2, legacyLayout.rowY(row++),
-        w - (w / 2 + 2), h, "Sun/Moon", settings->ofSunMoon);
-    controlList.push_back(sunMoonCheckbox);
-    smoothLightingCheckbox = new LegacyOptionCheckbox(BUTTON_SMOOTH_LIGHTING, x, legacyLayout.rowY(row++), w, h,
-        "Smooth Lighting", legacySmoothLightingChecked(settings->ofAoLevel));
-#elif PLATFORM_DSI
+#if PLATFORM_DSI
     // Fancy Graphics and Clouds share a row, Smooth Lighting and Sun/Moon the
-    // next (the Shaders option is under More Options).
+    // next (Shaders, in the ROMs that have it, is under More Options).
     graphicsCheckbox = new LegacyOptionCheckbox(BUTTON_GRAPHICS, x, legacyLayout.rowY(row), w / 2 - 2, h,
         "Fancy Graphics", settings->fancyGraphics);
     cloudsCheckbox = new LegacyOptionCheckbox(BUTTON_CLOUDS, x + w / 2 + 2, legacyLayout.rowY(row++),
@@ -163,7 +153,7 @@ void LegacyVideoOptions::initGui()
         settings, EnumOptions::RENDER_DISTANCE_FINE));
     controlList.push_back(new LegacyOptionSlider(BUTTON_BRIGHTNESS, x, legacyLayout.rowY(row++), w, h,
         settings, EnumOptions::BRIGHTNESS));
-#if PLATFORM_DSI && DSI_VIDEO_BETA_OPTIONS
+#if PLATFORM_DSI && DSI_VIDEO_SHADERS
     // More Options (the Shaders option, and more to come) and Done share the last row.
     controlList.push_back(new LegacyGuiButton(BUTTON_MORE, x, legacyLayout.rowY(row), w / 2 - 2, h, "More Options"));
     controlList.push_back(new LegacyGuiButton(BUTTON_DONE, x + w / 2 + 2, legacyLayout.rowY(row), w - (w / 2 + 2), h, "Done"));

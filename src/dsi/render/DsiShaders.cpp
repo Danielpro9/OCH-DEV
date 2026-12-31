@@ -378,16 +378,18 @@ DSI_SHADER_CODE void dsiSkySunMoon(Minecraft *mc, const EntityRenderer *renderer
 	if (world == nullptr || mc->renderViewEntity == nullptr || world->worldProvider == nullptr ||
 		!world->worldProvider->func_48217_e() || !Config::isSunMoonEnabled() || renderer->dsiViewInFluid)
 		return;
-	// Where the sky would draw them (RenderGlobal::renderSky()): a square
-	// 30 wide at 100 for the sun, 20 for the moon (tangents 0.3 and 0.2), one
-	// side along the world's z. The textures' own colours (assets.pak's
-	// sun.png and moon_phases.png are one colour each), untextured. Fading
+	// Where the sky would draw them (RenderGlobal::renderSky()), one side
+	// along the world's z. The sky's squares are 30 wide at 100 for the sun
+	// and 20 for the moon (tangents 0.3 and 0.2), but its textures light only
+	// their middle; assets.pak's are one colour edge to edge, so the whole
+	// square came out too big (user report). Half of each here: tangents
+	// 0.15 and 0.1. The textures' own colours, untextured. Fading
 	// out with rain, as the sky's do. 4.12 from here.
 	const float angle = world->getCelestialAngle(partialTicks) * 6.2831853f;
 	const std::int32_t sx = toFixed12(-MathHelper::sin(angle)), sy = toFixed12(MathHelper::cos(angle));
 	const std::int32_t clear = 4096 - toFixed12(world->getRainStrength(partialTicks));
 	const int alpha31 = (31 * clamp12(clear) + 2048) >> 12;
-	constexpr std::int32_t kSunHalf = 1229, kMoonHalf = 819; // 0.3, 0.2
+	constexpr std::int32_t kSunHalf = 614, kMoonHalf = 410; // 0.15, 0.1
 	// Not wholly below the horizon, nor faded out.
 	bool sun = sy > -kSunHalf && alpha31 > 0, moon = sy < kMoonHalf && alpha31 > 0;
 	if (!sun && !moon)

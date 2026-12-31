@@ -103,11 +103,11 @@ int dsiViewEdgeBlocks(void);
 #else
 #define DSI_DEFAULT_VIEW_RADIUS                  2 // DSi first boot: 2 chunks (user request); a saved options.txt wins
 #endif
-// Video settings: Clouds and Shaders (and the More Options screen that holds
-// Shaders) are hidden and kept off while this is 0 (user request, this
-// release); Sun/Moon stays.
-#ifndef DSI_VIDEO_BETA_OPTIONS
-#define DSI_VIDEO_BETA_OPTIONS                   0
+// Video settings: the More Options screen and its Shaders option are hidden,
+// and shaders kept off, while this is 0 (user request: in the ROMs built with
+// -DDSI_VIDEO_SHADERS=1 only). Clouds and Sun/Moon are in every ROM.
+#ifndef DSI_VIDEO_SHADERS
+#define DSI_VIDEO_SHADERS                        0
 #endif
 // The render distance slider's stops, in blocks: 1, 1.5, 2 and 3 chunks.
 #if defined(DSI_NTR_BUILD)
