@@ -11,6 +11,11 @@ _ZN12_GLOBAL__N_1L15logCrashAndHaltEv*
 # Called from logCrashAndHalt through DsiCrashSystemMode.s (not a call the plan sees).
 _ZN12_GLOBAL__N_1L20crashLogInSystemModeEv*
 ?*wifiSyncHandler*
+# Local multiplayer packet handlers: the wifi library calls them from its own
+# thread (Wifi_Update_Thread, in the build with the internet stack), whose
+# stack is in the heap (V103 DS network ROM stopped at stub ringPushFromPacket).
+?*onFromHostE17Wifi_MPPacketType*
+?*onFromClientE17Wifi_MPPacketType*
 ?*onCompressResponse*
 ?*dsiSlowCpuIrq*
 ?*dsiSampleIrqEntry*
