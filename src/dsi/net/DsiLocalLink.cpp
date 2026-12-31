@@ -6,6 +6,7 @@
 #include "platform/Log.h"
 
 #include <cstring>
+#include <new>
 
 #include "java/System.h"
 
@@ -67,10 +68,10 @@ Wifi_AccessPoint s_hostAp[DsiLocalLink::kMaxHosts];
 int s_hostCount = 0;
 
 // Frames received by the packet handlers, queued here for pumpStream(). The
-// handlers run when Wifi_Update() does, which is on the main thread (see
-// drainRadio()).
+// handlers run when Wifi_Update() does (see drainRadio(); in the build with
+// the internet stack, in the wifi library's own thread too).
 #if defined(DSI_NTR_BUILD)
-constexpr int kRingSlots = 8; // plain DS: no LAN menu (NO_NETWORK), 15 KB back
+constexpr int kRingSlots = 8; // ~2 KB: DS RAM is short
 #else
 constexpr int kRingSlots = 64; // ~17 KB; a console busy generating terrain can go half a second between pumps
 #endif
@@ -80,7 +81,9 @@ struct RxSlot
     std::uint8_t aid; // sender (host side); 0 on a guest
     std::uint8_t data[DsiLinkStream::kFrameMax + DsiLinkStream::kRadioSlack + 2];
 };
-RxSlot s_ring[kRingSlots];
+// Allocated by startHost()/startGuest() and freed by stop(), after the radio
+// is off: the RAM is the game's the rest of the time (it was a static array).
+RxSlot *s_ring = nullptr;
 volatile std::uint8_t s_ringHead = 0; // next slot to write
 volatile std::uint8_t s_ringTail = 0; // next slot to read
 
@@ -124,7 +127,7 @@ void ringPushFromPacket(int aid, int base, int len)
     s_rxIrqLastLen = static_cast<unsigned>(len);
     if (len < static_cast<int>(DsiLinkStream::kHeader) ||
         len > static_cast<int>(DsiLinkStream::kFrameMax + DsiLinkStream::kRadioSlack) ||
-        aid < 0 || aid >= DsiLocalLink::kMaxPeers)
+        aid < 0 || aid >= DsiLocalLink::kMaxPeers || s_ring == nullptr)
     {
         ++s_rxIrqRejected;
         return;
@@ -171,6 +174,19 @@ void resetRing()
 {
     s_ringHead = 0;
     s_ringTail = 0;
+}
+
+bool allocRing()
+{
+    if (s_ring == nullptr)
+        s_ring = new (std::nothrow) RxSlot[kRingSlots];
+    return s_ring != nullptr;
+}
+
+void freeRing()
+{
+    delete[] s_ring;
+    s_ring = nullptr;
 }
 
 // UTF-16LE beacon name -> plain ASCII (anything else becomes '?').
@@ -291,6 +307,11 @@ void DsiLocalLink::startHost()
     s_failure = "";
     resetRing();
     peersReset();
+    if (!allocRing())
+    {
+        fail("Not enough memory");
+        return;
+    }
     MC_LOG_INFO("lan", "host: activating Wi-Fi\n");
     setState(RadioStarting);
 }
@@ -304,6 +325,11 @@ void DsiLocalLink::startGuest()
     s_hostCount = 0;
     resetRing();
     peersReset();
+    if (!allocRing())
+    {
+        fail("Not enough memory");
+        return;
+    }
     MC_LOG_INFO("lan", "guest: activating Wi-Fi\n");
     setState(RadioStarting);
 }
@@ -324,6 +350,7 @@ void DsiLocalLink::stop()
     }
     s_hostCount = 0;
     resetRing();
+    freeRing(); // the radio is off: no handler can run any more
     peersReset();
     setState(Off);
 }
@@ -389,7 +416,7 @@ void pumpStream()
             p.timedOut = false;
     }
 
-    while (s_ringTail != s_ringHead)
+    while (s_ring != nullptr && s_ringTail != s_ringHead)
     {
         const RxSlot &slot = s_ring[s_ringTail];
         Peer &p = s_peer[slot.aid];
