@@ -9519,6 +9519,19 @@ void dsiRequestMedianCutPaletteForNextUpload()
 	g_dsiNextUploadMedianCut = true;
 }
 
+// The Clouds option's texture (see RenderAPI.h): its own name outside the
+// slot table, 2 bits a texel in texture VRAM and no copy in RAM.
+static struct
+{
+	int name;
+	std::uint16_t width, height;
+} g_dsiCloudTex = {0, 0, 0};
+
+// The last projection read back (renderGetMatrix()), position and projection: the frame's, read by
+// ClippingHelperImpl before the sky; dsiSkyFarDepthBegin() uses it.
+static std::int32_t g_dsiMatrixRead[2][16];
+static bool g_dsiMatrixReadValid[2] = {false, false};
+
 bool renderTextureIsValid(int texture)
 {
 	DsiTexture* tex = textureSlot(texture);
@@ -9529,6 +9542,7 @@ void renderResetResources()
 {
 	glResetTextures();
 	dsiResetTileCache(false); // glResetTextures() already freed them
+	g_dsiCloudTex = {0, 0, 0}; // likewise
 	g_textures.clear();
 	g_boundTexture = 0;
 	g_textureSuppressed = false;
@@ -9924,12 +9938,10 @@ void renderGetMatrix(RenderMatrixQuery query, float* values)
 	// the floats of the last read of each are handed back while the fixed
 	// values are the same, and converted (exactly, from the bits) otherwise.
 	const int slot = query == RenderMatrixQuery::Projection ? 1 : 0;
-	static int s_fixed[2][16];
 	static float s_float[2][16];
-	static bool s_valid[2] = {false, false};
-	bool same = s_valid[slot];
+	bool same = g_dsiMatrixReadValid[slot];
 	for (int i = 0; i < 16 && same; ++i)
-		same = fixed[i] == s_fixed[slot][i];
+		same = fixed[i] == g_dsiMatrixRead[slot][i];
 	if (same)
 	{
 		std::memcpy(values, s_float[slot], sizeof(s_float[slot]));
@@ -9937,9 +9949,9 @@ void renderGetMatrix(RenderMatrixQuery query, float* values)
 	}
 	for (int i = 0; i < 16; ++i)
 		values[i] = dsiF32ToFloatExact(fixed[i]); // (float)fixed / 4096, bit for bit
-	std::memcpy(s_fixed[slot], fixed, sizeof(fixed));
+	std::memcpy(g_dsiMatrixRead[slot], fixed, sizeof(fixed));
 	std::memcpy(s_float[slot], values, sizeof(s_float[slot]));
-	s_valid[slot] = true;
+	g_dsiMatrixReadValid[slot] = true;
 }
 
 const unsigned char* renderGetString(RenderStringQuery query)
@@ -10453,6 +10465,183 @@ DSI_SHADER_CODE void dsiDrawSkyDisc(const std::int32_t frame[9], const std::int3
 	}
 	glEnd();
 	renderPopMatrix();
+}
+
+DSI_SHADER_CODE void dsiDrawSkyQuad(const std::int32_t frame[9], std::int32_t half, std::uint16_t colour, int alpha31, int polyId)
+{
+	const bool seeThrough = alpha31 < 31;
+	// Untextured; the bound texture comes back at the next draw.
+	const int texture2D = g_texture2DEnabled;
+	g_texture2DEnabled = 0;
+	dsiApplyTextureEnableForDraw();
+	g_texture2DEnabled = texture2D;
+	glPolyFmt(POLY_ALPHA(seeThrough ? static_cast<u32>(alpha31) : 31u) | POLY_CULL_NONE |
+		(seeThrough ? POLY_ID(static_cast<u32>(polyId)) : 0u));
+	markPolyDirty();
+	// The position matrix (see dsiDrawSkyDisc()).
+	renderMatrixMode(RenderMatrixMode::ModelView);
+	renderPushMatrix();
+	m4x3 matrix;
+	for (int i = 0; i < 9; ++i)
+		matrix.m[i] = frame[i];
+	matrix.m[9] = matrix.m[10] = matrix.m[11] = 0;
+	glMultMatrix4x3(&matrix);
+	const std::int16_t h = static_cast<std::int16_t>(half);
+	glBegin(GL_QUADS);
+	glColor(colour);
+	glVertex3v16(static_cast<std::int16_t>(-h), static_cast<std::int16_t>(-h), 4096);
+	glVertex2v16(h, static_cast<std::int16_t>(-h)); // VTX_XY: the same z
+	glVertex2v16(h, h);
+	glVertex2v16(static_cast<std::int16_t>(-h), h);
+	glEnd();
+	renderPopMatrix();
+}
+
+DSI_SHADER_CODE bool dsiCloudTextureReady()
+{
+	return g_dsiCloudTex.name > 0;
+}
+
+DSI_SHADER_CODE void dsiCloudTextureRelease()
+{
+	if (g_dsiCloudTex.name > 0)
+	{
+		int name = g_dsiCloudTex.name;
+		glDeleteTextures(1, &name); // its palette with it (libnds: the last user)
+	}
+	g_dsiCloudTex = {0, 0, 0};
+}
+
+DSI_SHADER_CODE bool dsiCloudTextureCreate(int width, int height, const std::uint8_t *texels2)
+{
+	dsiCloudTextureRelease();
+	int name = 0;
+	glGenTextures(1, &name);
+	if (name <= 0)
+		return false;
+	glBindTexture(0, name);
+	const int uploaded = glTexImage2D(0, 0, GL_RGB4, width, height, 0,
+		GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T | GL_TEXTURE_COLOR0_TRANSPARENT, texels2);
+	// White: the vertex colour is the cloud's (the texture modulates it).
+	static const std::uint16_t kPalette[4] = {0, 0x7fff, 0x7fff, 0x7fff};
+	const int palette = uploaded ? dsiColorTable(kPalette, 4) : 0;
+	// The hardware back on what renderBindTexture() last bound.
+	glBindTexture(0, g_textureSuppressed || g_boundTexture <= 0 ? 0 : g_boundTexture);
+	if (!uploaded || !palette)
+	{
+		glDeleteTextures(1, &name);
+		MC_LOG_INFO("dsi", "clouds texture not created (%dx%d, texture VRAM full?)\n", width, height);
+		return false;
+	}
+	g_dsiCloudTex = {name, static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)};
+	return true;
+}
+
+DSI_SHADER_CODE bool dsiSkyFarDepthBegin(std::int32_t distance12)
+{
+	if (!g_dsiMatrixReadValid[1])
+		return false;
+	const std::int32_t *p = g_dsiMatrixRead[1];
+	// The projection's depth (z / w) at `distance12` straight ahead, in 1/65536
+	// (GX order: x, y, z, w of a row at m[row * 4 + 0..3]).
+	const std::int64_t num = static_cast<std::int64_t>(p[14]) * 4096 - static_cast<std::int64_t>(distance12) * p[10];
+	const std::int64_t den = static_cast<std::int64_t>(p[15]) * 4096 - static_cast<std::int64_t>(distance12) * p[11];
+	if (den <= 0)
+		return false;
+	const std::int32_t depth16 = static_cast<std::int32_t>((num << 16) / den);
+	// x, y and w times 16 (the same point on screen), z that depth times w:
+	// every pixel at the one depth, with 16 times the precision of a 20.12
+	// entry. Less 1/32 (in 16w units) so the near clip stays in front of the
+	// eye (at w = 1/1024 block), not at w = 0.
+	m4x4 m;
+	for (int row = 0; row < 4; ++row)
+	{
+		m.m[row * 4 + 0] = p[row * 4 + 0] * 16;
+		m.m[row * 4 + 1] = p[row * 4 + 1] * 16;
+		m.m[row * 4 + 3] = p[row * 4 + 3] * 16;
+		m.m[row * 4 + 2] = static_cast<std::int32_t>((static_cast<std::int64_t>(p[row * 4 + 3]) * depth16) >> 12);
+	}
+	m.m[14] -= 128;
+	// Loaded over the projection, not pushed: the GX's projection stack has
+	// one place, which something else may hold. dsiSkyFarDepthEnd() loads
+	// the read-back one again (the hardware's, exactly: read with an
+	// identity position matrix).
+	glMatrixMode(GL_PROJECTION);
+	glLoadMatrix4x4(&m);
+	renderMatrixMode(RenderMatrixMode::ModelView);
+	return true;
+}
+
+DSI_SHADER_CODE void dsiSkyFarDepthEnd()
+{
+	m4x4 m;
+	for (int i = 0; i < 16; ++i)
+		m.m[i] = g_dsiMatrixRead[1][i];
+	glMatrixMode(GL_PROJECTION);
+	glLoadMatrix4x4(&m);
+	renderMatrixMode(RenderMatrixMode::ModelView);
+}
+
+DSI_SHADER_CODE void dsiDrawCloudLayer(int radius, std::int32_t height12, std::int32_t u12, std::int32_t v12,
+	const std::uint8_t cloud5[3], const std::uint8_t sky5[3], int alpha31, int polyId)
+{
+	if (g_dsiCloudTex.name <= 0)
+		return;
+	// A texel is 2048 / width blocks; a t16 step a 16th of that (half a
+	// block at 256). The offset in whole steps goes to the texture; what is
+	// left (less than a step) moves the grid the other way, so the clouds
+	// follow the eye and the wind smoothly, not a step at a time.
+	const std::int32_t unitS = (2048 << 12) / (g_dsiCloudTex.width * 16), unitT = (2048 << 12) / (g_dsiCloudTex.height * 16);
+	const std::int32_t scrollS = u12 / unitS, scrollT = v12 / unitT;
+	const std::int32_t restS = u12 - scrollS * unitS, restT = v12 - scrollT * unitT;
+	// How far to the sky colour each grid point is, 32 = all the way: from 0.4
+	// of the radius out to the radius (|i|, |j| in quarters of it).
+	static const std::uint8_t kFade[5][5] = {
+		{0, 0, 5, 19, 32}, {0, 0, 8, 21, 32}, {5, 8, 16, 27, 32}, {19, 21, 27, 32, 32}, {32, 32, 32, 32, 32}};
+	// A quarter radius in t16 (texels x 16): the texture spans 2048 blocks.
+	const std::int32_t stepS = (radius * g_dsiCloudTex.width) >> 9, stepT = (radius * g_dsiCloudTex.height) >> 9;
+	glBindTexture(0, g_dsiCloudTex.name);
+	// Unlit, no fog, both sides; the pixels drawn keep their depth, so what
+	// is drawn behind them later (the sun, the moon) stays behind.
+	glPolyFmt(POLY_ALPHA(static_cast<u32>(alpha31)) | POLY_CULL_NONE | POLY_ID(static_cast<u32>(polyId)) |
+		POLY_TRANS_SET_DEPTH);
+	markPolyDirty();
+	renderMatrixMode(RenderMatrixMode::ModelView);
+	renderPushMatrix();
+	// Grid point (a, b, 1) -> (a * radius - restS, height, b * radius - restT)
+	// from the eye.
+	m4x3 matrix = {{radius << 12, 0, 0, 0, 0, radius << 12, 0, height12, 0, -restS, 0, -restT}};
+	glMultMatrix4x3(&matrix);
+	bool first = true;
+	for (int j = -4; j < 4; ++j)
+	{
+		// The row's cells whose nearer corner is wholly sky are left out.
+		const int jIn = j < 0 ? -(j + 1) : j;
+		int i0 = -4, i1 = 3;
+		while (i0 <= i1 && kFade[i0 < 0 ? -(i0 + 1) : i0][jIn] >= 32)
+			++i0;
+		while (i1 >= i0 && kFade[i1 < 0 ? -(i1 + 1) : i1][jIn] >= 32)
+			--i1;
+		if (i0 > i1)
+			continue;
+		glBegin(GL_QUAD_STRIP);
+		for (int i = i0; i <= i1 + 1; ++i)
+			for (int jj = j; jj <= j + 1; ++jj)
+			{
+				const int f = kFade[i < 0 ? -i : i][jj < 0 ? -jj : jj];
+				glColor(RGB15(cloud5[0] + (((sky5[0] - cloud5[0]) * f) >> 5), cloud5[1] + (((sky5[1] - cloud5[1]) * f) >> 5),
+					cloud5[2] + (((sky5[2] - cloud5[2]) * f) >> 5)));
+				glTexCoord2t16(static_cast<t16>(scrollS + i * stepS), static_cast<t16>(scrollT + jj * stepT));
+				if (first)
+					glVertex3v16(static_cast<v16>(i * 1024), static_cast<v16>(jj * 1024), 4096);
+				else
+					glVertex2v16(static_cast<v16>(i * 1024), static_cast<v16>(jj * 1024)); // VTX_XY keeps z
+				first = false;
+			}
+	}
+	glEnd();
+	renderPopMatrix();
+	glBindTexture(0, g_textureSuppressed || g_boundTexture <= 0 ? 0 : g_boundTexture);
 }
 
 // -----------------------------------------------------------------------------

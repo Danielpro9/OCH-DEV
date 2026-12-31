@@ -6,14 +6,24 @@
 // dsiReclaimBootCode() (DsiHeapProfile.cpp) hands its memory to a pool of 4 KB pages
 // that chunk sections are allocated from. Only for functions with no caller after boot.
 //
-// DSi (16 MB, no reclaim): the same functions stay in RAM for the whole game, so they
-// are compiled for size ("cold": GCC's -Os for them) -- they run once, at start-up.
+// DSi: the same section (ld/dsi_arm9.ld, with the global constructors), compiled for
+// size ("cold": GCC's -Os for them, they run once); once startGame() has returned its
+// memory goes to the mesh arena (dsiReclaimBootCode(), system/DsiMeshArena.cpp).
 #if defined(DSI_NTR_BUILD)
 #define DSI_BOOT_CODE __attribute__((noinline, section("dsiboot")))
 #elif defined(DSI_PLATFORM)
-#define DSI_BOOT_CODE __attribute__((cold))
+#define DSI_BOOT_CODE __attribute__((cold, noinline, section("dsiboot")))
 #else
 #define DSI_BOOT_CODE
+#endif
+
+// DSi only: boot functions that the DS build's link-time optimisation already inlines
+// into a DSI_BOOT_CODE caller (nothing to move there), but that stand alone in the DSi
+// build (no LTO) and would otherwise call into the reclaimed section from outside it.
+#if defined(DSI_PLATFORM) && !defined(DSI_NTR_BUILD)
+#define DSI_TWL_BOOT_CODE DSI_BOOT_CODE
+#else
+#define DSI_TWL_BOOT_CODE
 #endif
 
 // Plain DS: code of the screens outside a world (title screen, world list, create

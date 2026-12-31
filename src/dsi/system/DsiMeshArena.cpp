@@ -41,7 +41,14 @@ std::uint8_t *g_storage = nullptr;
 std::uint8_t *g_base = nullptr;
 std::uint8_t *g_end = nullptr; // the closing header
 std::size_t g_used = 0;
+std::size_t g_total = 0;
 bool g_tried = false;
+// DSi: the start-up code's memory (dsiMeshArenaAdopt()), [g_base, g_bridge)
+// in front of the heap block, then a header in use that spans the gap to it
+// (g_bridge): the arena's blocks walk across it and never merge with it.
+std::uint8_t *g_boot = nullptr;
+std::size_t g_bootBytes = 0;
+std::uint8_t *g_bridge = nullptr;
 
 inline Header *at(std::uint8_t *p) { return reinterpret_cast<Header *>(p); }
 inline std::uint32_t sizeOf(const Header *h) { return h->sizeUsed & ~kUsed; }
@@ -53,10 +60,13 @@ bool ready()
 	if (g_tried || kArenaBytes == 0)
 		return false;
 	g_tried = true;
-	std::size_t bytes = kArenaBytes;
+	// The start-up code's part, if there is one, is that much less to take
+	// from the heap.
+	const std::size_t boot = g_bootBytes;
+	std::size_t bytes = kArenaBytes - boot;
 #if !defined(DSI_NTR_BUILD)
 	// DSi: taken once; a smaller one if the heap cannot give that much.
-	while (g_storage == nullptr && bytes >= 256 * 1024)
+	while (g_storage == nullptr && bytes + boot >= 256 * 1024)
 	{
 		g_storage = static_cast<std::uint8_t *>(std::malloc(bytes));
 		if (g_storage == nullptr)
@@ -65,22 +75,43 @@ bool ready()
 	if (g_storage == nullptr)
 		return false;
 #endif
-	g_base = g_storage;
-	g_end = g_base + bytes - kHeader;
-	Header *first = at(g_base);
+	Header *first = at(g_storage);
 	first->sizeUsed = static_cast<std::uint32_t>(bytes - kHeader);
 	first->prevSize = 0;
+	g_base = g_storage;
+	if (boot != 0 && g_boot + boot <= g_storage)
+	{
+		// [start-up code block][bridge, in use, to the heap block][heap block].
+		Header *bootBlock = at(g_boot);
+		bootBlock->sizeUsed = static_cast<std::uint32_t>(boot - kHeader);
+		bootBlock->prevSize = 0;
+		g_bridge = g_boot + boot - kHeader;
+		Header *bridge = at(g_bridge);
+		bridge->sizeUsed = static_cast<std::uint32_t>(g_storage - g_bridge) | kUsed;
+		bridge->prevSize = bootBlock->sizeUsed;
+		first->prevSize = sizeOf(bridge);
+		g_base = g_boot;
+	}
+	else
+		g_bridge = nullptr;
+	g_end = g_storage + bytes - kHeader;
 	Header *last = at(g_end);
 	last->sizeUsed = kUsed; // size 0, in use: the end
 	last->prevSize = first->sizeUsed;
-	MC_LOG_INFO("dsi", "mesh arena: %u KB\n", static_cast<unsigned>(bytes / 1024));
+	g_total = bytes + (g_bridge != nullptr ? boot : 0);
+	MC_LOG_INFO("dsi", "mesh arena: %u KB (%u KB of it the start-up code's)\n", static_cast<unsigned>(g_total / 1024),
+		static_cast<unsigned>((g_bridge != nullptr ? boot : 0) / 1024));
 	return true;
 }
 
 inline bool owns(const void *p)
 {
 	const std::uint8_t *b = static_cast<const std::uint8_t *>(p);
-	return g_base != nullptr && b >= g_base && b < g_end;
+	if (g_base == nullptr)
+		return false;
+	if (g_bridge != nullptr && b < g_bridge)
+		return b >= g_base;
+	return b >= g_storage && b < g_end;
 }
 }
 
@@ -158,7 +189,47 @@ bool dsiMeshArenaCanTake(std::size_t bytes)
 std::size_t dsiMeshArenaUsedBytes() { return g_used; }
 std::size_t dsiMeshArenaSizeBytes()
 {
-	return g_base != nullptr ? static_cast<std::size_t>(g_end - g_base) + kHeader : 0;
+	return g_base != nullptr ? g_total : 0;
 }
+
+#if !defined(DSI_NTR_BUILD) && !defined(DSI_AB_LEGACY)
+bool dsiMeshArenaAdopt(void *begin, void *end)
+{
+	std::uintptr_t b = (reinterpret_cast<std::uintptr_t>(begin) + 7u) & ~static_cast<std::uintptr_t>(7u);
+	const std::uintptr_t e = reinterpret_cast<std::uintptr_t>(end) & ~static_cast<std::uintptr_t>(7u);
+	if (g_boot != nullptr || e <= b || e - b < 4096 || e - b >= kArenaBytes / 2)
+		return false;
+	if (g_base != nullptr)
+	{
+		// Built already (a mesh before the start-up ended): built again with
+		// this part while nothing is in it; otherwise left as it is.
+		if (g_used != 0)
+		{
+			MC_LOG_INFO("dsi", "mesh arena in use: start-up code not taken\n");
+			return false;
+		}
+		std::free(g_storage);
+		g_storage = nullptr;
+		g_base = g_end = g_bridge = nullptr;
+		g_total = 0;
+	}
+	g_tried = false;
+	g_boot = reinterpret_cast<std::uint8_t *>(b);
+	g_bootBytes = e - b;
+	return true;
+}
+
+extern "C" char __dsiboot_start[] __attribute__((weak));
+extern "C" char __dsiboot_end[] __attribute__((weak));
+
+void dsiReclaimBootCode()
+{
+	if (__dsiboot_start == nullptr || __dsiboot_end == nullptr)
+		return;
+	const bool taken = dsiMeshArenaAdopt(__dsiboot_start, __dsiboot_end);
+	MC_LOG_INFO("dsi", "boot code reclaimed: %u KB of start-up code %s\n",
+		static_cast<unsigned>((__dsiboot_end - __dsiboot_start) / 1024), taken ? "-> mesh arena" : "kept (not taken)");
+}
+#endif
 
 #endif

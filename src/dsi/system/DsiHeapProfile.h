@@ -54,7 +54,13 @@ bool dsiNtrHeapReserveTick();
 // A failed malloc() elsewhere: gives the reserve back (true) for one more try.
 bool dsiNtrReleaseHeapReserve();
 #else
+#if defined(DSI_PLATFORM) && !defined(DSI_NTR_BUILD) && !defined(DSI_AB_LEGACY)
+// DSi: the "dsiboot" section's memory (platform/BootCode.h) becomes the first
+// part of the mesh arena (system/DsiMeshArena.cpp). Call once, after startGame().
+void dsiReclaimBootCode();
+#else
 inline void dsiReclaimBootCode() {}
+#endif
 inline bool dsiNtrHeapReserveTick() { return true; }
 inline bool dsiNtrReleaseHeapReserve() { return false; }
 #endif

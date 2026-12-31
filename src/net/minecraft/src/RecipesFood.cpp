@@ -5,12 +5,13 @@
 #include "CraftingManager.h"
 #include "Item.h"
 #include "ItemStack.h"
+#include "platform/BootCode.h"
 
 RecipesFood::RecipesFood()
 {
 }
 
-void RecipesFood::addRecipes(CraftingManager *craftingmanager)
+DSI_TWL_BOOT_CODE void RecipesFood::addRecipes(CraftingManager *craftingmanager)
 {
 	craftingmanager->addShapelessRecipe(new ItemStack(Item::bowlSoup),
 	                                    { Block::mushroomBrown, Block::mushroomRed, Item::bowlEmpty });

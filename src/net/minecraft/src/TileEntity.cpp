@@ -40,7 +40,7 @@ namespace
 {
 	struct TileEntityMappingInit
 	{
-		TileEntityMappingInit()
+		DSI_TWL_BOOT_CODE TileEntityMappingInit()
 		{
 			TileEntity::addMapping<TileEntityFurnace>("Furnace");
 			TileEntity::addMapping<TileEntityChest>("Chest");

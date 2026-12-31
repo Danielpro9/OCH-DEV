@@ -33,5 +33,5 @@ private:
     LegacyOptionCheckbox *minimapCheckbox;
     LegacyOptionCheckbox *unlock60Checkbox;
     LegacyOptionCheckbox *dynamicLightsCheckbox = nullptr;
-    LegacyOptionCheckbox *shadersCheckbox = nullptr; // DS/DSi only
+    LegacyOptionCheckbox *sunMoonCheckbox = nullptr; // DS/DSi only
 };

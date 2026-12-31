@@ -299,6 +299,9 @@ CC_SPECS	:= $(abspath $(BUILDDIR))/ds_arm9_cc.specs
 endif
 else
 SPECS		:= $(BLOCKSDS)/sys/crts/dsi_arm9.specs
+# BlocksDS's DSi specs with ld/dsi_arm9.ld (its ds_arm9.ld plus the start-up
+# code's section, dsiboot: src/platform/BootCode.h).
+CC_SPECS	:= $(abspath $(BUILDDIR))/dsi_arm9_boot.specs
 # The DSi ROM carries the Beta 1.7.3 generator too (a world type next to
 # Java 1.2.5 and the simplified one; it was a separate ROM -- user request).
 ifeq ($(findstring DSI_BETA_TERRAIN,$(EXTRA_DEFINES)),)
@@ -472,6 +475,14 @@ $(ARM7ELF):
 	@# (NDS_ORIGINAL=1 drops DSWiFi and the compressor), each in its own directory
 	@# (arm7/Makefile), so neither can be linked from the other's objects.
 	$(V)$(MAKE) -C arm7 $(if $(filter 1,$(NTR_COMPAT)),NDS_ORIGINAL=1 $(if $(filter 1,$(NTR_NET)),NDS_WIFI=1,),)
+
+ifneq ($(NTR_COMPAT),1)
+$(CC_SPECS): $(BLOCKSDS)/sys/crts/dsi_arm9.specs ld/dsi_arm9.ld
+	@$(MKDIR) -p $(@D)
+	$(V)sed -e 's|%:getenv(BLOCKSDS /sys/crts/ds_arm9.ld)|$(abspath ld/dsi_arm9.ld)|' $< > $@
+
+$(ELF): $(CC_SPECS)
+endif
 
 ifeq ($(CODE_CACHE),1)
 CC_TOOL		:= perl ../../scripts/ds_codecache.pl

@@ -6,12 +6,13 @@
 #include "CraftingManager.h"
 #include "Item.h"
 #include "ItemStack.h"
+#include "platform/BootCode.h"
 
 RecipesDyes::RecipesDyes()
 {
 }
 
-void RecipesDyes::addRecipes(CraftingManager *craftingmanager)
+DSI_TWL_BOOT_CODE void RecipesDyes::addRecipes(CraftingManager *craftingmanager)
 {
 	for (int_t i = 0; i < 16; i++)
 	{

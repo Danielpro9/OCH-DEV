@@ -129,11 +129,6 @@ private:
 	void markRenderersInRange(int_t i, int_t j, int_t k, int_t l, int_t i1, int_t j1);
 	void renderStars();
 #ifdef DSI_PLATFORM
-	// Builds the fast-cloud quad grid once (position + UV only, no per-vertex
-	// color -- clouds' color is fog-dependent and applied per frame via
-	// renderColor4f right before renderStaticMeshDraw, same precedent as
-	// skyMesh2's renderColor3f above its own renderStaticMeshDraw call).
-	void buildCloudMesh();
 	// Gives a few renderers at a time (kSweepBatch, local to this call) a
 	// bounded second chance at texcoord conversion if dsiRepackCapturedMeshStep()
 	// already gave up on their published mesh -- see
@@ -235,22 +230,6 @@ private:
 	RenderStaticMesh skyMesh;
 	RenderStaticMesh skyMesh2;
 #ifdef DSI_PLATFORM
-	// Fast-cloud grid: static once built (renderClouds() no longer
-	// re-tessellates its ~1024 vertices every frame -- scroll/height are
-	// applied via the texture matrix and a modelview translate instead, see
-	// buildCloudMesh()/renderClouds()). PS2/WII keep the original per-frame
-	// tessellation path unchanged; this is DSi-only.
-	RenderStaticMesh cloudMesh;
-	bool cloudMeshBuilt = false; // buildCloudMesh() runs at the first cloud draw
-	// Drives cloudMesh's v16/t16 + compiled GX FIFO command list repack
-	// across the first few frames after buildCloudMesh() -- see
-	// dsiAdvanceMeshRepack()'s own comment (DsiCapturedMeshRepack.h, shared
-	// with GuiIngame.cpp's HUD caches and ModelRenderer.cpp's entity
-	// geometry). cloudMesh has no per-vertex colour or normals (see
-	// buildCloudMesh()'s own comment), so unlike entity meshes it already
-	// qualified for the original no-normal compiled format -- it just never
-	// had anything call the repack for it.
-	DsiMeshRepackState cloudMeshRepack;
 	// Round-robin position into sortedWorldRenderers for
 	// dsiSweepStuckTerrainRetries(). Index-based, not a WorldRenderer*,
 	// since sortedWorldRenderers is re-sorted by priority every call to

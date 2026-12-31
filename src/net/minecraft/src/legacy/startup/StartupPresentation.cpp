@@ -275,7 +275,7 @@ DSI_BOOT_CODE LogoResult playLegacyLogo(Minecraft* minecraft, const char* resour
 namespace LegacyStartup
 {
 
-void run(Minecraft* minecraft)
+DSI_TWL_BOOT_CODE void run(Minecraft* minecraft)
 {
     if (minecraft == nullptr || minecraft->gameSettings == nullptr || minecraft->renderEngine == nullptr)
         return;

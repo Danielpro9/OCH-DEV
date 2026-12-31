@@ -4,12 +4,13 @@
 #include "CraftingManager.h"
 #include "Item.h"
 #include "ItemStack.h"
+#include "platform/BootCode.h"
 
 RecipesCrafting::RecipesCrafting()
 {
 }
 
-void RecipesCrafting::addRecipes(CraftingManager *craftingmanager)
+DSI_TWL_BOOT_CODE void RecipesCrafting::addRecipes(CraftingManager *craftingmanager)
 {
 	craftingmanager->addRecipe(new ItemStack(Block::chest),
 	                           { "###", "# #", "###", '#', Block::planks });

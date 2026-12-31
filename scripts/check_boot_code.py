@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks a plain-DS ELF for references into the "dsiboot" section from
+"""Checks a DS or DSi ELF for references into the "dsiboot" section from
 outside it: that code is reclaimed once the game has started (see
 src/platform/BootCode.h), so a branch or a function pointer into it from
 code that runs later jumps into reused memory (a data abort on the console).
@@ -82,6 +82,10 @@ allowed_callers = (
     "Enchantment::initEnchantmentsOnce()",  # behind initEnchantments()'s guard, set at boot
     "_ZN15CraftingManager11getInstanceEv",  # the instance is made in startGame() (Minecraft.cpp)
     "_ZN12BiomeGenBaseC2Ev",         # biomes are only constructed by BiomeGenBase::initialize()
+    "_ZN12BiomeGenBaseC1Ev",         # the same, as the DSi build (no LTO) names it
+    "(in _ZN9MinecraftC1Eiib)",      # DSi: the one Minecraft, made by main() before startGame()
+    "(in _ZN12GameSettingsC1EP9Minecraft",  # DSi: the one GameSettings, made at start-up
+    "(in _Z18dsiReclaimBootCodev)",  # DSi: takes the section's address, calls nothing in it
 )
 real = [b for b in bad if not any(c in b for c in allowed_callers)]
 for b in real:

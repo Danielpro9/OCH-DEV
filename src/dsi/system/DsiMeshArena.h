@@ -19,3 +19,8 @@ bool dsiMeshArenaFree(void *p);
 bool dsiMeshArenaCanTake(std::size_t bytes);
 std::size_t dsiMeshArenaUsedBytes();
 std::size_t dsiMeshArenaSizeBytes();
+// DSi: [begin, end), memory nothing else uses any more (the start-up code,
+// dsiReclaimBootCode()), becomes the first part of the arena: the heap block
+// taken at the first mesh is that much smaller, the arena's size the same.
+// False if it was not taken (too small, or a mesh is in the arena already).
+bool dsiMeshArenaAdopt(void *begin, void *end);

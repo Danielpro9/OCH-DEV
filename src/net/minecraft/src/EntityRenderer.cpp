@@ -2290,11 +2290,17 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
         }
 #if defined(DSI_PLATFORM)
         // Shaders option: the sun and the moon, and the glare (the sky above
-        // is never drawn here: this clear colour is the sky).
+        // is never drawn here: this clear colour is the sky). Without it the
+        // Sun/Moon option draws the two alone.
         if (mc->gameSettings->shaders)
         {
             DSI_PHASE(kDsiPhSky);
             dsiShaderSky(mc, this, partialTicks);
+        }
+        else if (mc->gameSettings->ofSunMoon)
+        {
+            DSI_PHASE(kDsiPhSky);
+            dsiSkySunMoon(mc, this, partialTicks);
         }
 #endif
         
@@ -2706,7 +2712,9 @@ void EntityRenderer::renderWorld(float partialTicks, int64_t renderTimeLimitNano
         renderDisable(RenderCapability::Fog);
         setupFog(0, partialTicks);
         renderEnable(RenderCapability::Fog);
-#if !PLATFORM_SKIP_CLOUDS
+        // DS and DSi take PS2's tuning, which leaves clouds out; they have
+        // their own layer (the Clouds option, RenderGlobal::renderClouds()).
+#if !PLATFORM_SKIP_CLOUDS || defined(DSI_PLATFORM)
 #if PLATFORM_PS2 && MC_LOG_LEVEL > 2
         const PlatformDrawSnapshot cloudsDrawStart = platformProfileDrawSnapshot();
 #endif

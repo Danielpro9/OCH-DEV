@@ -2999,6 +2999,9 @@ __attribute__((noinline)) void RenderEngine::dsiBakeStaticFireAndPortal(int_t te
 
 void RenderEngine::refreshTextures()
 {
+#ifdef DSI_PLATFORM
+	dsiCloudTextureRelease(); // DsiShaders.cpp loads the new pack's clouds.png
+#endif
 #if PLATFORM_PS2
 	Ps2AsyncAssetLoader::cancelAll();
 	asyncTextureLoads.clear();

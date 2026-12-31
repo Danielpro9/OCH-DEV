@@ -167,6 +167,8 @@ private:
     // Shaders option (dsi/render/DsiShaders.cpp): reads the sky colour and the
     // far plane.
     friend void dsiShaderSky(Minecraft *mc, const EntityRenderer *renderer, float partialTicks);
+    friend void dsiSkySunMoon(Minecraft *mc, const EntityRenderer *renderer, float partialTicks);
+    friend void dsiSkyClouds(Minecraft *mc, const EntityRenderer *renderer, int cloudTicks, float partialTicks);
     // The camera is in water or lava: no sun or moon (updateFogColor()).
     bool dsiViewInFluid = false;
 #endif

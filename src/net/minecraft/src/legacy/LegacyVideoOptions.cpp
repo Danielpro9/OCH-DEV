@@ -13,6 +13,7 @@
 #include "platform/PlatformUserSettings.h"
 #include "net/minecraft/src/RenderGlobal.h"
 #include "LegacyUnlock60Warning.h"
+#include "LegacyVideoMoreOptions.h"
 #if PLATFORM_DSI
 #include "dsi/DsiEarlyInit.h"
 #include "dsi/tuning/DsiWorldTuning.h"
@@ -35,7 +36,8 @@ enum LegacyVideoButtonId
     BUTTON_MINIMAP = 310,
     BUTTON_UNLOCK_60 = 311,
     BUTTON_DYNAMIC_LIGHTS = 312,
-    BUTTON_SHADERS = 313,
+    BUTTON_SUN_MOON = 313,
+    BUTTON_MORE = 314,
     BUTTON_DONE = 399
 };
 
@@ -67,18 +69,24 @@ void LegacyVideoOptions::initGui()
     int_t row = 0;
 
 #if PLATFORM_DSI
-    // Fancy Graphics and Shaders share a row.
+    // Fancy Graphics and Clouds share a row, Smooth Lighting and Sun/Moon the
+    // next (the Shaders option is under More Options).
     graphicsCheckbox = new LegacyOptionCheckbox(BUTTON_GRAPHICS, x, legacyLayout.rowY(row), w / 2 - 2, h,
         "Fancy Graphics", settings->fancyGraphics);
-    shadersCheckbox = new LegacyOptionCheckbox(BUTTON_SHADERS, x + w / 2 + 2, legacyLayout.rowY(row++),
-        w - (w / 2 + 2), h, "Shaders", settings->shaders);
-    controlList.push_back(shadersCheckbox);
+    cloudsCheckbox = new LegacyOptionCheckbox(BUTTON_CLOUDS, x + w / 2 + 2, legacyLayout.rowY(row++),
+        w - (w / 2 + 2), h, "Clouds", legacyCloudsChecked(settings->ofClouds));
+    controlList.push_back(cloudsCheckbox);
+    smoothLightingCheckbox = new LegacyOptionCheckbox(BUTTON_SMOOTH_LIGHTING, x, legacyLayout.rowY(row), w / 2 - 2, h,
+        "Smooth Lighting", legacySmoothLightingChecked(settings->ofAoLevel));
+    sunMoonCheckbox = new LegacyOptionCheckbox(BUTTON_SUN_MOON, x + w / 2 + 2, legacyLayout.rowY(row++),
+        w - (w / 2 + 2), h, "Sun/Moon", settings->ofSunMoon);
+    controlList.push_back(sunMoonCheckbox);
 #else
     graphicsCheckbox = new LegacyOptionCheckbox(BUTTON_GRAPHICS, x, legacyLayout.rowY(row++), w, h,
         "Fancy Graphics", settings->fancyGraphics);
-#endif
     smoothLightingCheckbox = new LegacyOptionCheckbox(BUTTON_SMOOTH_LIGHTING, x, legacyLayout.rowY(row++), w, h,
         "Smooth Lighting", legacySmoothLightingChecked(settings->ofAoLevel));
+#endif
 #if PLATFORM_DSI
     // View Bobbing and Dynamic Lights share a row (dynamic lights: off by
     // default, user request).
@@ -98,9 +106,7 @@ void LegacyVideoOptions::initGui()
     controlList.push_back(viewBobbingCheckbox);
 
 #if PLATFORM_DSI
-    // Clouds are never drawn on DSi; their row holds Lighting and Entity
-    // Shadows, side by side.
-    // Lighting is always on (no option); Entity Shadows takes the row.
+    // Lighting is always on (no option).
     lightingCheckbox = nullptr;
     // Entity Shadows and Unlock 60 FPS share a row (moved here from the F3
     // menu; turning it on shows LegacyUnlock60Warning first). A Java 1.2.5
@@ -113,7 +119,6 @@ void LegacyVideoOptions::initGui()
     unlock60Checkbox->enabled = dsiJavaTerrain() == 0;
     controlList.push_back(shadowsCheckbox);
     controlList.push_back(unlock60Checkbox);
-    cloudsCheckbox = nullptr;
     // Fog and the bottom-screen minimap share a row, like Lighting/Shadows.
     fogCheckbox = new LegacyOptionCheckbox(BUTTON_FOG, x, legacyLayout.rowY(row), w / 2 - 2, h,
         "Fog", legacyFogChecked(settings->ofFogOff));
@@ -147,7 +152,13 @@ void LegacyVideoOptions::initGui()
         settings, EnumOptions::RENDER_DISTANCE_FINE));
     controlList.push_back(new LegacyOptionSlider(BUTTON_BRIGHTNESS, x, legacyLayout.rowY(row++), w, h,
         settings, EnumOptions::BRIGHTNESS));
+#if PLATFORM_DSI
+    // More Options (the Shaders option, and more to come) and Done share the last row.
+    controlList.push_back(new LegacyGuiButton(BUTTON_MORE, x, legacyLayout.rowY(row), w / 2 - 2, h, "More Options"));
+    controlList.push_back(new LegacyGuiButton(BUTTON_DONE, x + w / 2 + 2, legacyLayout.rowY(row), w - (w / 2 + 2), h, "Done"));
+#else
     controlList.push_back(new LegacyGuiButton(BUTTON_DONE, x, legacyLayout.rowY(row), w, h, "Done"));
+#endif
 }
 
 void LegacyVideoOptions::syncCheckboxes()
@@ -171,8 +182,8 @@ void LegacyVideoOptions::syncCheckboxes()
         minimapCheckbox->setChecked(dsiGetMinimap());
     if (dynamicLightsCheckbox != nullptr)
         dynamicLightsCheckbox->setChecked(settings->dynamicLights);
-    if (shadersCheckbox != nullptr)
-        shadersCheckbox->setChecked(settings->shaders);
+    if (sunMoonCheckbox != nullptr)
+        sunMoonCheckbox->setChecked(settings->ofSunMoon);
     if (unlock60Checkbox != nullptr)
     {
         unlock60Checkbox->setChecked(dsiFrameUnlock60Preference() && !dsiJavaTerrain());
@@ -211,20 +222,30 @@ void LegacyVideoOptions::actionPerformed(GuiButton *button)
             mc->renderGlobal->markAllRenderersDirty();
         syncCheckboxes();
         return;
-    case BUTTON_SHADERS:
-        // Applies at once: the light table is rebuilt at the next frame (the
-        // meshes are recoloured in place) and the wind and the sun glare
-        // follow the setting.
-        settings->shaders = !settings->shaders;
+    case BUTTON_SUN_MOON:
+        // The sun and the moon (with Shaders: theirs, with the glow and glare).
+        settings->ofSunMoon = !settings->ofSunMoon;
         settings->saveOptions();
         syncCheckboxes();
         return;
-#endif
+    case BUTTON_MORE:
+        settings->saveOptions();
+        if (mc != nullptr)
+            mc->displayGuiScreen(new LegacyVideoMoreOptions(this, settings, backgroundMode));
+        return;
+    case BUTTON_CLOUDS:
+        // On or off: "Fast" clouds when on (one flat layer, the only kind drawn here).
+        settings->ofClouds = legacyCloudsChecked(settings->ofClouds) ? 3 : 1;
+        settings->saveOptions();
+        syncCheckboxes();
+        return;
+#else
     case BUTTON_CLOUDS:
         settings->ofClouds = legacyCloudsToggledValue(settings->ofClouds);
         settings->saveOptions();
         syncCheckboxes();
         return;
+#endif
     case BUTTON_FOG:
         settings->ofFogOff = legacyFogToggledOff(settings->ofFogOff);
         settings->saveOptions();

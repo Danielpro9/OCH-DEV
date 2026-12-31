@@ -711,6 +711,31 @@ void renderTextureImageEndRows(int width, int height);
 // RGB15. Untextured, unlit, no fog.
 void dsiDrawSkyDisc(const std::int32_t frame[9], const std::int32_t radius[3], const std::uint16_t colour[3],
 	int alpha31, int polyId);
+// The Sun/Moon option without Shaders: a square in the same frame, corners
+// (+-half, +-half, 1) (half 4.12), one colour (RGB15), opaque or, with
+// alpha31 < 31, see-through with polygon ID polyId. Untextured, unlit, no fog.
+void dsiDrawSkyQuad(const std::int32_t frame[9], std::int32_t half, std::uint16_t colour, int alpha31, int polyId);
+// The sky's depth (DS and DSi): until dsiSkyFarDepthEnd(), what is drawn has
+// the camera's projection (the one read back last, this frame's) with every
+// pixel at the depth of a point distance12 (20.12) straight ahead, however
+// far it really is: nothing beyond the far plane is lost. False (nothing
+// changed) before any projection has been read.
+bool dsiSkyFarDepthBegin(std::int32_t distance12);
+void dsiSkyFarDepthEnd();
+// The Clouds option's texture: a mask (2 bits a texel, colour 0 clear, the
+// others white) in texture VRAM under its own name, with no copy in RAM.
+// Create replaces the one there is; Release gives its VRAM back.
+bool dsiCloudTextureCreate(int width, int height, const std::uint8_t *texels2);
+bool dsiCloudTextureReady();
+void dsiCloudTextureRelease();
+// The cloud layer: that texture (2048 blocks across) on the plane `height12`
+// (20.12) over the eye, a grid of 8x8 cells to `radius` blocks round it, the
+// texture's origin (u12, v12) blocks (20.12, 0 to 2048) behind the eye along
+// x and z. Colour cloud5 (RGB, 0-31) fading to
+// sky5 from 0.4 of the radius out; the cells past it (the corners) are left
+// out. See-through alpha31 with polygon ID polyId, no fog.
+void dsiDrawCloudLayer(int radius, std::int32_t height12, std::int32_t u12, std::int32_t v12,
+	const std::uint8_t cloud5[3], const std::uint8_t sky5[3], int alpha31, int polyId);
 // The 3D layer brightened towards white by level/16 (sun glare), on top of
 // Legacy Look's own grade. 0 = off.
 void dsiSetSunGlare(int level);

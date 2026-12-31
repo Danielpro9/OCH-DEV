@@ -32,10 +32,13 @@
 #include "net/minecraft/src/Config.h"
 #include "net/minecraft/src/ClippingHelperImpl.h"
 #include "platform/RenderAPI.h"
+#include "dsi/java/DsiPngStream.h"
 
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <new>
+#include <memory>
 
 #include <nds/arm9/math.h>
 #include <nds/arm9/trig_lut.h>
@@ -367,6 +370,155 @@ DSI_SHADER_CODE void dsiShaderSky(Minecraft *mc, const EntityRenderer *renderer,
 		dsiSetSunGlare(glare);
 		g_dsiShaderGlareOn = glare != 0;
 	}
+}
+
+DSI_SHADER_CODE void dsiSkySunMoon(Minecraft *mc, const EntityRenderer *renderer, float partialTicks)
+{
+	World *world = mc->theWorld;
+	if (world == nullptr || mc->renderViewEntity == nullptr || world->worldProvider == nullptr ||
+		!world->worldProvider->func_48217_e() || !Config::isSunMoonEnabled() || renderer->dsiViewInFluid)
+		return;
+	// Where the sky would draw them (RenderGlobal::renderSky()): a square
+	// 30 wide at 100 for the sun, 20 for the moon (tangents 0.3 and 0.2), one
+	// side along the world's z. The textures' own colours (assets.pak's
+	// sun.png and moon_phases.png are one colour each), untextured. Fading
+	// out with rain, as the sky's do. 4.12 from here.
+	const float angle = world->getCelestialAngle(partialTicks) * 6.2831853f;
+	const std::int32_t sx = toFixed12(-MathHelper::sin(angle)), sy = toFixed12(MathHelper::cos(angle));
+	const std::int32_t clear = 4096 - toFixed12(world->getRainStrength(partialTicks));
+	const int alpha31 = (31 * clamp12(clear) + 2048) >> 12;
+	constexpr std::int32_t kSunHalf = 1229, kMoonHalf = 819; // 0.3, 0.2
+	// Not wholly below the horizon, nor faded out.
+	bool sun = sy > -kSunHalf && alpha31 > 0, moon = sy < kMoonHalf && alpha31 > 0;
+	if (!sun && !moon)
+		return;
+	const std::int32_t distance8 = toFixed12(renderer->farPlaneDistance * 1.6f) >> 4; // see dsiShaderSky()
+	const ClippingHelper *frustum = ClippingHelperImpl::current();
+	std::int32_t planes[4][3];
+	for (int i = 0; i < 4; ++i)
+	{
+		planes[i][0] = toFixed12(frustum->frustum[i][0]);
+		planes[i][1] = toFixed12(frustum->frustum[i][1]);
+		planes[i][2] = toFixed12(frustum->frustum[i][3]);
+	}
+	// The corners are half * sqrt(2) from the middle.
+	sun = sun && dsiDiscOnScreen(planes, sx, sy, distance8, (kSunHalf * 5793) >> 12);
+	moon = moon && dsiDiscOnScreen(planes, -sx, -sy, distance8, (kMoonHalf * 5793) >> 12);
+	const std::int32_t sxd = (sx * distance8) >> 8, syd = (sy * distance8) >> 8, dd = distance8 << 4;
+	if (sun)
+	{
+		const std::int32_t frame[9] = {syd, -sxd, 0, 0, 0, dd, sxd, syd, 0};
+		dsiDrawSkyQuad(frame, kSunHalf, RGB15(31, 29, 15), alpha31, 59); // 255, 240, 120
+	}
+	if (moon)
+	{
+		const std::int32_t frame[9] = {syd, -sxd, 0, 0, 0, dd, -sxd, -syd, 0};
+		dsiDrawSkyQuad(frame, kMoonHalf, RGB15(27, 27, 28), alpha31, 59); // 220, 220, 230
+	}
+}
+
+namespace
+{
+struct CloudMask
+{
+	std::uint8_t *texels;
+	int width, height;
+};
+
+// A row of clouds.png into the mask: 2 bits a texel (the leftmost in a byte's
+// low bits), 1 where the texel is more than half opaque.
+bool cloudMaskRow(void *user, int y, const unsigned char *rgba, int width, int height)
+{
+	CloudMask *mask = static_cast<CloudMask *>(user);
+	if (width != mask->width || height != mask->height || y < 0 || y >= height)
+		return false;
+	std::uint8_t *row = mask->texels + static_cast<std::size_t>(y) * (width >> 2);
+	for (int x = 0; x < width; x += 4)
+	{
+		unsigned bits = 0;
+		for (int k = 0; k < 4; ++k)
+			bits |= (rgba[(x + k) * 4 + 3] >= 128 ? 1u : 0u) << (k * 2);
+		row[x >> 2] = static_cast<std::uint8_t>(bits);
+	}
+	return true;
+}
+
+// clouds.png of the texture pack in use, decoded a row at a time (the PNG
+// reader's own rows and inflate window, ~40 KB, and the mask, 16 KB at
+// 256x256, until it is uploaded): never the whole image in RGBA (256 KB).
+DSI_SHADER_CODE bool dsiLoadCloudTexture(RenderEngine *engine)
+{
+	std::unique_ptr<std::istream> in(engine->getResourceAsStream("/environment/clouds.png"));
+	if (in == nullptr || !*in)
+		return false;
+	int w = 0, h = 0;
+	if (!dsiPngPeekSize(*in, w, h) || w < 8 || h < 8 || w > 256 || h > 256 || (w & (w - 1)) != 0 || (h & (h - 1)) != 0)
+		return false;
+	std::unique_ptr<std::uint8_t[]> texels(new (std::nothrow) std::uint8_t[static_cast<std::size_t>(w) * h / 4]);
+	if (texels == nullptr)
+		return false;
+	CloudMask mask = {texels.get(), w, h};
+	return dsiPngDecodeRows(*in, cloudMaskRow, &mask) && dsiCloudTextureCreate(w, h, texels.get());
+}
+
+inline std::uint8_t to5(float c)
+{
+	const int v = static_cast<int>(c * 31.0f + 0.5f);
+	return static_cast<std::uint8_t>(v < 0 ? 0 : (v > 31 ? 31 : v));
+}
+} // namespace
+
+DSI_SHADER_CODE void dsiSkyClouds(Minecraft *mc, const EntityRenderer *renderer, int cloudTicks, float partialTicks)
+{
+	static bool s_failed = false;
+	if (Config::isCloudsOff())
+	{
+		// Off: the texture's VRAM back, and a load that failed is tried again
+		// when they are turned on.
+		dsiCloudTextureRelease();
+		s_failed = false;
+		return;
+	}
+	World *world = mc->theWorld;
+	EntityLiving *eye = mc->renderViewEntity;
+	if (world == nullptr || eye == nullptr || world->worldProvider == nullptr || !world->worldProvider->func_48217_e() ||
+		renderer->dsiViewInFluid)
+		return;
+	if (!dsiCloudTextureReady())
+	{
+		if (s_failed)
+			return;
+		if (!dsiLoadCloudTexture(mc->renderEngine))
+		{
+			s_failed = true;
+			return;
+		}
+	}
+	// As RenderGlobal::renderClouds() places them: the layer at the cloud
+	// height (+ 0.33) over the eye, the texture 2048 blocks across and moving
+	// 0.03 blocks a tick along x. Colour as the world gives it, alpha 0.8.
+	const double ex = eye->prevPosX + (eye->posX - eye->prevPosX) * static_cast<double>(partialTicks);
+	const double ez = eye->prevPosZ + (eye->posZ - eye->prevPosZ) * static_cast<double>(partialTicks);
+	const float ey = static_cast<float>(eye->lastTickPosY + (eye->posY - eye->lastTickPosY) * static_cast<double>(partialTicks));
+	double u = ex + static_cast<double>(static_cast<float>(cloudTicks) + partialTicks) * static_cast<double>(0.03f);
+	double v = ez;
+	u -= std::floor(u / 2048.0) * 2048.0;
+	v -= std::floor(v / 2048.0) * 2048.0;
+	const float height = world->worldProvider->getCloudHeight() - ey + 0.33f;
+	Vec3D *colour = world->getCloudFogColor(partialTicks);
+	const std::uint8_t cloud5[3] = {to5(static_cast<float>(colour->xCoord)), to5(static_cast<float>(colour->yCoord)),
+		to5(static_cast<float>(colour->zCoord))};
+	const std::uint8_t sky5[3] = {to5(renderer->fogColorRed), to5(renderer->fogColorGreen), to5(renderer->fogColorBlue)};
+	// 256 blocks round (the 16x16 grid of 32 RenderGlobal draws elsewhere),
+	// in 60 quads.
+	constexpr int kRadius = 256;
+	const std::int32_t u12 = static_cast<std::int32_t>(u * 4096.0), v12 = static_cast<std::int32_t>(v * 4096.0);
+	// One depth for the whole layer: half a far plane distance beyond the
+	// terrain's far corners (~1.42), short of the sun and the moon (1.6).
+	if (!dsiSkyFarDepthBegin(toFixed12(renderer->farPlaneDistance * 1.5f)))
+		return;
+	dsiDrawCloudLayer(kRadius, toFixed12(height), u12, v12, cloud5, sky5, 25, 58);
+	dsiSkyFarDepthEnd();
 }
 
 DSI_SHADER_CODE void dsiShaderWindTick(Minecraft *mc)

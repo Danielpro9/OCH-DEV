@@ -19,6 +19,15 @@ class EntityRenderer;
 // the sky would be drawn: the renderer's fog colour is the sky's (the clear
 // colour), its far plane distance that of the world's projection.
 void dsiShaderSky(Minecraft *mc, const EntityRenderer *renderer, float partialTicks);
+// The Sun/Moon option with Shaders off: the sun and the moon alone, one square
+// each, where the sky would draw them (also cold on the DS until used).
+void dsiSkySunMoon(Minecraft *mc, const EntityRenderer *renderer, float partialTicks);
+// The Clouds option: one textured layer to 256 blocks round, at the sky's
+// depth (no far plane, no fog: it fades to the sky colour), 60 quads. Its
+// texture (16 KB of texture VRAM at 256x256, none in RAM) is loaded at the
+// first frame they are on and let go while they are off. cloudTicks is
+// RenderGlobal's cloud counter (a tick each).
+void dsiSkyClouds(Minecraft *mc, const EntityRenderer *renderer, int cloudTicks, float partialTicks);
 // Wind in grass, flowers, saplings and leaves: once a tick while the option
 // is on, and once more after it is turned off (puts the tiles back).
 void dsiShaderWindTick(Minecraft *mc);

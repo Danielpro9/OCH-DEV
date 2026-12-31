@@ -4,6 +4,7 @@
 #include "CraftingManager.h"
 #include "Item.h"
 #include "ItemStack.h"
+#include "platform/BootCode.h"
 
 RecipesIngots::RecipesIngots()
 {
@@ -17,7 +18,7 @@ RecipesIngots::RecipesIngots()
 	recipeItems[3][1] = new ItemStack(Item::dyePowder, 9, 4);
 }
 
-void RecipesIngots::addRecipes(CraftingManager *craftingmanager)
+DSI_TWL_BOOT_CODE void RecipesIngots::addRecipes(CraftingManager *craftingmanager)
 {
 	for (int_t i = 0; i < 4; i++)
 	{

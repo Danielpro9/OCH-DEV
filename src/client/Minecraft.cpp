@@ -1106,6 +1106,10 @@ void Minecraft::run()
         dsiReclaimBootCode();
         // The menu code's RAM goes to each world while it runs (DsiMenuCode.h).
         DsiMenuCode::boot();
+#elif defined(DSI_PLATFORM)
+        // DSi: likewise, the start-up code's memory becomes part of the mesh arena.
+        CraftingManager::getInstance();
+        dsiReclaimBootCode();
 #endif
     }
     catch (const std::exception &e)

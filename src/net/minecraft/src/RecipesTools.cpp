@@ -4,6 +4,7 @@
 #include "CraftingManager.h"
 #include "Item.h"
 #include "ItemStack.h"
+#include "platform/BootCode.h"
 
 RecipesTools::RecipesTools()
 {
@@ -74,7 +75,7 @@ static void addPatternRecipe(CraftingManager *cm, ItemStack *output, const char 
 	}
 }
 
-void RecipesTools::addRecipes(CraftingManager *craftingmanager)
+DSI_TWL_BOOT_CODE void RecipesTools::addRecipes(CraftingManager *craftingmanager)
 {
 	for (int_t i = 0; i < 5; i++)
 	{

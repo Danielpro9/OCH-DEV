@@ -4,6 +4,7 @@
 #include "CraftingManager.h"
 #include "Item.h"
 #include "ItemStack.h"
+#include "platform/BootCode.h"
 
 RecipesWeapons::RecipesWeapons()
 {
@@ -24,7 +25,7 @@ RecipesWeapons::RecipesWeapons()
 	recipeItems[1][4] = Item::swordGold;
 }
 
-void RecipesWeapons::addRecipes(CraftingManager *craftingmanager)
+DSI_TWL_BOOT_CODE void RecipesWeapons::addRecipes(CraftingManager *craftingmanager)
 {
 	for (int_t i = 0; i < 5; i++)
 	{
