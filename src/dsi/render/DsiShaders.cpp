@@ -517,7 +517,24 @@ DSI_SHADER_CODE void dsiSkyClouds(Minecraft *mc, const EntityRenderer *renderer,
 	// terrain's far corners (~1.42), short of the sun and the moon (1.6).
 	if (!dsiSkyFarDepthBegin(toFixed12(renderer->farPlaneDistance * 1.5f)))
 		return;
-	dsiDrawCloudLayer(kRadius, toFixed12(height), u12, v12, cloud5, sky5, 25, 58);
+	// The view direction, as EntityRenderer::orientCamera() turns it (the
+	// front view looks back). Cells are cut 1/4 of the height to the layer in
+	// front of the eye (2 to 8 blocks): with the screen's corners under 50
+	// degrees off the view, nothing that near is in view at that height. The
+	// third-person cameras sit up to 4 blocks from the eye: 4 more.
+	const float yawDeg = eye->prevRotationYaw + (eye->rotationYaw - eye->prevRotationYaw) * partialTicks +
+		(mc->gameSettings->thirdPersonView == 2 ? 180.0f : 0.0f);
+	float pitchDeg = eye->prevRotationPitch + (eye->rotationPitch - eye->prevRotationPitch) * partialTicks;
+	if (mc->gameSettings->thirdPersonView == 2)
+		pitchDeg = -pitchDeg;
+	const float yaw = yawDeg * 0.017453292f, pitch = pitchDeg * 0.017453292f;
+	const float cp = std::cos(pitch);
+	const std::int32_t forward12[3] = {toFixed12(-std::sin(yaw) * cp), toFixed12(-std::sin(pitch)), toFixed12(std::cos(yaw) * cp)};
+	float nearBlocks = std::fabs(height) * 0.25f;
+	nearBlocks = nearBlocks < 2.0f ? 2.0f : (nearBlocks > 8.0f ? 8.0f : nearBlocks);
+	if (mc->gameSettings->thirdPersonView != 0)
+		nearBlocks += 4.0f;
+	dsiDrawCloudLayer(kRadius, toFixed12(height), u12, v12, cloud5, sky5, 25, 58, forward12, toFixed12(nearBlocks));
 	dsiSkyFarDepthEnd();
 }
 

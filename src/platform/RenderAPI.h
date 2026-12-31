@@ -733,9 +733,12 @@ void dsiCloudTextureRelease();
 // texture's origin (u12, v12) blocks (20.12, 0 to 2048) behind the eye along
 // x and z. Colour cloud5 (RGB, 0-31) fading to
 // sky5 from 0.4 of the radius out; the cells past it (the corners) are left
-// out. See-through alpha31 with polygon ID polyId, no fog.
+// out. See-through alpha31 with polygon ID polyId, no fog. forward12 is the
+// view direction (4096 = 1); the cells are cut where they come nearer than
+// near12 blocks (20.12) in front of the eye.
 void dsiDrawCloudLayer(int radius, std::int32_t height12, std::int32_t u12, std::int32_t v12,
-	const std::uint8_t cloud5[3], const std::uint8_t sky5[3], int alpha31, int polyId);
+	const std::uint8_t cloud5[3], const std::uint8_t sky5[3], int alpha31, int polyId, const std::int32_t forward12[3],
+	std::int32_t near12);
 // The 3D layer brightened towards white by level/16 (sun glare), on top of
 // Legacy Look's own grade. 0 = off.
 void dsiSetSunGlare(int level);

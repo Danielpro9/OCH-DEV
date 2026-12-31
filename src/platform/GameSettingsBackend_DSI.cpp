@@ -431,6 +431,12 @@ void platformGameSettingsFinalizeLoad(GameSettings& settings)
 	// options.txt's own ofRenderDistanceFine is clamped to 32+ by the shared
 	// loader; dsiViewRadius is the value that counts here.
 	settings.ofRenderDistanceFine = dsiViewFineBlocks();
+#if !DSI_VIDEO_BETA_OPTIONS
+	// Hidden in this release: an options.txt from a build with them on
+	// does not turn them back on.
+	settings.shaders = false;
+	settings.ofClouds = 3;
+#endif
 	settings.ofChunkUpdates = std::max(settings.ofChunkUpdates, (int_t)PLATFORM_MAX_RENDERER_UPDATES_PER_FRAME);
 }
 

@@ -10583,7 +10583,8 @@ DSI_SHADER_CODE void dsiSkyFarDepthEnd()
 }
 
 DSI_SHADER_CODE void dsiDrawCloudLayer(int radius, std::int32_t height12, std::int32_t u12, std::int32_t v12,
-	const std::uint8_t cloud5[3], const std::uint8_t sky5[3], int alpha31, int polyId)
+	const std::uint8_t cloud5[3], const std::uint8_t sky5[3], int alpha31, int polyId, const std::int32_t forward12[3],
+	std::int32_t near12)
 {
 	if (g_dsiCloudTex.name <= 0)
 		return;
@@ -10600,6 +10601,28 @@ DSI_SHADER_CODE void dsiDrawCloudLayer(int radius, std::int32_t height12, std::i
 		{0, 0, 5, 19, 32}, {0, 0, 8, 21, 32}, {5, 8, 16, 27, 32}, {19, 21, 27, 32, 32}, {32, 32, 32, 32, 32}};
 	// A quarter radius in t16 (texels x 16): the texture spans 2048 blocks.
 	const std::int32_t stepS = (radius * g_dsiCloudTex.width) >> 9, stepT = (radius * g_dsiCloudTex.height) >> 9;
+	// Each grid point's distance in front of the eye (20.12 blocks). A cell
+	// reaching behind the eye was left to the 3D engine's near clip, whose
+	// plane sits 1/500 block out under the far-depth projection: clipped that
+	// close, the cut corners land far off screen and the polygon came out as
+	// a wedge across the picture (seen on hardware while moving). The cells
+	// are cut here instead, at near12, where none of them is in view.
+	std::int32_t ahead[9][9];
+	for (int i = -4; i <= 4; ++i)
+		for (int jj = -4; jj <= 4; ++jj)
+			ahead[i + 4][jj + 4] = static_cast<std::int32_t>(
+				(static_cast<std::int64_t>(forward12[0]) * (i * radius * 4096 - restS) +
+				 static_cast<std::int64_t>(forward12[1]) * height12 +
+				 static_cast<std::int64_t>(forward12[2]) * (jj * radius * 4096 - restT)) >> 12);
+	const auto colourOf = [&](int f) {
+		glColor(RGB15(cloud5[0] + (((sky5[0] - cloud5[0]) * f) >> 5), cloud5[1] + (((sky5[1] - cloud5[1]) * f) >> 5),
+			cloud5[2] + (((sky5[2] - cloud5[2]) * f) >> 5)));
+	};
+	const auto fadeAt = [&](int i, int jj) { return static_cast<int>(kFade[i < 0 ? -i : i][jj < 0 ? -jj : jj]); };
+	const auto cellIn = [&](int i, int j) {
+		return ahead[i + 4][j + 4] >= near12 && ahead[i + 5][j + 4] >= near12 && ahead[i + 4][j + 5] >= near12 &&
+			ahead[i + 5][j + 5] >= near12;
+	};
 	glBindTexture(0, g_dsiCloudTex.name);
 	// Unlit, no fog, both sides; the pixels drawn keep their depth, so what
 	// is drawn behind them later (the sun, the moon) stays behind.
@@ -10612,34 +10635,77 @@ DSI_SHADER_CODE void dsiDrawCloudLayer(int radius, std::int32_t height12, std::i
 	// from the eye.
 	m4x3 matrix = {{radius << 12, 0, 0, 0, 0, radius << 12, 0, height12, 0, -restS, 0, -restT}};
 	glMultMatrix4x3(&matrix);
-	bool first = true;
 	for (int j = -4; j < 4; ++j)
 	{
 		// The row's cells whose nearer corner is wholly sky are left out.
 		const int jIn = j < 0 ? -(j + 1) : j;
-		int i0 = -4, i1 = 3;
-		while (i0 <= i1 && kFade[i0 < 0 ? -(i0 + 1) : i0][jIn] >= 32)
-			++i0;
-		while (i1 >= i0 && kFade[i1 < 0 ? -(i1 + 1) : i1][jIn] >= 32)
-			--i1;
-		if (i0 > i1)
-			continue;
-		glBegin(GL_QUAD_STRIP);
-		for (int i = i0; i <= i1 + 1; ++i)
-			for (int jj = j; jj <= j + 1; ++jj)
+		int i = -4;
+		while (i < 4)
+		{
+			if (kFade[i < 0 ? -(i + 1) : i][jIn] >= 32)
 			{
-				const int f = kFade[i < 0 ? -i : i][jj < 0 ? -jj : jj];
-				glColor(RGB15(cloud5[0] + (((sky5[0] - cloud5[0]) * f) >> 5), cloud5[1] + (((sky5[1] - cloud5[1]) * f) >> 5),
-					cloud5[2] + (((sky5[2] - cloud5[2]) * f) >> 5)));
-				glTexCoord2t16(static_cast<t16>(scrollS + i * stepS), static_cast<t16>(scrollT + jj * stepT));
-				if (first)
-					glVertex3v16(static_cast<v16>(i * 1024), static_cast<v16>(jj * 1024), 4096);
-				else
-					glVertex2v16(static_cast<v16>(i * 1024), static_cast<v16>(jj * 1024)); // VTX_XY keeps z
-				first = false;
+				++i;
+				continue;
 			}
+			if (cellIn(i, j))
+			{
+				// A run of whole cells: one strip.
+				int end = i;
+				while (end < 4 && kFade[end < 0 ? -(end + 1) : end][jIn] < 32 && cellIn(end, j))
+					++end;
+				glBegin(GL_QUAD_STRIP);
+				for (int k = i; k <= end; ++k)
+					for (int jj = j; jj <= j + 1; ++jj)
+					{
+						colourOf(fadeAt(k, jj));
+						glTexCoord2t16(static_cast<t16>(scrollS + k * stepS), static_cast<t16>(scrollT + jj * stepT));
+						glVertex3v16(static_cast<v16>(k * 1024), static_cast<v16>(jj * 1024), 4096);
+					}
+				glEnd();
+				i = end;
+				continue;
+			}
+			// Partly in front of near12: the part in front, as triangles
+			// (a quad cut by a plane has at most 5 corners).
+			struct Corner { std::int32_t a, b, f, w; };
+			const Corner quad[4] = {
+				{i * 4096, j * 4096, fadeAt(i, j) << 12, ahead[i + 4][j + 4]},
+				{(i + 1) * 4096, j * 4096, fadeAt(i + 1, j) << 12, ahead[i + 5][j + 4]},
+				{(i + 1) * 4096, (j + 1) * 4096, fadeAt(i + 1, j + 1) << 12, ahead[i + 5][j + 5]},
+				{i * 4096, (j + 1) * 4096, fadeAt(i, j + 1) << 12, ahead[i + 4][j + 5]}};
+			Corner kept[5];
+			int n = 0;
+			for (int c = 0; c < 4; ++c)
+			{
+				const Corner &p = quad[c], &q = quad[(c + 1) & 3];
+				if (p.w >= near12)
+					kept[n++] = p;
+				if ((p.w >= near12) != (q.w >= near12))
+				{
+					const std::int32_t t = static_cast<std::int32_t>(
+						(static_cast<std::int64_t>(near12 - p.w) << 12) / (q.w - p.w));
+					kept[n++] = {p.a + static_cast<std::int32_t>((static_cast<std::int64_t>(q.a - p.a) * t) >> 12),
+						p.b + static_cast<std::int32_t>((static_cast<std::int64_t>(q.b - p.b) * t) >> 12),
+						p.f + static_cast<std::int32_t>((static_cast<std::int64_t>(q.f - p.f) * t) >> 12), near12};
+				}
+			}
+			if (n >= 3)
+			{
+				glBegin(GL_TRIANGLES);
+				for (int k = 1; k + 1 < n; ++k)
+					for (const Corner *v : {&kept[0], &kept[k], &kept[k + 1]})
+					{
+						colourOf(v->f >> 12);
+						// Grid units (4096 a quarter radius) to t16 steps.
+						glTexCoord2t16(static_cast<t16>(scrollS + ((v->a * stepS) >> 12)),
+							static_cast<t16>(scrollT + ((v->b * stepT) >> 12)));
+						glVertex3v16(static_cast<v16>(v->a >> 2), static_cast<v16>(v->b >> 2), 4096);
+					}
+				glEnd();
+			}
+			++i;
+		}
 	}
-	glEnd();
 	renderPopMatrix();
 	glBindTexture(0, g_textureSuppressed || g_boundTexture <= 0 ? 0 : g_boundTexture);
 }

@@ -92,7 +92,7 @@ extern "C"
 #endif
 int dsiViewEdgeBlocks(void);
 #if defined(DSI_NTR_BUILD)
-#define DSI_MAX_VIEW_RADIUS                      3 // both DS ROMs (user request)
+#define DSI_MAX_VIEW_RADIUS                      2 // both DS ROMs: back to 2 at most (user request)
 #else
 #define DSI_MAX_VIEW_RADIUS                      3 // DSi: 3 at most (user request: at 4 the GPU ran out of polygons)
 #endif
@@ -102,6 +102,12 @@ int dsiViewEdgeBlocks(void);
 #define DSI_DEFAULT_VIEW_RADIUS                  2 // first boot "1.5" (user request; with g_dsiViewHalf); a saved options.txt wins
 #else
 #define DSI_DEFAULT_VIEW_RADIUS                  2 // DSi first boot: 2 chunks (user request); a saved options.txt wins
+#endif
+// Video settings: Clouds and Shaders (and the More Options screen that holds
+// Shaders) are hidden and kept off while this is 0 (user request, this
+// release); Sun/Moon stays.
+#ifndef DSI_VIDEO_BETA_OPTIONS
+#define DSI_VIDEO_BETA_OPTIONS                   0
 #endif
 // The render distance slider's stops, in blocks: 1, 1.5, 2 and 3 chunks.
 #if defined(DSI_NTR_BUILD)
@@ -116,8 +122,9 @@ int dsiViewEdgeBlocks(void);
 // last 8 blocks of them as well. 3 loads 7x7. A stop is taken only with the
 // RAM for it free, else 2 or 1 (dsiNtrRadiusFits()); an out-of-memory later
 // steps down one stop at a time.
-#define DSI_VIEW_STOP_COUNT                      4
-static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32, 48};
+// Back to 2 at most (user request); a saved 3 reads as 2.
+#define DSI_VIEW_STOP_COUNT                      3
+static const int kDsiViewStops[DSI_VIEW_STOP_COUNT] = {16, 24, 32};
 #ifdef __cplusplus
 extern "C"
 #endif
